@@ -13,6 +13,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools"))
@@ -123,9 +124,27 @@ class TestBoardEdges(unittest.TestCase):
                                {"stage": "prd", "state": "current"}]))
 
     def gather_unreadable(self, tmp, path):
+        """board.gather with PATH unlistable. chmod(0) does it for a
+        normal user; root (the cloud sessions the routines run in, #2389)
+        lists a chmod-000 directory anyway, so there the listing of PATH
+        raises the PermissionError a normal user's would, at the same
+        os.scandir / os.listdir call, and the test runs under any uid."""
         path.chmod(0)
         try:
-            return board.gather(tmp)
+            if not os.access(path, os.R_OK | os.X_OK):
+                return board.gather(tmp)
+            denied = PermissionError(13, "Permission denied", str(path))
+
+            def guard(real):
+                def listing(target="."):
+                    if os.fspath(target) == str(path):
+                        raise denied
+                    return real(target)
+                return listing
+
+            with mock.patch("os.scandir", guard(os.scandir)), \
+                    mock.patch("os.listdir", guard(os.listdir)):
+                return board.gather(tmp)
         finally:
             path.chmod(0o755)
 
@@ -141,8 +160,6 @@ class TestBoardEdges(unittest.TestCase):
     def test_an_unreadable_features_directory_keeps_the_readable_runs(self):
         # #2180: the parent that cannot be listed is one attention entry
         # of its own; the product run and the fix run still render.
-        if hasattr(os, "geteuid") and os.geteuid() == 0:
-            self.skipTest("root reads a chmod-000 directory anyway")
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             features = root / "docs" / "features"
