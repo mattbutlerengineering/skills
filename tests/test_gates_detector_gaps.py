@@ -25,6 +25,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from factory_fixture import CONFIG  # noqa: E402
 from fixture_tree import FixtureTree  # noqa: E402
 import linear_time  # noqa: E402
+from declarer_cache import cache_label_declarers  # noqa: E402
+
+
+def setUpModule():
+    cache_label_declarers()
 
 FM = "---\nstage: verify\ndate: 2026-11-01\n---\n"
 NEVER = re.compile(r"(?!x)x")
