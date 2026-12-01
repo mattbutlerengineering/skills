@@ -38,6 +38,11 @@ from test_work_orders import (  # noqa: E402
 import workflow_parse  # noqa: E402
 from test_assembler import workflow_jobs  # noqa: E402
 from test_validator_workflow import job_if  # noqa: E402
+from declarer_cache import cache_label_declarers  # noqa: E402
+
+
+def setUpModule():
+    cache_label_declarers()
 
 
 def parsed_run(runs=(), adr_files=(), adr_readme=None, scannable=(),
@@ -1663,6 +1668,14 @@ class TestLabelWiring(unittest.TestCase):
 
     REPO = Path(__file__).resolve().parents[1]
     MAKEFILE = fixtures.LABEL_WIRING_MAKEFILE
+
+    def test_the_module_scoped_declarer_cache_matches_a_fresh_scan(self):
+        """setUpModule memoizes label_declarers (#2395). The cache is
+        only honest while it equals what a fresh scan finds now."""
+        cached = gates.label_declarers
+        self.assertTrue(hasattr(cached, "cache_info"),
+                        "label_declarers is not cached for this module")
+        self.assertEqual(cached(), cached.__wrapped__())
 
     def taxonomy(self, names):
         return fixtures.label_taxonomy_json(names)
