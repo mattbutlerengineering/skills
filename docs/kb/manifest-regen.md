@@ -1,7 +1,7 @@
 ---
 summary: update-manifest hashes every file under factory/templates/; delete stray .orig/.rej first or they get checksum-pinned.
 sources: tools/gates.py, tools/factory_init.py
-verified: 2ed3871079e9af23b44b106879c1266566dd4fb8
+verified: 35c6cdccf1d9d792113f8b484d1b6495b9c4265e
 related: gates-scan-every-doc
 ---
 
