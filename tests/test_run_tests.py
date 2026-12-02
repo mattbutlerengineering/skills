@@ -156,7 +156,7 @@ class TestMain(cli_contract.CliContract, TreeCase):
         self.assertEqual(code, 0)
         self.assertRegex(
             out.splitlines()[-1],
-            r"^tests: 9 tests across 3 modules in \d+\.\ds on 4 workers,"
+            r"^tests: 9 tests across 3 modules in \d+\.\ds on 6 workers,"
             r" 0 problem\(s\)$")
 
     def test_a_planted_failure_exits_1_and_names_the_module_then_its_output(
@@ -198,7 +198,7 @@ class TestMain(cli_contract.CliContract, TreeCase):
             " (python3 tools/run_tests.py --record refreshes tests/timings.json)")
         self.assertRegex(
             lines[-1],
-            r"^tests: 9 tests across 3 modules in \d+\.\ds on 4 workers,"
+            r"^tests: 9 tests across 3 modules in \d+\.\ds on 6 workers,"
             r" 0 problem\(s\)$")
 
     def test_no_timings_file_reports_no_staleness(self):
@@ -210,9 +210,19 @@ class TestMain(cli_contract.CliContract, TreeCase):
         self.assertEqual(code, 0)
         self.assertIn(" on 2 workers,", out.splitlines()[-1])
 
-    def test_the_cpu_count_is_the_default_worker_count(self):
-        _, out = self.run_cli([], cpu_count=lambda: 12)
-        self.assertIn(" on 12 workers,", out.splitlines()[-1])
+    def test_the_default_oversubscribes_the_cpu_count_by_half(self):
+        # Issue #2397: test_cli, test_charter_replay and
+        # test_cli_process_reaping sleep on subprocess timeouts and hold
+        # a slot at ~0 CPU, so one worker per core left cores idle.
+        for cpus, workers in ((12, 18), (4, 6), (3, 4), (2, 3), (1, 1)):
+            with self.subTest(cpus=cpus):
+                _, out = self.run_cli([], cpu_count=lambda: cpus)
+                self.assertIn(f" on {workers} workers,",
+                              out.splitlines()[-1])
+
+    def test_an_unknown_cpu_count_runs_one_worker(self):
+        _, out = self.run_cli([], cpu_count=lambda: None)
+        self.assertIn(" on 1 workers,", out.splitlines()[-1])
 
     def test_a_bad_dash_j_prints_usage_and_exits_2(self):
         for argv in (["-j"], ["-j", "x"], ["-j", "0"], ["-j", "-1"]):

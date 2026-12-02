@@ -35,7 +35,8 @@ TIMINGS = Path("tests") / "timings.json"
 # unittest's own summary line, the one fact a child reports about size.
 RAN = re.compile(r"^Ran (\d+) tests? in [\d.]+s$", re.MULTILINE)
 USAGE = ("usage: python3 tools/run_tests.py [-j N] [--record]\n"
-         "  -j N      workers in flight at once (default: os.cpu_count())\n"
+         "  -j N      workers in flight at once (default: 1.5x"
+         " os.cpu_count())\n"
          "  --record  rewrite tests/timings.json from this run's timings,"
          " when every module passed")
 
@@ -131,7 +132,18 @@ def parse_args(argv, cpu_count):
             workers = int(rest.pop(0))
         else:
             return None
-    return workers or cpu_count() or 1, record
+    return workers or default_workers(cpu_count()), record
+
+
+def default_workers(cpus):
+    """One and a half workers per core, rounded down; 1 when the count
+    is unknown. A slot per core left cores idle: test_cli,
+    test_charter_replay and test_cli_process_reaping spend ~15s of wall
+    asleep on subprocess timeouts at ~0.5s of CPU between them, and the
+    suite is otherwise CPU-bound. On 4 cores, 3 runs or more each: -j 4
+    took 23.1-26.3s, -j 6 took 20.8-22.7s (issue #2397)."""
+    cpus = cpus or 1
+    return cpus + cpus // 2
 
 
 def main(argv, spawn=spawn_child, root=None, cpu_count=os.cpu_count):
