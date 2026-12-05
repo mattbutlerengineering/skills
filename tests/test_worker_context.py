@@ -76,8 +76,43 @@ class WorkerContext(unittest.TestCase):
         self.assertEqual(self.run_main(),
                          (1, "worker-context: no transcript at T\n"))
 
+    def run_files(self, *transcripts):
+        """main() over one file per row list; None names a missing file."""
+        with tempfile.TemporaryDirectory() as tmp:
+            paths = []
+            for number, rows in enumerate(transcripts):
+                path = Path(tmp) / f"{number}.jsonl"
+                if rows is not None:
+                    path.write_text("".join(json.dumps(row) + "\n"
+                                            for row in rows), encoding="utf-8")
+                paths.append(str(path))
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                code = worker_context.main(paths)
+            return code, out.getvalue().replace(tmp, "T")
+
+    def test_several_matches_report_the_largest_of_each_never_a_sum(self):
+        code, out = self.run_files(
+            [reply(1, 0, 100, 1), boundary(9000)],
+            [reply(1, 0, 50, 1), boundary(500), boundary(600)],
+            [{"type": "user"}])
+        self.assertEqual(code, 0, out)
+        self.assertEqual(json.loads(out),
+                         {"peak_context_tokens": 9000, "compactions": 2})
+
+    def test_several_matches_with_neither_field_stay_null(self):
+        code, out = self.run_files([{"type": "user"}], [{"type": "user"}])
+        self.assertEqual(code, 0, out)
+        self.assertEqual(json.loads(out),
+                         {"peak_context_tokens": None, "compactions": None})
+
+    def test_one_missing_match_among_several_is_a_problem(self):
+        self.assertEqual(
+            self.run_files([reply(1, 2, 3, 4)], None),
+            (1, "worker-context: no transcript at T/1.jsonl\n"))
+
     def test_usage_and_help(self):
-        for argv, expected in (([], 2), (["a", "b"], 2), (["--help"], 0)):
+        for argv, expected in (([], 2), (["--help"], 0)):
             with self.subTest(argv=argv):
                 code, out = self.run_main(argv=argv)
                 self.assertEqual(code, expected)

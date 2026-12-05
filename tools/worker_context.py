@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
-"""worker-context: one subagent transcript's peak context and compaction
-count, for implement-queue's `telemetry` hook (#2404).
+"""worker-context: one subagent's peak context and compaction count, read
+from its transcript, for implement-queue's `telemetry` hook (#2404).
 
-    python3 tools/worker_context.py <agent-transcript.jsonl>
+    python3 tools/worker_context.py <agent-transcript.jsonl>...
+
+Several files (a glob can match more than one for an agent id) report the
+largest value of each field, never a sum.
 
 Prints {"peak_context_tokens": N, "compactions": N}. The peak is the
 largest single request's input, cache creation, cache read and output
@@ -19,7 +22,7 @@ from cli import json_lines, read_file
 
 LABEL = "worker-context"
 USAGE = (f"{LABEL}: usage: python3 tools/worker_context.py"
-         " <agent-transcript.jsonl>")
+         " <agent-transcript.jsonl>...")
 USAGE_FIELDS = ("input_tokens", "cache_creation_input_tokens",
                 "cache_read_input_tokens", "output_tokens")
 
@@ -61,15 +64,26 @@ def main(argv):
     if argv in (["-h"], ["--help"]):
         print(USAGE)
         return 0
-    if len(argv) != 1:
+    if not argv:
         print(USAGE)
         return 2
-    text, problem = read_file(argv[0], argv[0], str)
-    if text is None:
-        print(f"{LABEL}: {problem or 'no transcript at ' + argv[0]}")
-        return 1
-    print(json.dumps(measure(text)))
+    reports = []
+    for path in argv:
+        text, problem = read_file(path, path, str)
+        if text is None:
+            print(f"{LABEL}: {problem or 'no transcript at ' + path}")
+            return 1
+        reports.append(measure(text))
+    print(json.dumps(_largest(reports)))
     return 0
+
+
+def _largest(reports):
+    """Each field's largest value over the reports, null where all are.
+    Never a sum: two files for one agent id may repeat the same records."""
+    return {name: max((report[name] for report in reports
+                       if report[name] is not None), default=None)
+            for name in reports[0]}
 
 
 if __name__ == "__main__":
