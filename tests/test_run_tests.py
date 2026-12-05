@@ -26,17 +26,24 @@ FAILING = ("F\n" + "=" * 70 + "\nFAIL: test_x (tests.test_b.T.test_x)\n"
 
 
 class FakeSpawn:
-    """The runner's subprocess port: `spawn(cmd, cwd) -> (code, output)`.
-    `answers` maps a module name to the (exit code, combined output) its
-    child prints; an unlisted module passed with PASSING's three tests.
-    Every call lands in `calls` as (cmd, cwd)."""
+    """The runner's subprocess port:
+    `spawn(cmd, cwd, env) -> (code, output)`. `answers` maps a module
+    name to the (exit code, combined output) its child prints; an
+    unlisted module passed with PASSING's three tests. Every call lands
+    in `calls` as (cmd, cwd), and its env (None: inherit the runner's)
+    in `envs`, with whether the env's TMPDIR existed while it ran."""
 
     def __init__(self, answers=None):
         self.answers = answers or {}
         self.calls = []
+        self.envs = []
+        self.tmp_existed = []
 
-    def __call__(self, cmd, cwd):
+    def __call__(self, cmd, cwd, env):
         self.calls.append((list(cmd), cwd))
+        self.envs.append(env)
+        self.tmp_existed.append(
+            env is not None and Path(env["TMPDIR"]).is_dir())
         return self.answers.get(cmd[-1], (0, PASSING))
 
 
@@ -61,10 +68,69 @@ class TreeCase(unittest.TestCase):
                          "test_c_long.py")
         self.spawn = FakeSpawn()
 
-    def run_cli(self, argv, spawn=None, cpu_count=lambda: 4):
+    def run_cli(self, argv, spawn=None, cpu_count=lambda: 4, environ=None,
+                shm=None):
+        """No RAM disk unless a case plants one: shm defaults to a path
+        that does not exist, so the children inherit the runner's env."""
         return cli_contract.capture(
             run_tests.main, argv, spawn=spawn or self.spawn, root=self.root,
-            cpu_count=cpu_count)
+            cpu_count=cpu_count,
+            environ={} if environ is None else environ,
+            shm=shm or self.root / "no-shm")
+
+
+class TestRamDiskScratch(TreeCase):
+    """Children's temp files go to a RAM disk when one is there (#2399).
+    Most modules build fixture trees under tempfile; on the container's
+    ext4 the creates, writes and removes dominated: test_lint took 2.5s
+    on /tmp and 0.85s on /dev/shm."""
+
+    def setUp(self):
+        super().setUp()
+        self.shm = self.root / "shm"
+        self.shm.mkdir()
+
+    def test_children_share_one_fresh_tmpdir_under_the_ram_disk(self):
+        code, _ = self.run_cli([], environ={"KEEP": "1"}, shm=self.shm)
+        self.assertEqual(code, 0)
+        tmpdirs = {env["TMPDIR"] for env in self.spawn.envs}
+        self.assertEqual(len(tmpdirs), 1)
+        (tmpdir,) = tmpdirs
+        self.assertEqual(Path(tmpdir).parent, self.shm)
+        self.assertEqual(self.spawn.tmp_existed, [True] * 3)
+        self.assertTrue(all(env["KEEP"] == "1" for env in self.spawn.envs))
+
+    def test_the_tmpdir_is_removed_after_the_run_even_with_leftovers(self):
+        def leaky(cmd, cwd, env):
+            (Path(env["TMPDIR"]) / cmd[-1] / "left").mkdir(parents=True)
+            return 0, PASSING
+        code, _ = self.run_cli([], spawn=leaky, shm=self.shm)
+        self.assertEqual(code, 0)
+        self.assertEqual(list(self.shm.iterdir()), [])
+
+    def test_a_tmpdir_of_slash_tmp_is_no_choice_and_uses_the_ram_disk(self):
+        """Cloud containers export TMPDIR=/tmp, tempfile's own default."""
+        code, _ = self.run_cli([], environ={"TMPDIR": "/tmp/"}, shm=self.shm)
+        self.assertEqual(code, 0)
+        self.assertEqual(
+            {Path(env["TMPDIR"]).parent for env in self.spawn.envs},
+            {self.shm})
+
+    def test_an_explicit_tmpdir_is_honoured(self):
+        code, _ = self.run_cli([], environ={"TMPDIR": "/elsewhere"},
+                               shm=self.shm)
+        self.assertEqual(code, 0)
+        self.assertEqual(self.spawn.envs, [None] * 3)
+        self.assertEqual(list(self.shm.iterdir()), [])
+
+    def test_no_ram_disk_means_the_children_inherit(self):
+        code, _ = self.run_cli([], shm=self.root / "absent")
+        self.assertEqual(code, 0)
+        self.assertEqual(self.spawn.envs, [None] * 3)
+
+    def test_an_unwritable_ram_disk_means_the_children_inherit(self):
+        self.assertIsNone(run_tests.scratch_base(
+            {}, self.shm, access=lambda path, mode: False))
 
 
 class TestResultCount(unittest.TestCase):
@@ -156,7 +222,7 @@ class TestMain(cli_contract.CliContract, TreeCase):
         self.assertEqual(code, 0)
         self.assertRegex(
             out.splitlines()[-1],
-            r"^tests: 9 tests across 3 modules in \d+\.\ds on 4 workers,"
+            r"^tests: 9 tests across 3 modules in \d+\.\ds on 6 workers,"
             r" 0 problem\(s\)$")
 
     def test_a_planted_failure_exits_1_and_names_the_module_then_its_output(
@@ -198,7 +264,7 @@ class TestMain(cli_contract.CliContract, TreeCase):
             " (python3 tools/run_tests.py --record refreshes tests/timings.json)")
         self.assertRegex(
             lines[-1],
-            r"^tests: 9 tests across 3 modules in \d+\.\ds on 4 workers,"
+            r"^tests: 9 tests across 3 modules in \d+\.\ds on 6 workers,"
             r" 0 problem\(s\)$")
 
     def test_no_timings_file_reports_no_staleness(self):
@@ -210,9 +276,19 @@ class TestMain(cli_contract.CliContract, TreeCase):
         self.assertEqual(code, 0)
         self.assertIn(" on 2 workers,", out.splitlines()[-1])
 
-    def test_the_cpu_count_is_the_default_worker_count(self):
-        _, out = self.run_cli([], cpu_count=lambda: 12)
-        self.assertIn(" on 12 workers,", out.splitlines()[-1])
+    def test_the_default_oversubscribes_the_cpu_count_by_half(self):
+        # Issue #2397: test_cli, test_charter_replay and
+        # test_cli_process_reaping sleep on subprocess timeouts and hold
+        # a slot at ~0 CPU, so one worker per core left cores idle.
+        for cpus, workers in ((12, 18), (4, 6), (3, 4), (2, 3), (1, 1)):
+            with self.subTest(cpus=cpus):
+                _, out = self.run_cli([], cpu_count=lambda: cpus)
+                self.assertIn(f" on {workers} workers,",
+                              out.splitlines()[-1])
+
+    def test_an_unknown_cpu_count_runs_one_worker(self):
+        _, out = self.run_cli([], cpu_count=lambda: None)
+        self.assertIn(" on 1 workers,", out.splitlines()[-1])
 
     def test_a_bad_dash_j_prints_usage_and_exits_2(self):
         for argv in (["-j"], ["-j", "x"], ["-j", "0"], ["-j", "-1"]):
