@@ -244,6 +244,75 @@ class TestEvidenceIgnoresHtmlComments(unittest.TestCase):
                     .split("\n"))
                 self.assertFalse(any("SECRET" in line for line in out), out)
 
+    def test_a_non_comment_opener_in_an_html_block_hides_nothing(self):
+        # A second review of #2388, each checked against GitHub's
+        # renderer: in raw HTML these `<!--` open no lasting comment.
+        openers = (
+            '<img alt="<!--">', '<div title="<!--">', "<div title='<!--'>",
+            '<p><a href="<!--">x</a></p>', '<div>\n<img alt=\n"<!--">',
+            "<div> <!-->", "<div> <!--->", "<div> <!--x--!>",
+            "<div> <!--\nx --!>", "<div> <![CDATA[ <!-- ]]>",
+            "<div> <!x <!-- >", "<div> <?x <!-- ?>",
+        )
+        for opener in openers:
+            with self.subTest(opener=opener):
+                out = gates._blank_html_comments(
+                    (opener + "\n\n# SECRET").split("\n"))
+                self.assertIn("# SECRET", out)
+
+    def test_a_real_opener_in_an_html_block_still_hides(self):
+        # GitHub hides these: the quote is not an attribute value, or the
+        # tag is one its tag filter turns into text.
+        openers = (
+            "<div a=b\"> <!--", '<div a=x?q="> <!--', '<div "> <!--',
+            "<div> it's <!--", '<div> a < b "<!--', "<div> </ <!-- >",
+            "<div> <![CDATA[ > <!--", '<textarea x="<!--">',
+            '<div><script>"<!--"</script>', '<div title="x"> <!--',
+        )
+        for opener in openers:
+            with self.subTest(opener=opener):
+                out = gates._blank_html_comments(
+                    (opener + "\n\n# SECRET").split("\n"))
+                self.assertNotIn("# SECRET", out)
+
+    def test_a_raw_comment_closes_where_github_closes_it(self):
+        # A fence line inside a later HTML block is raw HTML, not a fence;
+        # `--!>` closes; so does a markdown line's own inline comment.
+        closers = (
+            "<div>\n```\n-->", "<div>\n~~~\n-->", "<div> --!>",
+            "text <!-- x -->", "- <!-- x -->", "# h <!-- x -->",
+            "text <!--\nx -->",
+        )
+        for closer in closers:
+            with self.subTest(closer=closer):
+                out = gates._blank_html_comments(
+                    ("<div> <!--\n\n" + closer + "\n\nSECRET").split("\n"))
+                self.assertIn("SECRET", out)
+        for still_open in ("text -->", "text `<!-- x -->`",
+                           "text <!--\n\nx -->"):
+            with self.subTest(still_open=still_open):
+                out = gates._blank_html_comments(
+                    ("<div> <!--\n\n" + still_open + "\n\nSECRET")
+                    .split("\n"))
+                self.assertNotIn("SECRET", out)
+
+    def test_a_raw_comment_closes_inside_a_terminator_block(self):
+        # `<!--`, `<![CDATA[`, `<!x` and `<?` blocks run past blank lines
+        # and fence markers to their terminator, all raw HTML.
+        for block in ("<!--\n# H\n\n`-->`", "<![CDATA[\n\n```\n--!>",
+                      "<!x\n```\n--!>", "<?x\n\n```\n-->"):
+            with self.subTest(block=block):
+                out = gates._blank_html_comments(
+                    ("<div> <!--\n\n" + block + "\n\nSECRET").split("\n"))
+                self.assertIn("SECRET", out)
+
+    def test_an_empty_comment_opening_a_line_hides_nothing(self):
+        for empty in ("<!-->", "<!--->"):
+            with self.subTest(empty=empty):
+                out = gates._blank_html_comments(
+                    ["<div>", "a <!--", empty, "", empty, "", "SECRET"])
+                self.assertIn("SECRET", out)
+
     def test_githubs_tag_list_decides_what_interrupts(self):
         # GitHub's parser predates CommonMark 0.31: `search` is inline
         # there and `source` is block-level; raw-text tags such as `pre`
