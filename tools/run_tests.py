@@ -16,6 +16,15 @@ The child command is the literal `python3 -m unittest tests.<module>`,
 so a module here collects exactly what discover collects there, and the
 total printed equals discover's count on the same tree.
 
+Children write their temp files to a RAM disk when one is there: with
+TMPDIR unset or /tmp and /dev/shm a writable directory, every child gets
+one fresh TMPDIR under it, removed after the run with whatever the
+tests leaked beside their own temp dirs. Most modules build fixture
+trees under tempfile, and on a disk-backed /tmp those creates, writes
+and removes dominated: on a 4-core ext4 container, 3 interleaved runs
+each, the suite took 19.1-19.4s before and 12.9-13.2s after (#2399). An
+explicit TMPDIR elsewhere wins, and with no /dev/shm (macOS) nothing changes.
+
 Root-only (ADR-0060's rule: mirrored iff a payload tool imports it);
 factory_init.product_form respells the root Makefile's line back to the
 serial discover command, so stamped repos are unchanged. Stdlib only.
@@ -24,7 +33,9 @@ import json
 import math
 import os
 import re
+import shutil
 import sys
+import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
@@ -32,6 +43,10 @@ from pathlib import Path
 import subprocess
 
 TIMINGS = Path("tests") / "timings.json"
+SHM = Path("/dev/shm")
+# A TMPDIR naming tempfile's own default picks no place of its own (cloud
+# containers export it), so it does not opt out of the RAM disk.
+DEFAULT_TMP = "/tmp"
 # unittest's own summary line, the one fact a child reports about size.
 RAN = re.compile(r"^Ran (\d+) tests? in [\d.]+s$", re.MULTILINE)
 USAGE = ("usage: python3 tools/run_tests.py [-j N] [--record]\n"
@@ -93,25 +108,54 @@ class Result:
         return self.code != 0 or self.count is None
 
 
-def spawn_child(cmd, cwd):
+def spawn_child(cmd, cwd, env):
     """The real subprocess port: (exit code, stdout and stderr merged),
-    stderr merged because unittest writes its report there."""
-    process = subprocess.run(cmd, cwd=cwd, stdout=subprocess.PIPE,
+    stderr merged because unittest writes its report there. env None
+    inherits the runner's environment."""
+    process = subprocess.run(cmd, cwd=cwd, env=env, stdout=subprocess.PIPE,
                              stderr=subprocess.STDOUT, text=True,
                              encoding="utf-8", errors="replace")
     return process.returncode, process.stdout
 
 
-def run_module(module, spawn, root):
+def run_module(module, spawn, root, env):
     started = time.monotonic()
-    code, output = spawn(["python3", "-m", "unittest", module], root)
+    code, output = spawn(["python3", "-m", "unittest", module], root, env)
     return Result(module, code, output, time.monotonic() - started)
 
 
-def run_all(modules, spawn, workers, root):
+def run_all(modules, spawn, workers, root, env=None):
     """Results in schedule order; the pool starts them in that order."""
     with ThreadPoolExecutor(max_workers=workers) as pool:
-        return list(pool.map(lambda m: run_module(m, spawn, root), modules))
+        return list(pool.map(lambda m: run_module(m, spawn, root, env),
+                             modules))
+
+
+def scratch_base(environ, shm, access=os.access):
+    """The RAM disk to put the children's TMPDIR under, or None: the
+    caller set TMPDIR to somewhere other than /tmp (their choice wins;
+    empty is unset, as tempfile reads it),
+    or shm is not a directory this process can create entries in."""
+    if (environ.get("TMPDIR") or DEFAULT_TMP).rstrip("/") != DEFAULT_TMP:
+        return None
+    if not Path(shm).is_dir() or not access(shm, os.W_OK | os.X_OK):
+        return None
+    return Path(shm)
+
+
+def run_in_scratch(modules, spawn, workers, root, environ, shm):
+    """run_all, with one fresh TMPDIR under the RAM disk for every child
+    when scratch_base finds one, removed afterwards whatever the
+    children left in it; otherwise the children inherit the env."""
+    base = scratch_base(environ, shm)
+    if base is None:
+        return run_all(modules, spawn, workers, root)
+    tmpdir = tempfile.mkdtemp(prefix="run_tests-", dir=base)
+    try:
+        return run_all(modules, spawn, workers, root,
+                       dict(environ, TMPDIR=tmpdir))
+    finally:
+        shutil.rmtree(tmpdir, ignore_errors=True)
 
 
 def record_timings(path, results):
@@ -146,7 +190,8 @@ def default_workers(cpus):
     return cpus + cpus // 2
 
 
-def main(argv, spawn=spawn_child, root=None, cpu_count=os.cpu_count):
+def main(argv, spawn=spawn_child, root=None, cpu_count=os.cpu_count,
+         environ=os.environ, shm=SHM):
     """Exit 0 only when every module passed. Each failing module is
     reported as `tests: <module> failed` followed by its own output, so
     the failure reads as it would have under discover; the last line
@@ -163,7 +208,7 @@ def main(argv, spawn=spawn_child, root=None, cpu_count=os.cpu_count):
     started = time.monotonic()
     timings = load_timings(root / TIMINGS)
     modules = schedule(discover(root), timings)
-    results = run_all(modules, spawn, workers, root)
+    results = run_in_scratch(modules, spawn, workers, root, environ, shm)
     wall = time.monotonic() - started
     failed = [result for result in results if result.failed]
     for result in failed:
