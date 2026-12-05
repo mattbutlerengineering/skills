@@ -234,7 +234,7 @@ often as it is evidence about the agent. SKILL.md's three-failure circuit
 breaker still ends the round; release each claimed order first.
 
 The reviewer gate's one same-branch fix after a first flag
-([reviewer-contract.md](reviewer-contract.md), Retry policy) still
+([review-outcomes.md](review-outcomes.md), Retry policy) still
 applies, because it finishes the same attempt on the same PR rather than
 starting a second one. A second flag ends that attempt: the order is not
 retried, and its PR is reported with the reviewer's output.

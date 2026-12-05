@@ -138,9 +138,27 @@ class TestBlockMarkerAgrees(unittest.TestCase):
         return set(self.MARKER.findall(" ".join(text.split())))
 
     def test_gate_writes_every_marker_the_contract_counts(self):
-        counted = self.markers("reviewer-contract.md")
+        counted = self.markers("review-outcomes.md")
         self.assertTrue(counted)
         self.assertEqual(self.markers("gate.md"), counted)
+
+
+class TestReviewerLoadsOnlyItsOwnSections(unittest.TestCase):
+    """#2402: a reviewer reads its contract whole, so what only the
+    orchestrator does after a review lives in review-outcomes.md."""
+
+    ORCHESTRATOR_ONLY = {"Restoring a voided review", "Retry policy"}
+
+    def headings(self, name):
+        text = (SKILL_DIR / "references" / name).read_text(encoding="utf-8")
+        return set(re.findall(r"^## (.+)$", text, re.M))
+
+    def test_orchestrator_sections_are_outside_the_contract(self):
+        self.assertEqual(
+            self.headings("reviewer-contract.md") & self.ORCHESTRATOR_ONLY,
+            set())
+        self.assertEqual(
+            self.headings("review-outcomes.md"), self.ORCHESTRATOR_ONLY)
 
 
 if __name__ == "__main__":
