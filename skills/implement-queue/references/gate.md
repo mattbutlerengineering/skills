@@ -68,8 +68,9 @@ that needs it. A phrase such as "this file", "above", "below" or
    reviewer is never the PR's author. When the PR already carries a
    verdict comment from this queue whose first line is a
    `reviewer-verdict: flag` line, or whose header lines carry a
-   `specialist-verdict: block` line as the contract's Retry policy
-   defines them (read by the comment rule of Phase 3 step 1), the
+   `specialist-verdict: block` line as the
+   [Retry policy](review-outcomes.md#retry-policy) defines them (read
+   by the comment rule of Phase 3 step 1), the
    universal review is a re-review: also hand the reviewer
    `priorIssues` (that comment's issues), `priorHeadSha` (its `Head:`
    line) and `fixDiff`, as the contract's Re-review section defines. A
@@ -88,7 +89,8 @@ that needs it. A phrase such as "this file", "above", "below" or
      The snapshot detects a change, it does not prevent one. A reviewer
      that changed the checkout has produced an invalid review: restore
      it by the procedure in
-     [the reviewer contract](reviewer-contract.md), then
+     [Restoring a voided
+     review](review-outcomes.md#restoring-a-voided-review), then
      re-dispatch.
    - A review that timed out or errored is recorded as `error`, never as
      `pass`.
@@ -112,7 +114,7 @@ that needs it. A phrase such as "this file", "above", "below" or
    second line is `Head: <sha>`, the recorded head, so the comment says
    which head it covers. After the `Head:` line comes one
    `specialist-verdict: block (<reviewer>)` line per specialist that
-   blocked, as the contract's Retry policy defines, so a later session
+   blocked, as the Retry policy defines, so a later session
    can count the block. When the hook printed no `reviewer-verdict:`
    line, the first line is `reviewer-verdict: error (<reason>)`, with
    `<reason>` one of `no verdict hook`, `hook did not run`, `hook exit
@@ -125,7 +127,8 @@ that needs it. A phrase such as "this file", "above", "below" or
    three separate headings, `Issues`, `Resolutions` and `Deferred`, so
    a later re-review takes its `priorIssues` from `Issues` alone. All pass
    → the Merge policy, once step 1's CI is green. A derived `flag` or a specialist `block` → the
-   contract's retry policy (one retry on the same branch, then
+   [retry policy](review-outcomes.md#retry-policy) (one retry on the
+   same branch, then
    `needs-review` and no merge). After a re-review, file its `deferred`
-   findings as the contract's retry policy says, before the Merge
+   findings as the retry policy says, before the Merge
    policy or the retry runs. They never change the verdict.
