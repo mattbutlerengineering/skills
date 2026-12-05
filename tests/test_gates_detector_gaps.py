@@ -318,6 +318,56 @@ class TestEvidenceIgnoresHtmlComments(unittest.TestCase):
                     ["<div>", "a <!--", empty, "", empty, "", "SECRET"])
                 self.assertIn("SECRET", out)
 
+    # The #2406 cases: each expectation is GitHub's render of the snippet
+    # as a repository file (the contents API's HTML media type).
+    def visible(self, body):
+        return "\n".join(gates._blank_html_comments(body.split("\n")))
+
+    def test_an_unclosed_declaration_block_hides_to_the_next_gt(self):
+        for body in ("<details>\na <!--\n<!-->\n\n<![CDATA[\n\nSECRET",
+                     "<![CDATA[\n\nSECRET", "<?x\n\nSECRET",
+                     "<!X\n\nSECRET", "text\n<?x\n\nSECRET",
+                     "<?x\n\n```\nSECRET"):
+            with self.subTest(body=body):
+                self.assertNotIn("SECRET", self.visible(body))
+        for body in ("<?x\n\n> q\n\nSECRET", "<!x\n\nSECRET",
+                     "> <?x\n\nSECRET", "- a\n\n  <?x\n\nSECRET",
+                     "<div>\n<?x\n\nSECRET", "```\n<?x\n```\n\nSECRET",
+                     "<![CDATA[ x > y\n\nSECRET"):
+            with self.subTest(body=body):
+                self.assertIn("SECRET", self.visible(body))
+
+    def test_an_html_block_has_no_code_spans(self):
+        for body in ("<div>\n`<!--`\n\nSECRET", "<div> `<!--`\n\nSECRET"):
+            with self.subTest(body=body):
+                self.assertNotIn("SECRET", self.visible(body))
+
+    def test_raw_comment_closers_in_an_html_block_end_the_comment(self):
+        for body in ("<div> <!--> SECRET <!-- x -->",
+                     "<div> <!---> SECRET <!-- x -->",
+                     "<div> <!--x--!> VISIBLE SECRET -->",
+                     "<div>\n<!--x--!> SECRET"):
+            with self.subTest(body=body):
+                self.assertIn("SECRET", self.visible(body))
+
+    def test_a_line_start_opener_inside_a_tag_is_no_comment(self):
+        for body in ('<div title="\n<!--">\n\nSECRET',
+                     "<div title='\n<!-- x'>\nSECRET\n</div>",
+                     '<div\ntitle="\n<!--">\n\nSECRET', "<div\n<!--\n\nSECRET"):
+            with self.subTest(body=body):
+                self.assertIn("SECRET", self.visible(body))
+        self.assertNotIn("SECRET", self.visible(
+            '<div title="\n<!-- a">\n<!--\n\nSECRET'))
+
+    def test_a_terminator_block_in_a_list_item_is_raw(self):
+        for body in ("<div> <!--\n\n- <?x\n\n  -->\n\nSECRET",
+                     "<div> <!--\n\n1. <?x\n\n   -->\n\nSECRET"):
+            with self.subTest(body=body):
+                self.assertIn("SECRET", self.visible(body))
+        # The block ends with its item, so this `-->` is escaped text.
+        self.assertNotIn("SECRET", self.visible(
+            "<div> <!--\n\n- <?x\n\n-->\n\nSECRET"))
+
     def test_githubs_tag_list_decides_what_interrupts(self):
         # GitHub's parser predates CommonMark 0.31: `search` is inline
         # there and `source` is block-level; raw-text tags such as `pre`

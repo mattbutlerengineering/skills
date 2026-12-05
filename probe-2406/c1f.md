@@ -1,3 +1,0 @@
-<![CDATA[ x > shown
-
-SECRET
