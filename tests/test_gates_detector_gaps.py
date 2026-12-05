@@ -368,6 +368,36 @@ class TestEvidenceIgnoresHtmlComments(unittest.TestCase):
         self.assertNotIn("SECRET", self.visible(
             "<div> <!--\n\n- <?x\n\n-->\n\nSECRET"))
 
+    def test_text_after_a_declaration_blocks_gt_is_read_for_comments(self):
+        for body in ("<?x\n?><!-- SECRET -->", "<?x\n?> <!--\nSECRET\n-->",
+                     "<?x\n> <!--\nSECRET", "<!X\n><!-- SECRET -->"):
+            with self.subTest(body=body):
+                self.assertNotIn("SECRET", self.visible(body))
+        for body in ("<?x\n?><!-- a --> SECRET", "<?x\n?> <!--\n\n<p> -->\nSECRET",
+                     "<?x\n> <!--\n-->\n?>\nSECRET"):
+            with self.subTest(body=body):
+                self.assertIn("SECRET", self.visible(body))
+
+    def test_an_unclosed_quoted_attribute_leaves_a_line_start_opener(self):
+        for body in ('<div title="\n<!--x--!>\nSECRET',
+                     '<div title="\n<!--\na > b\nSECRET\n> q',
+                     "<div title='\n<!--\n\nSECRET"):
+            with self.subTest(body=body):
+                self.assertNotIn("SECRET", self.visible(body))
+
+    def test_an_unclosed_quoted_comment_block_hides_what_follows(self):
+        for body in ("<div>\n<!--x--!>\n\n> <!-- z\nSECRET",
+                     "> <!-- z\nSECRET", "> <!-- z\n\n-->\nSECRET",
+                     "> > <!-- z\n> -->\nSECRET"):
+            with self.subTest(body=body):
+                self.assertNotIn("SECRET", self.visible(body))
+        for body in ("> <!-- z\n> -->\nSECRET", "> <!--x--!>\n\nSECRET",
+                     "> ```\n> <!-- z\n> ```\n\nSECRET",
+                     ">     <!-- z\n\nSECRET",
+                     "> <!-- z\n\n<div>\n-->\nSECRET"):
+            with self.subTest(body=body):
+                self.assertIn("SECRET", self.visible(body))
+
     def test_githubs_tag_list_decides_what_interrupts(self):
         # GitHub's parser predates CommonMark 0.31: `search` is inline
         # there and `source` is block-level; raw-text tags such as `pre`
