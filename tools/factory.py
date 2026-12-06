@@ -77,6 +77,7 @@ VERBS = {
     "validator": ("validator", "argv"),
     "voice-grade": ("voice_grade", "argv"),
     "work-queue": ("work_queue", "argv"),
+    "worker-context": ("worker_context", "argv"),
 }
 
 

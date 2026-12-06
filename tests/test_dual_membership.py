@@ -17,7 +17,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 TOOLS = "tools"
 
 # ADR-0091's table as (root-only importer, mirrored module) pairs:
-# 64 pairs over nine mirrored modules (ADR-0097 added fast_path to the
+# 65 pairs over nine mirrored modules (ADR-0097 added fast_path to the
 # cli.py row; ADR-0106 added pr_body_preflight to the cli.py and gates.py
 # rows; ADR-0110 added decompose_signals to the cli.py, knowledge_plane.py
 # and protocol.py rows; ADR-0112 added size_band_calibration to the cli.py,
@@ -30,7 +30,8 @@ TOOLS = "tools"
 # cli.py, knowledge_plane.py and protocol.py rows; ADR-0126 added
 # kb_harvest to the protocol.py row; ADR-0128 added reap_worktrees to the
 # cli.py row; ADR-0133 added sweeps to the human_gates.py row; ADR-0135
-# added goal_metrics to the cli.py row). The
+# added goal_metrics to the cli.py row; ADR-0142 added worker_context to
+# the cli.py row). The
 # pairs land one per item as the module grows its imports.
 ROOT_ONLY_IMPORTS_MIRRORED = frozenset(
     {(tool, "cli") for tool in (
@@ -42,6 +43,7 @@ ROOT_ONLY_IMPORTS_MIRRORED = frozenset(
         "launch_demo", "lint", "md_claims", "npx_bundle", "one_owner",
         "plane_drift", "pr_body_preflight", "reap_worktrees",
         "size_band_calibration", "sweeps", "trigger_eval", "voice_grade",
+        "worker_context",
     )}
     | {(tool, "knowledge_plane") for tool in (
         "adr_status", "assembly_line", "board", "dashboard", "decompose_grade",

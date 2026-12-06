@@ -13,6 +13,18 @@ duration, PR). A duration the harness does not
 report may be read from the issue's label-event timestamps, and is
 reported as derived.
 
+The row also carries `peak_context_tokens` and `compactions`. The Agent
+tool's `totalTokens` covers the final request only
+(https://code.claude.com/docs/en/hooks), so it can miss a larger earlier
+request, such as one before a compaction, and it counts no compactions.
+Read both from the worker's own transcript, with the agent id the
+dispatch returned:
+
+    python3 <this skill's directory>/../../tools/worker_context.py ~/.claude/projects/*/*/subagents/agent-<agentId>.jsonl
+
+A `null`, a non-zero exit or no transcript (another harness, a cloud
+worker out of reach) leaves the field empty.
+
 ## Wall-clock bound
 
 **Wall-clock bound.** At 45 minutes from dispatch the orchestrator sends
