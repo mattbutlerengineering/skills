@@ -1,6 +1,6 @@
 ---
 name: polish
-description: Use when a built UI should look and read considered, not generic — critique, visual cleanup, too busy, empty/error states, accessibility or mobile check of a page. Not ux-design (flows), ux-writing (product-wide copy) or review (code).
+description: Use when a UI or page should look and read better, "looks generic", "critique this screen", "review the page, not the code", "too busy", "spacing is off", "check contrast, focus order and labels", phone layout, empty/error states. Not ux-design (flows), ux-writing (strings) or review (code).
 metadata:
   author: Matt Butler
 ---

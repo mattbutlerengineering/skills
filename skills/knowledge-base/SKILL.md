@@ -1,6 +1,6 @@
 ---
 name: knowledge-base
-description: Use to set up, feed or check docs/kb/ project knowledge — gotchas, invariants, cross-module flows an agent should know, stale pages, or the history of a run or issue. Not audit (defects), deepen (redesign), doctor (install) or automate (hooks).
+description: Use to record or check project knowledge, "write down the gotchas", "what this PR taught us", quirks the next session must know, stale docs/kb pages, the history of a run or issue. Not audit (find defects), deepen (redesign), doctor (install) or automate (hooks).
 metadata:
   author: Matt Butler
 ---

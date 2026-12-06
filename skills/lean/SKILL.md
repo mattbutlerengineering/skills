@@ -1,6 +1,6 @@
 ---
 name: lean
-description: Use for the least code that works, or what to cut — "simplest thing that works", "no new dependency", "is this over-engineered", bloat in a diff or repo, deferred shortcuts. Complexity only, not review (defects), deepen (module shape) or audit.
+description: Use for less code, "simplest thing that works", "no new dependency", "no abstraction I don't need yet", "redo it with less code", "strip the code back", "over-engineered", "what can we delete", bloat in a diff, deferred shortcuts. Not review (bugs), deepen (shape) or audit.
 metadata:
   author: Matt Butler
 ---

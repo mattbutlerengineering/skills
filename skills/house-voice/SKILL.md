@@ -1,6 +1,6 @@
 ---
 name: house-voice
-description: Use when the agent's own replies run long, hedged or padded, or the user sets a voice for them ("answer first", "no filler", "make it stick"). It does not cover interface strings or product copy (ux-writing) and does not shorten code (lean).
+description: Use when your replies run long, hedged or padded, or the user sets a voice, "answer first", "stop restating my question", "no summary at the end", "no filler", "make it stick". It does not cover interface strings or product copy (ux-writing) and does not shorten code (lean).
 metadata:
   author: Matt Butler
 ---

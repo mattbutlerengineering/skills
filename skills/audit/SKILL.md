@@ -1,6 +1,6 @@
 ---
 name: audit
-description: Use to sweep a codebase read-only for what to improve when no defect is named — bugs, security, debt, coverage, stale deps, "what should I work on". Not review (one run's changes), doctor (install), capture (known bug) or deepen (module shape).
+description: Use when asked what to improve with no defect named, "audit this repo", find bugs, security holes, debt, gaps, "where should we take this next", "what should I work on". Read-only. Not review (one run), doctor (install), capture (known bug) or deepen (shape).
 metadata:
   author: Matt Butler
 ---
