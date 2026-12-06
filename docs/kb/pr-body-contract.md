@@ -1,7 +1,7 @@
 ---
 summary: A PR body needs a WO id or a "No work order:" line plus Closes #N; B skips locally, only the gh pr create hook catches it early.
 sources: tools/gates.py, tools/knowledge_plane.py, tools/validator.py, tools/pr_body_preflight.py, .github/workflows/validator.yml
-verified: 714384bdf5ea5e2c68adc707750221211caf6cdf
+verified: 1a13b5651fcbc28f96ad1b303ec5eaf7a80360dc
 related: gates-scan-every-doc
 ---
 
