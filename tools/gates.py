@@ -1401,12 +1401,11 @@ def _blank_html_comments(lines):
     behind quote markers is passed through raw like any block's. A
     terminator block stays raw up to its terminator, whatever closed
     inside it. A line wholly inside a tag or a `<!x`/`<?x` is blanked; so
-    is the rest,
-    after a quoted value opened in a terminator block that nothing later
-    closes. A fence opened on a list item's line is a fence too."""
+    is the rest, after a quoted value opened in a terminator block that
+    nothing later closes. A fence opened on a list item's line is not
+    tracked."""
     out = []
     opener = None  # the line that opened the fence we are in
-    box = (0, 0)  # that fence's list-item indent and quote depth
     in_comment = raw_comment = inline_open = False
     html_block, block_may_start = None, True
     tag_state = ""  # _raw_opener's, carried across a block's lines
@@ -1428,10 +1427,8 @@ def _blank_html_comments(lines):
             bogus_end = None
             out.append(rest)
             continue
-        if opener is not None and _leaves_container(line, *box):
-            opener = None  # the fence's list item or quote ended
         if opener is not None:
-            if _closes_fence(opener, _quote_depth(line, box[1])[1][box[0]:]):
+            if _closes_fence(opener, line):
                 opener, block_may_start = None, True
             out.append("" if in_comment else line)
             continue
@@ -1444,7 +1441,6 @@ def _blank_html_comments(lines):
         scan_block = html_block
         if html_block and _block_closed(html_block, line):
             html_block = None
-        after_break = block_may_start
         block_may_start = _leaves_no_paragraph(line, scan_block)
         if not scan_block:
             tag_state = ""
@@ -1466,7 +1462,7 @@ def _blank_html_comments(lines):
                     inline_open = not blank and (inline_open or _mid_line_comment(
                         line, lines[index + 1:]) >= 0)
                     if _opens_fence(line):
-                        opener, box = line, (0, 0)
+                        opener = line
                 out.append("")
                 continue
             in_comment = raw_comment = inline_open = False
@@ -1477,8 +1473,8 @@ def _blank_html_comments(lines):
                                                     until)
             raw_until = None
             line = line[end:]
-        elif not scan_block and _fence_opened(line, after_break):
-            opener, *box = _fence_opened(line, after_break)
+        elif not scan_block and _opens_fence(line):
+            opener = line
             out.append(line)
             continue
         elif not scan_block and BOGUS_BLOCK_OPEN.match(line):
@@ -1583,19 +1579,6 @@ def _containers(line):
     item = LIST_ITEM.match(content)
     indent = item.end() if item else 0
     return depth, indent, content[indent:]
-
-
-def _fence_opened(line, after_break):
-    """(opener, indent, depth) of the fence LINE opens, at a line start or
-    on a list item's line, else None. AFTER_BREAK: no paragraph is open
-    before LINE; otherwise its list marker must interrupt one."""
-    if _opens_fence(line):
-        return line, 0, 0
-    depth, indent, content = _containers(line)
-    interrupts = after_break or BLOCK_START.match(_quote_depth(line)[1])
-    if indent and interrupts and _opens_fence(content):
-        return content, indent, depth
-    return None
 
 
 def _terminator(line):

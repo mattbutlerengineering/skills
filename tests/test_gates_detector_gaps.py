@@ -399,15 +399,38 @@ class TestEvidenceIgnoresHtmlComments(unittest.TestCase):
                 self.assertIn("SECRET", self.visible(body))
 
     # The #2416 cases, checked the same way.
-    def test_a_fence_on_a_list_item_line_holds_its_quoted_opener(self):
+    def test_a_fence_on_a_list_item_line_is_not_tracked(self):
+        # Accepted differences, the same as before #2416: GitHub shows the
+        # first two and hides the third.
         for body in ("- ```\n  > <!-- z\n  ```\n\nSECRET",
                      "> - ```\n>   > <!-- z\n\nSECRET"):
             with self.subTest(body=body):
-                self.assertIn("SECRET", self.visible(body))
-        # The fence ends with its item, so what follows is read again.
-        self.assertNotIn("SECRET", self.visible(
+                self.assertNotIn("SECRET", self.visible(body))
+        self.assertIn("SECRET", self.visible(
             "- ```\n  a\n  ```\n\n<!--\nSECRET"))
-        self.assertNotIn("SECRET", self.visible("- ```\n  a\n<!--\nSECRET"))
+
+    def test_a_commented_verdict_after_a_list_fence_stays_hidden_or_as_is(self):
+        # An ordered item from 2 with a fence on its marker line: the
+        # item's indented closer reads as an opener, so what follows is
+        # shown. GitHub hides it; recorded, and unchanged since before.
+        for body in (
+                "1. Build\n2. ```sh\n   make\n   ```\n\n<!--\nSECRET\n-->",
+                "1. a\n2. ```\n   x\n   ```\n<!--\nSECRET\n-->",
+                "10. a\n11. ```\n    x\n    ```\n<!--\nSECRET\n-->",
+                "- a\n\n  b\n2. ```\n   x\n   ```\n<!--\nSECRET\n-->",
+                "<!-- c -->\n2. ```\n   x\n   ```\n<!--\nSECRET\n-->"):
+            with self.subTest(body=body):
+                self.assertIn("SECRET", self.visible(body))
+        # Hidden, as on GitHub.
+        self.assertNotIn("SECRET", self.visible(
+            "text\n2. ```\n   <!--\nSECRET"))
+        # The reverse: GitHub shows these.
+        for body in ("1. a\n2. ```\n   <!--\n   ```\n\nSECRET",
+                     ">\n2. ```\n   <!--\nSECRET",
+                     "text\n1. ```\n   <!--\nSECRET",
+                     "text\n\n2. ```\n   <!--\nSECRET"):
+            with self.subTest(body=body):
+                self.assertNotIn("SECRET", self.visible(body))
 
     def test_a_terminator_block_stays_raw_after_its_comment_closes(self):
         self.assertNotIn("SECRET", self.visible(
@@ -443,14 +466,6 @@ class TestEvidenceIgnoresHtmlComments(unittest.TestCase):
                      "<div>\n<a <!-- c -->\nSECRET", "<div>\n<p <!--->\nSECRET",
                      "<pre>\n<a <!-- c -->\n\nSECRET\n</pre>",
                      "<?x\n><a <!-- c -->\nSECRET"):
-            with self.subTest(body=body):
-                self.assertIn("SECRET", self.visible(body))
-
-    def test_a_list_marker_that_cannot_interrupt_opens_no_fence(self):
-        self.assertNotIn("SECRET", self.visible(
-            "text\n2. ```\n   <!--\nSECRET"))
-        for body in ("text\n1. ```\n   <!--\nSECRET",
-                     "text\n\n2. ```\n   <!--\nSECRET"):
             with self.subTest(body=body):
                 self.assertIn("SECRET", self.visible(body))
 
