@@ -398,6 +398,42 @@ class TestEvidenceIgnoresHtmlComments(unittest.TestCase):
             with self.subTest(body=body):
                 self.assertIn("SECRET", self.visible(body))
 
+    # The #2416 cases, checked the same way.
+    def test_a_fence_on_a_list_item_line_holds_its_quoted_opener(self):
+        for body in ("- ```\n  > <!-- z\n  ```\n\nSECRET",
+                     "> - ```\n>   > <!-- z\n\nSECRET"):
+            with self.subTest(body=body):
+                self.assertIn("SECRET", self.visible(body))
+        # The fence ends with its item, so what follows is read again.
+        self.assertNotIn("SECRET", self.visible(
+            "- ```\n  a\n  ```\n\n<!--\nSECRET"))
+        self.assertNotIn("SECRET", self.visible("- ```\n  a\n<!--\nSECRET"))
+
+    def test_a_terminator_block_stays_raw_after_its_comment_closes(self):
+        self.assertNotIn("SECRET", self.visible(
+            "> <!-- z\n<!--x--!>\n```\n?><!-- a\nSECRET"))
+        # `-->` ends the block, so the fence after it is a fence.
+        self.assertIn("SECRET", self.visible(
+            "> <!-- z\n<!--x-->\n```\n<!-- a\nSECRET"))
+
+    def test_a_declaration_block_stays_raw_after_its_first_gt(self):
+        for body in ('?><!-- a\n<?x\n<!--x--!>\n<div title="\nSECRET\n',
+                     '<?x\n<!--x--!>\n<div title="\n?><!-- a\nSECRET\na > b',
+                     "<![CDATA[\n<div\n<!--x--!>\n?><!-- a\nSECRET"):
+            with self.subTest(body=body):
+                self.assertNotIn("SECRET", self.visible(body))
+        self.assertIn("SECRET", self.visible("<?x\n>\n?>\n```\n<!--\nSECRET"))
+
+    def test_a_line_inside_a_tag_is_not_visible(self):
+        # A fence marker inside an HTML block opens no fence.
+        self.assertNotIn("SECRET", self.visible(
+            "<div\n<!--\n```\n<!--\nSECRET\n<!-- a -->"))
+        self.assertIn("SECRET", self.visible("<div\n\nSECRET"))
+
+    def test_a_quoted_comment_behind_a_list_marker_hides(self):
+        self.assertNotIn("SECRET", self.visible("- > <!-- z\n\nSECRET"))
+        self.assertIn("SECRET", self.visible("- > <!-- z\n  > -->\nSECRET"))
+
     def test_githubs_tag_list_decides_what_interrupts(self):
         # GitHub's parser predates CommonMark 0.31: `search` is inline
         # there and `source` is block-level; raw-text tags such as `pre`

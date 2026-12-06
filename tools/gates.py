@@ -189,7 +189,9 @@ RAW_TEXT_CLOSE = re.compile(r"</(?:pre|script|style|textarea)>", re.IGNORECASE)
 # An open raw HTML block: RAW (type 1, ended by RAW_TEXT_CLOSE) or not
 # (ended by a blank line); DEPTH quote markers and INDENT spaces of
 # content that each later line must keep, since a block is never lazy.
-HtmlBlock = namedtuple("HtmlBlock", "raw depth indent")
+# END is the terminator of a TERMINATOR_BLOCKS block, which runs to the
+# line holding it, over blank lines.
+HtmlBlock = namedtuple("HtmlBlock", "raw depth indent end", defaults=(None,))
 # An HTML block is read as tags, so that only a `<!--` GitHub takes for a
 # comment opens one. RAW_DATA is what starts something between tags: an
 # empty or closed comment, an opener, a tag (not one GitHub's tag filter
@@ -1396,9 +1398,14 @@ def _blank_html_comments(lines):
     the end. A BOGUS_BLOCK_OPEN line hides up to the next `>`, and what
     follows that `>` is raw HTML. A quoted attribute its block never
     closes does not shield a line-start `<!--`. An unclosed comment block
-    behind quote markers is passed through raw like any block's."""
+    behind quote markers is passed through raw like any block's. A
+    terminator block stays raw up to its terminator, whatever closed
+    inside it. A line wholly inside a tag is blanked; so is the rest,
+    after a quoted value opened in a terminator block that nothing later
+    closes. A fence opened on a list item's line is a fence too."""
     out = []
     opener = None  # the line that opened the fence we are in
+    box = (0, 0)  # that fence's list-item indent and quote depth
     in_comment = raw_comment = inline_open = False
     html_block, block_may_start = None, True
     tag_state = ""  # _raw_opener's, carried across a block's lines
@@ -1411,17 +1418,20 @@ def _blank_html_comments(lines):
             if end < 0:
                 out.append("")
                 continue
+            if bogus_end not in line:  # its block goes on, raw
+                html_block = HtmlBlock(True, 0, 0, bogus_end)
             rest = RAW_LINE_COMMENT.sub("", line[end + 1:])
-            start = _raw_opener(rest, "")[0]
+            start, tag_state = _raw_opener(rest, "")
             if start >= 0:
                 in_comment = raw_comment = True
-                raw_until = None if bogus_end in line else (bogus_end, 0, 0)
                 rest = rest[:start]
             bogus_end = None
             out.append(rest)
             continue
+        if opener is not None and _leaves_container(line, *box):
+            opener = None  # the fence's list item or quote ended
         if opener is not None:
-            if _closes_fence(opener, line):
+            if _closes_fence(opener, _quote_depth(line, box[1])[1][box[0]:]):
                 opener, block_may_start = None, True
             out.append("" if in_comment else line)
             continue
@@ -1432,11 +1442,13 @@ def _blank_html_comments(lines):
         # The block holds this line; a raw-text block closed on it does
         # not hold the next one.
         scan_block = html_block
-        if html_block and html_block.raw and RAW_TEXT_CLOSE.search(line):
+        if html_block and _block_closed(html_block, line):
             html_block = None
         block_may_start = _leaves_no_paragraph(line, scan_block)
         if not scan_block:
             tag_state = ""
+        # No `>` on a line that starts inside a tag: all of it is the tag's.
+        in_tag = tag_state not in ("", "!") and ">" not in line
         if in_comment:
             if raw_until and _leaves_container(line, *raw_until[1:]):
                 raw_until = None  # its quote or list item ended
@@ -1452,14 +1464,19 @@ def _blank_html_comments(lines):
                     inline_open = not blank and (inline_open or _mid_line_comment(
                         line, lines[index + 1:]) >= 0)
                     if _opens_fence(line):
-                        opener = line
+                        opener, box = line, (0, 0)
                 out.append("")
                 continue
             in_comment = raw_comment = inline_open = False
+            # The comment closed, but not the terminator block around it.
+            if raw_until and not scan_block and raw_until[0] not in line:
+                until, indent, depth = raw_until
+                scan_block = html_block = HtmlBlock(True, depth, indent,
+                                                    until)
             raw_until = None
             line = line[end:]
-        elif _opens_fence(line):
-            opener = line
+        elif not scan_block and _fence_opened(line):
+            opener, *box = _fence_opened(line)
             out.append(line)
             continue
         elif not scan_block and BOGUS_BLOCK_OPEN.match(line):
@@ -1488,7 +1505,11 @@ def _blank_html_comments(lines):
             if start >= 0:
                 in_comment, raw_comment = True, bool(scan_block)
                 line = line[:start]
-        out.append(line)
+        out.append("" if in_tag else line)
+        if (scan_block and scan_block.end and tag_state in ('"', "'")
+                and not any(tag_state in later
+                            for later in lines[index + 1:])):
+            return out + [""] * (len(lines) - len(out))
     return out
 
 
@@ -1499,7 +1520,7 @@ def _leaves_no_paragraph(line, html_block):
     if not line.strip():
         return True
     if html_block:
-        return bool(html_block.raw and RAW_TEXT_CLOSE.search(line))
+        return _block_closed(html_block, line)
     content = _quote_depth(line)[1]
     return bool(HEADING_LINE.match(content) or THEMATIC_BREAK.match(content))
 
@@ -1511,15 +1532,23 @@ def _block_has(quote, block, rest):
             break
         if quote in line:
             return True
-        if block.raw and RAW_TEXT_CLOSE.search(line):
+        if _block_closed(block, line):
             break
     return False
+
+
+def _block_closed(block, line):
+    """Is LINE the one that ends BLOCK: its terminator, or a raw-text
+    block's closing tag? A blank line is _html_block_holds'."""
+    if block.end:
+        return block.end in line
+    return bool(block.raw and RAW_TEXT_CLOSE.search(line))
 
 
 def _opens_quoted_comment(before, line):
     """Is LINE a comment block behind quote markers, left open on it? Not
     inside a fence its quote opened on the lines BEFORE."""
-    depth, content = _quote_depth(line)
+    depth, _, content = _containers(line)
     content = RAW_LINE_COMMENT.sub("", content)
     if not (depth and BLOCK_COMMENT_OPEN.match(content)):
         return False
@@ -1539,15 +1568,36 @@ def _leaves_container(line, indent, depth):
     return found < depth or bool(content.strip()) and _indent(content) < indent
 
 
+def _containers(line):
+    """(quote depth, list-item indent, content) of LINE. A list marker in
+    front of quote markers is dropped; one behind them gives the indent."""
+    outer = LIST_ITEM.match(line)
+    if outer and QUOTE_MARKER.match(line[outer.end():]):
+        line = line[outer.end():]
+    depth, content = _quote_depth(line)
+    item = LIST_ITEM.match(content)
+    indent = item.end() if item else 0
+    return depth, indent, content[indent:]
+
+
+def _fence_opened(line):
+    """(opener, indent, depth) of the fence LINE opens, at a line start or
+    on a list item's line, else None."""
+    if _opens_fence(line):
+        return line, 0, 0
+    depth, indent, content = _containers(line)
+    if indent and _opens_fence(content):
+        return content, indent, depth
+    return None
+
+
 def _terminator(line):
     """(terminator, indent, depth) of the TERMINATOR_BLOCKS block LINE
     opens, else None. INDENT is its list item's content column, 0 outside
     one; DEPTH its count of quote markers."""
-    depth, content = _quote_depth(line)
-    item = LIST_ITEM.match(content)
-    indent = item.end() if item else 0
+    depth, indent, content = _containers(line)
     return next(((end, indent, depth) for opens, end in TERMINATOR_BLOCKS
-                 if opens.match(content[indent:])), None)
+                 if opens.match(content)), None)
 
 
 def _comment_end(line, raw_comment, in_raw, inline_open):
