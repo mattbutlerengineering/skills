@@ -36,7 +36,10 @@ def write(text):
         mode="w", suffix=".md", delete=False, encoding="utf-8", newline="")
     handle.write(text)
     handle.close()
-    return Path(handle.name)
+    path = Path(handle.name)
+    # module-scoped cleanup: write() is called from plain test bodies
+    unittest.addModuleCleanup(path.unlink, missing_ok=True)
+    return path
 
 
 class TestExistingContract(unittest.TestCase):
