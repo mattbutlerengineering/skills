@@ -430,6 +430,30 @@ class TestEvidenceIgnoresHtmlComments(unittest.TestCase):
             "<div\n<!--\n```\n<!--\nSECRET\n<!-- a -->"))
         self.assertIn("SECRET", self.visible("<div\n\nSECRET"))
 
+    def test_a_declaration_opened_in_a_declaration_block_hides(self):
+        for body in ("<?x\n>\n<?x\nSECRET", "<![CDATA[\n>\n<!X\nSECRET",
+                     "<?x\n</p>\n<?x\nSECRET",
+                     "> <!-- z\n<!--x--!>\n<!X\nSECRET"):
+            with self.subTest(body=body):
+                self.assertNotIn("SECRET", self.visible(body))
+
+    def test_a_comment_inside_a_tag_still_closes_the_tag(self):
+        for body in ("<div\n<!--x--!>\nSECRET",
+                     "<details\n<!-- c -->\nSECRET\n</details>",
+                     "<div>\n<a <!-- c -->\nSECRET", "<div>\n<p <!--->\nSECRET",
+                     "<pre>\n<a <!-- c -->\n\nSECRET\n</pre>",
+                     "<?x\n><a <!-- c -->\nSECRET"):
+            with self.subTest(body=body):
+                self.assertIn("SECRET", self.visible(body))
+
+    def test_a_list_marker_that_cannot_interrupt_opens_no_fence(self):
+        self.assertNotIn("SECRET", self.visible(
+            "text\n2. ```\n   <!--\nSECRET"))
+        for body in ("text\n1. ```\n   <!--\nSECRET",
+                     "text\n\n2. ```\n   <!--\nSECRET"):
+            with self.subTest(body=body):
+                self.assertIn("SECRET", self.visible(body))
+
     def test_a_quoted_comment_behind_a_list_marker_hides(self):
         self.assertNotIn("SECRET", self.visible("- > <!-- z\n\nSECRET"))
         self.assertIn("SECRET", self.visible("- > <!-- z\n  > -->\nSECRET"))
