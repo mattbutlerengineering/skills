@@ -222,6 +222,28 @@ def check_skills(root):
     ]
 
 
+# Every session loads every description in the skill listing, whether or
+# not a skill runs (#2411). A repo budget, far under protocol's Pi limit,
+# which stays the loader's hard contract so older trees still load.
+DESCRIPTION_BUDGET = 300
+
+
+def check_description_budget(root):
+    """Each SKILL.md description fits DESCRIPTION_BUDGET. A missing file
+    or frontmatter block is check_skills' finding, not repeated here."""
+    problems = []
+    for slug in list(ALL_SKILLS) + extra_skills(root):
+        path = protocol.skill_path(root, slug)
+        fields = protocol.read_frontmatter(path) if path.is_file() else None
+        description = (fields or {}).get("description")
+        if (isinstance(description, str)
+                and len(description) > DESCRIPTION_BUDGET):
+            problems.append(
+                f"skills/{slug}/SKILL.md description is {len(description)} "
+                f"chars, over the {DESCRIPTION_BUDGET}-char budget")
+    return problems
+
+
 def check_skill_authors(root):
     """Every SKILL.md carries the Agent Skills spec's metadata.author,
     equal to plugin.json's author.name (#1778). Only a nested
@@ -1188,6 +1210,7 @@ def check_ledger_counts(root):
 
 CHECKERS = (check_manifest, check_plugin_skills,
             check_pi_package, check_grok_marketplace, check_skills,
+            check_description_budget,
             check_skill_authors, check_skill_recitals, check_skill_assets, check_templates,
             check_router, check_router_conditionals,
             check_readme_skills, check_readme_no_orphans,

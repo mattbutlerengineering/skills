@@ -1,6 +1,6 @@
 ---
 name: review
-description: Use when verified work needs a quality pass before shipping — examining the change for defects, design decay, and security issues — or when the user asks for a code review of the run's changes or says to give the change a quality check. Produces review.md. It is not for acting on reviewer comments left on an open PR — addressing that feedback, resolving threads, and readying a PR for merge.
+description: Use when verified work needs a quality pass before shipping — defects, design decay, security — or the user asks to code-review or quality-check the run's changes. Produces review.md. Not for acting on reviewer comments on an open PR.
 metadata:
   author: Matt Butler
 ---

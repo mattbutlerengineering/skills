@@ -1,6 +1,6 @@
 ---
 name: autorun
-description: Use when the user wants a whole run driven end to end from a one-time brief — they supply the feature description and answers to the big questions up front, then an orchestrating agent advances the run from idea through ship, one fresh subagent per stage, answering each stage's interview from the brief and logging an assumption wherever the brief runs out. One run, every stage — not implement-queue or conduct, which take many issues through one implement step. This drives many stages unattended; it is not the router (next advances one stage, interviewing live) and does not shortcut the pipeline — each stage either produces its artifact or records a protocol-sanctioned skip.
+description: Use to drive one run through every stage unattended from a one-time brief, logging assumptions instead of interviewing — "take it all the way to ship". Not next (one stage, live) or implement-queue/conduct (many issues).
 metadata:
   author: Matt Butler
 ---
