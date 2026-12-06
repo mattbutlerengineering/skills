@@ -581,6 +581,43 @@ class TestSkills(CheckerTreeTest):
             ["skills/idea/SKILL.md description exceeds Pi's 1024-char limit"])
 
 
+class TestSkillDescriptionBudget(CheckerTreeTest):
+    """Every session loads every description, so each has a size budget
+    (#2411) far under Pi's hard limit."""
+
+    def seed(self, slug, description):
+        directory = self.root / "skills" / slug
+        directory.mkdir(exist_ok=True)
+        (directory / "SKILL.md").write_text(
+            f"---\nname: {slug}\ndescription: {description}\n---\n\nbody\n",
+            encoding="utf-8")
+
+    def test_a_description_at_the_budget_passes(self):
+        self.seed("idea", "x" * 300)
+        self.assertEqual(lint.check_description_budget(self.root), [])
+
+    def test_a_description_over_the_budget_is_flagged(self):
+        self.seed("idea", "x" * 301)
+        self.assertEqual(
+            lint.check_description_budget(self.root),
+            ["skills/idea/SKILL.md description is 301 chars, over the "
+             "300-char budget"])
+
+    def test_a_block_scalar_and_an_unregistered_dir_are_measured(self):
+        self.seed("rogue", "|\n  " + "x" * 301)
+        self.assertEqual(
+            lint.check_description_budget(self.root),
+            ["skills/rogue/SKILL.md description is 301 chars, over the "
+             "300-char budget"])
+
+    def test_a_missing_file_is_check_skills_finding(self):
+        (self.root / "skills" / "idea" / "SKILL.md").unlink()
+        self.assertEqual(lint.check_description_budget(self.root), [])
+
+    def test_the_checker_runs_in_lint(self):
+        self.assertIn(lint.check_description_budget, lint.CHECKERS)
+
+
 class TestSkillRecitals(CheckerTreeTest):
     """Stage-skill prose recites the protocol (soft-gate predecessor,
     own artifact, hand-off successor). Vended skills can't import

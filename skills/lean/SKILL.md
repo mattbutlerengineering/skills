@@ -1,6 +1,6 @@
 ---
 name: lean
-description: Use when the ask is for the least code that fully works, or for what can be cut — "simplest thing that works", "no new dependency", "no abstraction I don't need yet", "redo it with less code", "too many wrappers and layers, strip the code back", "is this over-engineered", "what can we delete", "review this diff for bloat", "list the shortcuts we deferred". Before writing code it climbs a fixed ladder — does this need to exist, is it in this repo, the standard library, the platform, an installed dependency, a few direct lines — and stops at the first rung that holds. On a diff or tree it returns a numbered cut-list, each line naming what goes and what replaces it, every reference checked before anything is called dead. It never trims validation at a trust boundary, data-loss handling, security, accessibility, or anything explicitly asked for. Complexity only — defects belong to review, module shape to deepen, a whole-repo sweep to audit. Owns no run artifact and is never routed to.
+description: Use for less code, "simplest thing that works", "no new dependency", "no abstraction I don't need yet", "redo it with less code", "strip the code back", "over-engineered", "what can we delete", bloat in a diff, deferred shortcuts. Not review (bugs), deepen (shape) or audit.
 metadata:
   author: Matt Butler
 ---

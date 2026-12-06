@@ -1,6 +1,6 @@
 ---
 name: polish
-description: Use when a user-facing interface is built, or being built, and should look and feel considered rather than generated — "this looks generic", "it looks AI-made", "critique this screen", "review the page itself, not the code — does it read well, does the layout hold", "polish the settings page before we ship", "make it bolder", "tone it down", "this screen is too busy", "check this page's contrast, focus order and labels", "how does it hold up on a phone", "fix the empty and error states", "tighten this screen's copy". It first establishes who the surface is for and what the existing design system decided, then applies one named move — critique, inspect, refine, pare, amplify, calm, states, copy, motion — and looks at the rendered result instead of reasoning about it. The user's direction and the design system outrank its taste. It does not design flows or screens from a PRD (ux-design), rewrite strings product-wide (ux-writing), or review code for defects (review). Owns no run artifact and is never routed to.
+description: Use when a UI or page should look and read better, "looks generic", "critique this screen", "review the page, not the code", "too busy", "spacing is off", "check contrast, focus order and labels", phone layout, empty/error states. Not ux-design (flows), ux-writing (strings) or review (code).
 metadata:
   author: Matt Butler
 ---
