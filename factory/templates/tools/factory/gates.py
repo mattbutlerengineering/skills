@@ -189,7 +189,9 @@ RAW_TEXT_CLOSE = re.compile(r"</(?:pre|script|style|textarea)>", re.IGNORECASE)
 # An open raw HTML block: RAW (type 1, ended by RAW_TEXT_CLOSE) or not
 # (ended by a blank line); DEPTH quote markers and INDENT spaces of
 # content that each later line must keep, since a block is never lazy.
-HtmlBlock = namedtuple("HtmlBlock", "raw depth indent")
+# END is the terminator of a TERMINATOR_BLOCKS block, which runs to the
+# line holding it, over blank lines.
+HtmlBlock = namedtuple("HtmlBlock", "raw depth indent end", defaults=(None,))
 # An HTML block is read as tags, so that only a `<!--` GitHub takes for a
 # comment opens one. RAW_DATA is what starts something between tags: an
 # empty or closed comment, an opener, a tag (not one GitHub's tag filter
@@ -1396,7 +1398,12 @@ def _blank_html_comments(lines):
     the end. A BOGUS_BLOCK_OPEN line hides up to the next `>`, and what
     follows that `>` is raw HTML. A quoted attribute its block never
     closes does not shield a line-start `<!--`. An unclosed comment block
-    behind quote markers is passed through raw like any block's."""
+    behind quote markers is passed through raw like any block's. A
+    terminator block stays raw up to its terminator, whatever closed
+    inside it. A line wholly inside a tag or a `<!x`/`<?x` is blanked; so
+    is the rest, after a quoted value opened in a terminator block that
+    nothing later closes. A fence opened on a list item's line is not
+    tracked."""
     out = []
     opener = None  # the line that opened the fence we are in
     in_comment = raw_comment = inline_open = False
@@ -1411,12 +1418,12 @@ def _blank_html_comments(lines):
             if end < 0:
                 out.append("")
                 continue
-            rest = RAW_LINE_COMMENT.sub("", line[end + 1:])
-            start = _raw_opener(rest, "")[0]
-            if start >= 0:
+            if bogus_end not in line:  # its block goes on, raw
+                html_block = HtmlBlock(True, 0, 0, bogus_end)
+            rest, opened, tag_state = _read_raw(line[end + 1:], "",
+                                                RAW_LINE_COMMENT)
+            if opened:
                 in_comment = raw_comment = True
-                raw_until = None if bogus_end in line else (bogus_end, 0, 0)
-                rest = rest[:start]
             bogus_end = None
             out.append(rest)
             continue
@@ -1432,11 +1439,14 @@ def _blank_html_comments(lines):
         # The block holds this line; a raw-text block closed on it does
         # not hold the next one.
         scan_block = html_block
-        if html_block and html_block.raw and RAW_TEXT_CLOSE.search(line):
+        if html_block and _block_closed(html_block, line):
             html_block = None
         block_may_start = _leaves_no_paragraph(line, scan_block)
         if not scan_block:
             tag_state = ""
+        # No `>` on a line that starts inside a tag or a `<!x`/`<?x`: all
+        # of it is hidden.
+        in_tag = tag_state != "" and ">" not in line
         if in_comment:
             if raw_until and _leaves_container(line, *raw_until[1:]):
                 raw_until = None  # its quote or list item ended
@@ -1456,9 +1466,14 @@ def _blank_html_comments(lines):
                 out.append("")
                 continue
             in_comment = raw_comment = inline_open = False
+            # The comment closed, but not the terminator block around it.
+            if raw_until and not scan_block and raw_until[0] not in line:
+                until, indent, depth = raw_until
+                scan_block = html_block = HtmlBlock(True, depth, indent,
+                                                    until)
             raw_until = None
             line = line[end:]
-        elif _opens_fence(line):
+        elif not scan_block and _opens_fence(line):
             opener = line
             out.append(line)
             continue
@@ -1471,6 +1486,7 @@ def _blank_html_comments(lines):
             tag_state, scan_block, lines[index:])
         comment = (RAW_LINE_COMMENT if scan_block and not swallowed
                    else LINE_COMMENT)
+        unstripped = line
         line = comment.sub("", EMPTY_COMMENT.sub("", line))
         # Inside a tag (tag_state) a line-start `<!--` is no opener.
         if (swallowed or not tag_state) and BLOCK_COMMENT_OPEN.match(line):
@@ -1482,13 +1498,19 @@ def _blank_html_comments(lines):
             line = line[:line.index("<!--")]
         else:
             if scan_block:
-                start, tag_state = _raw_opener(line, tag_state)
+                line, opened, tag_state = _read_raw(unstripped, tag_state,
+                                                    comment)
             else:
                 start = _mid_line_comment(line, lines[index + 1:])
-            if start >= 0:
+                opened = start >= 0
+                line = line[:start] if opened else line
+            if opened:
                 in_comment, raw_comment = True, bool(scan_block)
-                line = line[:start]
-        out.append(line)
+        out.append("" if in_tag else line)
+        if (scan_block and scan_block.end and tag_state in ('"', "'")
+                and not any(tag_state in later
+                            for later in lines[index + 1:])):
+            return out + [""] * (len(lines) - len(out))
     return out
 
 
@@ -1499,7 +1521,7 @@ def _leaves_no_paragraph(line, html_block):
     if not line.strip():
         return True
     if html_block:
-        return bool(html_block.raw and RAW_TEXT_CLOSE.search(line))
+        return _block_closed(html_block, line)
     content = _quote_depth(line)[1]
     return bool(HEADING_LINE.match(content) or THEMATIC_BREAK.match(content))
 
@@ -1511,15 +1533,23 @@ def _block_has(quote, block, rest):
             break
         if quote in line:
             return True
-        if block.raw and RAW_TEXT_CLOSE.search(line):
+        if _block_closed(block, line):
             break
     return False
+
+
+def _block_closed(block, line):
+    """Is LINE the one that ends BLOCK: its terminator, or a raw-text
+    block's closing tag? A blank line is _html_block_holds'."""
+    if block.end:
+        return block.end in line
+    return bool(block.raw and RAW_TEXT_CLOSE.search(line))
 
 
 def _opens_quoted_comment(before, line):
     """Is LINE a comment block behind quote markers, left open on it? Not
     inside a fence its quote opened on the lines BEFORE."""
-    depth, content = _quote_depth(line)
+    depth, _, content = _containers(line)
     content = RAW_LINE_COMMENT.sub("", content)
     if not (depth and BLOCK_COMMENT_OPEN.match(content)):
         return False
@@ -1539,15 +1569,25 @@ def _leaves_container(line, indent, depth):
     return found < depth or bool(content.strip()) and _indent(content) < indent
 
 
+def _containers(line):
+    """(quote depth, list-item indent, content) of LINE. A list marker in
+    front of quote markers is dropped; one behind them gives the indent."""
+    outer = LIST_ITEM.match(line)
+    if outer and QUOTE_MARKER.match(line[outer.end():]):
+        line = line[outer.end():]
+    depth, content = _quote_depth(line)
+    item = LIST_ITEM.match(content)
+    indent = item.end() if item else 0
+    return depth, indent, content[indent:]
+
+
 def _terminator(line):
     """(terminator, indent, depth) of the TERMINATOR_BLOCKS block LINE
     opens, else None. INDENT is its list item's content column, 0 outside
     one; DEPTH its count of quote markers."""
-    depth, content = _quote_depth(line)
-    item = LIST_ITEM.match(content)
-    indent = item.end() if item else 0
+    depth, indent, content = _containers(line)
     return next(((end, indent, depth) for opens, end in TERMINATOR_BLOCKS
-                 if opens.match(content[indent:])), None)
+                 if opens.match(content)), None)
 
 
 def _comment_end(line, raw_comment, in_raw, inline_open):
@@ -1568,6 +1608,16 @@ def _comment_end(line, raw_comment, in_raw, inline_open):
 def _mask_code_spans(line):
     """LINE with each code span spaced out, columns kept."""
     return CODE_SPAN.sub(lambda m: " " * len(m.group()), line)
+
+
+def _read_raw(line, state, comment):
+    """(visible, opened, state) for LINE of an HTML block: what is left of
+    it before any comment it opens, COMMENT's matches blanked; whether one
+    opens; and the tag state it leaves. The tags are read from the whole
+    line, since a comment's `>` inside a tag closes that tag."""
+    start, state = _raw_opener(line, state)
+    kept = line if start < 0 else line[:start]
+    return comment.sub("", EMPTY_COMMENT.sub("", kept)), start >= 0, state
 
 
 def _raw_opener(line, state):
