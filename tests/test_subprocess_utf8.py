@@ -24,7 +24,7 @@ DASH = chr(0x2014)
 # Run in the child: each entry maps an adapter to the text it returned for
 # a program that wrote an em dash as UTF-8 bytes.
 PROBE = r"""
-import json, os, stat, sys, tempfile
+import atexit, json, os, shutil, stat, sys, tempfile
 sys.path.insert(0, sys.argv[1])
 import cli, conductor_merge, reap_worktrees
 
@@ -32,7 +32,9 @@ EMIT = "import sys; sys.stdout.buffer.write(chr(0x2014).encode('utf-8'))"
 ECHO = ("import sys; sys.stdout.buffer.write("
         "sys.stdin.buffer.read())")
 argv = [sys.executable, "-c", EMIT]
-script = os.path.join(tempfile.mkdtemp(), "fakebin")
+scratch = tempfile.mkdtemp()
+atexit.register(shutil.rmtree, scratch, True)
+script = os.path.join(scratch, "fakebin")
 with open(script, "w", encoding="utf-8") as handle:
     handle.write("#!/bin/sh\nprintf '\\342\\200\\224'\n")
 os.chmod(script, os.stat(script).st_mode | stat.S_IXUSR)

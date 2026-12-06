@@ -97,9 +97,11 @@ class Fake:
 
 class Case(unittest.TestCase):
     def setUp(self):
+        # the repo sits one level down so its out-of-scope siblings
+        # (-wt-other, -store, -elsewhere, -alias) go with the cleanup
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        self.repo = os.path.realpath(tmp.name)
+        self.repo = os.path.join(os.path.realpath(tmp.name), "repo")
         self.wt = os.path.join(self.repo, ".claude", "worktrees", "agent-1")
         self.out_wt = os.path.join(self.repo + "-wt-other")
         for p in (self.wt, self.out_wt):
