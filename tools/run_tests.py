@@ -18,12 +18,18 @@ total printed equals discover's count on the same tree.
 
 Children write their temp files to a RAM disk when one is there: with
 TMPDIR unset or /tmp and /dev/shm a writable directory, every child gets
-one fresh TMPDIR under it, removed after the run with whatever the
-tests leaked beside their own temp dirs. Most modules build fixture
+its own fresh TMPDIR under one run dir there, all removed after the run.
+A child that leaves anything in its TMPDIR leaked it (tempfile's own
+dirs and files are gone once a test cleans up), and the leak is that
+module's problem, named with up to five of its entries: a serial
+discover left 77 entries per run from three modules no check watched
+(#2423). Most modules build fixture
 trees under tempfile, and on a disk-backed /tmp those creates, writes
 and removes dominated: on a 4-core ext4 container, 3 interleaved runs
 each, the suite took 19.1-19.4s before and 12.9-13.2s after (#2399). An
-explicit TMPDIR elsewhere wins, and with no /dev/shm (macOS) nothing changes.
+explicit TMPDIR elsewhere wins, and with no /dev/shm (macOS) nothing
+changes, the leak check included. Docker's default /dev/shm is 64MB: if
+the suite runs out of space there, set TMPDIR to a disk path.
 
 Root-only (ADR-0060's rule: mirrored iff a payload tool imports it);
 factory_init.product_form respells the root Makefile's line back to the
@@ -47,6 +53,8 @@ SHM = Path("/dev/shm")
 # A TMPDIR naming tempfile's own default picks no place of its own (cloud
 # containers export it), so it does not opt out of the RAM disk.
 DEFAULT_TMP = "/tmp"
+# How many leaked entry names a leak line spells out before counting the rest.
+LEAK_NAMES = 5
 # unittest's own summary line, the one fact a child reports about size.
 RAN = re.compile(r"^Ran (\d+) tests? in [\d.]+s$", re.MULTILINE)
 USAGE = ("usage: python3 tools/run_tests.py [-j N] [--record]\n"
@@ -94,6 +102,9 @@ class Result:
     code: int
     output: str
     seconds: float
+    # What the child left in its own TMPDIR, sorted; () when it had none
+    # of its own to check (no RAM disk) or left nothing.
+    leaked: tuple = ()
 
     @property
     def count(self):
@@ -104,8 +115,22 @@ class Result:
         return int(matches[-1]) if matches else None
 
     @property
-    def failed(self):
+    def crashed(self):
+        """A nonzero exit or no summary: the tests themselves failed."""
         return self.code != 0 or self.count is None
+
+    @property
+    def failed(self):
+        return self.crashed or bool(self.leaked)
+
+    def leak_line(self):
+        names = ", ".join(self.leaked[:LEAK_NAMES])
+        rest = len(self.leaked) - LEAK_NAMES
+        if rest > 0:
+            names += f", and {rest} more"
+        noun = "entry" if len(self.leaked) == 1 else "entries"
+        return (f"tests: {self.module} left {len(self.leaked)} temp {noun}"
+                f" in its TMPDIR: {names}")
 
 
 def spawn_child(cmd, cwd, env):
@@ -131,6 +156,18 @@ def run_all(modules, spawn, workers, root, env=None):
                              modules))
 
 
+def run_module_in(scratch, module, spawn, root, environ):
+    """run_module with a fresh TMPDIR of the module's own under scratch,
+    and whatever the child left in it recorded as its leak."""
+    tmpdir = Path(scratch) / module
+    tmpdir.mkdir()
+    result = run_module(module, spawn, root,
+                        dict(environ, TMPDIR=str(tmpdir)))
+    leaked = tuple(sorted(entry.name for entry in tmpdir.iterdir()))
+    return Result(result.module, result.code, result.output,
+                  result.seconds, leaked)
+
+
 def scratch_base(environ, shm, access=os.access):
     """The RAM disk to put the children's TMPDIR under, or None: the
     caller set TMPDIR to somewhere other than /tmp (their choice wins;
@@ -144,18 +181,22 @@ def scratch_base(environ, shm, access=os.access):
 
 
 def run_in_scratch(modules, spawn, workers, root, environ, shm):
-    """run_all, with one fresh TMPDIR under the RAM disk for every child
-    when scratch_base finds one, removed afterwards whatever the
-    children left in it; otherwise the children inherit the env."""
+    """run_all, with a fresh TMPDIR of its own under one run dir on the
+    RAM disk for every child when scratch_base finds one, the run dir
+    removed afterwards whatever the children left in it (each child's
+    leftovers recorded as its leak); otherwise the children inherit the
+    env and nothing is checked."""
     base = scratch_base(environ, shm)
     if base is None:
         return run_all(modules, spawn, workers, root)
-    tmpdir = tempfile.mkdtemp(prefix="run_tests-", dir=base)
+    scratch = tempfile.mkdtemp(prefix="run_tests-", dir=base)
     try:
-        return run_all(modules, spawn, workers, root,
-                       dict(environ, TMPDIR=tmpdir))
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            return list(pool.map(
+                lambda m: run_module_in(scratch, m, spawn, root, environ),
+                modules))
     finally:
-        shutil.rmtree(tmpdir, ignore_errors=True)
+        shutil.rmtree(scratch, ignore_errors=True)
 
 
 def record_timings(path, results):
@@ -212,8 +253,12 @@ def main(argv, spawn=spawn_child, root=None, cpu_count=os.cpu_count,
     wall = time.monotonic() - started
     failed = [result for result in results if result.failed]
     for result in failed:
-        print(f"tests: {result.module} failed")
-        print(result.output, end="" if result.output.endswith("\n") else "\n")
+        if result.crashed:
+            print(f"tests: {result.module} failed")
+            print(result.output,
+                  end="" if result.output.endswith("\n") else "\n")
+        if result.leaked:
+            print(result.leak_line())
     total = sum(result.count or 0 for result in results)
     unrecorded = sum(module not in timings for module in modules)
     if unrecorded and timings:

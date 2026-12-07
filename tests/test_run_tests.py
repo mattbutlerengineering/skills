@@ -90,30 +90,91 @@ class TestRamDiskScratch(TreeCase):
         self.shm = self.root / "shm"
         self.shm.mkdir()
 
-    def test_children_share_one_fresh_tmpdir_under_the_ram_disk(self):
+    def test_each_child_gets_its_own_fresh_tmpdir_under_one_run_dir(self):
         code, _ = self.run_cli([], environ={"KEEP": "1"}, shm=self.shm)
         self.assertEqual(code, 0)
-        tmpdirs = {env["TMPDIR"] for env in self.spawn.envs}
-        self.assertEqual(len(tmpdirs), 1)
-        (tmpdir,) = tmpdirs
-        self.assertEqual(Path(tmpdir).parent, self.shm)
+        tmpdirs = [Path(env["TMPDIR"]) for env in self.spawn.envs]
+        self.assertEqual(len(set(tmpdirs)), 3)
+        self.assertEqual({tmpdir.parent.parent for tmpdir in tmpdirs},
+                         {self.shm})
+        self.assertEqual(len({tmpdir.parent for tmpdir in tmpdirs}), 1)
         self.assertEqual(self.spawn.tmp_existed, [True] * 3)
         self.assertTrue(all(env["KEEP"] == "1" for env in self.spawn.envs))
 
     def test_the_tmpdir_is_removed_after_the_run_even_with_leftovers(self):
         def leaky(cmd, cwd, env):
-            (Path(env["TMPDIR"]) / cmd[-1] / "left").mkdir(parents=True)
+            (Path(env["TMPDIR"]) / "left").mkdir(parents=True)
             return 0, PASSING
         code, _ = self.run_cli([], spawn=leaky, shm=self.shm)
-        self.assertEqual(code, 0)
+        self.assertEqual(code, 1)
         self.assertEqual(list(self.shm.iterdir()), [])
+
+    def test_the_tmpdir_is_removed_when_a_spawn_raises(self):
+        def broken(cmd, cwd, env):
+            raise OSError("no python3")
+        with self.assertRaises(OSError):
+            self.run_cli([], spawn=broken, shm=self.shm)
+        self.assertEqual(list(self.shm.iterdir()), [])
+
+    def test_a_module_leaving_entries_in_its_tmpdir_is_a_problem(self):
+        """Issue #2423: a serial discover left 77 entries in $TMPDIR per
+        run, from three modules no check watched. A child's leftovers
+        are its own leak, so any module's is caught where it starts."""
+        def leaky(cmd, cwd, env):
+            if cmd[-1] == "tests.test_b":
+                (Path(env["TMPDIR"]) / "tmpab-wt-other").mkdir()
+                (Path(env["TMPDIR"]) / "tmpcd.md").write_text("")
+            return 0, PASSING
+        code, out = self.run_cli([], spawn=leaky, shm=self.shm)
+        self.assertEqual(code, 1)
+        lines = out.splitlines()
+        self.assertEqual(
+            lines[:-1],
+            ["tests: tests.test_b left 2 temp entries in its TMPDIR:"
+             " tmpab-wt-other, tmpcd.md"])
+        self.assertRegex(
+            lines[-1],
+            r"^tests: 9 tests across 3 modules in \d+\.\ds on 6 workers,"
+            r" 1 problem\(s\)$")
+
+    def test_a_long_leak_lists_five_names_and_counts_the_rest(self):
+        def leaky(cmd, cwd, env):
+            if cmd[-1] == "tests.test_a":
+                for n in range(7):
+                    (Path(env["TMPDIR"]) / f"tmp{n}").write_text("")
+            return 0, PASSING
+        code, out = self.run_cli([], spawn=leaky, shm=self.shm)
+        self.assertEqual(code, 1)
+        self.assertIn(
+            "tests: tests.test_a left 7 temp entries in its TMPDIR:"
+            " tmp0, tmp1, tmp2, tmp3, tmp4, and 2 more\n", out)
+
+    def test_a_failing_module_that_also_leaks_is_one_problem(self):
+        def leaky(cmd, cwd, env):
+            if cmd[-1] == "tests.test_b":
+                (Path(env["TMPDIR"]) / "tmpx").write_text("")
+                return 1, FAILING
+            return 0, PASSING
+        code, out = self.run_cli([], spawn=leaky, shm=self.shm)
+        self.assertEqual(code, 1)
+        self.assertIn("tests: tests.test_b failed\n" + FAILING
+                      + "tests: tests.test_b left 1 temp entry in its"
+                      " TMPDIR: tmpx\n", out)
+        self.assertTrue(out.splitlines()[-1].endswith(", 1 problem(s)"))
+
+    def test_an_empty_tmpdir_is_unset_and_uses_the_ram_disk(self):
+        code, _ = self.run_cli([], environ={"TMPDIR": ""}, shm=self.shm)
+        self.assertEqual(code, 0)
+        self.assertEqual(
+            {Path(env["TMPDIR"]).parent.parent for env in self.spawn.envs},
+            {self.shm})
 
     def test_a_tmpdir_of_slash_tmp_is_no_choice_and_uses_the_ram_disk(self):
         """Cloud containers export TMPDIR=/tmp, tempfile's own default."""
         code, _ = self.run_cli([], environ={"TMPDIR": "/tmp/"}, shm=self.shm)
         self.assertEqual(code, 0)
         self.assertEqual(
-            {Path(env["TMPDIR"]).parent for env in self.spawn.envs},
+            {Path(env["TMPDIR"]).parent.parent for env in self.spawn.envs},
             {self.shm})
 
     def test_an_explicit_tmpdir_is_honoured(self):
