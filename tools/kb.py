@@ -350,6 +350,12 @@ def _stale_problems(root, page, git):
     except cli.CLI_FAILURES as err:
         if isinstance(err, OSError):
             raise
+        if _shallow(base, git):
+            # Cloud sessions clone shallow: a real commit older than the
+            # depth is absent, not unknown (#2428).
+            return [f"{label} verified {sha[:7]} is not in this shallow"
+                    " clone — run `git fetch --unshallow`, then lint"
+                    " again"]
         return [f"{label} verified {sha!r} is not a commit in this"
                 " repository"]
     try:
@@ -385,6 +391,18 @@ def _stale_problems(root, page, git):
              else path for path in changed]
     return [f"{label} is stale: {', '.join(named)} changed since"
             f" verified {sha[:7]} — re-verify it"]
+
+
+def _shallow(base, git):
+    """Whether the repo is a shallow clone. Raises cli.CLI_FAILURES only
+    as git itself does; a git too old to answer reads as not shallow."""
+    try:
+        out = git(base + ["rev-parse", "--is-shallow-repository"])
+    except cli.CLI_FAILURES as err:
+        if isinstance(err, OSError):
+            raise
+        return False
+    return out.strip() == "true"
 
 
 def _renames(root, sha, git):

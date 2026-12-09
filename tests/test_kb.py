@@ -577,6 +577,22 @@ class TestStale(unittest.TestCase):
             f"kb: docs/kb/cache.md verified {'0' * 40!r} is not a commit"
             " in this repository"])
 
+    def test_a_verified_commit_beyond_a_shallow_clone_names_the_fetch(self):
+        # Issue #2428: cloud sessions clone shallow, so a real commit on
+        # main older than the depth does not resolve. Saying it is "not
+        # a commit" sent agents to rewrite a correct `verified:`.
+        self.indexed(verified=self.sha)
+        git(self.root, "add", "-A")
+        git(self.root, "commit", "-q", "-m", "two")
+        outer = tempfile.TemporaryDirectory()
+        self.addCleanup(outer.cleanup)
+        clone = Path(outer.name) / "clone"
+        git_repo.clone(self.root.as_uri(), clone, "--depth", "1")
+        self.assertEqual(kb.lint(clone), [
+            f"kb: docs/kb/cache.md verified {self.sha[:7]} is not in this"
+            " shallow clone — run `git fetch --unshallow`, then lint"
+            " again"])
+
     def test_a_verified_commit_off_heads_history_is_refused(self):
         # A squash-merged branch's commit exists locally, so rev-parse
         # passed, but every clone of main says it is no commit at all.
