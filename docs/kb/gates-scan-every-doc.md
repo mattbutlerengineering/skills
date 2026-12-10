@@ -1,7 +1,7 @@
 ---
 summary: Detectors C and I scan every repo markdown, fences included; an example PRD/ADR/WO id or a sample link fails gates.
 sources: tools/gates.py, tools/knowledge_plane.py, tools/validator.py
-verified: 614987d8f184a520c63dff24a11fc181c3d01aa3
+verified: 224cc296f772c4ad19166d84c3e7d5038ae099c5
 related: pr-body-contract, manifest-regen
 ---
 
@@ -47,9 +47,10 @@ Not the same rule as the PR-body gates. Detector B
 (`gates.pr_body_problems`) strips only HTML comments before it looks for a
 `WO-` token, and the validator's uncited-skip gate (`validator._unquoted`,
 ADR-0064) strips fenced blocks and blockquote lines before reading a token
-as a claim. The section-reading detectors (H and its kin) blank HTML
-comments first (`gates._blank_html_comments`, reworked in #2386 and #2388
-for mid-line and in-HTML-block comments). C and I never call it: they
+as a claim. Only the section-reading detectors H, M and O blank HTML
+comments first (`gates._blank_html_comments`, reworked in #2386, #2388,
+#2412 and #2418 to follow how GitHub renders mid-line, in-HTML-block and
+raw-passthrough comments). C and I never call it: they
 read raw lines, so a token or link inside an HTML comment, a fence or a
 code span still counts. Inside the repo's markdown, for C and I, nothing
 is stripped.
