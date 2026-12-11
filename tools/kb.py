@@ -365,6 +365,13 @@ def _stale_problems(root, page, git):
     except cli.CLI_FAILURES as err:
         if isinstance(err, OSError):
             raise
+        if _shallow(base, git):
+            # `git fetch origin <sha>` in a shallow clone makes a real
+            # commit on main resolve as its own shallow root, which HEAD's
+            # truncated history never reaches (#2438).
+            return [f"{label} verified {sha[:7]} is past this shallow"
+                    " clone's history — run `git fetch --unshallow`, then"
+                    " lint again"]
         return [f"{label} verified {sha[:7]} is not in HEAD's history —"
                 " re-verify against a commit on it"]
     # A deleted source still diffs (it is how a page learns it went); a

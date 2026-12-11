@@ -593,6 +593,26 @@ class TestStale(unittest.TestCase):
             " shallow clone — run `git fetch --unshallow`, then lint"
             " again"])
 
+    def test_a_verified_commit_fetched_into_a_shallow_clone_names_the_fetch(self):
+        # Issue #2438: `git fetch origin <sha>` in a shallow clone makes
+        # the commit resolve as its own shallow root, so --is-ancestor
+        # fails for a real commit on main. "Not in HEAD's history" sent
+        # agents to re-verify a correct `verified:`.
+        self.indexed(verified=self.sha)
+        git(self.root, "add", "-A")
+        git(self.root, "commit", "-q", "-m", "two")
+        outer = tempfile.TemporaryDirectory()
+        self.addCleanup(outer.cleanup)
+        clone = Path(outer.name) / "clone"
+        git_repo.clone(self.root.as_uri(), clone, "--depth", "1")
+        git(clone, "-c", "protocol.file.allow=always", "fetch", "-q",
+            "origin", self.sha)
+        git(clone, "rev-parse", "--verify", f"{self.sha}^{{commit}}")
+        self.assertEqual(kb.lint(clone), [
+            f"kb: docs/kb/cache.md verified {self.sha[:7]} is past this"
+            " shallow clone's history — run `git fetch --unshallow`, then"
+            " lint again"])
+
     def test_a_verified_commit_off_heads_history_is_refused(self):
         # A squash-merged branch's commit exists locally, so rev-parse
         # passed, but every clone of main says it is no commit at all.
