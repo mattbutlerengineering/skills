@@ -41,6 +41,8 @@ command, the exit codes and what the output is never evidence for.
   `one_owner.py`, `decompose_signals.py`, `eval_trends.py`,
   `size_band_calibration.py`, `decompose_lessons.py`,
   `decompose_grade.py`, `voice_grade.py`, `svg_check.py`.
+- `goal_metrics.py` needs `gh` (about a minute); free otherwise, and it
+  writes only with `--append`.
 - `reap_worktrees.py` needs `git`, `gh` and `lsof`; it is a dry run
   unless `--apply`.
 
