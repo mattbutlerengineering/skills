@@ -158,6 +158,7 @@ Non-inferable project knowledge, one page per line. Read a page before changing 
 - docs/kb/manifest-regen.md: update-manifest hashes every file under factory/templates/; delete stray .orig/.rej first or they get checksum-pinned.
 - docs/kb/pr-body-contract.md: A PR body needs a WO id or a "No work order:" line plus Closes #N; B skips locally, only the gh pr create hook catches it early.
 - docs/kb/skills-repos-survey-2026-12-12.md: Survey of Pocock's skills, superpowers, spec-kit, anthropics/skills (2026-12-12): only lesson kept is a SKILL.md size guard, since implement-queue's Rules section sits past byte 20,000.
+- docs/kb/software-factory-repos-survey.md: Five factory repos read 2026-12-12 (ralph, spec-kit, OpenSpec, BMAD, agent-orchestrator): one seeded (BMAD verification-gap review lens), rest declined with reasons; read before re-surveying.
 - docs/kb/stamp-outside-payload.md: factory-init stamps CODEOWNERS, the Makefile, factory.json, labels.json, seeded ADRs and design docs outside FACTORY_OWNED; update never refreshes them, and only doctor checks most.
 - docs/kb/verification-survey-2026-12.md: How outside repos prove work done versus our verify stage and gates; ranked gaps (no automated vacuous-test canary, coarse kb staleness, env-vs-patch failures), each with its ADR-0135 metric.
 <!-- END KB INDEX -->
