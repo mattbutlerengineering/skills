@@ -2594,6 +2594,19 @@ class TestPrBodyProblems(unittest.TestCase):
         indented = "No work order: reason\n   <!-- note\nCloses #12\n"
         self.assertEqual(gates.pr_body_problems(indented), [self.NO_CLOSES])
 
+    def test_b_reads_the_body_as_the_shared_comment_engine_does(self):
+        """Issue #2450: B once stripped comments with its own regex, so a
+        body read two ways. Each case is one H/M/O would read the same."""
+        hidden = ("<div> x <!-- hidden\n\nplain --> Closes #9\n"
+                  "No work order: n\n")
+        self.assertEqual(gates.pr_body_problems(hidden),
+                         [self.NO_WO, self.NO_CLOSES])
+        literal = "a `<!--` b\nCloses #9 -->\nNo work order: n\n"
+        self.assertEqual(gates.pr_body_problems(literal), [])
+        fenced = ("```\n<!-- Closes #9 -->\n```\nCloses #9\n"
+                  "No work order: n\n")
+        self.assertEqual(gates.pr_body_problems(fenced), [])
+
     def test_the_unfilled_template_with_only_closes_filled_still_fails(self):
         template = (Path(__file__).resolve().parents[1]
                     / ".github" / "PULL_REQUEST_TEMPLATE.md").read_text(

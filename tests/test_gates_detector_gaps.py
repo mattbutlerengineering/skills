@@ -88,7 +88,7 @@ class TestEvidenceIgnoresHtmlComments(unittest.TestCase):
 
     def test_a_mid_line_opener_closed_later_in_its_paragraph_hides(self):
         # GitHub hides an inline comment that spans lines of one
-        # paragraph, as B's HTML_COMMENT does; H read the verdict in it.
+        # paragraph, as B's shared engine now does; H read the verdict in it.
         text = (FM + "# V\n\n## AC1\n\nEvidence pending <!--\n"
                 "Result: PASS\n-->\n")
         self.assertEqual(gates.evidence_problems(text), [BACKSTOP])
