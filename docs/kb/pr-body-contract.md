@@ -40,8 +40,8 @@ additional context (a hook's stderr on exit 0 is invisible). `gh pr new`
 and `gh pr -R o/r create` are judged like `gh pr create`. A PR opened any
 other way, or edited later, is judged by CI's B alone.
 
-The body must carry both, judged after HTML comments are stripped
-(`gates.HTML_COMMENT`, #1907): the PR template's own comment is never the
+The body must carry both, judged after HTML comments are blanked
+(`gates._blank_html_comments`, the engine H, M and O share; #1907, #2450): the PR template's own comment is never the
 author's declaration, and a WO id or `Closes #N` inside `<!-- ... -->`
 counts for nothing. An unclosed `<!--` hides the rest of the body only
 when it opens a line, as GitHub renders it; one mid-line or in a code

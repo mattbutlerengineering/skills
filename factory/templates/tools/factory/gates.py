@@ -120,12 +120,6 @@ from protocol import frontmatter_end, parse_frontmatter
 # deliberate lie the same as any other gamed gate. The Closes-#N audit link is
 # still required in both cases. (ADR-0033, amended: merge stays gated, but the
 # gate no longer assumes every PR is a work order.)
-# A closed comment anywhere, or an unclosed one that opens a line (up to
-# three spaces in): that is an HTML block GitHub hides to the end of the
-# body. A `<!--` mid-line or in a code span with no `-->` is rendered as
-# literal text, so it hides nothing.
-HTML_COMMENT = re.compile(r"<!--.*?-->|^ {0,3}<!--.*\Z",
-                          re.DOTALL | re.MULTILINE)
 # H, M and O read an artifact's VISIBLE text, so a comment is blanked line
 # by line before their section split (_blank_html_comments): one closed on
 # its own line, or a block one opened at a line start (up to three spaces
@@ -541,8 +535,9 @@ def pr_body_problems(body):
     root-only pr_body_preflight hook before `gh pr create` runs.
     `""` stands for a missing body. HTML comments are stripped first: the
     PR template's own comment is never the author's declaration (issue
-    #1907)."""
-    body = HTML_COMMENT.sub("", body)
+    #1907), through the engine H, M and O share so one body reads one way
+    (issue #2450)."""
+    body = "\n".join(_blank_html_comments(body.split("\n")))
     problems = []
     if not WO_TOKEN.search(body) and not NO_WO_DECLARATION.search(body):
         problems.append("B: PR body cites no work-order id")
