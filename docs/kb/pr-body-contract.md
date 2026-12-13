@@ -1,7 +1,7 @@
 ---
 summary: A PR body needs a WO id or a "No work order:" line plus Closes #N; B skips locally, only the gh pr create hook catches it early.
 sources: tools/gates.py, tools/knowledge_plane.py, tools/validator.py, tools/pr_body_preflight.py, .github/workflows/validator.yml
-verified: 1a13b5651fcbc28f96ad1b303ec5eaf7a80360dc
+verified: ba9aca372073ec27a42aa78e5db46f7d39702749
 related: gates-scan-every-doc
 ---
 
@@ -45,7 +45,9 @@ The body must carry both, judged after HTML comments are stripped
 author's declaration, and a WO id or `Closes #N` inside `<!-- ... -->`
 counts for nothing. An unclosed `<!--` hides the rest of the body only
 when it opens a line, as GitHub renders it; one mid-line or in a code
-span is literal text and hides nothing (#2136).
+span is literal text and hides nothing (#2136), unless a later line of the
+same paragraph closes the mid-line one (#2418 also reads HTML blocks as
+tags, so the rule holds inside them).
 
 1. A work-order id (a four-digit `WO-` token), **or** a waiver line
    matching `No work order: <reason>` (`gates.NO_WO_DECLARATION`; the
