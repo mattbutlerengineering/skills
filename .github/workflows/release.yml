@@ -1,0 +1,126 @@
+# The automatic plugin release (ADR-0143; amends ADR-0095).
+#
+# Installed plugin caches refresh only when .claude-plugin/plugin.json's
+# version moves, so shipped changes that land without a bump never reach an
+# install. Daily, `tools/release_due.py` reads git (the newest commit that
+# changed the version line is the baseline) and, when a commit since then
+# touched a shipped path, raises the version and regenerates the manifest.
+# This workflow opens that one-commit PR, waits for `check` on its head, and
+# merges it. Branches still never bump (ADR-0095 decision 1).
+#
+# Root-only: it is not in factory_init.MIRRORS. A PR opened with
+# GITHUB_TOKEN starts no workflow, so the validator is dispatched by hand
+# (WO-0030) and posts `check` onto the PR's head (ADR-0138); the merge's
+# push to main starts none either, so main's new tip gets its own dispatch.
+# A red check leaves the PR open and fails this job; the next run force-
+# pushes the same branch and reuses the PR.
+name: release
+
+on:
+  schedule:
+    # Daily, 03:41 UTC (off the hour: GitHub's cron peaks are lossy). One
+    # run batches the day's merges into a single release.
+    - cron: "41 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  issues: write
+  pull-requests: write
+  # The validator dispatches: onto the PR's head, then onto main's new tip.
+  actions: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      RELEASE_BRANCH: release/auto
+    steps:
+      # The baseline is a commit that may be weeks back: full history.
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Raise the version when a release is owed
+        id: due
+        run: |
+          python3 tools/release_due.py --apply
+          if git diff --quiet; then
+            echo "owed=false" >> "$GITHUB_OUTPUT"
+          else
+            version=$(python3 -c 'import json; print(json.load(open(".claude-plugin/plugin.json"))["version"])')
+            echo "owed=true" >> "$GITHUB_OUTPUT"
+            echo "version=$version" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Commit and open the release PR
+        id: pr
+        if: steps.due.outputs.owed == 'true'
+        env:
+          VERSION: ${{ steps.due.outputs.version }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -b "$RELEASE_BRANCH"
+          git add -u .claude-plugin factory
+          git commit -m "chore(release): plugin $VERSION (automatic)"
+          git push --force origin "$RELEASE_BRANCH"
+          number=$(gh pr list --head "$RELEASE_BRANCH" --state open --json number --jq '.[0].number // empty')
+          if [ -z "$number" ]; then
+            issue=$(gh issue create --label type:chore \
+              --title "chore(release): plugin $VERSION (automatic)" \
+              --body "The release workflow found shipped changes since the last version bump (ADR-0143)." | sed 's|.*/||')
+            printf '%s\n' \
+              "Raises plugin.json and the manifest's version to $VERSION: commits since the last bump touched shipped paths. Opened by .github/workflows/release.yml per ADR-0143; it merges once \`check\` is green." \
+              "" \
+              "No work order: automatic release." \
+              "" \
+              "Closes #$issue" > "$RUNNER_TEMP/body.md"
+            gh pr create --base main --head "$RELEASE_BRANCH" \
+              --title "chore(release): plugin $VERSION (automatic)" \
+              --body-file "$RUNNER_TEMP/body.md"
+            number=$(gh pr list --head "$RELEASE_BRANCH" --state open --json number --jq '.[0].number')
+          else
+            gh api -X PATCH "repos/${GITHUB_REPOSITORY}/pulls/$number" \
+              -f title="chore(release): plugin $VERSION (automatic)"
+          fi
+          echo "number=$number" >> "$GITHUB_OUTPUT"
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      # No pull_request event for a GITHUB_TOKEN PR: dispatch the validator
+      # for it, then wait for the `check` it posts onto the head (ADR-0138).
+      - name: Wait for check on the release head
+        if: steps.due.outputs.owed == 'true'
+        env:
+          NUMBER: ${{ steps.pr.outputs.number }}
+          SHA: ${{ steps.pr.outputs.sha }}
+        run: |
+          gh workflow run validator.yml -f pr="$NUMBER"
+          for _ in $(seq 1 90); do
+            sleep 30
+            verdict=$(gh api "repos/${GITHUB_REPOSITORY}/commits/${SHA}/check-runs?check_name=check" --jq '.check_runs[0].conclusion // ""')
+            case "$verdict" in
+              success) exit 0 ;;
+              "") ;;
+              *) echo "::error::check on the release head was $verdict; PR #$NUMBER stays open"; exit 1 ;;
+            esac
+          done
+          echo "::error::check on the release head did not finish in 45 minutes; PR #$NUMBER stays open"
+          exit 1
+      - name: Merge the release
+        if: steps.due.outputs.owed == 'true'
+        env:
+          NUMBER: ${{ steps.pr.outputs.number }}
+          SHA: ${{ steps.pr.outputs.sha }}
+        run: gh pr merge "$NUMBER" --squash --delete-branch --match-head-commit "$SHA"
+      # The merge's push starts no workflow (GITHUB_TOKEN): give main's new
+      # tip its `check` (ADR-0138).
+      - name: Check the default branch's new tip
+        if: steps.due.outputs.owed == 'true'
+        run: gh workflow run validator.yml

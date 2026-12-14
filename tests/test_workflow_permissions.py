@@ -100,6 +100,15 @@ EXPECTED = {
                    "deploys that artifact to GitHub Pages; it reads no"
                    " code and touches no issue, PR or branch"),
     },
+    "release.yml": {
+        "release": ({"contents": "write", "issues": "write",
+                     "actions": "write", "pull-requests": "write"},
+                    "pushes release/auto, opens the release PR and the"
+                    " issue it closes, merges it once check is green, and"
+                    " dispatches the validator onto the PR head and then"
+                    " main's new tip (ADR-0143, ADR-0138) -- GITHUB_TOKEN"
+                    " pushes and PRs start no workflow"),
+    },
     "sweeps.yml": {
         "label-drift": ({"contents": "read", "issues": "write"},
                         "files one intake issue on drift"),

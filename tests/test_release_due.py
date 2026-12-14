@@ -1,0 +1,108 @@
+"""release_due.py: is a plugin release owed, and to which version.
+
+Pure over an injected git runner (same shape as cli.runner("git")), so
+nothing here touches a real repository. Tests assert the exact strings
+the workflow prints and the version it computes.
+"""
+import json
+import subprocess
+import unittest
+from types import SimpleNamespace
+
+import release_due
+
+PLUGIN_JSON = json.dumps({"name": "idea-to-prod", "version": "0.29.0"})
+RS = "\x1e"
+
+
+def log(*commits):
+    """git log --format=%x1e%s --name-only output: each commit is a
+    (subject, [files]) pair."""
+    return "".join(f"{RS}{subject}\n\n" + "\n".join(files) + "\n"
+                   for subject, files in commits)
+
+
+def fake_git(base="abc123", plugin=PLUGIN_JSON, commits=()):
+    seen = []
+
+    def run(args):
+        seen.append(args)
+        if args[0] == "show":
+            return SimpleNamespace(stdout=plugin)
+        if "-G" in " ".join(args) or args[:2] == ["log", "-1"]:
+            return SimpleNamespace(stdout=base + "\n" if base else "")
+        return SimpleNamespace(stdout=log(*commits))
+    run.seen = seen
+    return run
+
+
+class TestPlan(unittest.TestCase):
+    def test_docs_only_changes_owe_no_release(self):
+        git = fake_git(commits=[("docs: a note", ["docs/kb/x.md"]),
+                                ("test: more", ["tests/test_x.py"])])
+        self.assertEqual(release_due.plan(git), (None, []))
+
+    def test_no_commits_since_the_bump_owe_no_release(self):
+        self.assertEqual(release_due.plan(fake_git()), (None, []))
+
+    def test_a_fix_under_tools_owes_a_patch(self):
+        git = fake_git(commits=[("fix: a stall (#1)", ["tools/gates.py",
+                                                       "tests/test_gates.py"])])
+        result, problems = release_due.plan(git)
+        self.assertEqual(problems, [])
+        self.assertEqual(result, {"current": "0.29.0", "new": "0.29.1",
+                                  "commits": 1})
+
+    def test_a_feat_under_skills_owes_a_minor(self):
+        git = fake_git(commits=[("fix: a", ["tools/x.py"]),
+                                ("feat(deepen): a brief (#2)",
+                                 ["skills/deepen/SKILL.md"])])
+        result, _ = release_due.plan(git)
+        self.assertEqual(result["new"], "0.30.0")
+        self.assertEqual(result["commits"], 2)
+
+    def test_only_shipped_commits_are_counted(self):
+        git = fake_git(commits=[("fix: shipped", ["skills/a/SKILL.md"]),
+                                ("docs: not shipped", ["docs/a.md"])])
+        result, _ = release_due.plan(git)
+        self.assertEqual(result["commits"], 1)
+
+    def test_a_feat_that_ships_nothing_does_not_force_a_minor(self):
+        git = fake_git(commits=[("feat: a doc-only feature", ["docs/a.md"]),
+                                ("fix: shipped", ["tools/a.py"])])
+        result, _ = release_due.plan(git)
+        self.assertEqual(result["new"], "0.29.1")
+
+    def test_no_prior_bump_is_a_problem(self):
+        result, problems = release_due.plan(fake_git(base=""))
+        self.assertIsNone(result)
+        self.assertEqual(problems, [
+            "release: no commit ever changed the plugin version in"
+            " .claude-plugin/plugin.json"])
+
+    def test_a_malformed_version_is_a_problem(self):
+        git = fake_git(plugin=json.dumps({"version": "v1"}),
+                       commits=[("fix: a", ["tools/a.py"])])
+        result, problems = release_due.plan(git)
+        self.assertIsNone(result)
+        self.assertEqual(problems, [
+            "release: plugin version 'v1' is not MAJOR.MINOR.PATCH"])
+
+    def test_a_failed_git_call_is_a_problem(self):
+        def broken(args):
+            raise subprocess.CalledProcessError(1, "git", stderr="boom\n")
+        result, problems = release_due.plan(broken)
+        self.assertIsNone(result)
+        self.assertEqual(problems, ["release: git failed: boom"])
+
+
+class TestApplyVersion(unittest.TestCase):
+    def test_only_the_version_line_changes(self):
+        text = '{\n  "name": "x",\n  "version": "0.29.0",\n  "a": "0.29.0"\n}\n'
+        self.assertEqual(
+            release_due.at_version(text, "0.30.0"),
+            '{\n  "name": "x",\n  "version": "0.30.0",\n  "a": "0.29.0"\n}\n')
+
+
+if __name__ == "__main__":
+    unittest.main()
