@@ -1,6 +1,6 @@
 {
   "plugin": "idea-to-prod",
-  "version": "0.29.0",
+  "version": "0.30.0",
   "files": {
     "templates/.github/CODEOWNERS": "ba6ab48054414914bd38f2c82365a89c1400ca0d5e39e9d7288832b9d3834192",
     "templates/.github/labels.json": "7a3221aa72574fe32715d5aa9bcad485602908d912e9c4c52ecfc7746e7ea474",
