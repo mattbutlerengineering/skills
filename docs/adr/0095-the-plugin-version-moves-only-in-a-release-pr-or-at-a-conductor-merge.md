@@ -4,6 +4,7 @@
 - Date: 2026-10-14
 
 The Owner accepted this on 2026-10-15, in session, with ADR-0096.
+ADR-0143 amends the Consequences: a daily workflow now cuts the release.
 Recorded by the `faster-sdlc` feature run (`docs/features/faster-sdlc/
 breakdown.md`, Milestone 2; issue #906). It supersedes no ADR: the rule
 it replaces lives only in CLAUDE.md and AGENTS.md, as the bullet "Bump

@@ -4207,6 +4207,24 @@ class TestWorkflowRunStepInvariant(unittest.TestCase):
             # mutation, which the compute/mutate boundary keeps in YAML
             "gh workflow run validator.yml",
         ),
+        "release.yml": (
+            # this-repo-only, never mirrored: the release decision is a
+            # root-only tool, so no make target (ADR-0143); it computes,
+            # the YAML mutates
+            "python3 tools/release_due.py --apply",
+            # git mutation glue: commits and force-pushes release/auto
+            'git config user.name "github-actions[bot]"',
+            # the PR's own `check` (WO-0030): a GITHUB_TOKEN PR raises no
+            # pull_request event, so the validator is dispatched by name
+            'gh workflow run validator.yml -f pr="$NUMBER"',
+            # the merge, pinned to the head `check` judged -- a gh
+            # mutation, which the compute/mutate boundary keeps in YAML
+            'gh pr merge "$NUMBER" --squash --delete-branch'
+            ' --match-head-commit "$SHA"',
+            # the merge's push starts no workflow (GITHUB_TOKEN), so main's
+            # new tip gets its `check` (ADR-0138)
+            "gh workflow run validator.yml",
+        ),
         "validator.yml": (
             # check's record of the commit it judges (ADR-0138): one git
             # read written as a step output before any PR code runs

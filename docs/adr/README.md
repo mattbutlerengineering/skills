@@ -163,3 +163,4 @@ the canonical vocabulary.
 | [0140](0140-a-factory-driven-run-that-reached-a-human-merged-pr-graduates-maturity.md) | A factory-driven run that reached a human-merged PR graduates maturity | accepted (Owner, 2026-11-24) |
 | [0141](0141-this-repo-carries-no-codeowners.md) | This repo carries no CODEOWNERS; the stamped one is authored | accepted |
 | [0142](0142-a-workers-peak-context-is-read-from-its-transcript.md) | A worker's peak context is read from its transcript | accepted |
+| [0143](0143-a-daily-workflow-cuts-the-plugin-release.md) | A daily workflow cuts the plugin release | accepted (Owner, 2026-12-13) |

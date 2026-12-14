@@ -66,6 +66,7 @@ VERBS = {
     "pr-body-preflight": ("pr_body_preflight", "argv"),
     "reap-worktrees": ("reap_worktrees", "argv"),
     "rejection-mining": ("rejection_mining", "argv"),
+    "release-due": ("release_due", "argv"),
     "reviewer-verdict": ("reviewer_verdict", "argv"),
     "run-tests": ("run_tests", "argv"),
     "size-band-calibration": ("size_band_calibration", "argv"),

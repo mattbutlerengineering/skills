@@ -57,6 +57,7 @@ How to read it:
 | `cost-report.yml` | Weekly cost report and monthly cap breaker | none stated | none found (pause step never fired) | sunset-candidate |
 | `design.yml` | Web-quality checks on PRs touching `docs/design/` | quality | none found (no runs listed) | sunset-candidate |
 | `gate-digest.yml` | Daily gate-queue digest and gate latency rows | none stated | none found | sunset-candidate |
+| `release.yml` / `tools/release_due.py` | Cuts and merges the plugin version bump when shipped paths changed | speed | 2026-12-13: 27 shipped commits sat 19 days unreleased until a hand-cut PR | keep |
 | `npx-branch.yml` | Rebuilds the `npx` install branch on release | none stated | none found (publishes; not a check) | sunset-candidate |
 | `pages.yml` | Publishes the assembly line page | none stated | none found (publishes; not a check) | sunset-candidate |
 | `sweeps.yml` reconcile | Files plane-drift intake between breakdown rows and issues | none stated | 2026-11-09, [#1142](https://github.com/mattbutlerengineering/skills/issues/1142): eleven mirror labels out of step, reconciled | keep |
