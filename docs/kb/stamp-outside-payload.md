@@ -1,7 +1,7 @@
 ---
 summary: factory-init stamps CODEOWNERS, the Makefile, factory.json, labels.json, seeded ADRs and design docs outside FACTORY_OWNED; update never refreshes them, and only doctor checks most.
 sources: tools/factory_init.py, tools/factory_config.py, tools/gates.py, skills/doctor/SKILL.md
-verified: f379943ed67017a4fd8939a356cc8591f4732cc9
+verified: f953ba4eb9348a9b79e9484086fb181002886eb2
 related: manifest-regen
 ---
 
