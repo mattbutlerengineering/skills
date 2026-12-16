@@ -7,6 +7,7 @@ the workflow prints and the version it computes.
 import json
 import subprocess
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
 
 import release_due
@@ -94,6 +95,18 @@ class TestPlan(unittest.TestCase):
         result, problems = release_due.plan(broken)
         self.assertIsNone(result)
         self.assertEqual(problems, ["release: git failed: boom"])
+
+
+class TestReleaseWorkflow(unittest.TestCase):
+    """GitHub did not apply `Closes #N` when the workflow's own token
+    merged the release PR (#2480), so the workflow closes it itself."""
+
+    def test_it_closes_the_release_issue_after_merging(self):
+        text = (Path(__file__).resolve().parents[1]
+                / ".github/workflows/release.yml").read_text(encoding="utf-8")
+        merge = text.index('gh pr merge "$NUMBER"')
+        self.assertIn("closingIssuesReferences", text[merge:])
+        self.assertIn('gh issue close "$issue"', text[merge:])
 
 
 class TestApplyVersion(unittest.TestCase):
