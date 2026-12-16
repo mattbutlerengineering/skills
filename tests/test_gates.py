@@ -4224,6 +4224,10 @@ class TestWorkflowRunStepInvariant(unittest.TestCase):
             # the merge's push starts no workflow (GITHUB_TOKEN), so main's
             # new tip gets its `check` (ADR-0138)
             "gh workflow run validator.yml",
+            # closes the release PR's tracker issue (#2480): a gh read
+            # feeding a gh mutation, nothing to compute in make
+            'for issue in $(gh pr view "$NUMBER" --json closingIssuesReferences'
+            " --jq '.closingIssuesReferences[].number'); do",
         ),
         "validator.yml": (
             # check's record of the commit it judges (ADR-0138): one git

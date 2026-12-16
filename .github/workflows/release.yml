@@ -119,6 +119,15 @@ jobs:
           NUMBER: ${{ steps.pr.outputs.number }}
           SHA: ${{ steps.pr.outputs.sha }}
         run: gh pr merge "$NUMBER" --squash --delete-branch --match-head-commit "$SHA"
+      # `Closes #N` did not fire on a merge by this token (#2480).
+      - name: Close the release issue
+        if: steps.due.outputs.owed == 'true'
+        env:
+          NUMBER: ${{ steps.pr.outputs.number }}
+        run: |
+          for issue in $(gh pr view "$NUMBER" --json closingIssuesReferences --jq '.closingIssuesReferences[].number'); do
+            gh issue close "$issue"
+          done
       # The merge's push starts no workflow (GITHUB_TOKEN): give main's new
       # tip its `check` (ADR-0138).
       - name: Check the default branch's new tip
