@@ -64,11 +64,14 @@ Hooks (each a `## <name>` section with the exact command or rule):
 | `telemetry` | none |
 
 In every `merge-command`, `<sha>` is the gated head ([gate step 1](references/gate.md)), never
-a head read at merge time. A merge refused because the head is no
-longer `<sha>` is a moved head, not a retry: the PR goes back through the gate. A push after `--auto` is enabled is Phase 3's to catch.
+a head read at merge time. A merge refused because the PR's head is no
+longer `<sha>` is a moved head, not a failure to retry: the PR goes back
+through the gate. The pin guards the moment the merge is requested; a
+push after `--auto` is enabled is Phase 3's to catch.
 
 The default carries no `--delete-branch`: run from a worktree, `gh`
-fails deleting the local branch that worktree holds (#2319). Delete the remote branch only once `gh pr view <N> --repo <owner>/<repo> --json
+fails deleting the local branch that worktree holds (#2319). Delete the
+remote branch only once `gh pr view <N> --repo <owner>/<repo> --json
 state` reports `MERGED`, with `gh api -X DELETE
 repos/<owner>/<repo>/git/refs/heads/<branch>`; while the PR is not yet
 `MERGED`, leave the branch and repeat the step when it is.
@@ -76,7 +79,8 @@ repos/<owner>/<repo>/git/refs/heads/<branch>`; while the PR is not yet
 **Cloud sessions.** Each hook's REST and MCP twin:
 [cloud-sessions.md](references/cloud-sessions.md).
 
-A hook can tighten a default rule, never loosen one in the Rules section.
+A hook can tighten a default rule; it can never loosen a rule in this
+file's Rules section.
 
 ## Phase 0: Pre-flight
 
@@ -89,15 +93,17 @@ A hook can tighten a default rule, never loosen one in the Rules section.
    a human, unreviewed (gate step 4), even under `merge: auto`, and
    nothing else says so), and each section
    or key the tables do not name as ignored, never run. A gap never
-   stops the run or loosens a rule; the findings lead the final report.
+   stops the run and never loosens a rule; the findings lead the final
+   report.
 2. Run the `preflight` hook. Its default judges the head SHA of
    `origin/main` by the gate's own definition, never the last few runs
-   of any workflow (event-driven workflows crowd a run-list window; a cancelled
-   run whose gate job failed passes a failure-only filter).
+   of any workflow (event-driven workflows crowd a run-list window, and
+   a cancelled run whose gate job failed passes a failure-only filter).
    The default's reads, wait and re-run:
    [preflight.md](references/preflight.md#step-2-the-default-preflight-read).
 3. Read every open PR (`gh pr list --state open --limit 1000 --json number,title,headRefOid,labels,body`;
-   cloud twin in [the list above](references/cloud-sessions.md)). Read every page of `gh api 'repos/{owner}/{repo}/pulls?state=open&per_page=100'`
+   cloud twin in [the list above](references/cloud-sessions.md)). The REST twin is paged, so read every
+   page of `gh api 'repos/{owner}/{repo}/pulls?state=open&per_page=100'`
    (`.head.sha` is the head). A list that may be truncated (its count
    equals the limit, or a page is missing) fails closed: claim nothing
    and report it. A PR belongs to this queue when it closes an issue
@@ -110,21 +116,26 @@ A hook can tighten a default rule, never loosen one in the Rules section.
    is that driver's, which claimed its issue through
    [the claim step](references/claim.md). A PR the evidence says must
    not merge (the third cause below) or that is
-   [parked on merge denial](#merge-policy) is never gated, re-run toward
-   green or merged by this queue in any CI state; it is reported. Unfinished PRs come before new issues: green ones go to
+   [parked on merge denial](#merge-policy) is never gated, re-run toward green
+   or merged by this queue
+   in any CI state, a revert someone else re-ran to green included; it
+   is reported. Unfinished PRs come before new issues: green ones go to
    the Phase 2 gate, pending ones wait, failed ones of this queue get
    fixed or their issue labelled `agent-failed`, which stops them blocking
    ([the `agent-failed` cause](references/preflight.md#step-3-failed-pr-causes-and-settled-green-prs)). A foreign green PR goes
    to the Phase 2 gate unchanged, because the gate and the Merge policy
    run per PR and protect any PR. A foreign failed PR is never fixed by
-   this queue unless a ready issue says so; it is reported, not blocking. Never fixed means never edited, pushed to or
+   this queue unless a ready issue says so, is reported, and does not
+   block claiming. Never fixed means never edited, pushed to or
    updated; the infrastructure re-run of the last cause below applies to
-   a foreign PR too (not a fix, unless it matches the must-not-merge
-   cause), and the PR stays foreign and non-blocking whatever the outcome. Claim
+   a foreign PR too, whichever of the no-linked-issue and held causes it
+   matched, unless it matches the must-not-merge cause: it is not a fix,
+   and the PR stays foreign and non-blocking whatever the outcome. Claim
    nothing new while a failed PR of this queue is
    open and matches none of the causes below. This is the protocol's
    "Open pull requests first" pre-flight
-   (`../../docs/pipeline-protocol.md`).
+   (`../../docs/pipeline-protocol.md`) with this skill's mechanics;
+   merges still follow the Merge policy below.
 
    The causes, and when a green PR is settled:
    [preflight.md](references/preflight.md#step-3-failed-pr-causes-and-settled-green-prs).
@@ -160,35 +171,40 @@ issue always gets a slot. Drop any issue that:
   change, or that an open PR closing an `in-progress` or `has-pr`
   issue changes (run the `compose` hook when the profile has one).
   Two workers on one file end in a merge conflict or an
-  `update-branch` commit, each costing a CI run. Without a hook, an issue's files are the repo paths its
-  title and body name; when it names none, the file defining the
-  skill, tool, workflow or document it is about. An issue whose
+  `update-branch` commit, and each costs a CI run and can void a
+  review. Without a hook, an issue's files are the repo paths its
+  title and body name; when it names none, the one file that defines
+  the skill, tool, workflow or document it is about. An issue whose
   files cannot be told collides with nothing and is reported as
   `files unknown`. An open PR's files come from the `changed-files`
   hook, and a list that fails closed there counts as changing every
   file. A dropped issue keeps `ready`, is reported with the path and
-  the issue or PR it waits for, and is claimed later.
+  the issue or PR it waits for, and is claimed in a later iteration.
 
 Fewer than `max_workers` left → run the `promote` hook, if any, once:
 [lifecycle.md](references/lifecycle.md#the-promote-hook).
 
-Take at most `max_workers`; claim each with
+Take at most `max_workers`, and claim each with
 [the claim step](references/claim.md), the one claim every driver of
-`ready` issues in the repo runs (ADR-0130). Dispatch no worker until that file says the claim holds; an issue it
-skips is not claimed by this session and is reported.
+`ready` issues in the repo runs (ADR-0130). Dispatch no worker for an
+issue until that file says the claim holds; an issue it skips is not
+claimed by this session and is reported.
 
 ## Phase 2: Implement, then gate
 
 **Before dispatching**, run the `base-freshness` hook. Worktrees are cut
 from this checkout's object store, so a stale or unrelated base is
-inherited by every worker. An undeterminable base fails closed.
+inherited by every worker. Fail closed: an undeterminable base is never
+usable.
 
 Dispatch one worker per issue, **all in one message**, each with its own
 worktree (`isolation: "worktree"`) and the model the `model` hook
-resolves. Only capacity (`max_workers`) limits starting work, never the merge-train lock.
+resolves. Dispatch is never held by the merge-train lock: capacity
+(`max_workers`) is the only limit on starting work.
 The [wall-clock bound](references/worker-finish.md#wall-clock-bound) runs from dispatch.
 
-**Harness needs.** Fallbacks: [harness-needs.md](references/harness-needs.md).
+**Harness needs.** The fallbacks for a harness without the Agent
+tool's features: [harness-needs.md](references/harness-needs.md).
 
 ### Worker brief
 
@@ -213,28 +229,30 @@ hook:
 | PR closed unmerged, the issue's first ([rule](references/lifecycle.md#a-pr-closed-unmerged)) | `ready` |
 | PR closed unmerged, the issue's second or later | `needs-review` |
 
-Then run the `telemetry` hook, if any, with the worker's real usage and its [peak context and compaction count](references/worker-finish.md#telemetry).
-Leave cost empty when usage carries none; never estimate.
+Then run the `telemetry` hook, if any, with the worker's real usage and
+its [peak context and compaction count](references/worker-finish.md#telemetry).
+Leave cost empty when the usage carries none; never estimate it.
 
 [Missing usage, the wall-clock bound and reconcile](references/worker-finish.md).
 
 ### The gate, per PR
 
-This is the last check before a merge. Run it per worker PR once its
-head is recorded (step 1), without waiting for CI, overlapping workers
-still running.
+This is the last check before a merge. Run it for each worker PR as soon
+as its head is recorded (step 1), without waiting for its CI; it can
+overlap with workers still running.
 
 Steps 1 Head and CI, 2 Holds, 3 Fast path, 4 Review, 5 Verdict:
 [gate.md](references/gate.md).
 
 ## Merge policy
 
-Under `merge: off` (default) a PR passing the gate is left for
-the human merge (ADR-0033 gate 3), `has-pr` unchanged, and the report lists it as
+Under `merge: off` (the default) a PR that passes the gate is left for
+the human merge, ADR-0033's gate 3, with no label change (`has-pr`
+stays), and the report lists it as
 **reviewed, green, awaiting merge**. This skill merges nothing.
 
 Under `source: work-orders` the merge is always off, whatever `merge:`
-says (ADR-0033 gate 3).
+says: a work order's merge is the human's (ADR-0033 gate 3).
 
 Under `merge: auto` (ADR-0087) the profile is the Owner's standing
 consent, and a PR that passes every gate step is enqueued with the
@@ -258,21 +276,21 @@ its new one: a gate-path file moved to an ungated path is a change to a
 gate path. With no hook the default in the table above applies: the
 REST file list, whose entry count (a rename is one entry) is checked
 against the PR's `changed_files` count. A list that reports only a
-rename's destination, one whose entry count differs from that count (the
-endpoint stops at 3000 files, unflagged), a list the source capped or paged short, a list
+rename's destination, a list whose entry count differs from that count (the endpoint stops at 3000 files and
+flags no truncation), a list the source capped or paged short, a list
 read in part, an empty list for a PR that changes files, and a source
 that failed or is unavailable all fail closed: the PR needs a human
 merge. Read it at the recorded head: the REST list is the PR's current
 files, so read the PR's head again after it, and a head that differs
 fails closed too. Never fill a gap in the list
-from the PR body, title or author's account.
+from the PR body, its title, or the author's account of what changed.
 
-A merge the runtime or the Owner refuses (a permission refusal) is not
-retried by any route this session. Comment the derived verdict line ([step 5](references/gate.md)) on the PR and report it as
+A merge the session's runtime or the Owner refuses (a permission
+refusal) is not retried by any route for the rest of the session. Comment the derived verdict line ([step 5](references/gate.md)) on the PR and report it as
 awaiting a human merge. An HTTP 403 `GitHub GraphQL not available from
 Claude Code sessions`, or `spawn gh ENOENT`, is a capability gap, not a
 refusal: [run the twin](references/cloud-sessions.md#a-capability-gap-is-not-a-permission-refusal).
-Other 403s are refusals.
+Any other 403 is a refusal.
 
 **Parked on a refusal (#2056).** The refusal outlives the session: end
 that comment with `<!-- merge-denied: <head-sha> -->`, the gated head.
@@ -306,11 +324,11 @@ Its steps and lock release: [merge-train.md](references/merge-train.md).
   (workers or train) → release locks, stop and report. The evidence
   outcome (a worker's issue left `needs-review` with its evidence
   posted) and the already-resolved outcome are not failures: they leave
-  the count unchanged. Report each with evidence.
+  the count unchanged. Report each with its evidence.
 - Report: issues claimed, PRs opened, PRs merged or awaiting merge
   (counting the merged ones:
   [loop-and-cleanup.md](references/loop-and-cleanup.md#counting-queue-driven-prs)),
-  every failure with its cause, and Phase 0 step 5's four counts
+  and every failure with its cause, and Phase 0 step 5's four counts
   ([as lifecycle.md words them](references/lifecycle.md#phase-0-step-5-count-the-leaks)) even
   with no batch; with no `verdict` hook under `merge: auto`,
   also that every merge in the run took the fast path unreviewed.
