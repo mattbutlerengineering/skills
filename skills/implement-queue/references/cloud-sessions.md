@@ -20,8 +20,8 @@ twins have no binary to run through, and the MCP twin is the way:
   push-run read as `gh api 'repos/{owner}/{repo}/actions/runs?head_sha=<sha>&event=push'`.
   MCP: `actions_list` with `method: list_workflow_runs`, filtered to
   `branch: main` and `event: push`, keeping only runs whose `head_sha`
-  is the head; with a `required_check`, `method: list_workflow_jobs` on
-  each kept run to find the job of that name (missing once every kept
+  is the head; with a `required_check` (a name or a list of names), `method: list_workflow_jobs` on
+  each kept run to find the job of every name (missing once every kept
   run has settled is red, as above). The re-run: REST
   `gh api -X POST repos/{owner}/{repo}/actions/runs/<run-id>/rerun-failed-jobs`;
   MCP `actions_run_trigger` with `method: rerun_failed_jobs`.
@@ -105,5 +105,5 @@ delete the profile's `merge-command` hook states, else the REST twin's
 `DELETE`); where no delete can run, as with the MCP twin, it reports
 the branch by name. And before the train starts its next PR, it
 waits for the merge to land on `main` and until the `preflight` read
-is green on `main`'s new head (its `required_check` when one is set);
+is green on `main`'s new head (every `required_check` name when set);
 a red `main` stops the train. A twin call that is itself refused is a permission refusal.

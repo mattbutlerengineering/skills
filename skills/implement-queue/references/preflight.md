@@ -8,18 +8,19 @@ that needs it. A phrase such as "this file", "above", "below" or
 
    `git fetch origin`, take `<sha>` from `git rev-parse refs/remotes/origin/main`,
    then:
-   - With a `required_check`: read
+   - With a `required_check` (one name or a list of names): read
      `gh api repos/{owner}/{repo}/commits/<sha>/check-runs --paginate`
-     for that check, and
+     for every named check, and
      `gh api 'repos/{owner}/{repo}/actions/runs?head_sha=<sha>&event=push'`
      for the head's push-triggered runs (issue-triggered workflows also
-     run against the head and never decide it). That check present and
-     `completed` with `success` is green. Queued or in progress is
-     pending. Red is every completed conclusion other than `success`
+     run against the head and never decide it). The head is green only when
+     every named check is present and `completed` with `success`; a
+     missing one is never green. Queued or in progress is
+     pending. Any one check red or pending sets that state. Red is every completed conclusion other than `success`
      (`failure`, `cancelled`, `timed_out`, `skipped`, `neutral`,
-     `action_required`, `startup_failure`, `stale`), and the check
+     `action_required`, `startup_failure`, `stale`), and a named check
      missing once every push-triggered run of the head has settled.
-     Missing while a push-triggered run of the head is still queued or
+     A check missing while a push-triggered run of the head is still queued or
      in progress is pending.
    - Without one: read
      `gh run list --branch main --commit <sha> --event push --json databaseId,name,status,conclusion`.
@@ -46,7 +47,7 @@ that needs it. A phrase such as "this file", "above", "below" or
      iteration: claim or file the CI-fix issue, work it through Phase 2,
      and skip to Phase 3. A profile's `preflight` hook may say how to
      re-run instead. The re-run is never a way to skip CI or to declare
-     main green without the check present and successful on the final
+     main green without every named check present and successful on the final
      run.
 
 ## Step 3: failed-PR causes and settled green PRs

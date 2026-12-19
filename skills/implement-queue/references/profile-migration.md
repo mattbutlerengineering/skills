@@ -22,7 +22,7 @@ skill's Rules section.
 | `source`         | Plain `ready` issues. Factory work orders are never claimed.               |
 | `merge`          | `off`: the run stops at reviewed, green PRs and merges nothing.            |
 | `max_workers`    | 3 workers in flight.                                                       |
-| `required_check` | No check is demanded present, so the gate trusts the rollup alone. Name the repo's gate job. |
+| `required_check` | No check is demanded present, so the gate trusts the rollup alone. Name the repo's gate job, or a list of names when branch protection requires several; green then needs every one. |
 | `hold_labels`    | `[needs-review]` only.                                                     |
 | `priority`       | `[security, ci-fix, feature, audit]`.                                      |
 | `gate_paths`     | The four ADR-0036 defaults only. A repo with instruction docs, workflows or release files agents obey must list them, or its PRs are not held for a human. |

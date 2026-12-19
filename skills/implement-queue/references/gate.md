@@ -22,10 +22,11 @@ that needs it. A phrase such as "this file", "above", "below" or
    step 1 does) counts as the one restart; the `update-branch` commit
    adopted on the conditions of Phase 3 step 3 is not a move. Run the
    `ci-status` hook.
-   With a `required_check`, green
-   means that check is **present and successful**. A rollup with no
-   failures and no pending checks is not green when the required check
-   never ran: treat a missing check as its own state, re-trigger CI once
+   With a `required_check` (one name or a
+   list of names), green means every named check is **present and
+   successful**. A missing named check is never green: a rollup with no
+   failures and no pending checks is not green when any named check
+   never ran. Treat a missing check as its own state, re-trigger CI once
    if the repo's hook says how, and never enqueue on it. Pending CI does
    not stop steps 2 to 4: the review needs the recorded head, not CI's
    result, so it may be dispatched while the check is pending. Steps 2
