@@ -647,7 +647,7 @@ def parse(argv):
         options[rest[0][2:]] = rest[1]
         rest = rest[2:]
     if (command == "pr-event" and set(options) == {"pr", "out"}
-            and options["pr"].isdigit()):
+            and options["pr"].isascii() and options["pr"].isdigit()):
         return command, options
     if command == "review" and set(options) <= {"findings", "status"}:
         status = options.get("status", "0")
@@ -662,9 +662,11 @@ def parse(argv):
         if set(options) == {"label"}:
             return command, options
         if (set(options) == {"label", "issue"}
+                and options["issue"].isascii()
                 and options["issue"].isdigit()):
             return command, options
         if (set(options) == {"label", "issue", "verdict"}
+                and options["issue"].isascii()
                 and options["issue"].isdigit()
                 and options["verdict"] == "skip"):
             return command, options

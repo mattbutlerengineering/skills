@@ -150,9 +150,10 @@ it, so the reasoning that changed stays legible.
 
 ### 6. Hand it off
 
-The deepening is work; this skill does not do it. Hand off with the test
-ordering first, then the interface you agreed on, then the call sites
-that move.
+The deepening is work; this skill does not do it. Write the hand-off
+brief per [`references/handoff-brief.md`](references/handoff-brief.md) —
+test ordering first, then the interface you agreed on, then the call
+sites that move.
 
 Where the lifecycle pipeline is installed, a chosen candidate has a
 natural entry: `capture` writes a **condition brief** — something

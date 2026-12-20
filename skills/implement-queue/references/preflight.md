@@ -52,6 +52,33 @@ that needs it. A phrase such as "this file", "above", "below" or
 
 ## Step 3: failed-PR causes and settled green PRs
 
+   The REST twin is paged: read every page of
+   `gh api 'repos/{owner}/{repo}/pulls?state=open&per_page=100'`
+   (`.head.sha` is the head). A list that may be truncated (its count
+   equals the limit, or a page is missing) fails closed: claim nothing
+   and report it. A PR belongs to this queue when it closes an issue
+   carrying `in-progress`, `has-pr`, `needs-review`, `agent-failed` or
+   `stealable` and its body has no `Driver:` line naming a driver other
+   than `implement-queue`; every other PR is foreign (another agent's, a
+   bot's, a routine's). Under `source: work-orders` the `wo:*` rule in
+   [work-orders.md](work-orders.md#which-open-prs-are-this-queues)
+   replaces this one. A PR whose `Driver:` line names another driver is
+   that driver's, which claimed its issue through
+   [the claim step](claim.md). A PR the evidence says must not merge
+   (the third cause below) or that is parked on merge denial
+   ([gate.md](gate.md#parked-on-a-refusal)) is never gated, re-run
+   toward green or merged by this queue in any CI state, a revert
+   someone else re-ran to green included; it is reported. A foreign
+   green PR goes to the Phase 2 gate unchanged, because the gate and the
+   Merge policy run per PR and protect any PR. A foreign failed PR is
+   never fixed by this queue unless a ready issue says so, is reported,
+   and does not block claiming. Never fixed means never edited, pushed
+   to or updated; the infrastructure re-run of the last cause below
+   applies to a foreign PR too, whichever of the no-linked-issue and
+   held causes it matched, unless it matches the must-not-merge cause:
+   it is not a fix, and the PR stays foreign and non-blocking whatever
+   the outcome.
+
    A failed PR is sorted by these causes before it can block, in this
    order, and the first match wins:
 

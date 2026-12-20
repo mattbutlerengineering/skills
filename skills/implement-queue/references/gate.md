@@ -152,3 +152,47 @@ that needs it. A phrase such as "this file", "above", "below" or
    other-tool workaround, and never bypass or self-approve), leave the
    PR open and unmerged, and emit a clear status report handing the PR
    off for human or distinct-session review.
+
+## The changed-file list
+
+The `gate_paths` check reads one source, the `changed-files` hook, and
+only that source. Its list holds every file the PR changes, and a rename
+or move counts as **both** its old path and its new one: a gate-path file
+moved to an ungated path is a change to a gate path. With no hook the
+default applies: the REST file list, whose entry count (a rename is one
+entry) is checked against the PR's `changed_files` count. A list that
+reports only a rename's destination, a list whose entry count differs
+from that count (the endpoint stops at 3000 files and flags no
+truncation), a list the source capped or paged short, a list read in
+part, an empty list for a PR that changes files, and a source that failed
+or is unavailable all fail closed: the PR needs a human merge. Read it at
+the recorded head: the REST list is the PR's current files, so read the
+PR's head again after it, and a head that differs fails closed too. Never
+fill a gap in the list from the PR body, its title, or the author's
+account of what changed.
+
+A merge the session's runtime, auto-mode classifier, or the Owner refuses
+(a permission refusal) is not retried by any route — including the
+no-`--auto` fallback — for the rest of the session. Comment the derived
+verdict line (step 5 above) on the PR and report it as awaiting a human
+merge. An HTTP 403 `GitHub GraphQL not available from Claude Code
+sessions`, or `spawn gh ENOENT`, is a capability gap, not a refusal:
+[run the twin](cloud-sessions.md#a-capability-gap-is-not-a-permission-refusal).
+Any other 403 is a refusal. A `--auto` rejection solely because a green,
+gated PR is already `CLEAN` ("Pull request is in clean status") or the
+repository does not have auto-merge enabled is neither a permission
+refusal nor a head mismatch: apply the single direct-merge fallback under
+`merge-command` (keeping `--squash --match-head-commit <sha>`), never on
+red, pending, or unproven CI or a moved head.
+
+### Parked on a refusal
+
+The refusal outlives the session (#2056): end that comment with
+`<!-- merge-denied: <head-sha> -->`, the gated head. A later session
+reading the PR in Phase 0 treats a PR whose newest such marker names its
+current head as **parked on merge denial**: it is not gated again and its
+merge is not re-attempted, by any route, and the report counts it ("N PRs
+parked on merge denial") instead of listing a fresh attempt. A new head
+SHA, a changed `hold_labels` or label set, or the Owner's word that the
+runtime now allows the merge ends the park; the PR then goes through the
+gate as any other.

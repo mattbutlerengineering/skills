@@ -61,7 +61,6 @@ EXPECTED_RELS = {
     "templates/tools/factory/cost_report.py",
     "templates/tools/factory/human_gates.py",
     "templates/tools/factory/gate_digest.py",
-    "templates/tools/factory/rejection_mining.py",
     "templates/tools/factory/standards_index.py",
     "templates/tools/factory/conductor.py",
     "templates/tools/factory/conductor_plan.py",
@@ -379,8 +378,7 @@ class TestProductForm(unittest.TestCase):
         in TestTheRespellingHasOneOwner; this stays as the readable
         statement of what the respelling looks like."""
         for tool in ("gates.py", "validator.py", "assembler.py",
-                     "budget_guard.py", "cost_report.py", "gate_digest.py",
-                     "rejection_mining.py"):
+                     "budget_guard.py", "cost_report.py", "gate_digest.py"):
             with self.subTest(tool=tool):
                 self.assertEqual(
                     factory_init.product_form(f"python3 tools/{tool} --flag"),
@@ -1681,6 +1679,38 @@ class TestAcceptanceStampRealRepo(unittest.TestCase):
                 ["git", "status", "--porcelain", "--untracked-files=all"],
                 cwd=target, capture_output=True, text=True, check=True)
             self.assertNotIn("__pycache__", listed.stdout)
+
+    def test_update_refuses_retired_file_escaping_target_via_symlink(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            outside = root / "outside"
+            outside.mkdir()
+            victim = outside / "old.py"
+            victim.write_text("precious\n", encoding="utf-8")
+            target = root / "target"
+            (target / ".git").mkdir(parents=True)
+            self.assertEqual(factory_init.stamp(REPO_ROOT, target), [])
+            (target / "tools" / "factory" / "legacy").symlink_to(outside)
+            manifest_path = target / "factory" / "manifest.json"
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            manifest["files"]["templates/tools/factory/legacy/old.py"] = "00"
+            manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+            _, _, problems = factory_init.update(REPO_ROOT, target)
+            self.assertTrue(any("escapes the stamp target" in p
+                                for p in problems), problems)
+            self.assertTrue(victim.exists())
+
+    def test_update_reports_unreadable_curated_seed_as_problem(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / "target"
+            (target / ".git").mkdir(parents=True)
+            self.assertEqual(factory_init.stamp(REPO_ROOT, target), [])
+            makefile = target / "Makefile"
+            makefile.unlink()
+            makefile.mkdir()
+            _, _, problems = factory_init.update(REPO_ROOT, target)
+            self.assertTrue(any("cannot read Makefile" in p
+                                for p in problems), problems)
 
 
 if __name__ == "__main__":

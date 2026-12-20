@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """kb_drift: instruction-file drift (issue #682). The claims a repo's
-always-loaded instruction files make — CLAUDE.md, AGENTS.md,
-.claude/CLAUDE.md and .claude/rules/**/*.md — checked against what is
-on disk, as label-prefixed problem strings. Read-only: the
-knowledge-base skill turns each into a proposed fix a human promotes.
+always-loaded instruction files make — CLAUDE.md, AGENTS.md, GEMINI.md,
+.claude/CLAUDE.md, .claude/rules/**/*.md and .agents/rules/**/*.md —
+checked against what is on disk, as label-prefixed problem strings.
+Read-only: the knowledge-base skill turns each into a proposed fix a
+human promotes.
 
 Four checks, each kept conservative so a finding is a claim that is
 false, never a matter of style:
@@ -45,6 +46,7 @@ from protocol import parse_frontmatter
 LABEL = "drift"
 INSTRUCTION_FILES = ("CLAUDE.md", "AGENTS.md", "GEMINI.md", ".claude/CLAUDE.md")
 RULES_DIR = Path(".claude") / "rules"
+RULES_DIRS = (RULES_DIR, Path(".agents") / "rules")
 SURFACES = (".claude/agents", ".claude/commands", ".claude/skills",
             ".claude/hooks", "plugins")
 SURFACE_MIN = 2
@@ -77,8 +79,8 @@ SEPARATOR = re.compile(r"^\|?[\s:|-]+\|?$")
 
 def instruction_files(root):
     """The instruction files present, a symlinked twin once."""
-    rules = sorted((root / RULES_DIR).rglob("*.md")) if (
-        root / RULES_DIR).is_dir() else []
+    rules = [path for rel in RULES_DIRS if (root / rel).is_dir()
+             for path in sorted((root / rel).rglob("*.md"))]
     seen, found = set(), []
     for path in [root / name for name in INSTRUCTION_FILES] + rules:
         if path.is_file() and path.resolve() not in seen:
@@ -174,17 +176,25 @@ class Disk:
         return (self.root / token).exists() or (base / token).exists()
 
     def _manifest_name(self, plugin_root):
-        data, problem = cli.read_file(plugin_root / ".claude-plugin" /
-                                      "plugin.json", "plugin.json", dict)
-        if problem:
-            # Reported, then the directory name stands in (the caller's
-            # fallback), so one bad manifest doesn't stop the drift run.
-            self.problems.append(f"{LABEL}: {problem}")
-        return (data or {}).get("name")
+        for rel in (".claude-plugin/plugin.json",
+                    ".antigravity-plugin/plugin.json",
+                    ".codex-plugin/plugin.json"):
+            manifest = plugin_root / rel
+            if manifest.is_file():
+                data, problem = cli.read_file(manifest, "plugin.json", dict)
+                if problem:
+                    # Reported, then the directory name stands in (the caller's
+                    # fallback), so one bad manifest doesn't stop the drift run.
+                    self.problems.append(f"{LABEL}: {problem}")
+                return (data or {}).get("name")
+        return None
 
     def _plugin_roots(self):
         roots = []
-        if (self.root / ".claude-plugin" / "plugin.json").is_file():
+        if any((self.root / rel).is_file() for rel in (
+                ".claude-plugin/plugin.json",
+                ".antigravity-plugin/plugin.json",
+                ".codex-plugin/plugin.json")):
             roots.append(self.root)
         plugins = self.root / "plugins"
         if plugins.is_dir():
@@ -210,7 +220,10 @@ class Disk:
                 if text is None:  # unreadable, or a directory the glob hit
                     continue
                 fields = parse_frontmatter(text) or {}
-                found.setdefault(fields.get("name") or path.stem,
+                raw_name = fields.get("name")
+                name = (raw_name if isinstance(raw_name, str) and raw_name
+                        else path.stem)
+                found.setdefault(name,
                                  path.relative_to(self.root).as_posix())
         return found
 

@@ -1,6 +1,7 @@
 # idea-to-prod
 
-A Claude Code plugin of lifecycle-pipeline skills that guide work from a raw
+A multi-harness plugin of lifecycle-pipeline skills (Claude Code primary;
+Antigravity, Codex, Grok and oh-my-pi supported) that guide work from a raw
 idea all the way to production. Each stage produces an artifact the next stage
 consumes; the artifacts themselves are the pipeline state.
 
@@ -158,7 +159,7 @@ table's Moment column.
 |-------|--------|----------------|
 | `audit` | Before a run exists | Finds what to improve when no defect is named: read-only, every finding reproduced before it is reported, each routed to a backlog seed or a run. Its claims scope checks whether the docs are still true — the shipped md_claims.py settles links, paths and commands by lookup, then a judgement pass that also runs headless from CI. |
 | `automate` | Before a run exists | Recommends the hooks, subagents, skills and MCP servers a repo is missing, each priced and tied to a friction it removes; never scaffolds them. |
-| `knowledge-base` | Before a run exists | Keeps the project facts an agent cannot get from the code (invariants, gotchas, the why with its ADR) in `docs/kb/`, indexed inline in CLAUDE.md or AGENTS.md by the shipped kb.py tool; ingest proposes itemised edits for a human to promote, and lint flags pages whose cited code changed since they were verified. |
+| `knowledge-base` | Before a run exists | Keeps the project facts an agent cannot get from the code (invariants, gotchas, the why with its ADR) in `docs/kb/`, indexed inline in CLAUDE.md, AGENTS.md or GEMINI.md by the shipped kb.py tool; ingest proposes itemised edits for a human to promote, and lint flags pages whose cited code changed since they were verified. |
 | `deepen` | Reshaping what's built | Finds shallow modules whose interfaces cost nearly as much to learn as their implementations, confirms each at its real call sites, and designs the deeper interface with you. |
 | `lean` | Reshaping what's built | Argues for less: climbs a fixed ladder (does this need to exist, is it already in the repo, the standard library, the platform) before building, or hands back a numbered cut-list for a diff or tree, each deletion backed by a reference search; never cuts trust-boundary validation, data-loss handling, security or accessibility. |
 | `polish` | Reshaping what's built | Takes a built interface from working to considered: establishes who it is for and what the design system already decided, applies one named move, and judges the rendered result rather than the code; it starts where `ux-design` stops. |
@@ -230,7 +231,7 @@ conventions) live in [`docs/pipeline-protocol.md`](docs/pipeline-protocol.md).
 - [`docs/adr/`](docs/adr/) — architecture decision records and their status
 - [`LEDGER.md`](LEDGER.md) — per-skill maturity (draft / used-once / battle-tested)
 - `python3 tools/lint.py` — structural lint of the install, router, and eval surface (the `CHECKERS` tuple in [`lint.py`](tools/lint.py) is the authoritative list); runs in CI on every PR and every push to main
-- `python3 tools/kb.py drift` — instruction-file drift: dangling paths, skill and agent tables, and slash commands in `CLAUDE.md`, `AGENTS.md` and `.claude/rules` ([`kb_drift.py`](tools/kb_drift.py)); runs in CI on every PR and every push to main
+- `python3 tools/kb.py drift` — instruction-file drift: dangling paths, skill and agent tables, and slash commands in `CLAUDE.md`, `AGENTS.md`, `GEMINI.md`, `.claude/rules` and `.agents/rules` ([`kb_drift.py`](tools/kb_drift.py)); runs in CI on every PR and every push to main
 - `python3 tools/gates.py && python3 tools/gates.py --selftest` — factory drift detectors (the roster is [`gates.py`](tools/gates.py)'s module docstring); runs in CI on every PR and every push to main
 - `python3 tools/run_tests.py` — the full offline suite, one process per test module in parallel: pipeline protocol, eval seams, and the factory tools, mostly against fixture trees plus pins on the real repo; runs in CI on every PR and every push to main (`python3 -m unittest discover tests` is the same suite serially)
 - `python3 tools/trigger_eval.py --record` — routing eval: which skill fires for each query in [`evals/routing.json`](evals/routing.json) (needs the `claude` CLI; costs real runs)

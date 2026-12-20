@@ -85,11 +85,10 @@ Added 2026-10-10 (from #650).
   `knowledge_plane.unfenced`). Inline backticks do
   **not** quote it, so a body that merely mentions an order in prose
   makes the job try to flip that order's mirror.
-- B and the validator read `Closes #N` differently. B takes it from the
-  whole body (HTML comments aside), but the validator's legs resolve the
-  work order from a Closes line outside fences and blockquotes only
-  (#2164): GitHub closes nothing from a code block, so a fenced Closes
-  line passes B and flips no label.
+- B and the validator both ignore `WO-####`, `No work order:` and
+  `Closes #N` inside fenced code blocks or on `>` blockquote lines (HTML
+  comments stripped first): GitHub closes nothing from a fence or quote,
+  so neither B nor the validator accepts one there.
 - That job runs only on `opened`/`reopened` or `workflow_dispatch`, not
   on `edited`. Fixing its body does not re-run it: close and reopen the
   PR, or `gh workflow run validator.yml --ref <branch> -f pr=<N>`.

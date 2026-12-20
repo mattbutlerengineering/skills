@@ -5,7 +5,7 @@ The knowledge-base skill's shipped tool (ADR-0078, issue #625). Pages
 live in docs/kb/*.md, each with `summary`, `sources`, `verified` and
 `related` frontmatter. `index` writes one line per page, from its
 summary (the line's one owner), into every always-loaded file present
-(CLAUDE.md, AGENTS.md) between managed markers, idempotently. `lint`
+(CLAUDE.md, AGENTS.md, GEMINI.md) between managed markers, idempotently. `lint`
 returns label-prefixed problem strings: index over budget, missing
 frontmatter, an over-long summary, broken sources/related/links,
 orphans, and stale pages — a cited source changed in git since the
@@ -203,6 +203,11 @@ def _write(path, block):
     return None
 
 
+def _missing_target_problem():
+    names = ", ".join(TARGETS[:-1]) + f" or {TARGETS[-1]}"
+    return f"{LABEL}: none of {names} exists to hold the index"
+
+
 def index(root):
     """Write the inline index into every always-loaded file; problems
     instead when there is nothing to write into, a page has no summary,
@@ -212,8 +217,7 @@ def index(root):
         return [NO_KB]
     found = targets(root)
     if not found:
-        return [f"{LABEL}: neither CLAUDE.md nor AGENTS.md exists to hold"
-                " the index"]
+        return [_missing_target_problem()]
     every = pages(root)
     block = render_index(every)
     problems = [_nested_problem(page, "summary")
@@ -255,7 +259,7 @@ def _link_problems(root, page):
 
 def _date(value):
     """value as a date when it is YYYY-MM-DD and a real day, else None."""
-    if not ISO_DATE.match(value):
+    if not isinstance(value, str) or not ISO_DATE.match(value):
         return None
     try:
         return date.fromisoformat(value)
@@ -288,10 +292,11 @@ def age_problems(page, today):
                             f" ({today})")
             checked = None
     if "max-age" in fields:
-        match = MAX_AGE.match(fields["max-age"])
+        raw_max = fields["max-age"]
+        match = MAX_AGE.match(raw_max) if isinstance(raw_max, str) else None
         days = int(match.group(1)) if match else 0
         if days < 1:
-            problems.append(f"{label} max-age {fields['max-age']!r} is not"
+            problems.append(f"{label} max-age {raw_max!r} is not"
                             " a whole number of days like 30d")
             days = None
     # An age that outlasts the calendar (past date.max) is never due.
@@ -460,8 +465,7 @@ def lint(root, git=_git, today=None):
             problems += age_problems(page, today)
     found = targets(root)
     if not found:
-        problems.append(f"{LABEL}: neither CLAUDE.md nor AGENTS.md exists"
-                        " to hold the index")
+        problems.append(_missing_target_problem())
     for path in found:
         problems += _index_problems(path, every, block)
     try:

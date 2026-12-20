@@ -275,15 +275,18 @@ def _mechanical(git, worktree, conflicted):
 
 
 def rollback_writes(git, worktree, item):
-    """(problems): restore the Conductor's own write slots, plugin
-    manifests and the manifest, to HEAD in the item worktree when a
-    stalled turn left them uncommitted (#2211): left dirty, a retry's
-    merge of origin/main is refused once main changes either. Only those
-    paths; any other uncommitted change is left for the retry to report.
-    Nothing to do in a consumer repo, where the turn writes neither."""
+    """(problems): restore the Conductor's own write slots — plugin
+    manifests, factory/manifest.json, and regenerated factory/templates/
+    mirrors — to HEAD in the item worktree when a stalled turn left them
+    uncommitted (#2211): left dirty, a retry's merge of origin/main is
+    refused once main changes any of them. Only those paths; any other
+    uncommitted change is left for the retry to report. Nothing to do in
+    a consumer repo, where the turn writes none of them."""
     if not factory_source(worktree):
         return []
     slots = [*_plugin_manifests(worktree), MANIFEST]
+    if (worktree / "factory" / "templates").is_dir():
+        slots.append("factory/templates")
     try:
         if git(["-C", str(worktree), "status", "--porcelain", "--",
                 *slots]).stdout.strip():
@@ -324,12 +327,19 @@ def update_branch(git, tool, worktree, branch):
                     f" {', '.join(conflicted)}" if conflicted
                     else f"merging origin/main into {branch} failed:"
                     f" {failure}")
-    _regenerate(tool, worktree)
-    _git(git, worktree, ["add", "--", *_written(
-        worktree, *dict.fromkeys([MANIFEST, *conflicted]))],
-         "staging the regenerated manifest")
-    _git(git, worktree, ["commit", "--no-edit"],
-         "committing the merge of origin/main")
+    try:
+        _regenerate(tool, worktree)
+        _git(git, worktree, ["add", "--", *_written(
+            worktree, *dict.fromkeys([MANIFEST, *conflicted]))],
+             "staging the regenerated manifest")
+        _git(git, worktree, ["commit", "--no-edit"],
+             "committing the merge of origin/main")
+    except Stall:
+        try:
+            git(["-C", str(worktree), "merge", "--abort"])
+        except CLI_FAILURES:
+            pass
+        raise
 
 
 def bump_version(git, tool, worktree, branch):

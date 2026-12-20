@@ -143,9 +143,9 @@ TERMINATOR_BLOCKS = ((re.compile(r"^ {0,3}<!--"), "-->"),
                      (re.compile(r"^ {0,3}<!\[CDATA\["), "]]>"),
                      (re.compile(r"^ {0,3}<\?"), "?>"),
                      (re.compile(r"^ {0,3}<![A-Za-z]"), ">"))
-# A code span, masked before a mid-line `<!--` is looked for: a `<!--`
-# inside one is literal however the paragraph goes on.
-CODE_SPAN = re.compile(r"`[^`\n]*`")
+# A CommonMark code span (matching backtick-run length on one line),
+# shared by _mask_code_spans (B, H, M, O) and Detector N.
+CODE_SPAN = re.compile(r"(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)")
 # A line that interrupts a paragraph ends the one a mid-line `<!--`
 # opened, so the opener stays literal (CommonMark, as GitHub renders
 # it): an ATX heading, a non-empty bullet item, a non-empty ordered item
@@ -537,7 +537,9 @@ def pr_body_problems(body):
     PR template's own comment is never the author's declaration (issue
     #1907), through the engine H, M and O share so one body reads one way
     (issue #2450)."""
-    body = "\n".join(_blank_html_comments(body.split("\n")))
+    body = "\n".join(
+        line for _, line in unfenced(_blank_html_comments(body.split("\n")))
+        if not line.lstrip().startswith(">"))
     problems = []
     if not WO_TOKEN.search(body) and not NO_WO_DECLARATION.search(body):
         problems.append("B: PR body cites no work-order id")
@@ -574,7 +576,7 @@ def check_eval_append_only(root, env=None):
         return ["P: PR event carries no base sha"]
     try:
         out = git_runner(["diff", "-z", "--name-status", "-M",
-                          "--diff-filter=MDR", f"{sha}...HEAD", "--",
+                          "--diff-filter=MDTR", f"{sha}...HEAD", "--",
                           *EVAL_RECORD_DIRS], cwd=root).stdout
     except CLI_FAILURES as err:
         return [f"P: cannot diff eval records against base {sha}: "
@@ -584,7 +586,8 @@ def check_eval_append_only(root, env=None):
 
 def eval_change_problems(out):
     """P's problem strings from `git diff -z --name-status` output: one
-    per rewritten (M), deleted (D) or renamed (R<score>) record."""
+    per rewritten (M), deleted (D), type-changed (T) or renamed (R<score>)
+    record."""
     fields = out.split("\0")
     problems = []
     i = 0
@@ -593,6 +596,9 @@ def eval_change_problems(out):
         if code == "R":
             change = f"is renamed to {fields[i + 2]}"
             path, i = fields[i + 1], i + 3
+        elif code == "T":
+            change = "had its file type changed"
+            path, i = fields[i + 1], i + 2
         else:
             change = "is rewritten" if code == "M" else "is deleted"
             path, i = fields[i + 1], i + 2
@@ -605,9 +611,10 @@ def collect_prd_ids(root, parsed):
     Pure over `parsed`; `root` only relativizes the paths returned."""
     ids = {}
     for entry in parsed["runs"]:
-        if entry["prd_id"]:
+        prd_id = entry["prd_id"]
+        if isinstance(prd_id, str) and prd_id:
             path = (entry["path"] / "prd.md").relative_to(root)
-            ids.setdefault(entry["prd_id"], []).append(path)
+            ids.setdefault(prd_id, []).append(path)
     return ids
 
 
@@ -966,13 +973,15 @@ def check_staleness(root, parsed=None):
     if parsed is None:
         parsed = parse_run(root, scannable=_scannable_files(root))
     problems = []
+    dir_cache = {}
     for path, lines in parsed["scannable"]:
         rel = path.relative_to(root)
         for lineno, line in enumerate(lines, 1):
             for target in local_link_targets(line):
                 resolved = resolve_link(root, path, target)
                 why = (None if resolved is None
-                       else link_target_problem(root, resolved))
+                       else link_target_problem(root, resolved,
+                                                dir_cache=dir_cache))
                 if why:
                     problems.append(
                         f"I: {rel}:{lineno} stale link"
@@ -1051,7 +1060,7 @@ def install_destination(rel):
     return dest
 
 
-def stamped_destination_problems(root, expected):
+def stamped_destination_problems(root, expected, tools_only=False):
     """E's second half: in a STAMPED repo, the executable payload actually in
     use must match the manifest it was stamped from.
 
@@ -1060,13 +1069,15 @@ def stamped_destination_problems(root, expected):
     repo actually runs. A hand edit there passed every offline gate silently,
     including an edit to gates.py itself (issue #207).
 
-    Scoped to stamped trees, discovered by where the tools live: the factory
-    repo keeps its own at the root, and its Makefile, docs/adr/, and .github/
-    are its own files rather than copies of the payload. Compares against the
+    Scoped to stamped trees, discovered by tools_only or the stamped
+    tools/factory/ directory (excluding the factory source repo itself,
+    whose tools/factory_init.py lives at root). Compares against the
     manifest, not the on-disk mirror, so a drifted mirror and a drifted
     destination stay one problem each instead of cross-reporting.
     """
-    if not (root / "tools" / "factory" / "gates.py").is_file():
+    if (root / "tools" / "factory_init.py").is_file():
+        return []
+    if not tools_only and not (root / "tools" / "factory").is_dir():
         return []
     problems = []
     for rel in sorted(expected):
@@ -1124,7 +1135,8 @@ def check_scaffold_sync(root):
     tools_only = (manifest.get(INSTALL_KEY) == TOOLS_ONLY
                   and not (root / "factory" / "templates").is_dir())
     mirror = [] if tools_only else mirror_problems(root, files)
-    return mirror + stamped_destination_problems(root, files)
+    return mirror + stamped_destination_problems(root, files,
+                                                 tools_only=tools_only)
 
 
 # Where the factory's label literals are declared: every module beside
@@ -1987,7 +1999,6 @@ CLARIFICATION_MARKER = re.compile(r"\[NEEDS CLARIFICATION:")
 # The same marker hard-wrapped across a line break (docs wrap near 72
 # columns): matched against a line joined to the next one.
 WRAPPED_CLARIFICATION = re.compile(r"\[NEEDS\s+CLARIFICATION:")
-CODE_SPAN = re.compile(r"(`+).*?\1")
 
 # O (ADR-0072): a PRD section's coverage waiver, directly under its
 # heading. Like detector B's `No work order:` declaration it owes a

@@ -468,10 +468,6 @@ class TestHandOffProducesOneCappedOutput(unittest.TestCase):
         self.assertEqual(pairs[0][1], content[:self.CAP])
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class TestMergedLabelBase(unittest.TestCase):
     """GitHub honours `Closes #N` only on a merge into the default branch;
     a stacked child merged into its parent passes no gate, so the
@@ -729,3 +725,7 @@ class TestBotPushesDispatchACheckOnMain(unittest.TestCase):
                          {"GH_TOKEN": "${{ secrets.GITHUB_TOKEN }}"})
         steps = job_steps(digest)
         self.assertEqual(steps.index(tip), steps.index(commit) + 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

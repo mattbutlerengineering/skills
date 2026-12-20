@@ -138,6 +138,11 @@ class TestProfilePin(unittest.TestCase):
 
     def test_the_brief_glob_is_in_the_classifiers_list(self):
         self.assertIn("**/autorun-brief.md", fast_path.gate_globs())
+        for path in (".claude/implement-queue.md", ".claude/settings.json",
+                     ".claude-plugin/marketplace.json",
+                     ".agents/plugins/marketplace.json"):
+            with self.subTest(path=path):
+                self.assertTrue(fast_path.is_gate_path(path))
 
     def test_the_skill_profile_and_routine_name_one_changed_files_source(self):
         """The skill says what the list must hold, the profile names the

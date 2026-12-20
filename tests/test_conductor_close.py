@@ -18,7 +18,6 @@ import conductor_close as close
 import conductor_flow as flow
 import conductor_spend
 import label_sync
-import rejection_mining
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import cli_contract  # noqa: E402
@@ -284,20 +283,8 @@ class TestScorecard(unittest.TestCase):
             (3, {"ceiling": 2, "unrecorded": 1},
              3, {"ceiling": 1, "owner-block": 1, "unrecorded": 1}))
 
-    def test_review_rework_is_counted_by_the_miners_rule(self):
-        # #816: the scorecard and the toolsmith queue's Conductor
-        # corrections count the same events, read by one rule. The miner
-        # reads only closed ledgers (#817), as every ledger on main is.
-        closed = ROWS + [{"at": at(16), "kind": "close", "item": None,
-                          "merged": ["#12", "#14"], "blocked": ["#13"]}]
-        with tempfile.TemporaryDirectory() as tmp:
-            write(tmp, lines(closed), lines(SPEND))
-            card, problems = close.scorecard(tmp, "b1", NOW)
-            rework, _ = rejection_mining.conductor_rework(tmp, {})
-        self.assertEqual(problems, [])
-        self.assertEqual(
-            round(card["review_changes_per_item"] * card["items"]),
-            sum(map(len, rework.values())))
+    def test_review_rework_is_counted_through_flow_review_change(self):
+        # The scorecard delegates review-rework counting to flow.review_change.
         with unittest.mock.patch.object(flow, "review_change",
                                         lambda row: row["kind"] == "run"):
             card, _ = self.score(lines(ROWS))

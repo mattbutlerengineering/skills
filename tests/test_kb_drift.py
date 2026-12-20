@@ -336,6 +336,15 @@ class TestMain(Tree):
                     f"drift: {root} is not a directory",
                     "drift: 1 problem(s)"]))
 
+    def test_agents_rules_files_are_checked_for_drift(self):
+        rule = self.root / ".agents" / "rules" / "gotchas.md"
+        rule.parent.mkdir(parents=True)
+        rule.write_text("See `gone/missing.py`.\n", encoding="utf-8")
+        problems = kb_drift.drift(self.root)
+        self.assertTrue(any(".agents/rules/gotchas.md:1" in p
+                            and "gone/missing.py" in p for p in problems),
+                        problems)
+
 
 if __name__ == "__main__":
     unittest.main()

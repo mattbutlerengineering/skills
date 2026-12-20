@@ -17,7 +17,7 @@ TOOLS = ("run_tests", "kb", "reap_worktrees", "md_claims", "svg_check",
 # These print their module docstring as the help text.
 DOCSTRING_TOOLS = ("assembler", "budget_guard", "conductor", "cost_report",
          "dashboard", "factory_init", "gate_digest", "handoff", "label_sync",
-         "npx_bundle", "rejection_mining", "standards_index", "sweeps",
+         "npx_bundle", "standards_index", "sweeps",
          "validator", "work_queue")
 
 

@@ -129,7 +129,10 @@ jobs:
             gh issue close "$issue"
           done
       # The merge's push starts no workflow (GITHUB_TOKEN): give main's new
-      # tip its `check` (ADR-0138).
+      # tip its `check` (ADR-0138) and rebuild the npx install branch.
       - name: Check the default branch's new tip
         if: steps.due.outputs.owed == 'true'
         run: gh workflow run validator.yml
+      - name: Rebuild the npx install branch
+        if: steps.due.outputs.owed == 'true'
+        run: gh workflow run npx-branch.yml

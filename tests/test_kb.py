@@ -89,7 +89,8 @@ class TestIndex(Tree):
         (self.root / "CLAUDE.md").unlink()
         self.kb_page("cache")
         self.assertEqual(kb.index(self.root), [
-            "kb: neither CLAUDE.md nor AGENTS.md exists to hold the index"])
+            "kb: none of CLAUDE.md, AGENTS.md or GEMINI.md exists to hold"
+            " the index"])
 
     def test_writes_one_line_per_page_between_markers(self):
         self.kb_page("cache")
