@@ -58,7 +58,11 @@ max-age: 30d
   cause and the fix, still inside the same 200 bytes. Lint does not
   check this; it is how the next agent recognises the page.
 - `sources` — repo-relative paths the claims rest on. When any of them
-  changes in git after `verified`, lint calls the page stale.
+  changes in git after `verified`, lint calls the page stale. For a
+  Python file, append `#symbol` (or `#Class.method`) to scope staleness
+  to that function, class, method, or constant — avoiding false-positive
+  re-verifies when unrelated code in the same file changes (`kb.py lint`
+  still fails if the symbol is deleted or renamed).
 - `verified` — the commit at which a person (or an agent with a person
   promoting the edit) last checked every claim against `sources`. Use a
   commit already on the default branch: a squash merge discards a

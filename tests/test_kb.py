@@ -719,5 +719,106 @@ class TestMain(Tree):
         self.assertIn("usage: python3 tools/kb.py", out)
 
 
+class TestSymbolScopedSources(unittest.TestCase):
+    """path/to/file.py#symbol scopes staleness to one Python symbol so
+    unrelated edits elsewhere in the file do not trigger false-positive
+    re-verifies, while changes or deletions of the symbol still fire."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = git_repo.init(Path(tmp.name) / "repo")
+        write(self.root / "CLAUDE.md", "# Notes\n")
+        write(self.root / "src" / "mod.py", (
+            "CONST = 1\n\n"
+            "def keep():\n"
+            "    return 10\n\n"
+            "def other():\n"
+            "    return 20\n\n"
+            "class Box:\n"
+            "    def method(self):\n"
+            "        return 30\n"
+        ))
+        git(self.root, "add", "-A")
+        git(self.root, "commit", "-q", "-m", "one")
+        self.sha = git(self.root, "rev-parse", "HEAD")
+
+    def write_page(self, sources, verified=None):
+        write(self.root / "docs" / "kb" / "note.md",
+              page(sources=sources, verified=verified or self.sha))
+        self.assertEqual(kb.index(self.root), [])
+
+    def test_unrelated_edit_in_same_file_is_not_stale(self):
+        self.write_page("src/mod.py#keep, src/mod.py#Box.method, src/mod.py#CONST")
+        # Add lines above and edit `other()`, leaving cited symbols intact.
+        write(self.root / "src" / "mod.py", (
+            "# added comment\n"
+            "EXTRA = 99\n"
+            "CONST = 1\n\n"
+            "def keep():\n"
+            "    return 10\n\n"
+            "def other():\n"
+            "    return 999\n\n"
+            "class Box:\n"
+            "    def method(self):\n"
+            "        return 30\n"
+        ))
+        git(self.root, "commit", "-qam", "edit other")
+        self.assertEqual(kb.lint(self.root), [])
+
+    def test_edit_to_cited_symbol_marks_page_stale(self):
+        self.write_page("src/mod.py#keep")
+        write(self.root / "src" / "mod.py", (
+            "CONST = 1\n\n"
+            "def keep():\n"
+            "    return 42\n\n"
+            "def other():\n"
+            "    return 20\n"
+        ))
+        git(self.root, "commit", "-qam", "change keep")
+        self.assertEqual(kb.lint(self.root), [
+            f"kb: docs/kb/note.md is stale: src/mod.py#keep changed since"
+            f" verified {self.sha[:7]} — re-verify it"])
+
+    def test_edit_to_cited_method_marks_page_stale(self):
+        self.write_page("src/mod.py#Box.method")
+        write(self.root / "src" / "mod.py", (
+            "CONST = 1\n\n"
+            "def keep():\n"
+            "    return 10\n\n"
+            "class Box:\n"
+            "    def method(self):\n"
+            "        return 31\n"
+        ))
+        git(self.root, "commit", "-qam", "change method")
+        self.assertEqual(kb.lint(self.root), [
+            f"kb: docs/kb/note.md is stale: src/mod.py#Box.method changed"
+            f" since verified {self.sha[:7]} — re-verify it"])
+
+    def test_missing_empty_and_non_py_symbols_are_problems(self):
+        self.write_page("src/mod.py#missing, src/mod.py#, CLAUDE.md#Notes")
+        problems = kb.lint(self.root)
+        self.assertEqual(problems, [
+            "kb: docs/kb/note.md cites symbol 'missing' in 'src/mod.py',"
+            " which does not exist",
+            "kb: docs/kb/note.md cites source 'src/mod.py#' with an empty"
+            " symbol",
+            "kb: docs/kb/note.md cites symbol 'Notes' in 'CLAUDE.md'"
+            " — symbol scoping supports .py files only",
+        ])
+
+    def test_deleted_symbol_reports_both_link_and_stale(self):
+        self.write_page("src/mod.py#keep")
+        write(self.root / "src" / "mod.py", "CONST = 1\n")
+        git(self.root, "commit", "-qam", "delete keep")
+        problems = kb.lint(self.root)
+        self.assertIn(
+            "kb: docs/kb/note.md cites symbol 'keep' in 'src/mod.py',"
+            " which does not exist", problems)
+        self.assertIn(
+            f"kb: docs/kb/note.md is stale: src/mod.py#keep changed since"
+            f" verified {self.sha[:7]} — re-verify it", problems)
+
+
 if __name__ == "__main__":
     unittest.main()
