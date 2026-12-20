@@ -29,6 +29,7 @@ Not to be confused with knowledge_plane.py: the knowledge plane is the
 run artifacts; the knowledge base is the project's durable non-inferable
 facts (CONTEXT.md).
 """
+import ast
 import json
 import re
 import sys
@@ -231,6 +232,53 @@ def index(root):
             if problem]
 
 
+def split_source(entry):
+    """(repo-relative path, symbol or None) for a `sources:` entry.
+    `path/to/file.py#symbol` (or `#Class.method`) scopes staleness to
+    that Python symbol rather than the whole file."""
+    if "#" not in entry:
+        return entry, None
+    rel, symbol = entry.split("#", 1)
+    return rel, symbol
+
+
+def _find_node(body, name):
+    """First statement in BODY defining NAME (def, async def, class, or
+    top-level assignment), else None."""
+    for node in body:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef,
+                             ast.ClassDef)) and node.name == name:
+            return node
+        if isinstance(node, ast.Assign):
+            for target in node.targets:
+                if isinstance(target, ast.Name) and target.id == name:
+                    return node
+        if isinstance(node, ast.AnnAssign) and isinstance(
+                node.target, ast.Name) and node.target.id == name:
+            return node
+    return None
+
+
+def _extract_symbol(text, symbol):
+    """Canonical AST dump of SYMBOL (dotted `Class.method` allowed) in
+    Python source TEXT, or None if unparseable or absent. Using ast.dump
+    ignores unrelated line shifts outside the symbol."""
+    if not symbol or any(not part for part in symbol.split(".")):
+        return None
+    try:
+        tree = ast.parse(text)
+    except (SyntaxError, ValueError):
+        return None
+    body = tree.body
+    node = None
+    for part in symbol.split("."):
+        node = _find_node(body, part)
+        if node is None:
+            return None
+        body = getattr(node, "body", [])
+    return ast.dump(node)
+
+
 def _link_problems(root, page):
     fields, label = page["fields"], f"{LABEL}: {page['path']}"
     slugs = {p.stem for p in (root / KB_DIR).glob("*.md")}
@@ -239,13 +287,29 @@ def _link_problems(root, page):
     # would never go stale; a source outside the repo fails git diff.
     problems = []
     for source in _items(fields.get("sources", "")):
-        reason = link_target_problem(root, root / source)
+        rel, symbol = split_source(source)
+        reason = link_target_problem(root, root / rel)
         if reason == "outside the repo":
             problems.append(f"{label} cites source {source!r}, which is"
                             " outside the repo")
-        elif reason:
+            continue
+        if reason:
             problems.append(f"{label} cites source {source!r}, which does"
                             " not exist")
+            continue
+        if symbol is None:
+            continue
+        if not symbol:
+            problems.append(f"{label} cites source {source!r} with an"
+                            " empty symbol")
+        elif not rel.endswith(".py"):
+            problems.append(f"{label} cites symbol {symbol!r} in {rel!r}"
+                            " — symbol scoping supports .py files only")
+        else:
+            text, err = cli.read_file(root / rel, rel, str)
+            if err or _extract_symbol(text or "", symbol) is None:
+                problems.append(f"{label} cites symbol {symbol!r} in"
+                                f" {rel!r}, which does not exist")
     problems += [f"{label} relates to {slug!r}, which is not a page in"
                  " docs/kb/" for slug in _items(fields.get("related", ""))
                  if slug not in slugs]
@@ -382,14 +446,15 @@ def _stale_problems(root, page, git):
     # A deleted source still diffs (it is how a page learns it went); a
     # source outside the repo makes git diff fail, and _link_problems
     # already reports it.
-    inside = [source for source in sources
-              if link_target_problem(root, root / source)
-              != "outside the repo"]
-    if not inside:
+    parsed = [(source, *split_source(source)) for source in sources]
+    inside_files = list(dict.fromkeys(
+        rel for _, rel, _ in parsed
+        if link_target_problem(root, root / rel) != "outside the repo"))
+    if not inside_files:
         return []
     try:
         out = git(base + ["diff", "-z", "--name-only", sha, "HEAD", "--",
-                          *inside])
+                          *inside_files])
     except cli.CLI_FAILURES as err:
         if isinstance(err, OSError):
             raise
@@ -397,12 +462,48 @@ def _stale_problems(root, page, git):
     changed = [path for path in out.split("\0") if path]
     if not changed:
         return []
+    changed_set = set(changed)
     renamed = _renames(root, sha, git) if any(
         not (root / path).exists() for path in changed) else {}
-    named = [f"{path} (renamed to {renamed[path]})" if path in renamed
-             else path for path in changed]
-    return [f"{label} is stale: {', '.join(named)} changed since"
+    # For whole-file sources, preserve exact git-diff path ordering.
+    # For `path.py#symbol` sources, compare the symbol's AST at verified
+    # vs HEAD; fail closed (treat as stale) on any missing symbol or git
+    # read failure.
+    whole_files = {rel for _, rel, sym in parsed if sym is None}
+    symbol_entries = [(source, rel, sym) for source, rel, sym in parsed
+                      if sym is not None and rel in changed_set]
+    stale = []
+    for path in changed:
+        if path in whole_files:
+            stale.append(f"{path} (renamed to {renamed[path]})"
+                         if path in renamed else path)
+    for source, rel, sym in symbol_entries:
+        if rel in whole_files:
+            continue
+        if _symbol_changed(base, sha, rel, sym, git):
+            stale.append(f"{source} (renamed to {renamed[rel]})"
+                         if rel in renamed else source)
+    if not stale:
+        return []
+    return [f"{label} is stale: {', '.join(stale)} changed since"
             f" verified {sha[:7]} — re-verify it"]
+
+
+def _symbol_changed(base, sha, rel, symbol, git):
+    """True unless SYMBOL parses identically in git at SHA and HEAD
+    (fail-closed on any missing symbol, parse error, or git failure)."""
+    if not rel.endswith(".py") or not symbol:
+        return True
+    try:
+        old_text = git(base + ["show", f"{sha}:{rel}"])
+        new_text = git(base + ["show", f"HEAD:{rel}"])
+    except cli.CLI_FAILURES as err:
+        if isinstance(err, OSError):
+            raise
+        return True
+    old_ast = _extract_symbol(old_text, symbol)
+    new_ast = _extract_symbol(new_text, symbol)
+    return old_ast is None or new_ast is None or old_ast != new_ast
 
 
 def _shallow(base, git):

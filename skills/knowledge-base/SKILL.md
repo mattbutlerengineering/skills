@@ -97,8 +97,10 @@ research note, a lesson from this session):
    human rules), or **NOOP** (the source teaches nothing non-inferable —
    the most common correct answer). A source about a neighbouring
    subject is an ADD, never an UPDATE to the nearest page.
-3. Every added or updated claim cites a source path, and the page's
-   `verified:` becomes the commit you checked it against.
+3. Every added or updated claim cites a source path (or
+   `path/to/file.py#symbol` for a specific Python symbol to avoid
+   whole-file staleness noise), and the page's `verified:` becomes the
+   commit you checked it against.
 4. Present the list and stop. Apply only the items the user promotes.
    Never rewrite a whole page, and never file an answer to a chat
    question as a page without that promotion.
