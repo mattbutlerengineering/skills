@@ -205,7 +205,8 @@ in this pipeline's terms, ideas from open-source work —
 [caveman](https://github.com/JuliusBrussee/caveman) and
 [stop-slop](https://github.com/hardikpandya/stop-slop)
 — and each skill says what it borrowed. `review` borrowed jakubkrehel/skills'
-removed-side reading of a diff (MIT, restated).
+removed-side reading of a diff and BMAD-METHOD's verification-gap lens
+(both MIT, restated).
 
 The shared rules (run discovery, orientation table, soft gating, frontmatter
 conventions) live in [`docs/pipeline-protocol.md`](docs/pipeline-protocol.md).

@@ -23,11 +23,16 @@ arbitrate severity.
 3. **Scope the diff.** The review covers what this run changed — the diff
    since the run began, not the whole repo.
 
-4. **Review in five passes:**
+4. **Review in six passes:**
    - **Correctness** — logic errors, unhandled failure modes, edge cases the
      tests missed. For each suspected bug, state the concrete failure
      scenario (inputs → wrong behavior); a bug you can't scenario-ize is a
      hunch, not a finding.
+   - **Verification gaps** — apply `references/verification-gaps.md` to
+     check whether tests exist that would stay green if the change broke
+     (regression gap, missing-adoption gap, broken-verification gap,
+     stale-verification gap). File a finding only when you can name a
+     specific unguarded regression and why the tests stay green under it.
    - **Design** — does the code match `architecture.md`'s contracts and the
      codebase's existing patterns? Undocumented deviations are findings.
      So is a decision in the diff or the run's artifacts that passes the
@@ -65,10 +70,10 @@ arbitrate severity.
 6. **Load applicable standards.** Read the target repo's
    `docs/standards.json` if present — never the plugin's own copy beside
    this skill (an unbootstrapped repo has none yet — proceed). Filter to
-   statements whose `domain` matches what the diff touches: `factory` for
-   root-tool/`factory/**` changes, `pipeline` or `docs` for skill-body/
-   `docs/**` changes, `eval` for eval-set/harness changes. A finding that
-   matches a filtered statement cites its `slug`.
+   statements whose `domain` matches what the diff touches (`pipeline` or
+   `docs` for skill-body/`docs/**` changes, `eval` for eval-set/harness
+   changes, or any repo-defined domain matching the changed paths). A
+   finding that matches a filtered statement cites its `slug`.
 
 7. **Rank and verify.** Order findings by severity (critical / major /
    minor). Re-read the code for each before writing it down — a false
