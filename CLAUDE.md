@@ -36,9 +36,9 @@ command, the exit codes and what the output is never evidence for.
 - Real model runs, which cost money and need the `claude` CLI:
   `trigger_eval.py`, `claude plugin eval`.
 - Free and offline, a review pre-pass and deliberately **not** a gate:
-  `one_owner.py`, `decompose_signals.py`, `eval_trends.py`,
-  `decompose_lessons.py`, `decompose_grade.py`, `voice_grade.py`,
-  `svg_check.py`.
+  `one_owner.py`, `test_canary.py`, `decompose_signals.py`,
+  `eval_trends.py`, `decompose_lessons.py`, `decompose_grade.py`,
+  `voice_grade.py`, `svg_check.py`.
 - `goal_metrics.py` needs `gh` (about a minute); free otherwise, and it
   writes only with `--append`.
 - `reap_worktrees.py` needs `git`, `gh` and `lsof`; it is a dry run

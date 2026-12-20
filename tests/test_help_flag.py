@@ -12,7 +12,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
 
 TOOLS = ("run_tests", "kb", "reap_worktrees", "md_claims", "svg_check",
          "fast_path", "one_owner", "eval_trends", "decompose_signals",
-         "decompose_lessons", "decompose_grade", "launch_demo")
+         "decompose_lessons", "decompose_grade", "launch_demo",
+         "test_canary")
 # These print their module docstring as the help text.
 DOCSTRING_TOOLS = ("npx_bundle",)
 

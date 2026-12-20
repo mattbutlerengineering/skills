@@ -91,5 +91,30 @@ class DomainTableTest(unittest.TestCase):
                 self.assertFalse(selected(path))
 
 
+class VerificationGapPassTest(unittest.TestCase):
+    """skills/review includes the verification-gap pass (four shapes +
+    concrete-regression evidence bar) and TEMPLATE records lenses-ran."""
+
+    SHAPES = ("regression gap", "missing-adoption gap",
+              "broken-verification gap", "stale-verification gap")
+
+    def test_reference_exists_and_names_all_four_shapes(self):
+        ref = REFS / "verification-gaps.md"
+        self.assertTrue(ref.is_file(), "missing verification-gaps.md")
+        text = ref.read_text(encoding="utf-8").lower()
+        for shape in self.SHAPES:
+            with self.subTest(shape=shape):
+                self.assertIn(shape, text)
+
+    def test_review_skill_and_template_wire_the_pass(self):
+        skill = (ROOT / "skills" / "review" / "SKILL.md").read_text(
+            encoding="utf-8")
+        template = (ROOT / "skills" / "review" / "TEMPLATE.md").read_text(
+            encoding="utf-8")
+        self.assertIn("references/verification-gaps.md", skill)
+        self.assertIn("lenses-ran:", template)
+        self.assertIn("verification-gaps", template)
+
+
 if __name__ == "__main__":
     unittest.main()

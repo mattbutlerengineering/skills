@@ -57,6 +57,7 @@ VERBS = {
     "reviewer-verdict": ("reviewer_verdict", "argv"),
     "run-tests": ("run_tests", "argv"),
     "svg-check": ("svg_check", "argv"),
+    "test-canary": ("test_canary", "argv"),
     "trace": ("trace", "argv"),
     "trigger-eval": ("trigger_eval", "argv"),
     "voice-grade": ("voice_grade", "argv"),

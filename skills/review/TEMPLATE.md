@@ -2,6 +2,7 @@
 stage: review
 run: product | feature:<slug>
 date: YYYY-MM-DD
+lenses-ran: correctness, verification-gaps, design, security, complexity, adr-compliance
 ---
 
 # Review: <title>
@@ -20,8 +21,9 @@ date: YYYY-MM-DD
 
 ## Passes with no findings
 
-<Which of correctness / design / security / complexity / ADR compliance
-came back clean, and which domain passes ran clean or were not selected.>
+<Which of correctness / verification gaps / design / security / complexity /
+ADR compliance came back clean, and which domain passes ran clean or were
+not selected.>
 
 ## Verdict
 

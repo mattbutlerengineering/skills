@@ -3,17 +3,10 @@
 Tools this repo keeps outside CI and outside `make check`. `CLAUDE.md`
 names them and points here; read a tool's entry before running it.
 
-On demand only (real model runs, costs money, never CI; all three need
+On demand only (real model runs, costs money, never CI; both need
 the `claude` CLI):
 
 - `python3 tools/trigger_eval.py` — routing eval
-- `python3 tools/charter_replay.py` — charter regression suite: golden fixture
-  work orders replayed against the role charters. Its scoring seam is pure
-  and injected, so CI covers degradation detection offline with recorded
-  transcripts; only the live replay costs money. `--control` also replays
-  each case with its charter's `## Must never` section deleted and fails
-  any case whose stripped run never fires a forbidden pattern (a trap the
-  model never takes guards nothing); it doubles the cost.
 - `claude plugin eval . --scaffold --model claude-sonnet-5
   --judge-model claude-haiku-4-5 --max-cost-usd 15 --no-publish
   --allow-tools Write Edit "Bash(python3 *)" "Bash(git *)"` — per-skill
@@ -28,6 +21,15 @@ the `claude` CLI):
 Also on demand, but free and needing nothing installed — a review
 pre-pass, deliberately **not** a gate:
 
+- `python3 tools/test_canary.py [--target module.ATTR ...]` — vacuous-test
+  canary (docs/kb/verification-survey-2026-12.md): empties each registered
+  collection (`lint.CHECKERS`, `protocol.STAGES`, `factory.VERBS`, etc.)
+  in an isolated child process without mutating source files on disk,
+  runs its owning test modules, and reports any collection that still
+  passes when empty (`SURVIVED`). Exit 0 when every target is killed, 1
+  on any survivor or probe error, 2 on bad usage. Free, offline, and
+  outside `make check`. `python3 tools/factory.py test-canary` is the
+  same tool.
 - `python3 tools/one_owner.py` — which facts this repo's own Python modules
   state twice (the same value in two modules, or two functions reading
   the same payload keys), as `one-owner:` problem strings. It is outside
@@ -72,12 +74,6 @@ pre-pass, deliberately **not** a gate:
   measurement, never a gate; the weekly `cost-report.yml` run also
   comments it on the report issue and commits the row (#2347).
   `python3 tools/factory.py goal-metrics` is the same tool.
-- `python3 tools/size_band_calibration.py` — each S/M/L band's past cost
-  error against its budget, from the cost ledger joined at read time to
-  the breakdown row's `size:`, beside its cost and re-plan rate. Free,
-  outside every gate and making no network call, like
-  `decompose_signals.py`. It refuses a band below the calibrate floor and
-  says so, and excludes unmetered rows with a count, never an estimate.
 - `python3 tools/decompose_lessons.py` — the Decompose lessons ledger (ADR-0113):
   contrast pairs of a hit run and a clean run, from the three outcome
   signals only, collapsed to voted, sourced lessons in

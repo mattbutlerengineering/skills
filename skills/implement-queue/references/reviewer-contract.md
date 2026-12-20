@@ -6,6 +6,7 @@ author is the independent second opinion. It catches what CI cannot:
 
 - **Hallucination**: code that runs but does not do what the issue asked.
 - **Regression**: tests removed or behaviour changed without a reason.
+- **Verification gap**: tests that exist yet would stay green if the change broke (skipped, mock-only, partial-match, or uncalled guard — name the concrete regression).
 - **Gate bypass**: lint, typecheck or test output misread as passing.
 - **Criteria gap**: acceptance criteria skipped or met poorly.
 
