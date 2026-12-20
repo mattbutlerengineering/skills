@@ -45,7 +45,10 @@ interviews — it does not draft.
    origin/main...<branch> -- docs/features docs/fixes` — the run
    artifacts the branch itself added, not the runs it inherited from
    main. A branch carrying run artifacts for the same surface is
-   something already doing this work. Reporting a
+   something already doing this work. Also search existing tracker
+   issues (`gh issue list --state all --search "<keywords>"`, when `gh`
+   is available) so a defect already filed or recently fixed is linked
+   or reused rather than opened twice. Reporting a
    check that could not run as a clean result is the one failure this
    step must never produce.
 
@@ -81,9 +84,9 @@ interviews — it does not draft.
    For a condition brief, cover instead: what is degraded, the evidence
    of degradation (build times, incident count, versions behind), the
    target state that would end the run, and the blast radius (it still
-   drives downstream scale). Detector M requires every `defect.md` to
-   fill Root-cause hypothesis and Ruled out too: write "n/a — condition
-   brief" there rather than leave the template placeholder.
+   drives downstream scale). Fill Root-cause hypothesis and Ruled out
+   too: write "n/a — condition brief" there rather than leaving the
+   template placeholder.
 
 6. **Decide re-entry depth.** A scoped fix with no design decisions
    re-enters at Implement; anything design-touching re-enters at
