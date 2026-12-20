@@ -6,7 +6,8 @@ that needs it. A phrase such as "this file", "above", "below" or
 
 1. **Head and CI.** Record the PR's head SHA once, here: `gh pr view <N> --json
    headRefOid`, or REST `gh api repos/{owner}/{repo}/pulls/<N> --jq
-   .head.sha`, or MCP `pull_request_read`. That SHA is the gated head,
+   .head.sha`, or MCP `pull_request_read` if present in the session's
+   tool list. That SHA is the gated head,
    the recorded head, and every later step uses it: the checks below,
    the fast-path classification, the `changed-files` list, the
    reviewer's worktree, the verdict comment and the `merge-command`.
@@ -95,6 +96,14 @@ that needs it. A phrase such as "this file", "above", "below" or
      re-dispatch.
    - A review that timed out or errored is recorded as `error`, never as
      `pass`.
+   - If the harness cannot spawn a distinct reviewer (for example,
+     subagent dispatch is absent in this session), treat it like a
+     **permission refusal**
+     ([cloud-sessions.md](cloud-sessions.md#a-capability-gap-is-not-a-permission-refusal)):
+     fail closed, never self-review or self-approve, post no verdict
+     comment or merge-trigger label, leave the PR open and unmerged, and
+     emit a clear status report handing the PR off for human or
+     distinct-session review.
 5. **Verdict.** Run the `verdict` hook on the universal reviewer's
    `score`, passed as one quoted argument and only after it reads as a
    usable score, a bare finite number from 0 to 10 (the score is the
@@ -133,3 +142,13 @@ that needs it. A phrase such as "this file", "above", "below" or
    `needs-review` and no merge). After a re-review, file its `deferred`
    findings as the retry policy says, before the Merge
    policy or the retry runs. They never change the verdict.
+   If the session's runtime or an auto-mode classifier refuses posting
+   the verdict comment, posting a fast-path comment (step 3), or
+   applying a merge-trigger label (for example, an `"Undermining
+   Oversight"` refusal on a self-authored review marker or label), treat
+   it like a **permission refusal**
+   ([cloud-sessions.md](cloud-sessions.md#a-capability-gap-is-not-a-permission-refusal)):
+   fail closed, stop trying alternate routes (no REST, MCP, or
+   other-tool workaround, and never bypass or self-approve), leave the
+   PR open and unmerged, and emit a clear status report handing the PR
+   off for human or distinct-session review.
