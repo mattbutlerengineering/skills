@@ -705,8 +705,9 @@ def selftest():
         expect("E stamped", gates.check_scaffold_sync(root),
                "tools/factory/gates.py does not match", "hand-edited")
         (stamped / "gates.py").unlink()
-        # the discriminator is gates.py itself, so removing it un-stamps the
-        # tree — a second tool proves the missing-destination leg instead
+        expect("E missing gates.py", gates.check_scaffold_sync(root),
+               "tools/factory/gates.py is in the payload but missing here",
+               "partial stamp")
         (factory / "tools" / "factory" / "cli.py").write_text(
             "# payload\n", encoding="utf-8")
         (stamped / "gates.py").write_text("# payload\n", encoding="utf-8")
@@ -716,11 +717,16 @@ def selftest():
                "tools/factory/cli.py is in the payload but missing here",
                "partial stamp")
 
-    # E: a tools-only stamp has no mirror by design (#941).
+    # E: a tools-only stamp has no mirror by design (#941), and deleting
+    # tools/factory/gates.py still fires rather than blinding E.
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         tools_only_fixture(root)
         expect_clean("E tools-only", gates.check_scaffold_sync(root))
+        (root / "tools" / "factory" / "gates.py").unlink()
+        expect("E tools-only missing gates.py",
+               gates.check_scaffold_sync(root),
+               "tools/factory/gates.py is in the payload but missing here")
 
     # J: the taxonomy is the repo's to curate, so a pruned label must be
     # caught here — the alternative is finding out when CI flips it.
@@ -771,6 +777,12 @@ def selftest():
             "title": "WO-0003: detector B",
             "body": "WO-0003 (PRD-0001) Fixes: #108"}})
         expect_clean("B clean", gates.check_pr_traceability(root, env))
+        for label, body in (("B fenced", "```\nWO-0003\nCloses #108\n```\n"),
+                            ("B quoted", "> WO-0003\n> Closes #108\n")):
+            env = pr_event_fixture(root, {"pull_request": {
+                "title": "fix: quoted", "body": body}})
+            expect(label, gates.check_pr_traceability(root, env),
+                   "cites no work-order id", "no Closes #N link")
 
     # P: a PR that rewrites, deletes and renames eval records fires once
     # per change; one that only adds a record stays silent.
@@ -788,6 +800,17 @@ def selftest():
         eval_records_commit(root, {"evals/results/trigger-2026-01-05.json":
                                    "{}\n"})
         expect_clean("P append", gates.check_eval_append_only(root, env))
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        env = eval_records_fixture(root)
+        replaced = root / EVAL_RECORDS[0]
+        replaced.unlink()
+        replaced.symlink_to(Path(EVAL_RECORDS[1]).name)
+        git = gates.git_runner
+        git(["add", EVAL_RECORDS[0]], cwd=root)
+        git(["commit", "-qm", "symlink replace"], cwd=root)
+        expect("P symlink", gates.check_eval_append_only(root, env),
+               f"{EVAL_RECORDS[0]} had its file type changed")
 
     # H: the planted-defect side.
     with tempfile.TemporaryDirectory() as tmp:
@@ -850,6 +873,14 @@ def selftest():
                "demo/architecture.md:3 unresolved")
         if any("prd.md:3" in p for p in problems):
             failures.append(f"N: a quoted marker fired, got {problems}")
+        # Multi-backtick span quoting a fence must not swallow a live marker
+        # after it on the same line.
+        (root / "docs" / "features" / "demo" / "prd.md").write_text(
+            "---\nid: PRD-0001\n---\n"
+            "Use `` ``` `` before [NEEDS CLARIFICATION: real] and `ok`\n",
+            encoding="utf-8")
+        expect("N multi-backtick", gates.check_needs_clarification(root),
+               "demo/prd.md:4 unresolved")
 
     # O: an uncited, unwaived PRD section fires; the same section with a
     # declared waiver passes.

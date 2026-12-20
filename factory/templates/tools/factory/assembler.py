@@ -239,7 +239,8 @@ def charter_band(agents_dir, role):
     if problem:
         return None, [f"asm: {problem}"]
     fields = parse_frontmatter(text) or {}
-    band = (fields.get("route") or "").strip()
+    raw_route = fields.get("route")
+    band = raw_route.strip() if isinstance(raw_route, str) else ""
     if band:
         return band, []
     return None, [f"asm: charter factory-{role} declares no route: band"]

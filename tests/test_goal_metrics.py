@@ -390,11 +390,14 @@ class MainTest(unittest.TestCase):
             "goal: 1 problem(s)",
         ])
 
-    def test_the_pr_read_spans_the_window_plus_the_hindsight(self):
+    def test_the_pr_read_spans_the_window_and_issues_span_hindsight(self):
         fake = FakeGh(gh_answers([]))
         self.run_main(["--days", "7", "--owner", "o"], fake)
-        listing = next(c for c in fake.calls if c[:2] == ["pr", "list"])
-        self.assertIn("merged:>=2026-11-03", listing)
+        pr_listing = next(c for c in fake.calls if c[:2] == ["pr", "list"])
+        issue_listing = next(
+            c for c in fake.calls if c[:2] == ["issue", "list"])
+        self.assertIn("merged:>=2026-11-17", pr_listing)
+        self.assertIn("closed:>=2026-11-03", issue_listing)
 
     def test_a_full_window_is_a_problem(self):
         prs = [pr(n, 2, ["tools/a.py"]) for n in range(3)]
@@ -408,6 +411,30 @@ class MainTest(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("goal: gh pr list returned a full 3-entry window",
                       out)
+
+    def test_fixes_pr_none_opts_out_of_file_overlap_escape_fallback(self):
+        older = pr(1, 20, ["skills/idea/SKILL.md"])
+        fix = pr(2, 15, ["skills/idea/SKILL.md"],
+                 title="fix: pre-existing typo", body="Fixes-PR: none\n")
+        self.assertFalse(goal_metrics.escaped(older, [older, fix]))
+
+    def test_null_owner_or_title_and_missing_trailing_newline_append(self):
+        owner, problems = goal_metrics.read_owner(
+            lambda args: '{"owner": null}')
+        self.assertIsNone(owner)
+        self.assertEqual(problems, ["goal: gh repo view returned no owner login"])
+        self.assertFalse(goal_metrics.names({"title": None, "body": None}, 1))
+        with tempfile.TemporaryDirectory() as tmp:
+            ledger = Path(tmp) / "goal-metrics.jsonl"
+            ledger.write_text('{"prior": 1}', encoding="utf-8")
+            code, _ = self.run_main(
+                ["--owner", "o", "--append", str(ledger)],
+                FakeGh(gh_answers([])))
+            self.assertEqual(code, 0)
+            lines = ledger.read_text(encoding="utf-8").splitlines()
+            self.assertEqual(len(lines), 2)
+            self.assertEqual(json.loads(lines[0]), {"prior": 1})
+            self.assertEqual(json.loads(lines[1])["owner"], "o")
 
 
 if __name__ == "__main__":

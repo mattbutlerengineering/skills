@@ -107,10 +107,37 @@ class TestPlan(unittest.TestCase):
         self.assertIsNone(result)
         self.assertEqual(problems, ["release: git failed: boom"])
 
+    def test_protocol_and_runtime_root_files_owe_a_release(self):
+        for path in ("docs/pipeline-protocol.md", "CONTEXT.md",
+                     "docs/standards.json", "package.json"):
+            with self.subTest(path=path):
+                git = fake_git(commits=[("fix: runtime doc", [path])])
+                result, problems = release_due.plan(git)
+                self.assertEqual(problems, [])
+                self.assertEqual(result["new"], "0.29.1")
+
+    def test_malformed_or_non_object_plugin_json_is_a_problem(self):
+        for raw, fragment in (("not json", "not valid JSON"),
+                              ("[]", "not a JSON object")):
+            with self.subTest(raw=raw):
+                result, problems = release_due.plan(fake_git(plugin=raw))
+                self.assertIsNone(result)
+                self.assertTrue(any(fragment in p for p in problems), problems)
+
+    def test_unicode_decode_error_from_git_is_a_problem(self):
+        def bad_utf8(args):
+            raise UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid")
+        result, problems = release_due.plan(bad_utf8)
+        self.assertIsNone(result)
+        self.assertTrue(any("release: git failed:" in p for p in problems),
+                        problems)
+
 
 class TestReleaseWorkflow(unittest.TestCase):
     """GitHub did not apply `Closes #N` when the workflow's own token
-    merged the release PR (#2480), so the workflow closes it itself."""
+    merged the release PR (#2480), so the workflow closes it itself, and
+    dispatches npx-branch.yml after merge because GITHUB_TOKEN pushes
+    start no push workflows."""
 
     def test_it_closes_the_release_issue_after_merging(self):
         text = (Path(__file__).resolve().parents[1]
@@ -118,6 +145,21 @@ class TestReleaseWorkflow(unittest.TestCase):
         merge = text.index('gh pr merge "$NUMBER"')
         self.assertIn("closingIssuesReferences", text[merge:])
         self.assertIn('gh issue close "$issue"', text[merge:])
+        self.assertIn("gh workflow run npx-branch.yml", text[merge:])
+
+    def test_harness_manifests_are_shipped_in_goal_metrics_and_gated(self):
+        import conductor_merge
+        import fast_path
+        import goal_metrics
+        self.assertEqual(release_due.PLUGIN_MIRRORS,
+                         conductor_merge.PLUGIN_MIRRORS)
+        for path in (release_due.PLUGIN, *release_due.PLUGIN_MIRRORS,
+                     ".agents/plugins/marketplace.json",
+                     ".claude-plugin/marketplace.json"):
+            with self.subTest(path=path):
+                self.assertTrue(goal_metrics.is_shipped(path))
+                self.assertTrue(fast_path.is_gate_path(path))
+                self.assertTrue(path.startswith(release_due.SHIPPED_PREFIXES))
 
 
 class TestApplyVersion(unittest.TestCase):

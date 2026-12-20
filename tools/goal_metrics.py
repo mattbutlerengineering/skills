@@ -35,14 +35,16 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from cli import CLI_FAILURES, detail, gh_read, gh_runner, report
+from cli import CLI_FAILURES, append_line, detail, gh_read, gh_runner, report
 
 LABEL = "goal"
 WINDOW = 1000
 HINDSIGHT = 14
 SUNSET_DAYS = 60
 DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
-SHIPPED_PREFIXES = ("skills/", ".claude-plugin/", "factory/templates/")
+SHIPPED_PREFIXES = ("skills/", ".claude-plugin/", ".antigravity-plugin/",
+                    ".codex-plugin/", ".agents/", "factory/templates/",
+                    "output-styles/", "vendor/")
 SHIPPED_FILES = ("docs/pipeline-protocol.md",)
 # No `commits`: gh nests commit authors under each page of 100 PRs, past
 # GraphQL's 500,000-node ceiling, so commit logins are a REST read per
@@ -51,6 +53,7 @@ PR_FIELDS = ("number,title,body,createdAt,mergedAt,files,"
              "closingIssuesReferences,reviews,comments")
 COMMIT_READERS = 8
 FIXES_PR = re.compile(r"^Fixes-PR:\s*#(\d+)", re.MULTILINE)
+FIXES_NONE = re.compile(r"^Fixes-PR:\s*none\b", re.MULTILINE | re.IGNORECASE)
 FIX_TITLE = re.compile(r"^fix(\([^)]*\))?!?:")
 
 
@@ -91,12 +94,14 @@ def touched_by(record, owner):
 
 def names(fix, number):
     """Whether merged PR `fix` names PR `number` as the one it repairs."""
-    text = f"{fix.get('title') or ''}\n{fix.get('body') or ''}"
+    title = fix.get("title") or ""
+    body = fix.get("body") or ""
+    text = f"{title}\n{body}"
     # `#12` must not match inside `#123`: the reference ends at a non-digit.
-    if fix["title"].startswith("Revert") and re.search(
+    if title.startswith("Revert") and re.search(
             rf"#{number}(?!\d)", text):
         return True
-    return str(number) in FIXES_PR.findall(fix.get("body") or "")
+    return str(number) in FIXES_PR.findall(body)
 
 
 def escaped(record, later):
@@ -109,8 +114,11 @@ def escaped(record, later):
             continue
         if names(fix, record["number"]):
             return True
-        if (FIX_TITLE.match(fix["title"])
-                and not FIXES_PR.search(fix.get("body") or "")
+        title = fix.get("title") or ""
+        body = fix.get("body") or ""
+        if (FIX_TITLE.match(title)
+                and not FIXES_PR.search(body)
+                and not FIXES_NONE.search(body)
                 and files & shipped_files(fix)):
             return True
     return False
@@ -129,7 +137,7 @@ def compute(prs, issue_created, owner, now, days):
     product = [p for p in in_window if shipped_files(p)]
     judged = [p for p in product if parse_time(p["mergedAt"])
               <= now - timedelta(days=HINDSIGHT)]
-    escapes = sorted(p["number"] for p in judged if escaped(p, prs))
+    escapes = sorted(p["number"] for p in judged if escaped(p, in_window))
     leads = [lead_hours(p, issue_created) for p in product]
     unattended = [p for p in product if not touched_by(p, owner)]
     return {
@@ -224,7 +232,11 @@ def read_owner(run):
                    LABEL, run=run, expect=dict)
     if read.value is None:
         return None, read.problems
-    return read.value["owner"]["login"], []
+    owner = read.value.get("owner")
+    login = owner.get("login") if isinstance(owner, dict) else None
+    if not isinstance(login, str) or not login:
+        return None, [f"{LABEL}: gh repo view returned no owner login"]
+    return login, []
 
 
 def read_commits(run, number):
@@ -253,12 +265,13 @@ def with_commits(run, prs, start):
         problems
 
 
-def read_window(run, since):
+def read_window(run, pr_since, issue_since=None):
+    issue_since = issue_since or pr_since
     prs = gh_read(["pr", "list", "--state", "merged", "--search",
-                   f"merged:>={since}", "--json", PR_FIELDS],
+                   f"merged:>={pr_since}", "--json", PR_FIELDS],
                   "gh pr list", LABEL, run=run, window=WINDOW)
     issues = gh_read(["issue", "list", "--state", "all", "--search",
-                      f"closed:>={since}", "--json", "number,createdAt"],
+                      f"closed:>={issue_since}", "--json", "number,createdAt"],
                      "gh issue list", LABEL, run=run, window=WINDOW)
     problems = prs.problems + issues.problems
     if problems:
@@ -281,8 +294,10 @@ def main(argv=None, run=gh_runner, now=None):
                        else read_owner(run))
     if problems:
         return report(LABEL, problems)
-    since = (now - timedelta(days=args.days + HINDSIGHT)).strftime("%Y-%m-%d")
-    prs, created, problems = read_window(run, since)
+    pr_since = (now - timedelta(days=args.days)).strftime("%Y-%m-%d")
+    issue_since = (now - timedelta(days=args.days + HINDSIGHT)).strftime(
+        "%Y-%m-%d")
+    prs, created, problems = read_window(run, pr_since, issue_since)
     if not problems:
         prs, problems = with_commits(run, prs,
                                      now - timedelta(days=args.days))
@@ -296,8 +311,11 @@ def main(argv=None, run=gh_runner, now=None):
     row = json.dumps(metrics, sort_keys=True)
     print(markdown(metrics) if args.markdown else row)
     if args.append:
-        with args.append.open("a", encoding="utf-8") as ledger:
-            ledger.write(row + "\n")
+        try:
+            append_line(args.append, row)
+        except OSError as err:
+            return report(LABEL, [f"{LABEL}: cannot append to {args.append}:"
+                                  f" {detail(err)}"])
     return report(LABEL, [])
 
 

@@ -33,12 +33,14 @@ PLUGIN_MIRRORS = (".antigravity-plugin/plugin.json",
 SHIPPED_PREFIXES = ("skills/", "tools/", "factory/", "output-styles/",
                     "vendor/", ".claude-plugin/", ".antigravity-plugin/",
                     ".codex-plugin/", ".agents/")
+SHIPPED_FILES = ("docs/pipeline-protocol.md", "CONTEXT.md",
+                 "docs/standards.json", "package.json")
 RECORD = "\x1e"
 VERSION = re.compile(r'("version"\s*:\s*")([^"]*)(")')
 SEMVER = re.compile(r"(\d+)\.(\d+)\.(\d+)")
 FEAT = re.compile(r"feat(\([^)]*\))?!?:")
 FAILURES = (subprocess.CalledProcessError, subprocess.TimeoutExpired,
-            OSError)
+            OSError, UnicodeDecodeError)
 
 
 def git_runner(args):
@@ -81,12 +83,19 @@ def plan(git):
         if not base:
             return None, [f"release: no commit ever changed the plugin"
                           f" version in {PLUGIN}"]
-        current = json.loads(git(["show", f"HEAD:{PLUGIN}"]).stdout
-                             ).get("version")
+        raw = git(["show", f"HEAD:{PLUGIN}"]).stdout
         shipped = [subject for subject, files in _commits(git, base)
-                   if any(f.startswith(SHIPPED_PREFIXES) for f in files)]
+                   if any(f.startswith(SHIPPED_PREFIXES) or f in SHIPPED_FILES
+                          for f in files)]
     except FAILURES as err:
         return None, [f"release: git failed: {_detail(err)}"]
+    try:
+        data = json.loads(raw)
+    except (ValueError, RecursionError) as err:
+        return None, [f"release: {PLUGIN} is not valid JSON: {err}"]
+    if not isinstance(data, dict):
+        return None, [f"release: {PLUGIN} is not a JSON object"]
+    current = data.get("version")
     parts = SEMVER.fullmatch(current) if isinstance(current, str) else None
     if parts is None:
         return None, [f"release: plugin version {current!r} is not"

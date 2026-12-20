@@ -172,9 +172,8 @@ OWNER_PLACEHOLDER = "@<owner>"
 # detector ships to every stamped repo, so its import must resolve
 # there too. human_gates.py is the gate
 # vocabulary and the stay partition (ADR-0056), and it ships for that same
-# reason and not optionally: gate_digest.py and rejection_mining.py both
-# ship and both import it as a bare sibling, so a stamped repo without it
-# is a broken stamp. No Makefile target invokes it,
+# reason and not optionally: gate_digest.py ships and imports it as a bare
+# sibling, so a stamped repo without it is a broken stamp. No Makefile target invokes it,
 # so product_form never has occasion to respell it — but it would, since
 # that respelling is derived from this table rather than from a second
 # list that could fall behind it. validator.yml is
@@ -202,7 +201,6 @@ MIRRORS = (
     ("tools/cost_report.py", "tools/factory/cost_report.py", identity),
     ("tools/human_gates.py", "tools/factory/human_gates.py", identity),
     ("tools/gate_digest.py", "tools/factory/gate_digest.py", identity),
-    ("tools/rejection_mining.py", "tools/factory/rejection_mining.py", identity),
     ("tools/work_queue.py", "tools/factory/work_queue.py", identity),
     ("tools/standards_index.py", "tools/factory/standards_index.py", identity),
     ("tools/conductor.py", "tools/factory/conductor.py", identity),
@@ -758,7 +756,15 @@ def update(source, target, tools_only=False):
     copies, problems = payload_copies(source, target, tools_only)
     if problems:
         return [], [], problems
-    for rel in retired_files(source, target):
+    target_root = target.resolve()
+    retired = retired_files(source, target)
+    escapes = [f"factory-init: retired path {rel} escapes the stamp target"
+               for rel in retired
+               if not (target / rel).resolve().is_relative_to(target_root)
+               or (target / rel).is_symlink()]
+    if escapes:
+        return [], [], escapes
+    for rel in retired:
         try:
             (target / rel).unlink()
         except OSError as err:
@@ -772,8 +778,13 @@ def update(source, target, tools_only=False):
             continue
         path = target / dest
         if path.exists() and not is_factory_owned(dest):
-            if path.read_bytes() != payload_bytes(src):
-                kept.append(dest.as_posix())
+            try:
+                if path.read_bytes() != payload_bytes(src):
+                    kept.append(dest.as_posix())
+            except OSError as err:
+                return written, sorted(kept), [
+                    f"factory-init: cannot read {dest.as_posix()}:"
+                    f" {err.strerror or err}"]
             continue
         problem = _land(target, dest, _content(src, dest, records))
         if problem:

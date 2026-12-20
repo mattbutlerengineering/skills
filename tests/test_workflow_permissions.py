@@ -225,19 +225,30 @@ class TestWorkflowPermissions(unittest.TestCase):
                 self.assertIn(job, found[name], name)
 
     def test_a_dropped_grant_is_what_this_catches(self):
-        """The defect, replayed against the assertion rather than the
-        tree: #297's shape is a grant that quietly goes missing, and the
-        mirror-lockstep tests that appear to cover it stop firing as soon
-        as the edit runs `factory_init.py update-manifest` like the
-        contributing procedure says to."""
-        perms, why = EXPECTED["cost-report.yml"]["report"]
-        without = {k: v for k, v in perms.items() if k != "issues"}
-        with self.assertRaises(self.failureException):
-            self.assertEqual(without, perms, why)
+        """Exercise job_permissions() on mutated workflow YAML: dropping
+        a job-level grant, dropping a top-level grant, or adding a write
+        grant must all change the parsed dict and fail equality."""
+        import tempfile
+        source = (WORKFLOWS / "cost-report.yml").read_text(encoding="utf-8")
+        expected, why = EXPECTED["cost-report.yml"]["report"]
+        with tempfile.TemporaryDirectory() as tmp:
+            dropped = Path(tmp) / "cost-report.yml"
+            dropped.write_text(
+                source.replace("  issues: write\n", "", 1), encoding="utf-8")
+            parsed_dropped = job_permissions(dropped)["report"]
+            self.assertNotIn("issues", parsed_dropped)
+            with self.assertRaises(self.failureException):
+                self.assertEqual(parsed_dropped, expected, why)
 
-
-if __name__ == "__main__":
-    unittest.main()
+            job_override = Path(tmp) / "job-override.yml"
+            job_override.write_text(
+                "permissions:\n  contents: read\njobs:\n  a:\n"
+                "    permissions:\n      contents: write\n      issues: write\n"
+                "    steps: []\n  b:\n    steps: []\n", encoding="utf-8")
+            self.assertEqual(job_permissions(job_override), {
+                "a": {"contents": "write", "issues": "write"},
+                "b": {"contents": "read"},
+            })
 
 
 class TestCharterReplayCredential(unittest.TestCase):
@@ -252,3 +263,7 @@ class TestCharterReplayCredential(unittest.TestCase):
         self.assertIn(
             "CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}",
             step)
+
+
+if __name__ == "__main__":
+    unittest.main()

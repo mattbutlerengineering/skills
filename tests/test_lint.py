@@ -155,7 +155,9 @@ def make_clean_tree(root):
         "Honor the `ux:` field in `prd.md` frontmatter, the `re-entry:`"
         " field in `defect.md` frontmatter, the `outcome:` field in"
         " `release.md` frontmatter, the `users-observed:` field in"
-        " `retro.md` frontmatter, and the Implement checkbox rule.\n\n"
+        " `retro.md` frontmatter, the `signal-source:` field in"
+        " `retro.md` frontmatter, `summary.md` compaction, and the"
+        " Implement checkbox rule.\n\n"
         + "\n".join(f"   - {stage} → the `{stage}` skill"
                     for stage in lint.routed_order()) + "\n",
         encoding="utf-8")
@@ -1735,7 +1737,9 @@ class TestRouterConditionals(CheckerTreeTest):
         return ("Honor the `ux:` field in `prd.md` frontmatter, the"
                 " `re-entry:` field in `defect.md` frontmatter, the"
                 " `outcome:` field in `release.md` frontmatter, the"
-                " `users-observed:` field in `retro.md` frontmatter, and the"
+                " `users-observed:` field in `retro.md` frontmatter, the"
+                " `signal-source:` field in `retro.md` frontmatter,"
+                " `summary.md` compaction, and the"
                 " Implement checkbox rule.\n\n"
                 + "\n".join(f"   - {s} → the `{s}` skill"
                             for s in lint.routed_order()))
@@ -1753,15 +1757,29 @@ class TestRouterConditionals(CheckerTreeTest):
             "Honor the `ux:` field in `prd.md` frontmatter, the"
             " `re-entry:` field in `defect.md` frontmatter, the"
             " `outcome:` field in `release.md` frontmatter, the"
-            " `users-observed:` field in `retro.md` frontmatter, and the"
+            " `users-observed:` field in `retro.md` frontmatter, the"
+            " `signal-source:` field in `retro.md` frontmatter,"
+            " `summary.md` compaction, and the"
             " Implement checkbox rule.",
             "Honor the `re-entry:` field in `defect.md` frontmatter, the"
-            " `outcome:` field in `release.md` frontmatter and the"
-            " `users-observed:` field in `retro.md` frontmatter.")
+            " `outcome:` field in `release.md` frontmatter, the"
+            " `users-observed:` field in `retro.md` frontmatter, the"
+            " `signal-source:` field in `retro.md` frontmatter, and"
+            " `summary.md` compaction.")
         self.write(body)
         self.assertEqual(lint.check_router_conditionals(self.root), [
             "router names no 'ux' conditional (`ux:` field in `<file>`)",
             "router names no Implement checkbox rule"])
+
+    def test_dropped_signal_source_and_summary_compaction_are_flagged(self):
+        body = self.clean_body().replace(
+            " the `signal-source:` field in `retro.md` frontmatter,", ""
+        ).replace(" `summary.md` compaction,", "")
+        self.write(body)
+        self.assertEqual(lint.check_router_conditionals(self.root), [
+            "router names no 'signal-source' conditional"
+            " (`signal-source:` field in `<file>`)",
+            "router names no 'summary.md' compaction rule"])
 
     def test_a_dropped_ship_outcome_conditional_is_flagged(self):
         """Issue #942: the router's fourth conditional. A release.md whose
@@ -2369,6 +2387,44 @@ class TestEntryPointRefusesArguments(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertIn("usage: python3 tools/lint.py", result.stdout)
                 self.assertNotIn("problem(s)", result.stdout)
+
+
+class TestAuditHardening(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        make_clean_tree(self.root)
+
+    def test_oversized_skill_md_is_flagged(self):
+        path = self.root / "skills" / "idea" / "SKILL.md"
+        path.write_text(path.read_text(encoding="utf-8")
+                        + ("x" * (lint.SKILL_BODY_BUDGET + 10)),
+                        encoding="utf-8")
+        problems = lint.check_skill_size(self.root)
+        self.assertEqual(len(problems), 1)
+        self.assertIn("over the 20000-byte budget", problems[0])
+
+    def test_unreferenced_skill_reference_file_is_flagged(self):
+        orphan = self.root / "skills" / "idea" / "references" / "draft.md"
+        orphan.parent.mkdir(parents=True, exist_ok=True)
+        orphan.write_text("# Draft\n", encoding="utf-8")
+        self.assertEqual(lint.check_unused_skill_assets(self.root), [
+            "skills/idea/references/draft.md is not referenced by any "
+            "markdown file in the skill"])
+
+    def test_malformed_protocol_table_artifact_cell_is_flagged(self):
+        proto = self.root / "docs" / "pipeline-protocol.md"
+        text = proto.read_text(encoding="utf-8")
+        proto.write_text(
+            text.replace("| prd | `prd.md` |", "| prd | `prd-wrong.md` |")
+                .replace("| ship | `release.md` |", "| ship | wrong.md |"),
+            encoding="utf-8")
+        problems = lint.check_protocol_tables(self.root)
+        self.assertTrue(any("'prd'" in p and "prd-wrong.md" in p
+                            for p in problems), problems)
+        self.assertTrue(any("'ship'" in p and "wrong.md" in p
+                            for p in problems), problems)
 
 
 if __name__ == "__main__":

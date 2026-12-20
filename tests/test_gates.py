@@ -4129,8 +4129,8 @@ class TestWorkflowRunStepInvariant(unittest.TestCase):
 
     WORKFLOWS = Path(__file__).resolve().parents[1] / ".github" / "workflows"
     EXPECTED = {"assembler.yml", "charter-replay.yml", "cost-report.yml",
-                "design.yml", "gate-digest.yml", "sweeps.yml",
-                "validator.yml"}
+                "design.yml", "gate-digest.yml", "npx-branch.yml",
+                "pages.yml", "release.yml", "sweeps.yml", "validator.yml"}
 
     # Each entry is a step's first non-comment line, exact. Each is a
     # deliberate hole in the make-only invariant and carries the reason it
@@ -4222,8 +4222,9 @@ class TestWorkflowRunStepInvariant(unittest.TestCase):
             'gh pr merge "$NUMBER" --squash --delete-branch'
             ' --match-head-commit "$SHA"',
             # the merge's push starts no workflow (GITHUB_TOKEN), so main's
-            # new tip gets its `check` (ADR-0138)
+            # new tip gets its `check` (ADR-0138) and rebuilds the npx branch
             "gh workflow run validator.yml",
+            "gh workflow run npx-branch.yml",
             # closes the release PR's tracker issue (#2480): a gh read
             # feeding a gh mutation, nothing to compute in make
             'for issue in $(gh pr view "$NUMBER" --json closingIssuesReferences'
@@ -4251,11 +4252,6 @@ class TestWorkflowRunStepInvariant(unittest.TestCase):
             # text to a file in a step with no secret, deliberately not a
             # make target — make imports its env as make variables
             "printf '%s' \"$HANDED_OVER\" > \"$RUNNER_TEMP/findings.txt\"",
-            # the dispatched-PR path (WO-0030): synthesizes the webhook
-            # payload from the REST API so the make steps read
-            # GITHUB_EVENT_PATH identically on both trigger paths — a gh
-            # read plus env glue, no computation to move into make
-            'gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR}" \\',
         ),
         "assembler.yml": (
             # the gate-3 hand-off (WO-0030): GITHUB_TOKEN-authored PRs
@@ -4292,14 +4288,26 @@ class TestWorkflowRunStepInvariant(unittest.TestCase):
         paths = sorted(list(self.WORKFLOWS.glob("*.yml"))
                        + list(self.WORKFLOWS.glob("*.yaml")))
         names = {path.name for path in paths}
-        self.assertLessEqual(self.EXPECTED, names,
-                             "a known workflow file is missing")
+        self.assertEqual(self.EXPECTED, names,
+                         "workflow set drifted from EXPECTED")
         for path in paths:
             text = path.read_text(encoding="utf-8")
-            for step in offending_run_steps(
-                    text, self.ALLOWED.get(path.name, ())):
+            allowed = self.ALLOWED.get(path.name, ())
+            for step in offending_run_steps(text, allowed):
                 self.fail(f"{path.name}: run step neither goes through"
                           f" make nor is allowlisted:\n{step}")
+            all_steps = offending_run_steps(text, ())
+            first_lines = {
+                next((line.strip() for line in step.splitlines()
+                      if line.strip() and not line.strip().startswith("#")),
+                     "")
+                for step in all_steps
+            }
+            for entry in allowed:
+                self.assertIn(
+                    entry, first_lines,
+                    f"{path.name}: stale ALLOWED entry matches no step: "
+                    f"{entry!r}")
 
     def test_the_helper_flags_a_drifting_step(self):
         # The guard itself, not just the current tree: a tool invoked
@@ -4463,6 +4471,29 @@ class TestSelftest(unittest.TestCase):
                     "SUMMARY_ZERO_COUNT", regex)
                 self.assertEqual(code, 1)
                 self.assertEqual(labels, {"H none skipped"})
+
+
+class TestStalenessDirectoryCache(unittest.TestCase):
+    def test_check_staleness_lists_each_directory_once(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            docs = root / "docs"
+            docs.mkdir()
+            for i in range(5):
+                (docs / f"t{i}.md").write_text("# Target\n", encoding="utf-8")
+            (docs / "index.md").write_text(
+                "\n".join(f"- [t{i}](t{i}.md)" for i in range(5)) + "\n",
+                encoding="utf-8")
+            real_listdir = os.listdir
+            seen = []
+
+            def counting(path):
+                seen.append(Path(path))
+                return real_listdir(path)
+
+            with mock.patch("os.listdir", side_effect=counting):
+                self.assertEqual(gates.check_staleness(root), [])
+            self.assertEqual(len(seen), len(set(seen)), seen)
 
 
 if __name__ == "__main__":

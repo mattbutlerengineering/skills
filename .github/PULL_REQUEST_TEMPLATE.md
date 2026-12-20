@@ -8,6 +8,7 @@ Grammar and traps: docs/kb/pr-body-contract.md.
 -->
 No work order:
 Closes #
+<!-- Optional for fix: PRs (ADR-0135 escape rate): Fixes-PR: #N (or Fixes-PR: none for a pre-existing defect) -->
 
 ## What / why
 

@@ -381,6 +381,10 @@ def check_skills(root):
 # not a skill runs (#2411). A repo budget, far under protocol's Pi limit,
 # which stays the loader's hard contract so older trees still load.
 DESCRIPTION_BUDGET = 300
+# Post-compaction re-attachment clips long SKILL.md files past ~20,000
+# bytes (docs/kb/skills-repos-survey-2026-12-12.md): keep every skill's
+# Rules section safely inside that ceiling by moving detail to references/.
+SKILL_BODY_BUDGET = 20000
 
 
 def check_description_budget(root):
@@ -396,6 +400,22 @@ def check_description_budget(root):
             problems.append(
                 f"skills/{slug}/SKILL.md description is {len(description)} "
                 f"chars, over the {DESCRIPTION_BUDGET}-char budget")
+    return problems
+
+
+def check_skill_size(root):
+    """Each SKILL.md fits SKILL_BODY_BUDGET bytes so late sections (such
+    as Rules) cannot be clipped after context compaction."""
+    problems = []
+    for slug in list(ALL_SKILLS) + extra_skills(root):
+        path = protocol.skill_path(root, slug)
+        if not path.is_file():
+            continue
+        size = len(path.read_bytes())
+        if size > SKILL_BODY_BUDGET:
+            problems.append(
+                f"skills/{slug}/SKILL.md is {size} bytes, over the "
+                f"{SKILL_BODY_BUDGET}-byte budget (move detail to references/)")
     return problems
 
 
@@ -668,6 +688,7 @@ def check_skill_assets(root):
             return False
 
     known = set(ALL_SKILLS + extra_skills(root))
+    referenced = set()
 
     def sibling_problems(slug, skill_dir):
         text = (skill_dir / "SKILL.md").read_text(encoding="utf-8")
@@ -685,6 +706,8 @@ def check_skill_assets(root):
             elif not ships(target.parent, target.name):
                 problems.append(f"skills/{slug}/SKILL.md names {ref!r}, "
                                 "which does not exist")
+            else:
+                referenced.add(target.resolve())
         return problems
 
     def problems_for(slug):
@@ -704,10 +727,49 @@ def check_skill_assets(root):
                 elif not ships(target.parent, target.name):
                     problems.append(f"skills/{slug}/{source} names {ref!r}, "
                                     "which does not exist")
+                else:
+                    referenced.add(target)
         return problems
 
-    return [p for slug in ALL_SKILLS + extra_skills(root)
-            for p in problems_for(slug)]
+    slugs = ALL_SKILLS + extra_skills(root)
+    return [p for slug in slugs for p in problems_for(slug)]
+
+
+def check_unused_skill_assets(root):
+    """Every file shipped under a skill's references/ or assets/ directory
+    is referenced by at least one skill markdown file. Prevents dead draft
+    references from shipping inert while lint stays green."""
+    slugs = ALL_SKILLS + extra_skills(root)
+    known = set(slugs)
+    referenced = set()
+    for slug in slugs:
+        skill_dir = root / "skills" / slug
+        if not (skill_dir / "SKILL.md").is_file():
+            continue
+        text = (skill_dir / "SKILL.md").read_text(encoding="utf-8")
+        for match in SIBLING_ASSET.finditer(text):
+            sibling, rest = match.group(1), match.group(2)
+            if sibling in known:
+                referenced.add((root / "skills" / sibling / rest).resolve())
+        for path in sorted(skill_dir.rglob("*.md")):
+            for _, named in named_files(root, path, skill_dir):
+                referenced.add(named.resolve())
+    problems = []
+    for slug in slugs:
+        skill_dir = root / "skills" / slug
+        if not (skill_dir / "SKILL.md").is_file():
+            continue
+        for subdir in ("references", "assets"):
+            folder = skill_dir / subdir
+            if not folder.is_dir():
+                continue
+            for asset in sorted(folder.rglob("*")):
+                if asset.is_file() and asset.resolve() not in referenced:
+                    rel = asset.relative_to(skill_dir).as_posix()
+                    problems.append(
+                        f"skills/{slug}/{rel} is not referenced by any "
+                        "markdown file in the skill")
+    return problems
 
 
 def check_templates(root):
@@ -797,6 +859,8 @@ ROUTER_CONDITIONALS = (("ux", "prd.md", protocol._ux_skipped),
                       ("re-entry", "defect.md", protocol._re_entry_architect),
                       ("outcome", "release.md", protocol._ship_reached),
                       ("users-observed", "retro.md",
+                       protocol._retro_populated),
+                      ("signal-source", "retro.md",
                        protocol._retro_populated))
 
 # "the `<field>:` field in `<file>`" — the phrase this repo's own prose
@@ -878,6 +942,9 @@ def check_router_conditionals(root):
                             f" {filename} — the router prose is stale")
     if "Implement checkbox" not in text:
         problems.append("router names no Implement checkbox rule")
+    if f"`{protocol.COMPACTED_SUMMARY}`" not in text:
+        problems.append(f"router names no {protocol.COMPACTED_SUMMARY!r}"
+                        " compaction rule")
     return problems
 
 
@@ -1101,7 +1168,7 @@ def doc_table(text, heading):
             continue
         cell = ARTIFACT_CELL.match(artifact)
         rows.append((stage.lower().replace(" ", "-"),
-                     cell.group(1) if cell else None))
+                     cell.group(1) if cell else artifact.strip()))
     return rows
 
 
@@ -1146,7 +1213,7 @@ def check_protocol_tables(root):
             f"protocol doc gives stage {stage!r} artifact {named!r}; "
             f"protocol.py reads {artifact!r}"
             for (stage, named), (_, artifact) in zip(rows, table)
-            if named is not None and named != artifact)
+            if stage != "implement" and named != artifact)
     return problems
 
 
@@ -1366,8 +1433,9 @@ def check_ledger_counts(root):
 CHECKERS = (check_manifest, check_plugin_skills,
             check_pi_package, check_grok_marketplace,
             check_antigravity_plugin, check_codex_plugin, check_skills,
-            check_description_budget,
-            check_skill_authors, check_skill_recitals, check_skill_assets, check_templates,
+            check_description_budget, check_skill_size,
+            check_skill_authors, check_skill_recitals, check_skill_assets,
+            check_unused_skill_assets, check_templates,
             check_router, check_router_conditionals,
             check_readme_skills, check_readme_no_orphans,
             check_readme_figure, check_protocol,

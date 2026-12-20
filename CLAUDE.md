@@ -23,9 +23,11 @@ prioritization rule: ADR-0135.
   serially, and what a stamped repo runs.
 - `python3 tools/lint.py` — exit 0 / output matching `lint: 0 problem(s)`
 - `python3 tools/kb.py drift` — instruction-file drift in `CLAUDE.md`,
-  `AGENTS.md` and `.claude/rules` (dangling paths, roster tables, slash
-  commands; ADR-0078), output matching `drift: 0 problem(s)`; root-only,
-  a stamped repo's Makefile drops the line
+  `AGENTS.md`, `GEMINI.md`, `.claude/rules` and `.agents/rules`
+  (dangling paths, roster tables, slash commands; ADR-0078), output
+  matching `drift: 0 problem(s)`; root-only, a stamped repo's Makefile
+  drops the line
+  <!-- drift-ignore: GEMINI.md -->
 - `python3 tools/gates.py && python3 tools/gates.py --selftest` — factory drift
   detectors (roster in `gates.py`'s module docstring; B skips locally
   without a PR event payload, but the selftest exercises it), output

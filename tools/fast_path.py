@@ -44,10 +44,11 @@ import cli
 # payload keep a human merge), ADR-0121's instruction docs and
 # ADR-0122's autorun brief. Basenames match at any depth.
 GATE_PREFIXES = ("docs/adr/", "docs/design/", "factory/templates/",
-                 ".github/", "docs/factory/")
+                 ".github/", ".claude/", "docs/factory/")
 GATE_NAMES = ("prd.md", "architecture.md", "autorun-brief.md")
-GATE_FILES = (".claude-plugin/plugin.json", ".antigravity-plugin/plugin.json",
-              ".codex-plugin/plugin.json", "docs/pipeline-protocol.md",
+GATE_FILES = (".claude-plugin/plugin.json", ".claude-plugin/marketplace.json",
+              ".antigravity-plugin/plugin.json", ".codex-plugin/plugin.json",
+              ".agents/plugins/marketplace.json", "docs/pipeline-protocol.md",
               "docs/standards.json")
 LOW_RISK_PREFIX = "docs/"
 USAGE = ("usage: python3 tools/fast_path.py <base> <head>\n"

@@ -118,43 +118,21 @@ file's Rules section.
    The default's reads, wait and re-run:
    [preflight.md](references/preflight.md#step-2-the-default-preflight-read).
 3. Read every open PR (`gh pr list --state open --limit 1000 --json number,title,headRefOid,labels,body`;
-   cloud twin in [the list above](references/cloud-sessions.md)). The REST twin is paged, so read every
-   page of `gh api 'repos/{owner}/{repo}/pulls?state=open&per_page=100'`
-   (`.head.sha` is the head). A list that may be truncated (its count
-   equals the limit, or a page is missing) fails closed: claim nothing
-   and report it. A PR belongs to this queue when it closes an issue
-   carrying `in-progress`, `has-pr`, `needs-review`, `agent-failed` or
-   `stealable` and its body has no `Driver:` line naming a driver other
-   than `implement-queue`; every other PR is foreign (another agent's, a
-   bot's, a routine's). Under `source: work-orders` the `wo:*` rule in
-   [work-orders.md](references/work-orders.md#which-open-prs-are-this-queues)
-   replaces this one. A PR whose `Driver:` line names another driver
-   is that driver's, which claimed its issue through
-   [the claim step](references/claim.md). A PR the evidence says must
-   not merge (the third cause below) or that is
-   [parked on merge denial](#merge-policy) is never gated, re-run toward green
-   or merged by this queue
-   in any CI state, a revert someone else re-ran to green included; it
-   is reported. Unfinished PRs come before new issues: green ones go to
-   the Phase 2 gate, pending ones wait, failed ones of this queue get
-   fixed or their issue labelled `agent-failed`, which stops them blocking
-   ([the `agent-failed` cause](references/preflight.md#step-3-failed-pr-causes-and-settled-green-prs)). A foreign green PR goes
-   to the Phase 2 gate unchanged, because the gate and the Merge policy
-   run per PR and protect any PR. A foreign failed PR is never fixed by
-   this queue unless a ready issue says so, is reported, and does not
-   block claiming. Never fixed means never edited, pushed to or
-   updated; the infrastructure re-run of the last cause below applies to
-   a foreign PR too, whichever of the no-linked-issue and held causes it
-   matched, unless it matches the must-not-merge cause: it is not a fix,
-   and the PR stays foreign and non-blocking whatever the outcome. Claim
-   nothing new while a failed PR of this queue is
-   open and matches none of the causes below. This is the protocol's
-   "Open pull requests first" pre-flight
+   cloud twin in [the list above](references/cloud-sessions.md), REST
+   paged at `per_page=100` — a possibly truncated list fails closed:
+   claim nothing and report it). Unfinished PRs come before new issues:
+   green PRs go to the Phase 2 gate, pending ones wait, and failed PRs
+   of this queue get fixed or their issue labelled `agent-failed`
+   (claiming nothing new while an unexempted failed PR of this queue is
+   open). Ownership (`Driver:`, `wo:*` in
+   [work-orders.md](references/work-orders.md#which-open-prs-are-this-queues),
+   [claim.md](references/claim.md)), foreign PR handling, must-not-merge
+   and [parked-on-merge-denial](#merge-policy) exclusions, failed-PR
+   causes, and settled green PRs live in
+   [preflight.md](references/preflight.md#step-3-failed-pr-causes-and-settled-green-prs).
+   This is the protocol's "Open pull requests first" pre-flight
    (`../../docs/pipeline-protocol.md`) with this skill's mechanics;
    merges still follow the Merge policy below.
-
-   The causes, and when a green PR is settled:
-   [preflight.md](references/preflight.md#step-3-failed-pr-causes-and-settled-green-prs).
 
 4. Look for another queue session, and report it before claiming:
    [preflight.md](references/preflight.md#step-4-another-queue-session).
@@ -290,45 +268,18 @@ The consent never covers a PR that:
 - changes a file `gate_paths` matches, judged on the `changed-files`
   hook's list (below).
 
-**The changed-file list.** The `gate_paths` check reads one source, the
-`changed-files` hook, and only that source. Its list holds every file
-the PR changes, and a rename or move counts as **both** its old path and
-its new one: a gate-path file moved to an ungated path is a change to a
-gate path. With no hook the default in the table above applies: the
-REST file list, whose entry count (a rename is one entry) is checked
-against the PR's `changed_files` count. A list that reports only a
-rename's destination, a list whose entry count differs from that count (the endpoint stops at 3000 files and
-flags no truncation), a list the source capped or paged short, a list
-read in part, an empty list for a PR that changes files, and a source
-that failed or is unavailable all fail closed: the PR needs a human
-merge. Read it at the recorded head: the REST list is the PR's current
-files, so read the PR's head again after it, and a head that differs
-fails closed too. Never fill a gap in the list
-from the PR body, its title, or the author's account of what changed.
-
-A merge the session's runtime, auto-mode classifier, or the Owner
-refuses (a permission refusal) is not retried by any route — including
-the no-`--auto` fallback — for the rest of the session. Comment the
-derived verdict line ([step 5](references/gate.md)) on the PR and report
-it as awaiting a human merge. An HTTP 403 `GitHub GraphQL not available
-from Claude Code sessions`, or `spawn gh ENOENT`, is a capability gap,
-not a refusal: [run the twin](references/cloud-sessions.md#a-capability-gap-is-not-a-permission-refusal).
-Any other 403 is a refusal. A `--auto` rejection solely because a green,
-gated PR is already `CLEAN` ("Pull request is in clean status") or the
-repository does not have auto-merge enabled is neither a permission
-refusal nor a head mismatch: apply the single direct-merge fallback
-under `merge-command` above (keeping `--squash --match-head-commit <sha>`),
-never on red, pending, or unproven CI or a moved head.
-
-**Parked on a refusal (#2056).** The refusal outlives the session: end
-that comment with `<!-- merge-denied: <head-sha> -->`, the gated head.
-A later session reading the PR in Phase 0 treats a PR whose newest such
-marker names its current head as **parked on merge denial**: it is not
-gated again and its merge is not re-attempted, by any route, and the
-report counts it ("N PRs parked on merge denial") instead of listing a
-fresh attempt. A new head SHA, a changed `hold_labels` or label set, or
-the Owner's word that the runtime now allows the merge ends the park;
-the PR then goes through the gate as any other.
+**The changed-file list and merge-denial parking.** A rename counts as
+**both** its old and new paths, the REST entry count is checked against
+`changed_files`, and any gap or error must fail closed. An HTTP 403
+`GitHub GraphQL not available from Claude Code sessions` (or `spawn gh
+ENOENT`) is a capability gap, not a permission refusal; a `--auto`
+rejection solely because a green, gated PR is already `CLEAN` (or the
+repo lacks auto-merge) takes the single direct-merge fallback under
+`merge-command` (keeping `--squash --match-head-commit <sha>`), never on
+a refusal or unproven CI. See
+[gate.md](references/gate.md#the-changed-file-list) for the full
+changed-files, refusal, and `<!-- merge-denied: <head-sha> -->` parking
+rules.
 
 ## Phase 3: Merge train
 

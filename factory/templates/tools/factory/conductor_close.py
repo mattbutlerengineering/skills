@@ -235,7 +235,8 @@ def trend(rows, total):
 def scorecards_cli(root, args):
     """`scorecards [N]`: print each metric across the last N scored
     batches (TREND_BATCHES by default) with its latest change."""
-    if len(args) > 1 or (args and not args[0].isdigit()) \
+    if len(args) > 1 or (args and not (args[0].isascii()
+                                       and args[0].isdigit())) \
             or (args and int(args[0]) < 1):
         return None
     rows, problems = history(root)

@@ -194,13 +194,16 @@ def resolve_link(root, doc, target):
     return Path(doc).parent / path
 
 
-def link_target_problem(root, path):
+def link_target_problem(root, path, dir_cache=None):
     """None when PATH (a resolve_link result) names something inside
     ROOT whose every component matches an on-disk name exactly, case
     included; else the reason it does not: "outside the repo" or "no
     such path". exists() alone is the host's answer, and a
     case-insensitive filesystem (macOS) finds `readme.md` for
-    `README.md` where Linux CI and GitHub do not."""
+    `README.md` where Linux CI and GitHub do not.
+
+    When `dir_cache` (a dict) is passed, directory listings are cached
+    per directory as frozensets for the lifetime of that pass."""
     # Both sides normalised, never resolved: resolving one and not the
     # other breaks under a symlinked root (macOS's /var -> /private/var).
     base = Path(os.path.normpath(Path(root).absolute()))
@@ -210,11 +213,16 @@ def link_target_problem(root, path):
         return "outside the repo"
     here = base
     for part in rel.parts:
-        try:
-            names = os.listdir(here)
-        except OSError:
-            return "no such path"
-        if part not in names:
+        if dir_cache is not None and here in dir_cache:
+            names = dir_cache[here]
+        else:
+            try:
+                names = frozenset(os.listdir(here))
+            except OSError:
+                names = None
+            if dir_cache is not None:
+                dir_cache[here] = names
+        if names is None or part not in names:
             return "no such path"
         here = here / part
     return None
@@ -965,10 +973,11 @@ def parse_run(root, scannable=()):
         prd_text = guarded_text(run / "prd.md")
         prd_fields = ((parse_frontmatter(prd_text) or {})
                       if prd_text is not None else {})
+        raw_prd_id = prd_fields.get("id")
         runs.append({
             "path": run,
             "breakdown": breakdown,
-            "prd_id": prd_fields.get("id"),
+            "prd_id": raw_prd_id if isinstance(raw_prd_id, str) else None,
             "prd": None if prd_text is None else prd_text.splitlines(),
             "prd_date": prd_fields.get("date"),
             "architecture": guarded_lines(run / "architecture.md"),

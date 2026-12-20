@@ -213,7 +213,8 @@ def parse_args(argv, cpu_count):
         flag = rest.pop(0)
         if flag == "--record":
             record = True
-        elif flag == "-j" and rest and rest[0].isdigit() and int(rest[0]) > 0:
+        elif (flag == "-j" and rest and rest[0].isascii()
+              and rest[0].isdigit() and int(rest[0]) > 0):
             workers = int(rest.pop(0))
         else:
             return None

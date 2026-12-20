@@ -1681,11 +1681,12 @@ class TestSameCallHeredoc(unittest.TestCase):
 
     def test_a_body_holding_its_own_heredoc_snippet_is_judged_on_the_text(self):
         """The file text, not the placeholder the masking leaves behind:
-        a snippet holding both required lines satisfies B on its own."""
-        passing = "```\n$(cat <<'B'\nWO-0003\nCloses #9\nB\n)\n```"
+        a body carrying a fenced heredoc snippet plus its required lines
+        satisfies B on its own."""
+        passing = "```\n$(cat <<'B'\ninner\nB\n)\n```\nWO-0003\nCloses #9"
         self.assertEqual(gates.pr_body_problems(passing + "\n"), [])
         self.assertEqual(run(self.write(passing) + self.READ), (0, []))
-        failing = "```\n$(cat <<'B'\ninner\nB\n)\n```\n" + self.BAD
+        failing = "```\n$(cat <<'B'\nWO-0003\nCloses #9\nB\n)\n```\n" + self.BAD
         self.assertEqual(run(self.write(failing) + self.READ),
                          refused(failing + "\n"))
         self.assert_note(self.write(passing, delim="EOF") + self.READ,
