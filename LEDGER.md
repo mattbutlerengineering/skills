@@ -26,12 +26,10 @@ Trigger-eval results inform description quality but never graduate maturity
 | operate | used-once | feature:seed-backlog dogfood run (issue #7), closed 2026-07-06 | 4/4 — [2026-10-10](evals/results/trigger-2026-10-10-3.json) |
 | capture | used-once | maintenance:the-reviewer-token-runs-agent-code (docs/fixes/the-reviewer-token-runs-agent-code/), PR #923 merged by the Owner 2026-10-15 (ADR-0140) | 3/4 — [2026-10-10](evals/results/trigger-2026-10-10-3.json) |
 | autorun | used-once | maintenance:the-reviewer-token-runs-agent-code (docs/fixes/the-reviewer-token-runs-agent-code/autorun-brief.md), PR #923 merged by the Owner 2026-10-15 (ADR-0140) | 3/5 — [2026-10-10](evals/results/trigger-2026-10-10-3.json) |
-| factory-init | draft | — | 3/4 — [2026-10-10](evals/results/trigger-2026-10-10-3.json) |
 | doctor | draft | — | 7/7 — [2026-10-10](evals/results/trigger-2026-10-10-3.json) |
 | animated-diagram | draft | — | 3/4 — [2026-10-10](evals/results/trigger-2026-10-10-3.json) |
 | pipeline-board | draft | — | 3/3 — [2026-10-10](evals/results/trigger-2026-10-10-3.json) |
 | assembly-line | draft | — | — |
-| conduct | draft | — | — |
 | audit | draft | — | 10/11 — [2026-10-10](evals/results/trigger-2026-10-10-3.json) |
 | deepen | draft | — | 6/8 — [2026-10-10](evals/results/trigger-2026-10-10-3.json) |
 | automate | draft | — | 5/6 — [2026-10-10](evals/results/trigger-2026-10-10-3.json) |

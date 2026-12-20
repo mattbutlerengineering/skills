@@ -26,11 +26,11 @@ import sys
 from pathlib import Path
 
 import decompose_signals
-import factory_config
 from cli import CLI_FAILURES, detail, read_file, report, runner, write_atomic
 
 LABEL = "decompose-lessons"
 USAGE = "python3 tools/decompose_lessons.py [update]"
+DEFAULT_CALIBRATE_FLOOR = 5
 LESSONS_PATH = "docs/factory/decompose-lessons.jsonl"
 # Measured 2026-10-23 (ADR-0116): a worst-case lesson line is 838 bytes and
 # a realistic file about 6.5 KB, with a 5,336-byte header over 41 runs.
@@ -658,7 +658,7 @@ def update(root, run, measure=decompose_signals.measure):
 # Comparison: re-plan pooled (sum of count over sum of items_at_d) over
 # observed-label measurable runs, treated against untreated. Descriptive
 # only: at present volume one re-plan moves the rate about 4 points, so no
-# significance is claimed, and the floor is factory_config's.
+# significance is claimed, and the floor is DEFAULT_CALIBRATE_FLOOR.
 
 def _pool(runs):
     """(re-plans, items, run count) summed over replan values."""
@@ -735,12 +735,8 @@ def render(pair_list, lessons, comparison, records):
 
 def _status(root, run, measure):
     """(lines, runs read, problems) for the read-only report."""
-    config, problems = factory_config.load(root)
-    floor, floor_problems = (None, []) if problems else \
-        factory_config.resolve_calibrate_floor(config)
-    lessons, _, file_problems = load(Path(root) / LESSONS_PATH,
-                                     LESSONS_PATH)
-    problems = problems + floor_problems + file_problems
+    floor = DEFAULT_CALIBRATE_FLOOR
+    lessons, _, problems = load(Path(root) / LESSONS_PATH, LESSONS_PATH)
     if problems:
         return [], 0, problems
     result, problems = measure(root, run)

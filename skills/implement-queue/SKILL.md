@@ -1,6 +1,6 @@
 ---
 name: implement-queue
-description: Use to drain a backlog of ready GitHub issues or work orders with nobody present — "work the queue", a scheduled routine; parallel worktrees, reviewed PRs. Not conduct (Owner answers in session), autorun (one run) or implement (one item).
+description: Use to drain a backlog of ready GitHub issues with nobody present — "work the queue", a scheduled routine; parallel worktrees, reviewed PRs. Not autorun (one run) or implement (one item).
 metadata:
   author: Matt Butler
 ---
@@ -11,7 +11,7 @@ Drain a repo's `ready` issues: parallel implementation, serial merging.
 This skill is the loop; the repo's **queue profile** supplies every
 fact about that repo. It is the unattended one of the three skills that
 drive work; the README's "Driving a run: which one" table says when
-`autorun` or `conduct` fits instead.
+`autorun` fits instead.
 
 ```
 Phase 0: Pre-flight   main green? open PRs first

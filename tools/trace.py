@@ -20,7 +20,7 @@ both ends' dates. Read-only: it writes nothing.
 
 Everything from files and git runs offline. Issue history (opened and
 closed dates, label flips, issues citing the run) is the one online
-input; it goes through cli's gh port and human_gates.read_timelines.
+input; it goes through cli's gh port and read_timelines.
 With CI set, or when gh fails, the report says in one line that issue
 history was not read, and still exits 0.
 
@@ -38,8 +38,6 @@ from datetime import date, datetime, timezone
 from pathlib import Path
 
 from cli import CLI_FAILURES, detail, gh_read, read_file, report, runner
-from cost_ledger import ISSUE_KEY
-from human_gates import read_timelines
 from knowledge_plane import (ADR_TOKEN, CLOSES_TOKEN, PRD_TOKEN, WO_TOKEN,
                              adr_paths, adr_records, breakdown_rows,
                              parse_run, sanitize, status_head, unfenced,
@@ -48,6 +46,7 @@ from protocol import (MAINTENANCE_STAGE_ARTIFACTS, STAGE_ARTIFACTS,
                       parse_frontmatter, run_ref)
 
 LABEL = "trace"
+ISSUE_KEY = re.compile(r"#[1-9][0-9]*")
 DEFAULT_BUDGET = 4096
 ISSUE_WINDOW = 100
 NO_DATE = "-" * 10
@@ -60,9 +59,59 @@ FEEDBACK_STAGES = {"verify", "review", "ship", "operate"}
 # The ADR's own `- Date:` line: the start of its validity window, and
 # the end of the window of any ADR it supersedes.
 ADR_DATE = re.compile(r"^-\s*Date:\s*(\d{4}-\d{2}-\d{2})\b")
-# one-owner: cost_ledger.AT_DATE (ADR-0061) — the --since argument's shape,
-# not a ledger row's at field; the pattern is shared, the fact is not
+# The --since argument's shape (YYYY-MM-DD).
 DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
+
+
+def _parse_ts(iso):
+    return datetime.fromisoformat(iso.replace("Z", "+00:00"))
+
+
+def _is_timestamp(value):
+    if not isinstance(value, str):
+        return False
+    try:
+        return _parse_ts(value).tzinfo is not None
+    except ValueError:
+        return False
+
+
+def _utc_z(iso):
+    return _parse_ts(iso).astimezone(timezone.utc).strftime(
+        "%Y-%m-%dT%H:%M:%SZ")
+
+
+def read_timelines(numbers, run, label, slug="{owner}/{repo}"):
+    """({issue number: [(utc_ts, kind, label_name)]}, problems) for each
+    issue in `numbers`, read through the injected gh runner."""
+    events, problems = {}, []
+    for number in numbers:
+        path = f"repos/{slug}/issues/{number}/timeline"
+        read = gh_read(["api", path, "--paginate", "--slurp"],
+                       f"gh api timeline for #{number}", label=label, run=run)
+        problems.extend(read.problems)
+        if read.value is None:
+            continue
+        timeline = [ev for page in read.value for ev in page]
+        admitted, refused = [], 0
+        for ev in timeline:
+            kind = ev.get("event")
+            if kind not in ("labeled", "unlabeled"):
+                continue
+            name = (ev.get("label") or {}).get("name")
+            if not name:
+                continue
+            if _is_timestamp(ev.get("created_at")):
+                admitted.append((_utc_z(ev["created_at"]), kind, name))
+            else:
+                refused += 1
+        if refused:
+            noun = "event" if refused == 1 else "events"
+            problems.append(
+                f"{label}: timeline for #{number} refused {refused} label"
+                f" {noun} with an invalid timestamp")
+        events[number] = admitted
+    return events, problems
 
 
 def valid_day(text):

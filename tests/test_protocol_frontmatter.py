@@ -405,7 +405,6 @@ class TestOneFenceDefinition(unittest.TestCase):
     second definition anywhere in tracked Python fails this count."""
 
     def test_the_exact_count_map(self):
-        import gates
         counts = {}
         for rel, source in _tracked_non_test_python():
             found = fence_definitions(source)
@@ -413,14 +412,8 @@ class TestOneFenceDefinition(unittest.TestCase):
                 counts[rel] = sorted(found)
         self.assertEqual(counts, {
             "tools/protocol.py": [r"^---\s*$"],
-            "factory/templates/tools/factory/protocol.py": [r"^---\s*$"],
             # Not a fence: the markdown table separator row lint skips.
             "tools/lint.py": ["---"],
-            # Not a fence: a markdown thematic break, which lets an HTML
-            # block open on the next line (gates.THEMATIC_BREAK).
-            "tools/gates.py": [gates.THEMATIC_BREAK.pattern],
-            "factory/templates/tools/factory/gates.py": [
-                gates.THEMATIC_BREAK.pattern],
         })
 
     def test_the_detector_sees_each_copy_shape(self):
@@ -438,10 +431,8 @@ class TestOneFenceDefinition(unittest.TestCase):
                 self.assertEqual(len(fence_definitions(source)), 1)
 
     def test_the_known_non_owners_count_zero(self):
-        import gates
         non_owners = {
-            "setext underline": (
-                f"SETEXT_UNDERLINE = re.compile({gates.SETEXT_UNDERLINE.pattern!r})\n"),
+            "setext underline": 'SETEXT_UNDERLINE = re.compile(r"^ {0,3}(?:=+|-+)\\s*$")\n',
             "charter delimiters": 'PROMPT = """--- YOUR CHARTER ---\n"""\n',
             "frontmatter writer": 'text = "---\\nname: " + name\n',
         }

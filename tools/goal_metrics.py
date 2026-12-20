@@ -43,7 +43,7 @@ HINDSIGHT = 14
 SUNSET_DAYS = 60
 DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 SHIPPED_PREFIXES = ("skills/", ".claude-plugin/", ".antigravity-plugin/",
-                    ".codex-plugin/", ".agents/", "factory/templates/",
+                    ".codex-plugin/", ".agents/",
                     "output-styles/", "vendor/")
 SHIPPED_FILES = ("docs/pipeline-protocol.md",)
 # No `commits`: gh nests commit authors under each page of 100 PRs, past

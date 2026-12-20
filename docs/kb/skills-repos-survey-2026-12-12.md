@@ -1,8 +1,8 @@
 ---
 summary: Survey of Pocock's skills, superpowers, spec-kit, anthropics/skills (2026-12-12): only lesson kept is a SKILL.md size guard, since implement-queue's Rules section sits past byte 20,000.
 sources: docs/adr/0135-project-goal-and-prioritization.md, skills/implement-queue/SKILL.md, tools/lint.py
-verified: 1520344c4aaeb6e838dbb3ca33748b5886a11f40
-related: pr-body-contract
+verified: 192bf07
+related: verification-survey-2026-12
 checked-against: the GitHub API commit and release-note text of four repos on 2026-12-12; not reproduced locally, and no repo's scripts were run
 checked: 2026-12-12
 max-age: 90d

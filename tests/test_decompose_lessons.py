@@ -1283,21 +1283,19 @@ class TestFrontDoor(TempFile):
         self.assertFalse(self.file.exists())
 
     def test_the_comparison_uses_the_configured_floor(self):
-        (self.dir / ".github" / "factory.json").write_text(
-            json.dumps({"conductor": {"calibrate_floor": 1}}))
         git = GitFake(descended={TREATED})
-        code, lines = self.main([], [voter("feature:v"), CLEAN], git)
+        with mock.patch.object(dl, "DEFAULT_CALIBRATE_FLOOR", 1):
+            code, lines = self.main([], [voter("feature:v"), CLEAN], git)
         self.assertEqual(lines[1], (
             f"{PREFIX} re-plan treated 0/8 over 1 run(s), untreated 0/8"
             " over 1 run(s) (observed only; 0 unmeasurable); descriptive,"
             " treated not higher"))
 
     def test_a_zero_item_pool_prints_the_tail_and_exits_zero(self):
-        (self.dir / ".github" / "factory.json").write_text(
-            json.dumps({"conductor": {"calibrate_floor": 1}}))
         git = GitFake(descended={TREATED})
         zero = voter("feature:v", replan(0, 0, "observed"))
-        code, lines = self.main([], [zero, CLEAN], git)
+        with mock.patch.object(dl, "DEFAULT_CALIBRATE_FLOOR", 1):
+            code, lines = self.main([], [zero, CLEAN], git)
         self.assertEqual(code, 0)
         self.assertEqual(lines[1], (
             f"{PREFIX} re-plan treated 0/0 over 1 run(s), untreated 0/8"

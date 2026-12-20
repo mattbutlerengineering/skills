@@ -2,7 +2,7 @@
 summary: Two PRs can each pass CI and fail together; per-PR CI cannot see it — test the pair with merge-tree before merging in sequence.
 sources: .github/workflows/validator.yml, docs/adr/0082-the-pipeline-writes-adrs-at-its-stages.md
 verified: 3941d87113823bb7d8653cc6e47d7fdc385fa8ab
-related: main-unprotected, manifest-regen
+related: main-unprotected
 ---
 
 # Green alone, red together

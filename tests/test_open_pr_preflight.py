@@ -29,7 +29,7 @@ HAZARD_PAGE = "docs/kb/cross-pr-merge-hazards.md"
 # Every skill that can start new work: a run (next), a run's stages
 # (autorun), a batch (conduct), or a batch of queued items (the queue
 # skill, which stated the rule before it had one home).
-WORK_STARTING = ("next", "conduct", "autorun", "implement-queue")
+WORK_STARTING = ("next", "autorun", "implement-queue")
 
 
 def flat(text):
@@ -101,11 +101,6 @@ class TestWorkStartingSkillsRecite(unittest.TestCase):
         text = flat(skill_text("autorun"))
         self.assertLess(text.index(PREFLIGHT_HEADING.lower()),
                         text.index("dispatch one subagent"))
-
-    def test_conduct_reports_it_before_the_spend_ask(self):
-        text = flat(skill_text("conduct"))
-        self.assertLess(text.index(PREFLIGHT_HEADING.lower()),
-                        text.index("queues the spend ask"))
 
 
 if __name__ == "__main__":

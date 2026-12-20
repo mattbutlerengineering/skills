@@ -9,10 +9,6 @@ import unittest
 from pathlib import Path
 
 import knowledge_plane
-from gates_selftest import (clean_repo_fixture,
-                            evidence_honesty_defect_fixture,
-                            link_integrity_defect_fixture,
-                            wo_citation_defect_fixture)
 from knowledge_plane import (ADR_TOKEN, CLOSES_TOKEN, FIELD_LIMIT,
                              active_runs,
                              PRD_TOKEN, ROW, WO_TOKEN, Fence,
@@ -233,16 +229,6 @@ class TestParseRow(unittest.TestCase):
                 self.assertFalse(ROW.match(line))
                 self.assertFalse(protocol._CHECKBOX.search(line))
 
-    def test_the_checked_row_grammar_has_one_owner(self):
-        # ADR-0058 amends ADR-0039's roster from three owners to two.
-        # gates.MERGED_ROW was a fourth, identical to DONE_ROW in pattern
-        # AND flags. A re-added copy is the drift this pins.
-        import gates
-        self.assertFalse(
-            hasattr(gates, "MERGED_ROW"),
-            "gates.MERGED_ROW is back: the checked-row grammar has one"
-            " owner, knowledge_plane.row_done (ADR-0058)")
-
 
 class TestRunDirs(unittest.TestCase):
     def test_docs_root_plus_feature_and_fix_dirs_in_sorted_order(self):
@@ -401,12 +387,39 @@ class TestBreakdownFiles(unittest.TestCase):
             self.assertEqual(list(breakdown_files(Path(tmp))), [])
 
 
+def _write(path, text):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+
+
+def _wo_citation_fixture(root):
+    _write(root / "docs/features/demo/breakdown.md",
+           "- [ ] **WO-0001** task without citation — size:S\n")
+
+
+def _link_integrity_fixture(root):
+    _write(root / "docs/features/demo/prd.md", "---\nid: PRD-0001\n---\n# PRD\n")
+    _write(root / "docs/adr/0001-real.md", "# Real\n")
+
+
+def _evidence_fixture(root):
+    _write(root / "docs/features/demo/verification.md",
+           "# Verify\n\nSuite is green\n")
+    _write(root / "docs/features/gamed/verification.md", "# Gamed\n")
+
+
+def _clean_repo_fixture(root):
+    _write(root / "docs/features/demo/prd.md", "---\nid: PRD-0001\n---\n# PRD\n")
+    _write(root / "docs/features/demo/breakdown.md",
+           "- [ ] **WO-0001** task — size:S (PRD-0001 §Solution)\n")
+    _write(root / "docs/features/evidenced/verification.md", "# Verify\n")
+    _write(root / "docs/adr/0001-spine.md", "# Spine\n\n- Status: accepted\n")
+    _write(root / "docs/adr/README.md",
+           "| [0001](0001-spine.md) | Spine | accepted |\n")
+
+
 class TestParseRun(unittest.TestCase):
-    """parse_run (ADR-0039's amendment, issue #441 — expand phase only:
-    no detector reads this yet). Built through the SAME planted-defect
-    fixtures (gates_selftest.py) gates' detector tests and selftest() share
-    (issue #440's consolidation), not a fresh hand-typed tree — the
-    exact duplication #440 closed."""
+    """parse_run (ADR-0039's amendment, issue #441)."""
 
     def run_entry(self, root, parsed, rel):
         """The one run dict in parsed["runs"] at repo-relative `rel`."""
@@ -418,7 +431,7 @@ class TestParseRun(unittest.TestCase):
     def test_breakdown_matches_breakdown_files_exactly(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            wo_citation_defect_fixture(root)
+            _wo_citation_fixture(root)
             parsed = parse_run(root)
             expected = dict(breakdown_files(root))
             path = root / "docs/features/demo/breakdown.md"
@@ -432,7 +445,7 @@ class TestParseRun(unittest.TestCase):
     def test_prd_id_and_adr_files_from_link_integrity_fixture(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            link_integrity_defect_fixture(root)
+            _link_integrity_fixture(root)
             parsed = parse_run(root)
             self.assertEqual(
                 self.run_entry(root, parsed, "docs/features/demo")["prd_id"],
@@ -459,7 +472,7 @@ class TestParseRun(unittest.TestCase):
     def test_verification_text_captured_per_run_and_unreadable_is_flagged(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            evidence_honesty_defect_fixture(root)
+            _evidence_fixture(root)
             # Corrupt one of the fixture's four verification.md files —
             # the case check_evidence_honesty turns into its own
             # "H: ... cannot be read" problem string.
@@ -539,11 +552,9 @@ class TestParseRun(unittest.TestCase):
                               "artifact_problems": []})
 
     def test_scannable_defaults_to_empty_and_pays_no_i_o(self):
-        # No `scannable` argument: callers that never touch it (detectors
-        # A, G, H) do not pay for a walk they will not use.
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            wo_citation_defect_fixture(root)
+            _wo_citation_fixture(root)
             self.assertEqual(parse_run(root)["scannable"], [])
 
     def test_scannable_reads_each_given_path_once_in_order(self):
@@ -561,12 +572,9 @@ class TestParseRun(unittest.TestCase):
                 (first, ["first", "context"]), (second, ["second"])])
 
     def test_the_clean_repo_fixture_parses_without_error(self):
-        # The integration smoke fixture every detector's happy path
-        # shares (selftest's "clean tree" case) — parse_run must read it
-        # without raising and must see every artifact it plants.
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            clean_repo_fixture(root)
+            _clean_repo_fixture(root)
             parsed = parse_run(root)
             demo = self.run_entry(root, parsed, "docs/features/demo")
             self.assertIsNotNone(demo["breakdown"])

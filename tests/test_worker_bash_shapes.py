@@ -21,9 +21,6 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT / "tools"))
-
-import conductor_run  # noqa: E402
 
 OWNER = "skills/implement-queue/references/worker-bash-shapes.md"
 # The one sentence each reciter carries, verbatim, beside its citation.
@@ -39,31 +36,12 @@ RECITERS = {
     "skills/autorun/SKILL.md":
         "`../implement-queue/references/worker-bash-shapes.md`",
 }
-CONDUCT = "skills/conduct/SKILL.md"
-CONDUCT_CITE = "`../implement-queue/references/worker-bash-shapes.md`"
-# The block's distinctive lines: in the owner once, in no reciter.
-SHAPES = (
-    "One plain command per call: no heredoc, no `&&`, `||`, `;` or `|`"
-    " compound",
-    "Never `cd`. Name every file by its absolute path.",
-    "Write file content through the Write or Edit tool, never through"
-    " the shell",
-    "Run git as `git -C <absolute worktree path> <subcommand>`.",
-    "Run gh with `--repo <owner>/<repo>` on every call.",
-    "goes in a script written to the scratchpad directory and run as one"
-    " plain command",
-)
-# What conductor_run's brief must say in its own section.
-CONDUCT_SHAPES = ("One plain command per call", "no heredoc", "never `cd`",
-                  "Write or Edit", "never `git -C`",
-                  "one `python3 <absolute script path>` call")
 # Files that prescribe a merge command an agent copies.
 MERGE_PROSE = ("skills/implement-queue/SKILL.md",
                "skills/implement-queue/references/profile-migration.md",
                "skills/implement-queue/references/merge-train.md",
                "skills/implement-queue/references/cloud-sessions.md",
-               "skills/conduct/SKILL.md", ".claude/implement-queue.md",
-               "docs/factory/merge-train-routine.md")
+               ".claude/implement-queue.md")
 
 
 def flat(rel):
@@ -78,21 +56,28 @@ def norm(sentence):
     return " ".join(sentence.split()).lower()
 
 
+# The block's distinctive lines: in the owner once, in no reciter.
+SHAPES = (
+    "One plain command per call: no heredoc, no `&&`, `||`, `;` or `|`"
+    " compound",
+    "Never `cd`. Name every file by its absolute path.",
+    "Write file content through the Write or Edit tool, never through"
+    " the shell",
+    "Run git as `git -C <absolute worktree path> <subcommand>`.",
+    "Run gh with `--repo <owner>/<repo>` on every call.",
+    "goes in a script written to the scratchpad directory and run as one"
+    " plain command",
+)
+
+
 class TheOwnerStatesTheShapes(unittest.TestCase):
     def test_each_shape_occurs_once_and_in_the_owner(self):
-        files = [OWNER, *RECITERS, CONDUCT]
+        files = [OWNER, *RECITERS]
         for shape in SHAPES:
             counts = {rel: flat(rel).count(norm(shape)) for rel in files}
             with self.subTest(shape=shape):
                 self.assertEqual((sum(counts.values()), counts[OWNER]),
                                  (1, 1), counts)
-
-    def test_the_owner_names_conducts_variant(self):
-        text = flat(OWNER)
-        for needle in ("conductor_run.compose_brief", "`## bash shapes`",
-                       "never `git -c`", "--allowedtools"):
-            with self.subTest(needle=needle):
-                self.assertIn(needle, text)
 
 
 class TheDispatchersRecite(unittest.TestCase):
@@ -103,24 +88,8 @@ class TheDispatchersRecite(unittest.TestCase):
                 self.assertEqual(text.count(norm(RECITAL)), 1)
                 self.assertIn(cited, text)
 
-    def test_conduct_cites_the_owner(self):
-        self.assertIn(CONDUCT_CITE, flat(CONDUCT))
-
     def test_the_cited_owner_ships(self):
         self.assertTrue((ROOT / OWNER).is_file())
-
-
-class TheConductBriefCarriesTheVariant(unittest.TestCase):
-    def test_the_brief_has_a_bash_shapes_section(self):
-        brief = conductor_run.compose_brief(
-            step="build", item="#12", item_type="feature", worktree="/w",
-            branch="conductor/b1-12", block={}, wo="WO-0170", context="",
-            issue_body=None, ceiling=3.0)
-        section = brief.split("## Bash shapes", 1)[1].split("\n## ", 1)[0]
-        for needle in CONDUCT_SHAPES:
-            with self.subTest(needle=needle):
-                self.assertIn(needle, section)
-        self.assertIn("/w", section)
 
 
 class NoPrescribedMergeDeletesTheBranch(unittest.TestCase):

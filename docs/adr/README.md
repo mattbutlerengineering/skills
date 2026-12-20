@@ -165,3 +165,4 @@ the canonical vocabulary.
 | [0142](0142-a-workers-peak-context-is-read-from-its-transcript.md) | A worker's peak context is read from its transcript | accepted |
 | [0143](0143-a-daily-workflow-cuts-the-plugin-release.md) | A daily workflow cuts the plugin release | accepted (Owner, 2026-12-13) |
 | [0144](0144-antigravity-and-codex-supported-harnesses.md) | Antigravity and Codex are supported harnesses (Claude primary) | accepted |
+| [0145](0145-retire-work-order-factory-subsystem.md) | Retire the zero-traffic work-order and factory stamping subsystem | accepted |

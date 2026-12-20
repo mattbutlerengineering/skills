@@ -5,7 +5,7 @@
       "id": "idea-direct-1",
       "kind": "direct",
       "expected": "idea",
-      "query": "I have a raw idea for a meal-planning app — help me flesh it out into a brief"
+      "query": "I have a raw idea for a meal-planning app \u2014 help me flesh it out into a brief"
     },
     {
       "id": "idea-direct-2",
@@ -35,13 +35,13 @@
       "id": "ux-design-direct-2",
       "kind": "direct",
       "expected": "ux-design",
-      "query": "The PRD marks ux as required — design the flows and screens before we do any technical work"
+      "query": "The PRD marks ux as required \u2014 design the flows and screens before we do any technical work"
     },
     {
       "id": "architect-direct-1",
       "kind": "direct",
       "expected": "architect",
-      "query": "Draft the technical design for this feature — architecture, data model, and interfaces"
+      "query": "Draft the technical design for this feature \u2014 architecture, data model, and interfaces"
     },
     {
       "id": "architect-direct-2",
@@ -65,7 +65,7 @@
       "id": "implement-direct-1",
       "kind": "direct",
       "expected": "implement",
-      "query": "The breakdown is ready — let's start building, working through the items test-first"
+      "query": "The breakdown is ready \u2014 let's start building, working through the items test-first"
     },
     {
       "id": "implement-direct-2",
@@ -77,7 +77,7 @@
       "id": "verify-direct-1",
       "kind": "direct",
       "expected": "verify",
-      "query": "Implementation is finished — verify the work meets the PRD's success criteria and collect the evidence"
+      "query": "Implementation is finished \u2014 verify the work meets the PRD's success criteria and collect the evidence"
     },
     {
       "id": "verify-direct-2",
@@ -101,19 +101,19 @@
       "id": "ship-direct-1",
       "kind": "direct",
       "expected": "ship",
-      "query": "The review is done — ship it to production with pre-flight checks and a rollback plan"
+      "query": "The review is done \u2014 ship it to production with pre-flight checks and a rollback plan"
     },
     {
       "id": "ship-direct-2",
       "kind": "direct",
       "expected": "ship",
-      "query": "Let's release this feature — walk me through the release steps"
+      "query": "Let's release this feature \u2014 walk me through the release steps"
     },
     {
       "id": "operate-direct-1",
       "kind": "direct",
       "expected": "operate",
-      "query": "The feature has been live for two weeks — capture user feedback and run the retrospective"
+      "query": "The feature has been live for two weeks \u2014 capture user feedback and run the retrospective"
     },
     {
       "id": "operate-direct-2",
@@ -137,26 +137,26 @@
       "id": "next-maintenance-1",
       "kind": "direct",
       "expected": "next",
-      "query": "The login-timeout fix run is mid-flight — what's next?",
+      "query": "The login-timeout fix run is mid-flight \u2014 what's next?",
       "notes": "maintenance runs are routed by next too, not only product/feature runs"
     },
     {
       "id": "idea-situational-1",
       "kind": "situational",
       "expected": "idea",
-      "query": "Something feels off about our onboarding funnel — I think there's a product opportunity here but nothing concrete yet"
+      "query": "Something feels off about our onboarding funnel \u2014 I think there's a product opportunity here but nothing concrete yet"
     },
     {
       "id": "prd-situational-1",
       "kind": "situational",
       "expected": "prd",
-      "query": "The idea brief for the export feature is done — nail down the requirements and success criteria"
+      "query": "The idea brief for the export feature is done \u2014 nail down the requirements and success criteria"
     },
     {
       "id": "ux-design-situational-1",
       "kind": "situational",
       "expected": "ux-design",
-      "query": "The PRD is finished and it declares a user-facing surface — what flows and screens do we need?"
+      "query": "The PRD is finished and it declares a user-facing surface \u2014 what flows and screens do we need?"
     },
     {
       "id": "architect-situational-1",
@@ -168,37 +168,37 @@
       "id": "decompose-situational-1",
       "kind": "situational",
       "expected": "decompose",
-      "query": "The architecture doc is approved — turn it into ordered work items we can pick up"
+      "query": "The architecture doc is approved \u2014 turn it into ordered work items we can pick up"
     },
     {
       "id": "implement-situational-1",
       "kind": "situational",
       "expected": "implement",
-      "query": "breakdown.md is sitting there with unchecked items — time to write the code"
+      "query": "breakdown.md is sitting there with unchecked items \u2014 time to write the code"
     },
     {
       "id": "verify-situational-1",
       "kind": "situational",
       "expected": "verify",
-      "query": "All the work items are checked off — demonstrate the feature meets its success criteria"
+      "query": "All the work items are checked off \u2014 demonstrate the feature meets its success criteria"
     },
     {
       "id": "review-situational-1",
       "kind": "situational",
       "expected": "review",
-      "query": "verification.md is in place — the change still needs a defect and security pass before release"
+      "query": "verification.md is in place \u2014 the change still needs a defect and security pass before release"
     },
     {
       "id": "ship-situational-1",
       "kind": "situational",
       "expected": "ship",
-      "query": "Review found no blockers — get this into production"
+      "query": "Review found no blockers \u2014 get this into production"
     },
     {
       "id": "operate-situational-1",
       "kind": "situational",
       "expected": "operate",
-      "query": "release.md is done and users have had the feature for a month — what did we learn?"
+      "query": "release.md is done and users have had the feature for a month \u2014 what did we learn?"
     },
     {
       "id": "arch-vs-decomp-1",
@@ -219,34 +219,34 @@
       "kind": "near-miss",
       "expected": "review",
       "query": "Give the change a quality check before we ship",
-      "notes": "adjacency: verify vs review — quality pass is review's clause"
+      "notes": "adjacency: verify vs review \u2014 quality pass is review's clause"
     },
     {
       "id": "impl-vs-ship-1",
       "kind": "near-miss",
       "expected": "ship",
-      "query": "The code is done and tests pass — push this out to users",
+      "query": "The code is done and tests pass \u2014 push this out to users",
       "notes": "adjacency: implement vs ship"
     },
     {
       "id": "idea-vs-prd-1",
       "kind": "near-miss",
       "expected": "prd",
-      "query": "I know exactly what I want to build — write up the requirements",
-      "notes": "adjacency: idea vs prd — no interviewing needed, wants requirements"
+      "query": "I know exactly what I want to build \u2014 write up the requirements",
+      "notes": "adjacency: idea vs prd \u2014 no interviewing needed, wants requirements"
     },
     {
       "id": "ux-vs-arch-1",
       "kind": "near-miss",
       "expected": "ux-design",
       "query": "Design how the settings screen should work for users",
-      "notes": "adjacency: ux-design vs architect — screens, not systems"
+      "notes": "adjacency: ux-design vs architect \u2014 screens, not systems"
     },
     {
       "id": "ship-vs-operate-1",
       "kind": "near-miss",
       "expected": "operate",
-      "query": "The release went out yesterday — check how it's landing with users",
+      "query": "The release went out yesterday \u2014 check how it's landing with users",
       "notes": "adjacency: ship vs operate"
     },
     {
@@ -254,205 +254,180 @@
       "kind": "near-miss",
       "expected": null,
       "query": "Keep an eye on my PR and let me know when CI goes green",
-      "notes": "watch-only phrasing fires no skill: nothing shipped just watches a PR's CI — implement-queue and conduct act on PRs, ship releases. (Written against address-pr-review, removed in #1754.)"
+      "notes": "watch-only phrasing fires no skill: nothing shipped just watches a PR's CI \u2014 implement-queue and conduct act on PRs, ship releases. (Written against address-pr-review, removed in #1754.)"
     },
     {
       "id": "review-vs-apr-1",
       "kind": "near-miss",
       "expected": "review",
       "query": "Look over this run's diff for defects before I put up the PR",
-      "notes": "adjacency: review vs ship — a quality pass on the run's own diff before the PR exists; mentioning the PR does not make it a release. (Written against address-pr-review, removed in #1754.)"
+      "notes": "adjacency: review vs ship \u2014 a quality pass on the run's own diff before the PR exists; mentioning the PR does not make it a release. (Written against address-pr-review, removed in #1754.)"
     },
     {
       "id": "autorun-1",
       "kind": "direct",
       "expected": "autorun",
-      "query": "Run the whole pipeline on this feature end to end — here's the brief with my answers, don't stop to interview me"
+      "query": "Run the whole pipeline on this feature end to end \u2014 here's the brief with my answers, don't stop to interview me"
     },
     {
       "id": "autorun-2",
       "kind": "situational",
       "expected": "autorun",
-      "query": "I'm heading out for the afternoon — take this feature description and drive it through every stage to ship, noting anything you had to assume"
+      "query": "I'm heading out for the afternoon \u2014 take this feature description and drive it through every stage to ship, noting anything you had to assume"
     },
     {
       "id": "autorun-3",
       "kind": "situational",
       "expected": "autorun",
-      "query": "I don't want to sit through the stage interviews. I've written down the users, scope, and success criteria — take it all the way through and log your assumptions"
+      "query": "I don't want to sit through the stage interviews. I've written down the users, scope, and success criteria \u2014 take it all the way through and log your assumptions"
     },
     {
       "id": "autorun-vs-next-1",
       "kind": "near-miss",
       "expected": "next",
       "query": "Pick up my run and move it along to the next stage",
-      "notes": "adjacency: next vs autorun — advancing one stage interactively is the router, not an unattended full run"
+      "notes": "adjacency: next vs autorun \u2014 advancing one stage interactively is the router, not an unattended full run"
     },
     {
       "id": "bridge-import-1",
       "kind": "situational",
       "expected": "decompose",
-      "query": "The architecture is settled — break the work down, and pull the open issues from our tracker into the breakdown as work items"
+      "query": "The architecture is settled \u2014 break the work down, and pull the open issues from our tracker into the breakdown as work items"
     },
     {
       "id": "bridge-autorun-1",
       "kind": "situational",
       "expected": "autorun",
-      "query": "Here's my brief with the answers up front — drive the run all the way to ship without stopping to interview me, seeding the breakdown from our existing issue backlog"
+      "query": "Here's my brief with the answers up front \u2014 drive the run all the way to ship without stopping to interview me, seeding the breakdown from our existing issue backlog"
     },
     {
       "id": "bridge-vs-decompose-1",
       "kind": "near-miss",
       "expected": null,
       "query": "Go through our issue tracker and close out anything stale",
-      "notes": "tracker housekeeping must not fire decompose — no breakdown in play; the bridge only mirrors work items (ADR-0026)"
+      "notes": "tracker housekeeping must not fire decompose \u2014 no breakdown in play; the bridge only mirrors work items (ADR-0026)"
     },
     {
       "id": "mermaid-vs-ux-1",
       "kind": "near-miss",
       "expected": "ux-design",
-      "query": "Diagram the onboarding flow — which screens users see and where each takes them",
-      "notes": "adjacency: ux-design vs animated-diagram — user-facing flows and screens are the ux-design stage even when the verb is 'diagram'; nothing asks for motion. (Written against mermaid, removed in #1754.)"
+      "query": "Diagram the onboarding flow \u2014 which screens users see and where each takes them",
+      "notes": "adjacency: ux-design vs animated-diagram \u2014 user-facing flows and screens are the ux-design stage even when the verb is 'diagram'; nothing asks for motion. (Written against mermaid, removed in #1754.)"
     },
     {
       "id": "mermaid-vs-docs-1",
       "kind": "near-miss",
       "expected": null,
       "query": "Write up the deployment process in the operations guide",
-      "notes": "prose documentation fires no skill — nobody asked for a diagram (animated-diagram) or a knowledge-base page. (Written against mermaid, removed in #1754.)"
+      "notes": "prose documentation fires no skill \u2014 nobody asked for a diagram (animated-diagram) or a knowledge-base page. (Written against mermaid, removed in #1754.)"
     },
     {
       "id": "ad-1",
       "kind": "direct",
       "expected": "animated-diagram",
-      "query": "Create an animated diagram of our ETL pipeline for the README — flowing dashed connectors that show which way the data moves"
+      "query": "Create an animated diagram of our ETL pipeline for the README \u2014 flowing dashed connectors that show which way the data moves"
     },
     {
       "id": "ad-2",
       "kind": "situational",
       "expected": "animated-diagram",
-      "query": "Turn this mermaid flowchart into a version that moves — arrows streaming and a dot traveling the happy path"
+      "query": "Turn this mermaid flowchart into a version that moves \u2014 arrows streaming and a dot traveling the happy path"
     },
     {
       "id": "ad-3",
       "kind": "situational",
       "expected": "animated-diagram",
-      "query": "The docs homepage needs an architecture picture that looks alive — requests visibly flowing from the client through the gateway to the database, looping forever"
+      "query": "The docs homepage needs an architecture picture that looks alive \u2014 requests visibly flowing from the client through the gateway to the database, looping forever"
     },
     {
       "id": "archd-vs-ad-1",
       "kind": "near-miss",
       "expected": "animated-diagram",
       "query": "Make an architecture SVG for the README where you can watch requests flowing through the services",
-      "notes": "adjacency: animated-diagram vs architect — the word 'architecture' names the picture's subject, not a design stage; visible flow is motion, and motion is animated-diagram even when the ask says SVG for a README. (Written against architecture-diagram, removed in #1754.)"
+      "notes": "adjacency: animated-diagram vs architect \u2014 the word 'architecture' names the picture's subject, not a design stage; visible flow is motion, and motion is animated-diagram even when the ask says SVG for a README. (Written against architecture-diagram, removed in #1754.)"
     },
     {
       "id": "capture-1",
       "kind": "direct",
       "expected": "capture",
-      "query": "Checkout has been throwing 500s since yesterday's deploy — write up the defect brief so we can run the fix as a maintenance run"
+      "query": "Checkout has been throwing 500s since yesterday's deploy \u2014 write up the defect brief so we can run the fix as a maintenance run"
     },
     {
       "id": "capture-2",
       "kind": "situational",
       "expected": "capture",
-      "query": "Users are reporting login times out after the last deploy — I want to fix it properly, with a regression test, not just patch and pray"
+      "query": "Users are reporting login times out after the last deploy \u2014 I want to fix it properly, with a regression test, not just patch and pray"
     },
     {
       "id": "capture-3",
       "kind": "situational",
       "expected": "capture",
-      "query": "We're three major versions behind on our web framework and it's starting to bite — set the upgrade up as a tracked run with evidence and a target state"
+      "query": "We're three major versions behind on our web framework and it's starting to bite \u2014 set the upgrade up as a tracked run with evidence and a target state"
     },
     {
       "id": "capture-vs-idea-1",
       "kind": "near-miss",
       "expected": "idea",
-      "query": "It really bugs me that there's no way to export your data — we should do something about that",
-      "notes": "adjacency: capture vs idea — a missing capability is a new feature, not a defect"
+      "query": "It really bugs me that there's no way to export your data \u2014 we should do something about that",
+      "notes": "adjacency: capture vs idea \u2014 a missing capability is a new feature, not a defect"
     },
     {
       "id": "capture-vs-implement-1",
       "kind": "near-miss",
       "expected": "implement",
-      "query": "The defect brief for the login fix is written and its work items are still unchecked — keep working through them",
-      "notes": "adjacency: capture vs implement — the brief exists; working its checkboxes is implement"
-    },
-    {
-      "id": "factory-init-1",
-      "kind": "direct",
-      "expected": "factory-init",
-      "query": "Run factory-init on the new billing repo so it can take factory work orders"
-    },
-    {
-      "id": "factory-init-2",
-      "kind": "situational",
-      "expected": "factory-init",
-      "query": "I just created a fresh product repo — stamp the factory tooling into it so make check and the gate detectors run there"
-    },
-    {
-      "id": "factory-init-3",
-      "kind": "situational",
-      "expected": "factory-init",
-      "query": "I edited the factory templates and now detector E is failing the build — regenerate the checksum manifest"
+      "query": "The defect brief for the login fix is written and its work items are still unchecked \u2014 keep working through them",
+      "notes": "adjacency: capture vs implement \u2014 the brief exists; working its checkboxes is implement"
     },
     {
       "id": "factory-init-vs-idea-1",
       "kind": "near-miss",
       "expected": "idea",
       "query": "Set up a run for the new invoicing product we want to build",
-      "notes": "adjacency: factory-init vs idea — starting a run is the pipeline entry, not repo tooling setup"
+      "notes": "adjacency: factory-init vs idea \u2014 starting a run is the pipeline entry, not repo tooling setup"
     },
     {
       "id": "doctor-1",
       "kind": "direct",
       "expected": "doctor",
-      "query": "Run doctor on this repo — I want to know whether the pipeline skills and the factory tooling are actually installed correctly here"
+      "query": "Run doctor on this repo \u2014 I want to know whether the pipeline skills and the factory tooling are actually installed correctly here"
     },
     {
       "id": "doctor-2",
       "kind": "situational",
       "expected": "doctor",
-      "query": "I installed the plugin and stamped the factory last week and I have no idea whether any of it is wired up right — check the install over and tell me what's broken"
+      "query": "I installed the plugin and stamped the factory last week and I have no idea whether any of it is wired up right \u2014 check the install over and tell me what's broken"
     },
     {
       "id": "doctor-3",
       "kind": "situational",
       "expected": "doctor",
-      "query": "make check just blew up on a repo I stamped yesterday and the error reads like the tool itself is broken — work out what's wrong with the setup"
+      "query": "make check just blew up on a repo I stamped yesterday and the error reads like the tool itself is broken \u2014 work out what's wrong with the setup"
     },
     {
       "id": "doctor-vs-factory-init-1",
       "kind": "near-miss",
       "expected": "doctor",
-      "query": "Check whether the factory stamp in this repo is still intact — I don't want to re-stamp anything, just find out",
-      "notes": "adjacency: doctor vs factory-init — diagnosing an install read-only, never performing or repairing the write"
+      "query": "Check whether the factory stamp in this repo is still intact \u2014 I don't want to re-stamp anything, just find out",
+      "notes": "adjacency: doctor vs factory-init \u2014 diagnosing an install read-only, never performing or repairing the write"
     },
     {
       "id": "doctor-vs-next-1",
       "kind": "near-miss",
       "expected": "doctor",
       "query": "Is this repo even set up to run the pipeline at all?",
-      "notes": "adjacency: doctor vs next — a question about the install, not about where a run stands"
-    },
-    {
-      "id": "factory-init-vs-doctor-1",
-      "kind": "near-miss",
-      "expected": "factory-init",
-      "query": "Someone hand-edited the stamped mirror under tools/factory and detector E is red — put it back the way the templates define it",
-      "notes": "adjacency: factory-init vs doctor — the remedy is a re-stamp, which is a write; doctor only names it"
+      "notes": "adjacency: doctor vs next \u2014 a question about the install, not about where a run stands"
     },
     {
       "id": "implement-queue-work-orders-1",
       "kind": "direct",
       "expected": "implement-queue",
-      "query": "Work the ready queue — take the next few work orders and run them in parallel instead of one at a time"
+      "query": "Work the ready queue \u2014 take the next few work orders and run them in parallel instead of one at a time"
     },
     {
       "id": "implement-queue-work-orders-2",
       "kind": "situational",
       "expected": "implement-queue",
-      "query": "There are several work orders sitting at ready-for-agent and I'd rather not babysit them one by one — drain the backlog and open a PR for each"
+      "query": "There are several work orders sitting at ready-for-agent and I'd rather not babysit them one by one \u2014 drain the backlog and open a PR for each"
     },
     {
       "id": "implement-queue-work-orders-3",
@@ -465,46 +440,21 @@
       "kind": "near-miss",
       "expected": "implement-queue",
       "query": "Run the ready work orders concurrently and open a PR for each one",
-      "notes": "adjacency: implement-queue vs autorun — many work orders through one stage at once, not one run driven through every stage"
+      "notes": "adjacency: implement-queue vs autorun \u2014 many work orders through one stage at once, not one run driven through every stage"
     },
     {
       "id": "autorun-vs-implement-queue-1",
       "kind": "near-miss",
       "expected": "autorun",
       "query": "Take this one feature brief and drive it from idea all the way through to ship without stopping to interview me",
-      "notes": "adjacency: autorun vs implement-queue — a single run advanced stage by stage, not a batch of already-approved work orders"
+      "notes": "adjacency: autorun vs implement-queue \u2014 a single run advanced stage by stage, not a batch of already-approved work orders"
     },
     {
       "id": "implement-queue-vs-implement-1",
       "kind": "near-miss",
       "expected": "implement",
-      "query": "Implement WO-0007 — just that one work order, following its acceptance criteria",
-      "notes": "adjacency: implement vs implement-queue — one named work order is the stage skill; a batch is the queue"
-    },
-    {
-      "id": "conduct-1",
-      "kind": "direct",
-      "expected": "conduct",
-      "query": "Conduct these four issues as one batch: price them first, run the workers, and merge whatever passes review in order"
-    },
-    {
-      "id": "conduct-2",
-      "kind": "situational",
-      "expected": "conduct",
-      "query": "I wrote five issues I want taken all the way to merged with as few interruptions as possible — queue the decisions and ask me one at a time"
-    },
-    {
-      "id": "conduct-3",
-      "kind": "situational",
-      "expected": "conduct",
-      "query": "Pick the batch I opened yesterday back up and keep it moving — launch whatever is ready and show me the next decision"
-    },
-    {
-      "id": "conduct-vs-implement-queue-1",
-      "kind": "near-miss",
-      "expected": "conduct",
-      "query": "Take these issues from spec through review, each reviewed by a different agent, merge them in order, and give me a scorecard at the end",
-      "notes": "adjacency: conduct vs implement-queue — issues driven from spec to merged under the owner's answers, not a ready queue stopped at reviewed PRs"
+      "query": "Implement WO-0007 \u2014 just that one work order, following its acceptance criteria",
+      "notes": "adjacency: implement vs implement-queue \u2014 one named work order is the stage skill; a batch is the queue"
     },
     {
       "id": "audit-1",
@@ -516,7 +466,7 @@
       "id": "audit-2",
       "kind": "situational",
       "expected": "audit",
-      "query": "Nobody has looked at this repo end to end in months — go hunting for bugs, security holes and dead weight, and come back with what is actually worth doing"
+      "query": "Nobody has looked at this repo end to end in months \u2014 go hunting for bugs, security holes and dead weight, and come back with what is actually worth doing"
     },
     {
       "id": "audit-3",
@@ -529,94 +479,94 @@
       "kind": "near-miss",
       "expected": "audit",
       "query": "Go through the whole codebase and find what is wrong with it",
-      "notes": "adjacency: audit vs review — an unscoped survey of the repo, not one run's implementation graded against its own plan"
+      "notes": "adjacency: audit vs review \u2014 an unscoped survey of the repo, not one run's implementation graded against its own plan"
     },
     {
       "id": "audit-vs-doctor-1",
       "kind": "near-miss",
       "expected": "audit",
       "query": "Check this repo over and tell me what is in bad shape",
-      "notes": "adjacency: audit vs doctor — the state of the code, not whether the pipeline install is wired up"
+      "notes": "adjacency: audit vs doctor \u2014 the state of the code, not whether the pipeline install is wired up"
     },
     {
       "id": "audit-vs-capture-1",
       "kind": "near-miss",
       "expected": "audit",
-      "query": "Something in here is rotting and I cannot name it — find the problems and tell me which ones deserve a run",
-      "notes": "adjacency: audit vs capture — no defect is named yet; capture takes down one the user already has"
+      "query": "Something in here is rotting and I cannot name it \u2014 find the problems and tell me which ones deserve a run",
+      "notes": "adjacency: audit vs capture \u2014 no defect is named yet; capture takes down one the user already has"
     },
     {
       "id": "capture-vs-audit-1",
       "kind": "near-miss",
       "expected": "capture",
-      "query": "Checkout is throwing a 500 for logged-out users since Tuesday — let us start a fix for it",
-      "notes": "adjacency: capture vs audit — a named, reproduced defect goes straight to a maintenance run; audit is for finding unknown ones"
+      "query": "Checkout is throwing a 500 for logged-out users since Tuesday \u2014 let us start a fix for it",
+      "notes": "adjacency: capture vs audit \u2014 a named, reproduced defect goes straight to a maintenance run; audit is for finding unknown ones"
     },
     {
       "id": "review-vs-audit-1",
       "kind": "near-miss",
       "expected": "review",
-      "query": "The work orders for the dark-mode feature are all implemented — review the run before we ship it",
-      "notes": "adjacency: review vs audit — scoped to one run's changes against its plan, not an open-ended survey of the repo"
+      "query": "The work orders for the dark-mode feature are all implemented \u2014 review the run before we ship it",
+      "notes": "adjacency: review vs audit \u2014 scoped to one run's changes against its plan, not an open-ended survey of the repo"
     },
     {
       "id": "deepen-1",
       "kind": "direct",
       "expected": "deepen",
-      "query": "Review this codebase for architecture improvements — where are the modules too shallow and what should be consolidated?"
+      "query": "Review this codebase for architecture improvements \u2014 where are the modules too shallow and what should be consolidated?"
     },
     {
       "id": "deepen-2",
       "kind": "situational",
       "expected": "deepen",
-      "query": "Everything in here is a thin wrapper around something else and I have to open six files to follow one request — what should the shape actually be?"
+      "query": "Everything in here is a thin wrapper around something else and I have to open six files to follow one request \u2014 what should the shape actually be?"
     },
     {
       "id": "deepen-3",
       "kind": "situational",
       "expected": "deepen",
-      "query": "This code is miserable to test — the unit tests all pass and the bugs are in how the pieces are wired together. Find the refactors worth doing"
+      "query": "This code is miserable to test \u2014 the unit tests all pass and the bugs are in how the pieces are wired together. Find the refactors worth doing"
     },
     {
       "id": "deepen-vs-architect-1",
       "kind": "near-miss",
       "expected": "deepen",
       "query": "Take a look at the architecture and tell me what to improve",
-      "notes": "adjacency: deepen vs architect — judging the shape of code that already exists, not designing a run's approach from its PRD"
+      "notes": "adjacency: deepen vs architect \u2014 judging the shape of code that already exists, not designing a run's approach from its PRD"
     },
     {
       "id": "architect-vs-deepen-1",
       "kind": "near-miss",
       "expected": "architect",
-      "query": "The PRD is approved — settle the data model and the interfaces before anyone writes code for this feature",
-      "notes": "adjacency: architect vs deepen — designing a run's technical approach up front, not reviewing existing structure"
+      "query": "The PRD is approved \u2014 settle the data model and the interfaces before anyone writes code for this feature",
+      "notes": "adjacency: architect vs deepen \u2014 designing a run's technical approach up front, not reviewing existing structure"
     },
     {
       "id": "deepen-vs-audit-1",
       "kind": "near-miss",
       "expected": "deepen",
-      "query": "The coupling in this repo is the problem — find where the modules leak into each other and what to merge",
-      "notes": "adjacency: deepen vs audit — structural shape only; audit sweeps bugs, security, perf and debt across every category"
+      "query": "The coupling in this repo is the problem \u2014 find where the modules leak into each other and what to merge",
+      "notes": "adjacency: deepen vs audit \u2014 structural shape only; audit sweeps bugs, security, perf and debt across every category"
     },
     {
       "id": "audit-vs-deepen-1",
       "kind": "near-miss",
       "expected": "audit",
-      "query": "Sweep the whole repo — bugs, security holes, missing tests, stale dependencies — and tell me what is worth doing",
-      "notes": "adjacency: audit vs deepen — every defect category, not the shape of the modules"
+      "query": "Sweep the whole repo \u2014 bugs, security holes, missing tests, stale dependencies \u2014 and tell me what is worth doing",
+      "notes": "adjacency: audit vs deepen \u2014 every defect category, not the shape of the modules"
     },
     {
       "id": "deepen-vs-diagram-1",
       "kind": "near-miss",
       "expected": "deepen",
       "query": "Show me how the services here fit together and where the design is going wrong",
-      "notes": "adjacency: deepen vs interactive-architecture-diagram — the ask is a judgement about the structure; the diagram skill renders a system without judging it"
+      "notes": "adjacency: deepen vs interactive-architecture-diagram \u2014 the ask is a judgement about the structure; the diagram skill renders a system without judging it"
     },
     {
       "id": "automate-1",
       "kind": "direct",
       "expected": "automate",
-      "query": "Recommend some Claude Code automations for this project — what hooks or subagents should I be running?"
+      "query": "Recommend some Claude Code automations for this project \u2014 what hooks or subagents should I be running?"
     },
     {
       "id": "automate-2",
@@ -628,35 +578,35 @@
       "id": "automate-3",
       "kind": "situational",
       "expected": "automate",
-      "query": "Our contributor docs are full of rules nobody checks — what's worth automating here?"
+      "query": "Our contributor docs are full of rules nobody checks \u2014 what's worth automating here?"
     },
     {
       "id": "automate-vs-doctor-1",
       "kind": "near-miss",
       "expected": "automate",
-      "query": "We've got a CLAUDE.md and a couple of skills installed and that's it — what else should we be running here?",
-      "notes": "adjacency: automate vs doctor — what automation the repo should ADD; doctor asks whether what is already installed is wired up correctly"
+      "query": "We've got a CLAUDE.md and a couple of skills installed and that's it \u2014 what else should we be running here?",
+      "notes": "adjacency: automate vs doctor \u2014 what automation the repo should ADD; doctor asks whether what is already installed is wired up correctly"
     },
     {
       "id": "doctor-vs-automate-1",
       "kind": "near-miss",
       "expected": "doctor",
-      "query": "None of the skills seem to be loading and make check fails on a fresh stamp — is any of this actually installed right?",
-      "notes": "adjacency: doctor vs automate — diagnosing an existing install, not recommending new automation"
+      "query": "None of the skills seem to be loading and make check fails on a fresh stamp \u2014 is any of this actually installed right?",
+      "notes": "adjacency: doctor vs automate \u2014 diagnosing an existing install, not recommending new automation"
     },
     {
       "id": "automate-vs-audit-1",
       "kind": "near-miss",
       "expected": "automate",
-      "query": "What should we be automating in this repo — where are we still doing things by hand?",
-      "notes": "adjacency: automate vs audit — the gap is in the tooling around the code; audit sweeps the code itself for defects"
+      "query": "What should we be automating in this repo \u2014 where are we still doing things by hand?",
+      "notes": "adjacency: automate vs audit \u2014 the gap is in the tooling around the code; audit sweeps the code itself for defects"
     },
     {
       "id": "audit-vs-automate-1",
       "kind": "near-miss",
       "expected": "audit",
-      "query": "Go through the repo and tell me what's broken or rotting — bugs, security, coverage, stale deps",
-      "notes": "adjacency: audit vs automate — defects in the code, not missing automation around it"
+      "query": "Go through the repo and tell me what's broken or rotting \u2014 bugs, security, coverage, stale deps",
+      "notes": "adjacency: audit vs automate \u2014 defects in the code, not missing automation around it"
     },
     {
       "id": "router-1",
@@ -689,14 +639,14 @@
       "kind": "near-miss",
       "expected": "next",
       "query": "What's next for the dark-mode run? A couple of PRs are still open from the last stage",
-      "notes": "adjacency: next vs implement-queue — open PRs mentioned while asking what's next for one run is the router's pre-flight, not a queue to drain. (Written against address-pr-review, removed in #1754.)"
+      "notes": "adjacency: next vs implement-queue \u2014 open PRs mentioned while asking what's next for one run is the router's pre-flight, not a queue to drain. (Written against address-pr-review, removed in #1754.)"
     },
     {
       "id": "next-vs-idea-open-prs-1",
       "kind": "near-miss",
       "expected": "next",
       "query": "I want to start a new feature run, but there are open pull requests sitting unmerged in this repo",
-      "notes": "adjacency: next vs idea — starting a run with open PRs waiting goes through next's open-PR pre-flight first"
+      "notes": "adjacency: next vs idea \u2014 starting a run with open PRs waiting goes through next's open-PR pre-flight first"
     },
     {
       "id": "distractor-1",
@@ -709,7 +659,7 @@
       "kind": "distractor",
       "expected": null,
       "query": "Review my coworker's PR in the analytics repo",
-      "notes": "external code review — review skill is scoped to the run's changes"
+      "notes": "external code review \u2014 review skill is scoped to the run's changes"
     },
     {
       "id": "distractor-3",
@@ -739,7 +689,7 @@
       "id": "pb-2",
       "kind": "situational",
       "expected": "pipeline-board",
-      "query": "I've got several features and fixes in flight and I can't tell where each one stands — draw me a picture of which task is on which step"
+      "query": "I've got several features and fixes in flight and I can't tell where each one stands \u2014 draw me a picture of which task is on which step"
     },
     {
       "id": "pb-3",
@@ -770,7 +720,7 @@
       "kind": "near-miss",
       "expected": "assembly-line",
       "query": "Replay how all our runs moved through the pipeline over the last few months",
-      "notes": "adjacency: assembly-line vs pipeline-board — history replay is assembly-line's alone"
+      "notes": "adjacency: assembly-line vs pipeline-board \u2014 history replay is assembly-line's alone"
     },
     {
       "id": "ld-1",
@@ -782,21 +732,21 @@
       "id": "ld-2",
       "kind": "situational",
       "expected": "launch-demo",
-      "query": "The release went out this morning and nobody outside the team can say what it does — I want a one-minute narrated clip and a plain-words write-up of it"
+      "query": "The release went out this morning and nobody outside the team can say what it does \u2014 I want a one-minute narrated clip and a plain-words write-up of it"
     },
     {
       "id": "ld-vs-ship-1",
       "kind": "near-miss",
       "expected": "launch-demo",
-      "query": "The dark-mode feature already shipped last week — record its launch video now",
-      "notes": "adjacency: ship vs launch-demo — the release is done; what is asked for is the brief that records what shipped, not a release"
+      "query": "The dark-mode feature already shipped last week \u2014 record its launch video now",
+      "notes": "adjacency: ship vs launch-demo \u2014 the release is done; what is asked for is the brief that records what shipped, not a release"
     },
     {
       "id": "ship-vs-ld-1",
       "kind": "near-miss",
       "expected": "ship",
-      "query": "Everything is reviewed — ship it, with the pre-flight checks and a rollback plan",
-      "notes": "adjacency: ship vs launch-demo — a release with pre-flight and rollback is ship's; nothing here asks for copy or a recording"
+      "query": "Everything is reviewed \u2014 ship it, with the pre-flight checks and a rollback plan",
+      "notes": "adjacency: ship vs launch-demo \u2014 a release with pre-flight and rollback is ship's; nothing here asks for copy or a recording"
     },
     {
       "id": "lean-1",
@@ -827,42 +777,42 @@
       "kind": "near-miss",
       "expected": "lean",
       "query": "Look over my changes. I'm not worried about bugs, I think I over-built it. What in here is unnecessary?",
-      "notes": "adjacency: lean vs review — complexity only, a cut-list of what to delete; review is the run's quality pass for defects, design decay and security"
+      "notes": "adjacency: lean vs review \u2014 complexity only, a cut-list of what to delete; review is the run's quality pass for defects, design decay and security"
     },
     {
       "id": "review-vs-lean-1",
       "kind": "near-miss",
       "expected": "review",
       "query": "The change is verified. Give it a proper quality pass for logic errors, missed edge cases and security problems before it ships",
-      "notes": "adjacency: review vs lean — hunting defects in a verified change, not hunting code to delete"
+      "notes": "adjacency: review vs lean \u2014 hunting defects in a verified change, not hunting code to delete"
     },
     {
       "id": "lean-vs-deepen-1",
       "kind": "near-miss",
       "expected": "lean",
       "query": "This service has an interface with exactly one implementation, a factory that builds one thing, and settings nobody sets. What can just go?",
-      "notes": "adjacency: lean vs deepen — deleting speculative structure with no second user; deepen consolidates shallow modules and designs the interface that results"
+      "notes": "adjacency: lean vs deepen \u2014 deleting speculative structure with no second user; deepen consolidates shallow modules and designs the interface that results"
     },
     {
       "id": "deepen-vs-lean-1",
       "kind": "near-miss",
       "expected": "deepen",
       "query": "Following one request means reading five tiny modules that each hand it to the next. Which of them should become one module, and what should its interface promise?",
-      "notes": "adjacency: deepen vs lean — the shape and depth of modules, with an interface to design; not a list of code to delete"
+      "notes": "adjacency: deepen vs lean \u2014 the shape and depth of modules, with an interface to design; not a list of code to delete"
     },
     {
       "id": "lean-vs-audit-1",
       "kind": "near-miss",
       "expected": "lean",
       "query": "Sweep this repo for bloat: packages we don't need, hand-rolled versions of things the standard library has, code nothing calls",
-      "notes": "adjacency: lean vs audit — over-engineering only, repo-wide; audit sweeps every defect category"
+      "notes": "adjacency: lean vs audit \u2014 over-engineering only, repo-wide; audit sweeps every defect category"
     },
     {
       "id": "audit-vs-lean-1",
       "kind": "near-miss",
       "expected": "audit",
       "query": "I don't have a specific problem in mind. Go looking across this codebase for whatever is wrong, bugs, security, missing tests, and tell me what deserves work",
-      "notes": "adjacency: audit vs lean — every defect category, not only what can be deleted"
+      "notes": "adjacency: audit vs lean \u2014 every defect category, not only what can be deleted"
     },
     {
       "id": "polish-1",
@@ -893,49 +843,49 @@
       "kind": "near-miss",
       "expected": "polish",
       "query": "The onboarding screens are built and the flow through them is right. They just feel flat and generic. Improve how they look and read",
-      "notes": "adjacency: polish vs ux-design — the flow exists and is settled; the ask is the visual and verbal quality of built screens"
+      "notes": "adjacency: polish vs ux-design \u2014 the flow exists and is settled; the ask is the visual and verbal quality of built screens"
     },
     {
       "id": "ux-vs-polish-1",
       "kind": "near-miss",
       "expected": "ux-design",
       "query": "The PRD says this feature has a user interface. Work out the screens and the path through them with me before anyone designs the technical side",
-      "notes": "adjacency: ux-design vs polish — deciding flows and screens for a run before anything is built, not refining a built interface"
+      "notes": "adjacency: ux-design vs polish \u2014 deciding flows and screens for a run before anything is built, not refining a built interface"
     },
     {
       "id": "polish-vs-review-1",
       "kind": "near-miss",
       "expected": "polish",
       "query": "Review the new pricing page for me. Not the code, the page itself: does it read well and does the layout hold together?",
-      "notes": "adjacency: polish vs review — judging the rendered interface; review examines the run's code changes for defects"
+      "notes": "adjacency: polish vs review \u2014 judging the rendered interface; review examines the run's code changes for defects"
     },
     {
       "id": "review-vs-polish-1",
       "kind": "near-miss",
       "expected": "review",
       "query": "Review the code behind the new pricing page for bugs and anything that would bite us in production",
-      "notes": "adjacency: review vs polish — defects in the code, not the look and feel of the page"
+      "notes": "adjacency: review vs polish \u2014 defects in the code, not the look and feel of the page"
     },
     {
       "id": "polish-vs-lean-1",
       "kind": "near-miss",
       "expected": "polish",
       "query": "This screen is too busy. Strip it back to what the user actually needs to see",
-      "notes": "adjacency: polish vs lean — removing elements from an interface, not code from a codebase"
+      "notes": "adjacency: polish vs lean \u2014 removing elements from an interface, not code from a codebase"
     },
     {
       "id": "lean-vs-polish-1",
       "kind": "near-miss",
       "expected": "lean",
       "query": "This toggle is three wrapper components and a context provider. Strip the code back to something sane",
-      "notes": "adjacency: lean vs polish — removing code, not interface elements"
+      "notes": "adjacency: lean vs polish \u2014 removing code, not interface elements"
     },
     {
       "id": "polish-vs-audit-1",
       "kind": "near-miss",
       "expected": "polish",
       "query": "Check this page for accessibility problems: contrast, focus order, missing labels",
-      "notes": "adjacency: polish vs audit — measured quality of one interface; audit sweeps a whole codebase across defect categories"
+      "notes": "adjacency: polish vs audit \u2014 measured quality of one interface; audit sweeps a whole codebase across defect categories"
     },
     {
       "id": "ux-writing-1",
@@ -996,84 +946,84 @@
       "kind": "near-miss",
       "expected": "ux-writing",
       "query": "Go through every string in the product, not just this page, and make the wording consistent with one voice",
-      "notes": "adjacency: ux-writing vs polish — product-wide copy with an inventory and a voice; polish's copy move is one surface in one pass"
+      "notes": "adjacency: ux-writing vs polish \u2014 product-wide copy with an inventory and a voice; polish's copy move is one surface in one pass"
     },
     {
       "id": "polish-vs-ux-writing-1",
       "kind": "near-miss",
       "expected": "polish",
       "query": "This settings page feels cluttered and the spacing is off. Clean it up visually",
-      "notes": "adjacency: polish vs ux-writing — the look of one screen, not the words across the product"
+      "notes": "adjacency: polish vs ux-writing \u2014 the look of one screen, not the words across the product"
     },
     {
       "id": "ux-writing-vs-ux-1",
       "kind": "near-miss",
       "expected": "ux-writing",
       "query": "The signup flow is built and the steps are right. The words on each step are clumsy, so rewrite the headings, helper text and button labels",
-      "notes": "adjacency: ux-writing vs ux-design — the flow is settled; the ask is the wording of built strings"
+      "notes": "adjacency: ux-writing vs ux-design \u2014 the flow is settled; the ask is the wording of built strings"
     },
     {
       "id": "ux-writing-vs-review-1",
       "kind": "near-miss",
       "expected": "ux-writing",
       "query": "Review the text in the new billing screens. Not the code, the words: are the messages clear and do they use our terms?",
-      "notes": "adjacency: ux-writing vs review — judging interface wording; review examines the run's code for defects"
+      "notes": "adjacency: ux-writing vs review \u2014 judging interface wording; review examines the run's code for defects"
     },
     {
       "id": "ux-patterns-vs-polish-1",
       "kind": "near-miss",
       "expected": "ux-patterns",
       "query": "Every screen shows loading differently, some spinners, some skeletons, some nothing. Define the rule once for the whole app",
-      "notes": "adjacency: ux-patterns vs polish — a product-wide behaviour rule persisted for the project; polish's states move fixes one surface"
+      "notes": "adjacency: ux-patterns vs polish \u2014 a product-wide behaviour rule persisted for the project; polish's states move fixes one surface"
     },
     {
       "id": "polish-vs-ux-patterns-1",
       "kind": "near-miss",
       "expected": "polish",
       "query": "Design the empty, loading and error states for this one dashboard screen and make them look considered",
-      "notes": "adjacency: polish vs ux-patterns — the states of one surface, designed and rendered; not a project-wide pattern file"
+      "notes": "adjacency: polish vs ux-patterns \u2014 the states of one surface, designed and rendered; not a project-wide pattern file"
     },
     {
       "id": "ux-patterns-vs-ux-1",
       "kind": "near-miss",
       "expected": "ux-patterns",
       "query": "Before anyone designs another screen, I want our existing conventions for confirmations, toasts and keyboard focus pulled out of the code into one document",
-      "notes": "adjacency: ux-patterns vs ux-design — project-wide conventions derived from code; ux-design designs one run's flows and screens from a PRD"
+      "notes": "adjacency: ux-patterns vs ux-design \u2014 project-wide conventions derived from code; ux-design designs one run's flows and screens from a PRD"
     },
     {
       "id": "ux-vs-ux-patterns-1",
       "kind": "near-miss",
       "expected": "ux-design",
       "query": "The PRD for team invites says it has a UI. Walk me through designing the invite flow and its screens",
-      "notes": "adjacency: ux-design vs ux-patterns — a run's flow and screens, not the product's behaviour rules"
+      "notes": "adjacency: ux-design vs ux-patterns \u2014 a run's flow and screens, not the product's behaviour rules"
     },
     {
       "id": "ux-patterns-vs-audit-1",
       "kind": "near-miss",
       "expected": "ux-patterns",
       "query": "Check our screens for inconsistent interaction behaviour: how they confirm, undo, paginate and notify",
-      "notes": "adjacency: ux-patterns vs audit — behavioural consistency against a pattern file; audit sweeps code for defects"
+      "notes": "adjacency: ux-patterns vs audit \u2014 behavioural consistency against a pattern file; audit sweeps code for defects"
     },
     {
       "id": "audit-vs-ux-patterns-1",
       "kind": "near-miss",
       "expected": "audit",
       "query": "Sweep the frontend code for bugs, missing tests and security issues and rank what needs work",
-      "notes": "adjacency: audit vs ux-patterns — code defects across categories, not interface behaviour rules"
+      "notes": "adjacency: audit vs ux-patterns \u2014 code defects across categories, not interface behaviour rules"
     },
     {
       "id": "ux-writing-vs-ux-patterns-1",
       "kind": "near-miss",
       "expected": "ux-writing",
       "query": "Our delete confirmations all behave the same, but the wording is all over the place. Make the dialog text consistent",
-      "notes": "adjacency: ux-writing vs ux-patterns — behaviour is already consistent; the ask is the words"
+      "notes": "adjacency: ux-writing vs ux-patterns \u2014 behaviour is already consistent; the ask is the words"
     },
     {
       "id": "ux-patterns-vs-ux-writing-1",
       "kind": "near-miss",
       "expected": "ux-patterns",
       "query": "The words are fine. The problem is that some deletes confirm and some undo. Settle the behaviour for the whole app",
-      "notes": "adjacency: ux-patterns vs ux-writing — behaviour, not wording"
+      "notes": "adjacency: ux-patterns vs ux-writing \u2014 behaviour, not wording"
     },
     {
       "id": "knowledge-base-1",
@@ -1116,56 +1066,56 @@
       "kind": "near-miss",
       "expected": "knowledge-base",
       "query": "Go through the ADRs and review findings and pull out the gotchas and invariants an agent would get wrong, as short pages with sources",
-      "notes": "adjacency: knowledge-base vs audit — recording non-inferable project facts, not hunting defects to fix"
+      "notes": "adjacency: knowledge-base vs audit \u2014 recording non-inferable project facts, not hunting defects to fix"
     },
     {
       "id": "audit-vs-knowledge-base-1",
       "kind": "near-miss",
       "expected": "audit",
       "query": "Nothing specific is broken, but I want to know where this codebase is weakest: bugs, security holes, untested paths. Rank what deserves work",
-      "notes": "adjacency: audit vs knowledge-base — a defect sweep, not writing down what the project knows"
+      "notes": "adjacency: audit vs knowledge-base \u2014 a defect sweep, not writing down what the project knows"
     },
     {
       "id": "knowledge-base-vs-deepen-1",
       "kind": "near-miss",
       "expected": "knowledge-base",
       "query": "A request flows through four modules and no single file shows the whole path. Record that flow and why it is shaped that way so nobody has to rediscover it",
-      "notes": "adjacency: knowledge-base vs deepen — documenting a cross-module flow as it is, not redesigning the modules"
+      "notes": "adjacency: knowledge-base vs deepen \u2014 documenting a cross-module flow as it is, not redesigning the modules"
     },
     {
       "id": "deepen-vs-knowledge-base-1",
       "kind": "near-miss",
       "expected": "deepen",
       "query": "A request flows through four thin modules that each just pass it on. Should they be one module, and what interface should it have?",
-      "notes": "adjacency: deepen vs knowledge-base — changing the module shape, not recording how it works today"
+      "notes": "adjacency: deepen vs knowledge-base \u2014 changing the module shape, not recording how it works today"
     },
     {
       "id": "knowledge-base-vs-doctor-1",
       "kind": "near-miss",
       "expected": "knowledge-base",
       "query": "Check whether our project knowledge pages are still true: broken links, orphan pages, anything whose code moved on since it was verified",
-      "notes": "adjacency: knowledge-base vs doctor — the health of the project's knowledge pages, not whether the pipeline install is wired up"
+      "notes": "adjacency: knowledge-base vs doctor \u2014 the health of the project's knowledge pages, not whether the pipeline install is wired up"
     },
     {
       "id": "doctor-vs-knowledge-base-1",
       "kind": "near-miss",
       "expected": "doctor",
       "query": "Is the pipeline actually installed properly here? Check the stamp, the workflows and the labels it was supposed to leave behind",
-      "notes": "adjacency: doctor vs knowledge-base — the install's wiring, not the project's knowledge pages"
+      "notes": "adjacency: doctor vs knowledge-base \u2014 the install's wiring, not the project's knowledge pages"
     },
     {
       "id": "knowledge-base-vs-automate-1",
       "kind": "near-miss",
       "expected": "knowledge-base",
       "query": "Agents keep relearning the same quirks of this repo. I don't want a hook or a new tool, I want the quirks written down where every session reads them",
-      "notes": "adjacency: knowledge-base vs automate — recording knowledge, not recommending hooks, subagents or MCP servers"
+      "notes": "adjacency: knowledge-base vs automate \u2014 recording knowledge, not recommending hooks, subagents or MCP servers"
     },
     {
       "id": "automate-vs-knowledge-base-1",
       "kind": "near-miss",
       "expected": "automate",
       "query": "Agents keep forgetting to run the formatter before committing in this repo. What hook or automation should enforce it?",
-      "notes": "adjacency: automate vs knowledge-base — a rule nothing enforces wants automation, not a note"
+      "notes": "adjacency: automate vs knowledge-base \u2014 a rule nothing enforces wants automation, not a note"
     },
     {
       "id": "prisma-migrations-direct-1",
@@ -1189,14 +1139,14 @@
       "id": "prisma-migrations-situational-2",
       "kind": "situational",
       "expected": "prisma-migrations",
-      "query": "The deploy failed with P3009 and now migrate deploy refuses to apply anything new — how do we get unstuck?"
+      "query": "The deploy failed with P3009 and now migrate deploy refuses to apply anything new \u2014 how do we get unstuck?"
     },
     {
       "id": "prisma-migrations-vs-architect-1",
       "kind": "near-miss",
       "expected": "architect",
-      "query": "The PRD is approved — design the data model and storage approach for multi-tenant invoices",
-      "notes": "adjacency: prisma-migrations vs architect — choosing the schema is technical design; getting a chosen schema change into databases is prisma-migrations"
+      "query": "The PRD is approved \u2014 design the data model and storage approach for multi-tenant invoices",
+      "notes": "adjacency: prisma-migrations vs architect \u2014 choosing the schema is technical design; getting a chosen schema change into databases is prisma-migrations"
     },
     {
       "id": "prisma-migrations-vs-sql-1",
@@ -1224,13 +1174,6 @@
       "query": "We have nine issues labelled ready and nobody to babysit them overnight. Get them turned into reviewed PRs while I'm away"
     },
     {
-      "id": "implement-queue-vs-conduct-1",
-      "kind": "near-miss",
-      "expected": "conduct",
-      "query": "Take issues 41, 42 and 47 as one batch, price it first, and ask me before each merge",
-      "notes": "adjacency: implement-queue vs conduct — an Owner-named, priced batch with in-session answers is conduct's"
-    },
-    {
       "id": "house-voice-1",
       "kind": "direct",
       "expected": "house-voice",
@@ -1253,14 +1196,14 @@
       "kind": "near-miss",
       "expected": "ux-writing",
       "query": "Rewrite our app's error messages so they are shorter and plainer.",
-      "notes": "adjacency: house-voice vs ux-writing — interface strings in the product are ux-writing's; house-voice covers only the agent's own replies"
+      "notes": "adjacency: house-voice vs ux-writing \u2014 interface strings in the product are ux-writing's; house-voice covers only the agent's own replies"
     },
     {
       "id": "house-voice-vs-lean-1",
       "kind": "near-miss",
       "expected": "lean",
       "query": "This function is too long, make it shorter.",
-      "notes": "adjacency: house-voice vs lean — shortening code is lean's; house-voice shortens the agent's prose replies"
+      "notes": "adjacency: house-voice vs lean \u2014 shortening code is lean's; house-voice shortens the agent's prose replies"
     }
   ]
 }

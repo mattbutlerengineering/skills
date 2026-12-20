@@ -9,8 +9,6 @@ import unittest
 from pathlib import Path
 
 import cli
-import conductor_close
-import dashboard
 import kb_harvest
 
 # json.loads raises RecursionError for this, not JSONDecodeError (3.14
@@ -54,23 +52,6 @@ class TestCallersFailClosed(unittest.TestCase):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding="utf-8")
         return path
-
-    def test_conductor_close_history_refuses_the_file(self):
-        self.write(conductor_close.SCORECARDS, DEEP + "\n")
-        rows, problems = conductor_close.history(self.root)
-        self.assertIsNone(rows)
-        self.assertEqual(len(problems), 1)
-        self.assertTrue(problems[0].startswith(
-            f"cd: {conductor_close.SCORECARDS}:1 is not valid JSON:"))
-
-    def test_dashboard_corrections_reports_the_line(self):
-        self.write(dashboard.CORRECTIONS, DEEP + '\n{"wo": "WO-0001"}\n')
-        problems = []
-        self.assertEqual(dashboard._corrections(self.root, problems),
-                         {"WO-0001": 1})
-        self.assertEqual(len(problems), 1)
-        self.assertTrue(problems[0].startswith(
-            f"dashboard: {dashboard.CORRECTIONS}:1 is not valid JSON:"))
 
     def test_kb_harvest_skips_the_line(self):
         path = self.write("t.jsonl", DEEP + '\n{"type": "user"}\n')

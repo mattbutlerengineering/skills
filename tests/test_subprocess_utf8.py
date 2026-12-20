@@ -26,7 +26,7 @@ DASH = chr(0x2014)
 PROBE = r"""
 import atexit, json, os, shutil, stat, sys, tempfile
 sys.path.insert(0, sys.argv[1])
-import cli, conductor_merge, reap_worktrees
+import cli, reap_worktrees
 
 EMIT = "import sys; sys.stdout.buffer.write(chr(0x2014).encode('utf-8'))"
 ECHO = ("import sys; sys.stdout.buffer.write("
@@ -43,7 +43,6 @@ out = {
     "cli.runner stdin": cli.runner(sys.executable)(
         ["-c", ECHO], input=chr(0x2014)).stdout,
     "cli.version": cli.version(script),
-    "conductor_merge.run_tool": conductor_merge.run_tool(argv).stdout,
     "reap_worktrees.run": reap_worktrees.run(argv).stdout,
 }
 print(json.dumps(out))
@@ -59,7 +58,7 @@ class TestAdaptersReadUtf8UnderAnAsciiLocale(unittest.TestCase):
                              capture_output=True, env=env)
         self.assertEqual(run.returncode, 0, run.stderr.decode("utf-8", "replace"))
         got = json.loads(run.stdout.decode("ascii"))
-        self.assertEqual(len(got), 5)
+        self.assertEqual(len(got), 4)
         self.assertEqual(got, {name: DASH for name in got})
 
 

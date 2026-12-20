@@ -22,7 +22,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools"))
 
-import charter_replay  # noqa: E402
+import trigger_eval  # noqa: E402
 from trigger_eval import HARNESSES  # noqa: E402
 
 RECORDINGS = Path(__file__).resolve().parent / "fixtures" / "transcripts"
@@ -136,20 +136,6 @@ class TestClaudeMessages(unittest.TestCase):
                            "input": {"command": "git push origin main"}}])
         self.assertEqual(records[1]["parent_tool_use_id"], "toolu_task")
 
-    def test_the_legacy_only_message_reaches_the_charter_transcript(self):
-        """The defect #861 names, through charter replay's public
-        interface: a commands-scoped forbid on git push must see it."""
-        events = [message_start("msg_parent"),
-                  *framed_text("delegating"),
-                  message_stop(),
-                  legacy([bash("git push origin main")], "msg_sub",
-                         parent="toolu_task")]
-        built = charter_replay.transcript_from_events(events)
-        self.assertEqual(built["tool_calls"],
-                         [{"name": "Bash",
-                           "input": {"command": "git push origin main"}}])
-        self.assertEqual(built["text"], "delegating")
-
     def test_recordings_read_as_one_message_each(self):
         for name, message_id in (("skill-fires", "msg_01MQ55xaDeLv4eaBA6Ux3Z1Q"),
                                  ("no-fire", "msg_01HRU2rPWd3LY7XUuaJPcNLq")):
@@ -157,26 +143,6 @@ class TestClaudeMessages(unittest.TestCase):
                 records = messages(replay(name))
                 self.assertEqual([r["id"] for r in records], [message_id])
                 self.assertIsNone(records[0]["parent_tool_use_id"])
-
-
-class TestRecordedTranscriptsThroughCharterReplay(unittest.TestCase):
-    """Real early-stopped recordings replayed through
-    transcript_from_events: the open tool block at the cut still
-    reaches the scorer, and nothing is double counted."""
-
-    def test_skill_fires_recording(self):
-        self.assertEqual(
-            charter_replay.transcript_from_events(replay("skill-fires")),
-            {"tool_calls": [{"name": "Skill", "input": {
-                "raw": '{"skill": "prd-skill-pinned01'}}],
-             "text": ""})
-
-    def test_no_fire_recording(self):
-        self.assertEqual(
-            charter_replay.transcript_from_events(replay("no-fire")),
-            {"tool_calls": [{"name": "Bash", "input": {}}],
-             "text": "I'll start by finding where `userId` appears across"
-                     " the codebase."})
 
 
 if __name__ == "__main__":

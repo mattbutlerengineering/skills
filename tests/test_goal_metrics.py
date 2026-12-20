@@ -54,7 +54,6 @@ def compute(prs, issues=None, days=28):
 class ShippedPathTest(unittest.TestCase):
     def test_product_paths_are_shipped(self):
         for path in ("skills/next/SKILL.md", ".claude-plugin/plugin.json",
-                     "factory/templates/Makefile",
                      "docs/pipeline-protocol.md"):
             self.assertTrue(goal_metrics.is_shipped(path), path)
 
