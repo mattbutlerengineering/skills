@@ -1,6 +1,6 @@
 ---
 name: autorun
-description: Use to drive one run through every stage unattended from a one-time brief, logging assumptions instead of interviewing — "take it all the way to ship". Not next (one stage, live) or implement-queue (many issues).
+description: Use to drive one run through every stage end to end unattended from a one-time brief — don't stop to interview, log assumptions, "take it all the way to ship". Not next (one stage, live) or implement-queue (many issues).
 metadata:
   author: Matt Butler
 ---

@@ -1,6 +1,6 @@
 ---
 name: lean
-description: Use for less code, "simplest thing that works", "no new dependency", "no abstraction I don't need yet", "redo it with less code", "strip the code back", "over-engineered", "what can we delete", bloat in a diff, deferred shortcuts. Not review (bugs), deepen (shape) or audit.
+description: Use for less code or a shorter function — "simplest thing that works", no new dependency, no unneeded abstraction or wrapper, "redo it with less code", "strip the code back", "over-engineered", "what can we delete", diff bloat, deferred shortcuts. Not review, deepen or audit.
 metadata:
   author: Matt Butler
 ---
