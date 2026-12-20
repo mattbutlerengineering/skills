@@ -23,13 +23,16 @@ document — the code is the artifact, and progress is the checkboxes.
    only `defect.md`'s boxes. If missing, apply soft gating (for a trivial change, the backfill can be a three-item
    breakdown — but make the items and criteria real).
 
-3. **Pick the next item.** The first unchecked item whose blockers are all
-   checked. Confirm the pick with the user if several are eligible.
+3. **Pick the next item.** Honor the user's requested scope and blockers.
+   Otherwise take the first unchecked item whose blockers are all checked.
+   Ask only if the order changes a user-visible decision.
 
 4. **Per item, test-first:**
-   - Turn the item's acceptance criterion into a failing test at the highest
-     seam the codebase offers (prefer existing test seams over new ones).
-   - Watch it fail for the right reason.
+   - Take one observable behavior at a time. Use the fastest existing
+     public interface that exercises the contract. Derive the expected
+     result from the criterion or a worked example, not the code under test.
+   - Run that test alone. See the missing behavior fail; a broken fixture,
+     missing dependency or zero tests isn't red.
    - Before writing the implementation, climb `lean`'s ladder in
      `../lean/references/ladder.md` and stop at the first rung that holds.
      Lean's floor is never cut: validation where untrusted input enters,
@@ -46,7 +49,8 @@ document — the code is the artifact, and progress is the checkboxes.
      named blockers) and `../polish/references/tells.md` before writing UI
      code, and check the built surface against them once after. (`polish`
      stays a utility skill — never run a full polish pass here.)
-   - Refactor with the tests green.
+   - Rerun the test, then repeat for the next behavior. Refactor only on
+     green. Run affected tests and their callers' checks on the final edit.
    - Check the item off where it lives (`breakdown.md`, or its checkbox
      in `defect.md`).
    - If the item carries a `(tracker: #NNN)` reference, close the mirrored

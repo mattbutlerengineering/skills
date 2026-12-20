@@ -39,7 +39,9 @@ architecture contains the answers; the user reviews the cut lines.
    - Within milestones, cut items small: one item = one sitting's work with
      a checkable acceptance criterion derived from the PRD's success
      criteria or the architecture's contracts.
-   - Order by dependency; mark the blocking edges explicitly.
+   - Start with the smallest end-to-end example that exercises the
+     riskiest contract. Mark only real blockers: what must exist before
+     this item can be tested? Leave independent items unblocked.
    - Every component in the architecture appears in some item; every PRD
      success criterion is covered by some acceptance criterion.
    - Opt-in tracker import: when the user points at existing issues in the
@@ -59,9 +61,10 @@ architecture contains the answers; the user reviews the cut lines.
    - No template slot survives: no `<...>` placeholder from `TEMPLATE.md`,
      no TBD or TODO, no "same as the item above". An item that cannot be
      written yet is a design gap (see Rules), not a placeholder.
-   - Every `Accept:` line states an outcome someone can check. "Works
-     correctly" and "handles errors appropriately" are hopes, not
-     criteria.
+   - Each `Accept:` names an input or action and an observable result at
+     a public boundary. Prefer “an empty export downloads a header-only
+     CSV” to “handle empty results”. Use the agreed contract, not an
+     invented edge-case policy.
    - Names hold still. Components and interfaces keep the architecture's
      spelling, and every `Blocked by:` names an item that exists, by its
      exact title or its `WO-####` id where rows carry one. A dependency
@@ -87,7 +90,6 @@ architecture contains the answers; the user reviews the cut lines.
   responsibility, a missing contract), don't design around it here — record
   the gap and route back to Architect.
 - No item without an acceptance criterion. "Do the backend" is not an item.
-- Prefer vertical slices (thin end-to-end) over horizontal layers where the
-  architecture allows — earlier feedback per item.
+- Prefer vertical slices over horizontal layers wherever the architecture allows.
 - The project's issue tracker mirrors the breakdown, never replaces it
   (ADR-0026): imported or exported, the checkboxes here remain the state.

@@ -20,8 +20,10 @@ arbitrate severity.
    soft gating — but note that reviewing unverified work inverts the usual
    order, and say so in the artifact.
 
-3. **Scope the diff.** The review covers what this run changed — the diff
-   since the run began, not the whole repo.
+3. **Scope the diff.** Resolve the run's starting revision. Review the
+   run's commits plus its staged, unstaged and untracked changes, excluding
+   unrelated work. If the base is unclear or the diff unexpectedly empty,
+   resolve that before grading. Record the base and scope in `review.md`.
 
 4. **Review in seven passes:**
    - **Spec conformance** — grade the diff directly against `prd.md`'s

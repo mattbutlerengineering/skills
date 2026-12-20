@@ -1,15 +1,15 @@
 # Worker brief
 
-Moved verbatim from [SKILL.md](../SKILL.md), which links here from the step
-that needs it. A phrase such as "this file", "above", "below" or
-"the Rules" can name SKILL.md or a part of it.
+[SKILL.md](../SKILL.md) owns dispatch and the Rules.
 
 Every worker prompt carries:
 
 1. The issue number, title and full body.
 2. First steps: the base-freshness check and the repo's dependency
    install (worktrees have none).
-3. TDD per vertical slice: a failing test first, then the minimal code.
+3. TDD per vertical slice: exercise one behavior through a public
+   interface. See the test fail on the unmet criterion, write the
+   minimal code, rerun it green, then start the next behavior.
 4. Run the repo's gates **scoped to the affected files or packages
    first** (targeted tests, lint, and typecheck where the language has
    one) before declaring done. Avoid running an unscoped repo-wide
