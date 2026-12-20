@@ -1,7 +1,7 @@
 ---
 summary: knip on a real TS repo flagged 83 items, 8% false and ~6% removable; a name-based Python sweep here found 0 orphans. Declined as tool and gate (#2446).
 sources: tools/lint.py#CHECKERS, tools/one_owner.py#groups, docs/on-demand-tools.md, docs/adr/0135-project-goal-and-prioritization.md
-verified: a1799edf450d543e00043d34db64fc857ddf0783
+verified: 17854d7f7b84088a12c411a0725847038277a826
 related: verification-survey-2026-12
 checked-against: knip 6.55.0 with zero config on a depth-1 clone of eat-sheet.com at 7853f09 (pnpm install, 442 tracked files, every item checked by hand); a throwaway reference sweep over this repo's 1844 tracked files at 1520344; not a repo with a knip config
 ---

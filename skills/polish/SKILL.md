@@ -1,6 +1,6 @@
 ---
 name: polish
-description: Use when a UI or page should look and read better, "looks generic", "critique this screen", "review the page, not the code", "too busy", "spacing is off", "check contrast, focus order and labels", phone layout, empty/error states. Not ux-design (flows), ux-writing (strings) or review (code).
+description: Use when a UI or page should look and read better — "looks generic", "critique this screen", "review the page, not the code", "too busy", "spacing is off", accessibility (contrast, focus order, labels), phone layout, loading/empty/error states. Not ux-design, ux-writing or review.
 metadata:
   author: Matt Butler
 ---
