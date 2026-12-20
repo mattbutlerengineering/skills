@@ -181,5 +181,37 @@ class PolishShape(unittest.TestCase):
             "has no WCAG id"])
 
 
+class UxRequiredPipelineWiring(unittest.TestCase):
+    """implement and verify wire polish's accessibility floor and tells
+    into every ux: required run (docs/research/ux-quality-tools-2026-12-13.md)."""
+
+    def test_implement_reads_polish_floor_and_tells_on_ux_required(self):
+        text = (ROOT / "skills/implement/SKILL.md").read_text(encoding="utf-8")
+        self.assertIn("ux: required", text)
+        self.assertIn("../polish/SKILL.md", text)
+        self.assertIn("../polish/references/tells.md", text)
+
+    def test_verify_and_template_include_floor_and_axe_tags(self):
+        skill = (ROOT / "skills/verify/SKILL.md").read_text(encoding="utf-8")
+        template = (ROOT / "skills/verify/TEMPLATE.md").read_text(
+            encoding="utf-8")
+        for token in ("ux: required", "../polish/SKILL.md", "wcag2a",
+                      "wcag2aa", "wcag21aa", "wcag22aa", "violations",
+                      "incomplete", "NOT RUN"):
+            with self.subTest(token=token):
+                self.assertIn(token, skill)
+        self.assertIn("ux: required", template)
+        self.assertIn("accessibility floor", template)
+
+    def test_tells_includes_newer_default_shapes(self):
+        tells = (ROOT / "skills/polish/references/tells.md").read_text(
+            encoding="utf-8").lower()
+        for phrase in ("warm-cream", "neon/acid", "one-sided thick accent",
+                       "uppercase tracked kicker", "trailing arrow",
+                       "pulsing status dot", "marquee", "em-dash overuse"):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, tells)
+
+
 if __name__ == "__main__":
     unittest.main()

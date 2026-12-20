@@ -24,9 +24,16 @@ verdict.
 
 3. **Build the criteria list.** Every success criterion from `prd.md`, plus
    every acceptance criterion from `breakdown.md` not already covered by a
-   PRD criterion. A maintenance run has no `prd.md`: its criteria are the
-   defect no longer reproducing (`defect.md`'s `## Reproduction / Evidence`)
-   plus every work item's acceptance criterion.
+   PRD criterion. Whenever `prd.md` says `ux: required`, also add the
+   accessibility floor and named blockers from `../polish/SKILL.md` (step 5)
+   as explicit criteria — each verified with quoted evidence (when a
+   browser is available, include an axe pass with tags `wcag2a`, `wcag2aa`,
+   `wcag21aa`, `wcag22aa`, quoting `violations` and `incomplete`, noting
+   that automated WCAG 2.2 coverage is partial) or recorded as a labelled
+   `NOT RUN` with the reason. A maintenance run has no `prd.md`: its
+   criteria are the defect no longer reproducing (`defect.md`'s
+   `## Reproduction / Evidence`) plus every work item's acceptance
+   criterion.
 
 4. **Verify each criterion.** Prefer automated evidence (run the test suite;
    quote the relevant results) over manual walkthroughs, but do the manual
@@ -35,9 +42,8 @@ verdict.
    summary of it), and pass/fail. The artifact's `## Summary` counts or
    names every NOT RUN / unknown criterion and never reads as an
    unqualified pass over them (the fail-closed roll-up; claim kinds in
-   `../../CONTEXT.md`). Detector H refuses a Summary that names no
-   unknown word over a criterion with a labelled NOT RUN verdict (ADR-0107);
-   a zero count ("0 NOT RUN") names nothing and is refused too (ADR-0108).
+   `../../CONTEXT.md`). A zero count ("0 NOT RUN") names nothing (ADR-0108)
+   — re-count after any criterion changes.
 
 5. **Report honestly.** Failures and gaps go in the artifact as failures and
    gaps — never soften them. A criterion that can't be verified is a finding

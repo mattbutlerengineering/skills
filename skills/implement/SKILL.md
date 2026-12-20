@@ -41,6 +41,11 @@ document — the code is the artifact, and progress is the checkboxes.
      `breakdown.md`.
    - Write the minimum implementation that passes, matching the
      architecture's contracts and the codebase's existing style.
+   - **When `prd.md` says `ux: required` and the item edits a user-facing
+     surface**, read `../polish/SKILL.md` (step 5's accessibility floor and
+     named blockers) and `../polish/references/tells.md` before writing UI
+     code, and check the built surface against them once after. (`polish`
+     stays a utility skill — never run a full polish pass here.)
    - Refactor with the tests green.
    - Check the item off where it lives (`breakdown.md`, or its checkbox
      in `defect.md`).

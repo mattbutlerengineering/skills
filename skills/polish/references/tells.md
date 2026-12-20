@@ -39,6 +39,11 @@ this pipeline, and it will age. Add to it when a new default shows up.
 - **The purple-to-blue gradient.** On the hero, the button, the logo
   mark. *Decide* a palette that comes from the product, its subject, or
   its brand — and usually flat colour.
+- **Warm-cream page with a serif heading and a single clay/terracotta
+  accent**, or **near-black surface with a single neon/acid accent.**
+  These are the newer defaults that replaced the purple gradient. As with
+  every tell here, the shape is fine when chosen for the product's own
+  brief — suspicious when it shows up unasked.
 - **Grey text on a coloured background.** It fails contrast and looks
   washed out. *Decide* a darker or lighter shade of the background's own
   hue.
@@ -74,7 +79,13 @@ this pipeline, and it will age. Add to it when a new default shows up.
 - **Emoji standing in for icons.**
 - **Gradient-filled text, glass blur, glow, and floating blobs,**
   applied because they are available.
-- **A large radius and a soft shadow on every element.**
+- **A large radius and a soft shadow on every element**, or **a hard
+  offset shadow on every box** as a default "editorial/brutalist" skin.
+- **A one-sided thick accent border on every card or callout.**
+- **An uppercase tracked kicker above every heading.**
+- **A trailing arrow on every button or link.**
+- **A pulsing status dot beside text that is not a live feed.**
+- **An auto-scrolling marquee** of logos or tags.
 - **A badge or a pill on everything.**
 - **A modal for every interaction,** including the ones that are not
   interruptions.
@@ -101,6 +112,8 @@ rest.
   product in the category.
 - **"Get started" and "Learn more" on every button.**
 - **An exclamation mark and a greeting on every screen.**
+- **Em-dash overuse in UI microcopy** — interrupting every short label or
+  helper sentence with a dash instead of writing one plain clause.
 - **Invented proof.** A testimonial nobody gave, a wall of logos from
   customers the product does not have, a metric with no source. This one
   is not a matter of taste. It is a false statement made in the user's
