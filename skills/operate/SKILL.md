@@ -121,11 +121,7 @@ as a fresh run: `next`, `board.py` and the dashboard leave it out, and
 `prd.md` or `breakdown.md`, since a directory holding no stage
 artifact is no run to it. These tools still read a compacted run:
 
-- gate detectors C, D and I scan `summary.md` like any doc, so every
-  typed id it cites must resolve
-- detectors A, C, G, N and O, `trace.py`, `size_band_calibration.py`
-  and the dashboard's factory-output table read a kept `prd.md` or
-  `breakdown.md`
+- `trace.py` reads a kept `prd.md` or `breakdown.md`
 - `decompose_signals.py` (and `decompose_lessons.py` through it)
   measures every working-tree `breakdown.md`, complete runs included,
   so a run whose breakdown was deleted drops out of its sample

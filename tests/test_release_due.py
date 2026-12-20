@@ -109,7 +109,7 @@ class TestPlan(unittest.TestCase):
 
     def test_protocol_and_runtime_root_files_owe_a_release(self):
         for path in ("docs/pipeline-protocol.md", "CONTEXT.md",
-                     "docs/standards.json", "package.json"):
+                     "package.json"):
             with self.subTest(path=path):
                 git = fake_git(commits=[("fix: runtime doc", [path])])
                 result, problems = release_due.plan(git)
@@ -148,11 +148,8 @@ class TestReleaseWorkflow(unittest.TestCase):
         self.assertIn("gh workflow run npx-branch.yml", text[merge:])
 
     def test_harness_manifests_are_shipped_in_goal_metrics_and_gated(self):
-        import conductor_merge
         import fast_path
         import goal_metrics
-        self.assertEqual(release_due.PLUGIN_MIRRORS,
-                         conductor_merge.PLUGIN_MIRRORS)
         for path in (release_due.PLUGIN, *release_due.PLUGIN_MIRRORS,
                      ".agents/plugins/marketplace.json",
                      ".claude-plugin/marketplace.json"):
@@ -179,16 +176,14 @@ class TestApplyVersion(unittest.TestCase):
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text('{\n  "name": "x",\n  "version": "0.29.0"\n}\n',
                                 encoding="utf-8")
-            called = []
             release_due.apply({"current": "0.29.0", "new": "0.30.0"},
-                              root=root, run=lambda cmd, check=False: called.append(cmd))
+                              root=root)
             for rel in (".claude-plugin/plugin.json",
                         ".antigravity-plugin/plugin.json",
                         ".codex-plugin/plugin.json"):
                 self.assertEqual(
                     json.loads((root / rel).read_text(encoding="utf-8"))["version"],
                     "0.30.0")
-            self.assertEqual(len(called), 1)
 
 
 if __name__ == "__main__":

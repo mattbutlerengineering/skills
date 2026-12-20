@@ -21,7 +21,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import eval_trends  # noqa: E402
 import eval_trends_fixture as fx  # noqa: E402
-import test_dual_membership  # noqa: E402
 
 SUITE_A = ("claude", "m", 3, 0.5)
 SUITE_B = ("omp", "m", 3, 0.5)
@@ -335,15 +334,17 @@ class TestLoadCharter(TempRoot):
             "n": 3, "hits": 1, "cost": None})
 
     def test_a_plain_replay_record_counts_passing_cases(self):
-        # run_suite's output: no arm, no verdicts (#1944)
-        import charter_replay
-        suite = charter_replay.run_suite(
-            [{"id": "a", "role": "swe", "expectations": []},
-             {"id": "b", "role": "planner", "expectations": []}],
-            lambda case: {"tool_calls": [], "text": "x" * (
-                1 if case["id"] == "a" else 0)})
-        data = {"date": "2026-09-28", "source": "live-model",
-                "model": "haiku", "charters": {"swe": "bb"}, **suite}
+        # Plain replay record: no arm, no verdicts (#1944)
+        data = {
+            "date": "2026-09-28", "source": "live-model",
+            "model": "haiku", "charters": {"swe": "bb"},
+            "results": [
+                {"id": "a", "role": "swe", "pass": True, "failures": []},
+                {"id": "b", "role": "planner", "pass": False,
+                 "failures": ["empty"]},
+            ],
+            "summary": {"total": 2, "passed": 1, "failed": 1},
+        }
         self.assertNotIn("arm", data)
         fx.write_json(self.root, "evals/results/charter-2026-09-28.json",
                       data)
@@ -584,15 +585,6 @@ class TestUnreadableLocations(TempRoot):
 
     def test_the_bound_is_a_clear_multiple_of_the_largest_real_record(self):
         self.assertGreaterEqual(eval_trends.MAX_RECORD_BYTES, 50 * 70641)
-
-
-class TestDualMembershipPin(unittest.TestCase):
-    """Red until S6 adds the import: the pin names the new edge."""
-
-    def test_the_pin_holds_the_eval_trends_edge(self):
-        # test_dual_membership alone owns the set and its size.
-        pinned = test_dual_membership.ROOT_ONLY_IMPORTS_MIRRORED
-        self.assertIn(("eval_trends", "cli"), pinned)
 
 
 if __name__ == "__main__":

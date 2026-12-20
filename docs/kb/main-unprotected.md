@@ -2,7 +2,7 @@
 summary: main has no branch protection or rulesets — ADR-0036's required checks are convention, and the ADR-0070 merge queue is off.
 sources: docs/adr/0036-agent-merge-under-independent-review.md, docs/adr/0070-github-merge-queue-composes-with-agent-merge.md
 verified: 224cc296f772c4ad19166d84c3e7d5038ae099c5
-related: pr-body-contract, cross-pr-merge-hazards
+related: cross-pr-merge-hazards
 checked-against: the GitHub API (main's branch summary, its rules and the repo's rulesets); not GitHub's merge-queue docs, and nothing in this repo records the setting
 checked: 2026-12-10
 max-age: 30d

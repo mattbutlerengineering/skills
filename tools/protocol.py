@@ -28,7 +28,7 @@ TEMPLATED_STAGES = [s for s in STAGES + MAINTENANCE_STAGES
 # full skills for install, lint, ledger, and trigger-eval purposes.
 UTILITY_SKILLS = ["animated-diagram", "assembly-line", "audit",
                   "automate", "autorun",
-                  "conduct", "deepen", "doctor", "factory-init",
+                  "deepen", "doctor",
                   "house-voice", "implement-queue", "knowledge-base",
                   "launch-demo", "lean", "pipeline-board",
                   "polish", "prisma-migrations", "ux-patterns",

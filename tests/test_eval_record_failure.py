@@ -13,7 +13,6 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-import charter_replay
 import trigger_eval
 
 RESULT = {"results": [], "summary": {"total": 0, "passed": 0, "failed": 0}}
@@ -44,34 +43,6 @@ class TestRecordFailureKeepsTheOutput(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertEqual(json.loads(out.getvalue())["summary"],
                          RESULT["summary"])
-        self.assertIn("error: cannot record the results:", err.getvalue())
-
-
-class TestCharterRecordFailureKeepsTheOutput(unittest.TestCase):
-    def test_an_unwritable_results_dir_prints_the_output_and_fails(self):
-        summary = {"total": 0, "passed": 0, "failed": 0}
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            (root / "evals").mkdir()
-            (root / "evals" / "results").write_text("not a dir\n")
-            out, err = io.StringIO(), io.StringIO()
-            with mock.patch.object(charter_replay, "ROOT", root), \
-                    mock.patch.object(charter_replay, "load_cases",
-                                      return_value=([], [])), \
-                    mock.patch.object(charter_replay, "charter_digests",
-                                      return_value={}), \
-                    mock.patch.object(charter_replay, "run_suite",
-                                      return_value={"results": [],
-                                                    "summary": summary}), \
-                    mock.patch.object(charter_replay, "print_report"), \
-                    mock.patch.object(charter_replay.cli, "version",
-                                      return_value="test"), \
-                    contextlib.redirect_stdout(out), \
-                    contextlib.redirect_stderr(err):
-                code = charter_replay.main(["--cases", "x.json",
-                                            "--record"])
-        self.assertEqual(code, 1)
-        self.assertEqual(json.loads(out.getvalue())["summary"], summary)
         self.assertIn("error: cannot record the results:", err.getvalue())
 
 

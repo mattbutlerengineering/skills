@@ -74,8 +74,7 @@ class TestBundled(unittest.TestCase):
                    ".github/workflows/validator.yml", "README.md"]
         self.assertEqual(npx_bundle.bundled(tracked), [
             ".claude-plugin/plugin.json", "CONTEXT.md", "LICENSE", "NOTICE",
-            "docs/pipeline-protocol.md", "docs/standards.json",
-            "factory/agents/a.md", "factory/templates/Makefile",
+            "docs/pipeline-protocol.md",
             "licenses/x.txt", "output-styles/house-voice.md",
             "tools/assembly_line.html", "tools/board.py",
             "tools/dashboard.html", "vendor/three/three.core.js"])
@@ -220,9 +219,9 @@ class TestCheck(FixtureTest):
             " '../../../CONTEXT.md', outside the installed skill folders"])
 
     def test_a_file_the_cli_would_drop_is_reported(self):
-        write(self.root / "factory" / "metadata.json", "{}")
+        write(self.root / "vendor" / "metadata.json", "{}")
         self.assertEqual(self.build(), [
-            f"npx-bundle: skills/{RUNTIME}/factory/metadata.json is named"
+            f"npx-bundle: skills/{RUNTIME}/vendor/metadata.json is named"
             " metadata.json, which the skills CLI never copies"])
 
 
@@ -266,24 +265,6 @@ class TestRealRepo(unittest.TestCase):
             encoding="utf-8")
         self.assertEqual(protocol.parse_frontmatter(text).get("metadata"),
                          {"author": plugin["author"]["name"]})
-
-    def test_the_bundled_factory_init_stamps_a_repo(self):
-        runtime = self.out / "skills" / RUNTIME
-        with tempfile.TemporaryDirectory() as temp:
-            target = git_repo.init(Path(temp) / "product")
-            run = subprocess.run(
-                [sys.executable, str(runtime / "tools" / "factory_init.py"), "stamp",
-                 str(target)], capture_output=True, text=True)
-            self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
-            self.assertTrue((target / "tools" / "factory" / "gates.py")
-                            .is_file())
-
-    def test_the_bundled_conductor_reports_its_version(self):
-        runtime = self.out / "skills" / RUNTIME
-        run = subprocess.run(
-            [sys.executable, str(runtime / "tools" / "conductor.py"), "--version"],
-            capture_output=True, text=True, cwd=runtime)
-        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
 
     def test_the_bundled_assembly_line_writes_a_page(self):
         runtime = self.out / "skills" / RUNTIME

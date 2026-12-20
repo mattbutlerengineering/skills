@@ -201,8 +201,7 @@ remaining finding was shown to the user and declined.
 
 ## 5. Trace — one dated view over time
 
-Run the shipped trace tool, from the same directory as `kb.py` (or
-`tools/factory/trace.py` in a factory-stamped repo):
+Run the shipped trace tool, from the same directory as `kb.py`:
 
     python3 <this skill's directory>/../../tools/trace.py <key> [--since YYYY-MM-DD] [--budget BYTES] [--json] [--root DIR]
 

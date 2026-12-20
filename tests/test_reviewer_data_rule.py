@@ -32,8 +32,6 @@ class ReviewerDataRuleTest(unittest.TestCase):
 NO_CUTOFF_FILES = (
     "skills/implement-queue/references/reviewer-contract.md",
     "skills/implement-queue/SKILL.md",
-    "docs/factory/merge-train-routine.md",
-    "docs/factory/hourly-improvement-routine.md",
 )
 
 

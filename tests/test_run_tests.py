@@ -214,7 +214,7 @@ class TestDiscover(TreeCase):
     def test_the_live_tree_discovers_this_suite_and_only_real_files(self):
         modules = run_tests.discover(REPO_ROOT)
         self.assertIn("tests.test_run_tests", modules)
-        self.assertIn("tests.test_conductor_merge", modules)
+        self.assertIn("tests.test_lint", modules)
         for module in modules:
             self.assertTrue(
                 (REPO_ROOT / module.replace(".", "/")).with_suffix(".py")

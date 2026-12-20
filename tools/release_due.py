@@ -11,7 +11,7 @@ owed when a commit since then touched a shipped path.
   release_due.py            print `due: A -> B (N commit(s))` or
                             `release: not due`; exit 0 either way
   release_due.py --apply    when due, write the new version into
-                            plugin.json and regenerate the manifest
+                            the plugin manifests
 
 A minor bump when any counted commit is a `feat`, else a patch; never an
 automatic major. Problems print as label-prefixed strings and exit 1.
@@ -30,11 +30,10 @@ PLUGIN_MIRRORS = (".antigravity-plugin/plugin.json",
                   ".codex-plugin/plugin.json")
 # What an install receives. docs/, tests/, evals/ and the ledgers are not
 # in the plugin payload, so a change there owes no release.
-SHIPPED_PREFIXES = ("skills/", "tools/", "factory/", "output-styles/",
+SHIPPED_PREFIXES = ("skills/", "tools/", "output-styles/",
                     "vendor/", ".claude-plugin/", ".antigravity-plugin/",
                     ".codex-plugin/", ".agents/")
-SHIPPED_FILES = ("docs/pipeline-protocol.md", "CONTEXT.md",
-                 "docs/standards.json", "package.json")
+SHIPPED_FILES = ("docs/pipeline-protocol.md", "CONTEXT.md", "package.json")
 RECORD = "\x1e"
 VERSION = re.compile(r'("version"\s*:\s*")([^"]*)(")')
 SEMVER = re.compile(r"(\d+)\.(\d+)\.(\d+)")
@@ -110,16 +109,13 @@ def plan(git):
     return {"current": current, "new": new, "commits": len(shipped)}, []
 
 
-def apply(result, root=ROOT, run=subprocess.run):
-    """Write the new version to every plugin manifest and regenerate the
-    manifest that pins it."""
+def apply(result, root=ROOT):
+    """Write the new version to every plugin manifest."""
     for rel in (PLUGIN, *PLUGIN_MIRRORS):
         path = root / rel
         if rel == PLUGIN or path.is_file():
             path.write_text(at_version(path.read_text(encoding="utf-8"),
                                        result["new"]), encoding="utf-8")
-    run(["python3", str(root / "tools" / "factory_init.py"),
-         "update-manifest"], check=True)
 
 
 def _report(problems):

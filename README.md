@@ -21,17 +21,14 @@ How it is measured and how it decides priority: [ADR-0135](docs/adr/0135-project
 /plugin install idea-to-prod@skills
 ```
 
-Then verify it: run `/idea-to-prod:doctor`. A plugin-only install that is
-wired up ends its report with
+Then verify it: run `/idea-to-prod:doctor`. A clean install ends its
+report with
 
 ```
-doctor: 0 problem(s) — tier 0 ok, tier 1 skipped (no tools/factory/ — plugin-only install), tier 2 not run (networked, ask to include it)
+doctor: 0 problem(s) — tier 0 ok
 ```
 
-(captured from a run of the skill at version 0.19.0 against an empty
-repository, 2026-10-16). "tier 1 skipped" is the factory not being
-stamped, which is the normal state at this point; anything else on the
-line names the problem and its fix.
+(anything else on the line names the problem and its fix).
 
 **Antigravity (`agy`):** installs the full plugin natively via
 `.antigravity-plugin/plugin.json`
@@ -91,8 +88,8 @@ npx skills add mattbutlerengineering/skills#npx
 Add `--all` to skip the prompts, `-a claude-code` (or another agent) to
 pick the agent, and `-g` to install for every project. The CLI copies each
 skill's folder alone, so the branch adds one support skill,
-`idea-to-prod-runtime`, holding the pipeline protocol, the factory payload
-and the `tools/` scripts, and points every other skill at it. Keep it installed
+`idea-to-prod-runtime`, holding the pipeline protocol and the `tools/`
+scripts, and points every other skill at it. Keep it installed
 beside them. Two plugin features are absent from this install: the
 `/idea-to-prod:<skill>` names (use `/<skill>`) and the house-voice output
 style. The branch is rebuilt by `npx_bundle.py` on every release and never
@@ -101,15 +98,6 @@ edited by hand
 
 Every skill works on a bare install of any of these harnesses — no
 third-party tools, MCP servers, or other plugins required.
-
-That is the whole setup for the skills. To also stamp the factory into a repo
-— offline gates, dispatch workflows, cost ledger — and confirm the install
-works end to end, follow [`docs/setup.md`](docs/setup.md). `/doctor` checks it
-mechanically, at whichever tier the repo has reached. Adopting into a repo
-that already has its own skills, agents or cloud routines? Read
-[Consumer adoption](docs/setup.md#consumer-adoption) first: plugin skills
-load only in local sessions, and a tools-only (Conductor-only) stamp is
-available.
 
 ## Usage
 
@@ -166,38 +154,35 @@ table's Moment column.
 | `ux-writing` | Reshaping what's built | Audits and rewrites the words in an interface as a set: inventories the strings in the code, grades them against a UX-writing rubric and the project's voice and terms, and applies only the rewrites you approve; changes wording, never facts. |
 | `ux-patterns` | Reshaping what's built | Derives how the product behaves — confirm or undo, loading, errors, empty states, validation, focus — from the code into a project file, `docs/ux-patterns.md`, asking only the judgement calls, then audits screens against it for consistency. |
 | `autorun` | Driving a run | Drives a whole run end to end from a one-time brief, one fresh subagent per stage, logging an assumption wherever the brief runs out. |
-| `conduct` | Driving a run | Takes a batch of the owner's issues from a priced plan to merged or blocked: one metered headless worker per step on the policy's model and effort, one question at a time with a recommendation, and merges in order only under an answer; ends with a scorecard. |
 | `implement-queue` | Driving a run | Drains a repo's ready GitHub issues unattended: one TDD worktree worker per issue, CI and a distinct reviewer on every PR, then a serial merge train; stops at reviewed, green PRs unless the repo's queue profile opts in to auto-merge. |
 | `launch-demo` | Around a pull request | Writes a shipped feature's launch copy in plain words and records a short narrated video whose every line is a sentence of it, from the run's artifacts or the pull request; copy only, with the reason, when a recorder is missing. |
 | `animated-diagram` | Drawing pictures | A diagram that moves on its own, connectors streaming in execution order, as a pause-able HTML page or a pure SVG a README plays inline. |
 | `pipeline-board` | Drawing pictures | Places every active run on its current stage as a swimlane SVG, with placement stated by the shipped board.py tool rather than re-derived. |
 | `assembly-line` | Drawing pictures | Draws every run in the repo as a crate on an animated isometric factory floor, with finished runs on Completed shelves, hover detail, a replay of the repo's history and a GIF export for READMEs; facts stated by the shipped assembly_line.py tool. |
-| `factory-init` | Installing the factory | Stamps the factory scaffold (offline gates, dispatch workflows, the cost ledger) into a product repo, and regenerates the template manifest after an edit. |
-| `doctor` | Installing the factory | Answers whether the install is actually wired up, tier by tier and read-only, reporting each problem with the fix rather than applying it. |
+| `doctor` | Checking the install | Answers whether the plugin install is wired up and run artifacts parse cleanly, read-only, reporting each problem with the fix rather than applying it. |
 | `prisma-migrations` | Looking things up | Reference for getting a Prisma schema change to every database safely: `migrate dev` versus `migrate deploy` versus `db push`, deploy ordering, baselining a database built without migrations, CI/CD wiring and failed-migration recovery, with copyable workflow and script templates. |
 | `house-voice` | Around every reply | Sets a voice for the agent's own replies: the answer first, no ceremony or tells of generated prose, every fact and payload kept, and full length where safety needs it; an opt-in output style carries it into every session, and it never rewrites persisted artifacts. |
 
 ### Driving a run: which one
 
-Three skills drive work without a person moving it stage by stage. Each
-answers a different question: one run or many issues, the Owner present
-or not, merged or stopped at a PR
-([ADR-0127](docs/adr/0127-work-queue-folds-into-implement-queue.md)).
+Two skills drive work without a person moving it stage by stage: one run
+end to end, or a queue of ready issues unattended
+([ADR-0127](docs/adr/0127-work-queue-folds-into-implement-queue.md),
+[ADR-0145](docs/adr/0145-retire-work-order-factory-subsystem.md)).
 
-| | `autorun` | `conduct` | `implement-queue` |
-|---|---|---|---|
-| **Why it exists** | One run, every stage: a feature goes from idea to ship on a brief collected once, instead of the live interview `next` asks at every stage | Many issues taken through merge with the Owner present: each step priced and metered, every merge under an Owner answer | Many issues with nobody present: a routine or loop drains the ready issues, or factory work orders |
-| **Scope** | 1 run, idea → ship | The Owner's chosen issues, plan → merged | Ready issues or work orders, implement → PR |
-| **Owner's time** | The brief up front, then only a stop-and-surface gap or a ship or merge decision | The whole batch, one question at a time | None while it runs; reads the report |
-| **Sessions** | 1, the orchestrator | 1 Conductor (the Owner's session), plus 1 headless Worker session per step | 1, local or a scheduled cloud routine |
-| **Agents in flight** | 1 fresh subagent per stage, in sequence | Workers up to the factory's wip_cap | Workers up to the profile's max_workers, plus a distinct reviewer per PR (none on the fast path) |
-| **Worktrees** | None; works in the run's checkout | 1 batch worktree, plus 1 per item | 1 per worker |
-| **Merges** | Never; a green PR waits for the Owner | Under an Owner answer or standing consent | Only when the queue profile opts in; never for work orders |
-| **Started by** | The Owner | The Owner | A routine or loop, or the Owner |
+| | `autorun` | `implement-queue` |
+|---|---|---|
+| **Why it exists** | One run, every stage: a feature goes from idea to ship on a brief collected once, instead of the live interview `next` asks at every stage | Many issues with nobody present: a routine or loop drains the ready issues |
+| **Scope** | 1 run, idea → ship | Ready issues, implement → PR |
+| **Owner's time** | The brief up front, then only a stop-and-surface gap or a ship or merge decision | None while it runs; reads the report |
+| **Sessions** | 1, the orchestrator | 1, local or a scheduled cloud routine |
+| **Agents in flight** | 1 fresh subagent per stage, in sequence | Workers up to the profile's max_workers, plus a distinct reviewer per PR (none on the fast path) |
+| **Worktrees** | None; works in the run's checkout | 1 per worker |
+| **Merges** | Never; a green PR waits for the Owner | Only when the queue profile opts in |
+| **Started by** | The Owner | A routine or loop, or the Owner |
 
-`implement-queue` is the default way a ready issue gets picked up.
-`autorun` and `conduct` are for the cases the table gives: `autorun` for one
-run end to end, `conduct` for a batch with the Owner present.
+`implement-queue` is the default way a ready issue gets picked up;
+`autorun` drives one run end to end from a brief.
 Any driver that takes a ready issue in a repo the queue runs in, a
 repo's own routine included, claims it through
 [the queue's claim step](skills/implement-queue/references/claim.md) and
@@ -232,8 +217,7 @@ conventions) live in [`docs/pipeline-protocol.md`](docs/pipeline-protocol.md).
 - [`LEDGER.md`](LEDGER.md) — per-skill maturity (draft / used-once / battle-tested)
 - `python3 tools/lint.py` — structural lint of the install, router, and eval surface (the `CHECKERS` tuple in [`lint.py`](tools/lint.py) is the authoritative list); runs in CI on every PR and every push to main
 - `python3 tools/kb.py drift` — instruction-file drift: dangling paths, skill and agent tables, and slash commands in `CLAUDE.md`, `AGENTS.md`, `GEMINI.md`, `.claude/rules` and `.agents/rules` ([`kb_drift.py`](tools/kb_drift.py)); runs in CI on every PR and every push to main
-- `python3 tools/gates.py && python3 tools/gates.py --selftest` — factory drift detectors (the roster is [`gates.py`](tools/gates.py)'s module docstring); runs in CI on every PR and every push to main
-- `python3 tools/run_tests.py` — the full offline suite, one process per test module in parallel: pipeline protocol, eval seams, and the factory tools, mostly against fixture trees plus pins on the real repo; runs in CI on every PR and every push to main (`python3 -m unittest discover tests` is the same suite serially)
+- `python3 tools/run_tests.py` — the full offline suite, one process per test module in parallel: pipeline protocol, eval seams, and the plugin tools, mostly against fixture trees plus pins on the real repo; runs in CI on every PR and every push to main (`python3 -m unittest discover tests` is the same suite serially)
 - `python3 tools/trigger_eval.py --record` — routing eval: which skill fires for each query in [`evals/routing.json`](evals/routing.json) (needs the `claude` CLI; costs real runs)
 - [`docs/output-evals.md`](docs/output-evals.md) — on-demand output evals grading skill artifacts against expectations
 

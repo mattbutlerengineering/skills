@@ -44,49 +44,6 @@ WORKFLOWS = ROOT / ".github" / "workflows"
 # applies. Closed against the directory in both directions below, so a
 # new workflow or a new job cannot land unrecorded.
 EXPECTED = {
-    "assembler.yml": {
-        "dispatch": ({"contents": "read", "issues": "write"},
-                     "resolves the order and flips wo:ready-for-agent ->"
-                     " wo:in-progress (the claim) before any agent code runs"),
-        "agent": ({"contents": "read"},
-                  "runs the chartered agent, and nothing else -- the agent"
-                  " executes code it wrote, so its job holds no write grant"
-                  " (ADR-0077: the token is the push boundary, not the tool"
-                  " allowlist)"),
-        "deliver": ({"contents": "write", "pull-requests": "write",
-                     "issues": "write", "actions": "write"},
-                    "from a fresh checkout, pushes the order's branch out of"
-                    " the agent's bundle, opens its PR, commits the spend"
-                    " row, flips wo:failed, and hands off to the validator"
-                    " with `gh workflow run` (WO-0030) -- GitHub suppresses"
-                    " the pull_request event for a PR the GITHUB_TOKEN"
-                    " opened, so the dispatch is the only way the validator"
-                    " ever runs"),
-    },
-    "charter-replay.yml": {
-        "replay": ({"contents": "read"}, "runs `make check` and nothing else"),
-    },
-    "cost-report.yml": {
-        "report": ({"contents": "write", "issues": "write",
-                    "actions": "write", "pull-requests": "read"},
-                   "files the weekly cost report with `gh issue create`,"
-                   " commits docs/factory/pause.json, the pause state"
-                   " the cloud routines read (ADR-0136), and dispatches"
-                   " the validator so that push gets its check"
-                   " (ADR-0138); reads merged PRs for the goal metrics"
-                   " (#2347)"),
-    },
-    "design.yml": {
-        "web-quality": ({"contents": "read"}, "runs Playwright, writes nothing"),
-    },
-    "gate-digest.yml": {
-        "digest": ({"contents": "write", "issues": "write",
-                    "actions": "write"},
-                   "commits the appended gate-latency ledger rows,"
-                   " creates/edits/pins the digest issue, and dispatches"
-                   " the validator on the new tip (ADR-0138) -- a"
-                   " GITHUB_TOKEN push starts no workflow"),
-    },
     "npx-branch.yml": {
         "publish": ({"contents": "write"},
                     "force-pushes the generated npx branch (ADR-0120); it"
@@ -109,27 +66,9 @@ EXPECTED = {
                     " main's new tip (ADR-0143, ADR-0138) -- GITHUB_TOKEN"
                     " pushes and PRs start no workflow"),
     },
-    "sweeps.yml": {
-        "label-drift": ({"contents": "read", "issues": "write"},
-                        "files one intake issue on drift"),
-        "reconcile": ({"contents": "read", "issues": "write"},
-                      "files the cross-plane reconciliation report"),
-        "sentry": ({"contents": "read", "issues": "write"},
-                   "files one intake issue per unresolved error"),
-    },
     "validator.yml": {
-        "check": ({"contents": "read", "pull-requests": "read"},
-                  "runs `make check`; reads the dispatched PR to synthesize"
-                  " its event, and hands its findings to review"),
-        "review": ({"contents": "read", "pull-requests": "write"},
-                   "posts the review comment from a base checkout; runs no"
-                   " PR code"),
-        "needs-review-label": ({"contents": "read", "issues": "write",
-                                "pull-requests": "read"},
-                               "applies wo:needs-review to the issue; reads"
-                               " the dispatched PR to synthesize its event"),
-        "merged-label": ({"contents": "read", "issues": "write"},
-                         "applies wo:merged to the issue"),
+        "check": ({"contents": "read"},
+                  "runs `make check` on push, pull_request, and dispatch"),
         "check-on-head": ({"checks": "write"},
                           "posts check's verdict onto the commit check"
                           " judged (ADR-0138); checks out no code"),
@@ -229,13 +168,13 @@ class TestWorkflowPermissions(unittest.TestCase):
         a job-level grant, dropping a top-level grant, or adding a write
         grant must all change the parsed dict and fail equality."""
         import tempfile
-        source = (WORKFLOWS / "cost-report.yml").read_text(encoding="utf-8")
-        expected, why = EXPECTED["cost-report.yml"]["report"]
+        source = (WORKFLOWS / "release.yml").read_text(encoding="utf-8")
+        expected, why = EXPECTED["release.yml"]["release"]
         with tempfile.TemporaryDirectory() as tmp:
-            dropped = Path(tmp) / "cost-report.yml"
+            dropped = Path(tmp) / "release.yml"
             dropped.write_text(
                 source.replace("  issues: write\n", "", 1), encoding="utf-8")
-            parsed_dropped = job_permissions(dropped)["report"]
+            parsed_dropped = job_permissions(dropped)["release"]
             self.assertNotIn("issues", parsed_dropped)
             with self.assertRaises(self.failureException):
                 self.assertEqual(parsed_dropped, expected, why)
@@ -249,20 +188,6 @@ class TestWorkflowPermissions(unittest.TestCase):
                 "a": {"contents": "write", "issues": "write"},
                 "b": {"contents": "read"},
             })
-
-
-class TestCharterReplayCredential(unittest.TestCase):
-    """The replay step hands the claude CLI either credential, as
-    assembler.yml does: this repo holds only CLAUDE_CODE_OAUTH_TOKEN, so
-    the API key alone left every replayed case unauthenticated."""
-
-    def test_the_replay_step_passes_the_oauth_token(self):
-        text = (WORKFLOWS / "charter-replay.yml").read_text(encoding="utf-8")
-        step = text.split("- name: Replay golden fixture", 1)[1].split(
-            "run:", 1)[0]
-        self.assertIn(
-            "CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}",
-            step)
 
 
 if __name__ == "__main__":

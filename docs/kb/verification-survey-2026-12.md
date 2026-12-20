@@ -1,8 +1,8 @@
 ---
 summary: How outside repos prove work done versus our verify stage and gates; ranked gaps (no automated vacuous-test canary, coarse kb staleness, env-vs-patch failures), each with its ADR-0135 metric.
 sources: skills/verify/SKILL.md, tools/run_tests.py, docs/adr/0135-project-goal-and-prioritization.md
-verified: 1520344c4aaeb6e838dbb3ca33748b5886a11f40
-related: gates-scan-every-doc, cross-pr-merge-hazards, main-unprotected
+verified: 192bf07
+related: cross-pr-merge-hazards, main-unprotected
 ---
 
 # Verification survey: what others do, where we are weak

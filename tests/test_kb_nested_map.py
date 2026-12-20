@@ -4,13 +4,9 @@ import tempfile
 import unittest
 from pathlib import Path
 
-import assembler
-import conductor_close
-import gates
 import kb
 import kb_drift
 import run_tests
-import validator
 
 
 class TestNestedMapField(unittest.TestCase):
@@ -41,40 +37,16 @@ class TestNestedMapField(unittest.TestCase):
             self.assertTrue(any("not a whole number of days" in p
                                 for p in problems), problems)
 
-    def test_nested_frontmatter_in_gates_kb_drift_and_assembler(self):
+    def test_nested_frontmatter_in_kb_drift(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            (root / "docs").mkdir()
-            (root / "docs" / "prd.md").write_text(
-                "---\nid:\n  val: PRD-0001\n---\n# PRD\n", encoding="utf-8")
-            problems = gates.check_link_integrity(root)
-            self.assertTrue(any("dangling PRD-0001" in p for p in problems),
-                            problems)
-
             (root / ".claude" / "agents").mkdir(parents=True)
             (root / ".claude" / "agents" / "a.md").write_text(
                 "---\nname:\n  short: foo\n---\n# Agent\n", encoding="utf-8")
             self.assertIn("a", kb_drift.Disk(root).agents)
 
-            agents_dir = root / "factory" / "agents"
-            agents_dir.mkdir(parents=True)
-            (agents_dir / "factory-implementer.md").write_text(
-                "---\nroute:\n  band: strong\n---\n# Impl\n", encoding="utf-8")
-            band, problems = assembler.charter_band(agents_dir, "implementer")
-            self.assertIsNone(band)
-            self.assertTrue(problems)
-
     def test_non_ascii_digits_are_refused_in_cli_parsers(self):
-        import contextlib
-        import io
         self.assertIsNone(run_tests.parse_args(["-j", "\u00b2"], lambda: 4))
-        self.assertIsNone(conductor_close.scorecards_cli(Path("."), ["\u00b2"]))
-        with contextlib.redirect_stdout(io.StringIO()):
-            self.assertEqual(
-                validator.main(["pr-event", "--pr", "\u00b2", "--out", "x"]), 2)
-            self.assertEqual(
-                validator.main(["lifecycle", "--label", "wo:merged",
-                                "--issue", "\u00b2"]), 2)
 
 
 if __name__ == "__main__":

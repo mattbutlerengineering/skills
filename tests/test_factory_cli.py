@@ -204,9 +204,9 @@ class TestDispatch(unittest.TestCase):
                     fake.assert_called_once_with([])
 
     def test_arguments_pass_through_verbatim(self):
-        with mock.patch("gates.main", return_value=3) as fake:
-            self.assertEqual(factory.main(["gates", "--selftest"]), 3)
-        fake.assert_called_once_with(["--selftest"])
+        with mock.patch("kb.main", return_value=3) as fake:
+            self.assertEqual(factory.main(["kb", "drift"]), 3)
+        fake.assert_called_once_with(["drift"])
 
     def test_a_bare_main_refuses_extra_arguments(self):
         """the lint main takes nothing; dropping the caller's
@@ -243,9 +243,9 @@ class TestDispatch(unittest.TestCase):
         fake.assert_called_once_with(Path("r.json"), None)
 
     def test_the_delegates_exit_code_comes_back_unchanged(self):
-        with mock.patch("validator.main", return_value=1) as fake:
-            self.assertEqual(factory.main(["validator", "review"]), 1)
-        fake.assert_called_once_with(["review"])
+        with mock.patch("board.main", return_value=1) as fake:
+            self.assertEqual(factory.main(["board", "status"]), 1)
+        fake.assert_called_once_with(["status"])
 
 
 class TestIndex(unittest.TestCase):

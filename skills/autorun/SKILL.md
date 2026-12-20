@@ -1,6 +1,6 @@
 ---
 name: autorun
-description: Use to drive one run through every stage unattended from a one-time brief, logging assumptions instead of interviewing — "take it all the way to ship". Not next (one stage, live) or implement-queue/conduct (many issues).
+description: Use to drive one run through every stage unattended from a one-time brief, logging assumptions instead of interviewing — "take it all the way to ship". Not next (one stage, live) or implement-queue (many issues).
 metadata:
   author: Matt Butler
 ---
@@ -13,7 +13,7 @@ the orchestrator carries nothing a subagent can't re-read from the run
 directory. The brief substitutes for live interviews; every gap in it
 becomes a logged assumption, never a silent guess. It is the one-run skill
 of the three that drive work; the README's "Driving a run: which one"
-table says when `conduct` or `implement-queue` fits instead.
+table says when `implement-queue` fits instead.
 
 ## Process
 
