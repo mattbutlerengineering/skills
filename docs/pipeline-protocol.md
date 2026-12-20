@@ -498,6 +498,15 @@ door and blast radius, so the two documents agree. Structure restated,
 no text copied, from mattpocock/skills' `pr` skill (MIT, copyright Matt
 Pocock) and the visuals menu of Dex Horthy's `show-me` (Humanlayer).
 
+## Context at the stage boundary
+
+Because artifacts are the state (ADR-0004), every completed stage
+boundary is safe to clear context or start a fresh session. Nothing a
+later stage needs lives only in chat history: each stage reads the prior
+artifacts from disk and writes its own. Clearing context before heavy
+stages — especially `implement` and `review` — avoids carrying earlier
+interview chatter into code generation or independent review.
+
 ## Harness neutrality
 
 Skill content must stay harness-neutral: plain process, file conventions, and
