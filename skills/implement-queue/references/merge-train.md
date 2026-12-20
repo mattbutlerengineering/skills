@@ -22,9 +22,11 @@ the head of every enqueued PR, then unsticks the ones that fell behind
    reads only `reviewer-verdict:` comments. A PR with no gated head, or a
    head that differs, is a mismatch: run `gh pr merge <N> --disable-auto`,
    send the PR back through the gate, and take no further step here for
-   it. The REST and MCP merges are never enqueued, so they have nothing
-   to disable (no MCP tool for disabling auto-merge is confirmed): their
-   protection is the pin at merge time.
+   it. The REST, MCP, and direct-fallback (`gh pr merge` without
+   `--auto`) merges are never enqueued, so they have nothing to disable
+   (no MCP tool for disabling auto-merge is confirmed): their protection
+   is the pin at merge time (`--match-head-commit <sha>` for the direct
+   fallback).
 2. Take the `lock` hook's lock for the PR's zone before touching its
    branch. If another session holds it, leave that zone alone this
    iteration and report it.
@@ -39,7 +41,12 @@ the head of every enqueued PR, then unsticks the ones that fell behind
    repos/{owner}/{repo}/commits/<head> --jq '[.parents[].sha]'` lists
    them). A branch that was already up-to-date makes no commit, and any
    other head, an author's own merge of `main` included, is a mismatch:
-   handle it as step 1 does.
+   handle it as step 1 does. When the PR is not enqueued (e.g. on a repo
+   without auto-merge), wait until CI is green on the adopted head
+   (including every `required_check` if set) before running
+   `merge-command` (and, if `--auto` is rejected on that green, `CLEAN`
+   PR or repo without auto-merge, its single direct-merge fallback
+   without `--auto`, never on red, pending, or unproven CI).
 4. A red check after the update gets one small fix in this session, or a
    CI-fix issue and `agent-failed` on the original. It counts toward the
    circuit breaker.
