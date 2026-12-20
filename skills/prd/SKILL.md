@@ -61,10 +61,10 @@ lives in the user's head, not in the codebase.
    - While resolving, check for unquantified claims ("prominent display"
      with no measure) and turn them into checkable criteria.
    - Markers left after the pass mean the PRD is not ready for approval:
-     `gates.py` detector N fails any `prd.md` or `architecture.md` that
-     still carries one. The same pass works ad hoc on `architecture.md`,
-     prioritized by its headings (Components, Data model, Interfaces &
-     contracts, Decisions & alternatives).
+     resolve every `[NEEDS CLARIFICATION: ...]` marker before handing off
+     to UX Design or Architect. The same pass works ad hoc on
+     `architecture.md`, prioritized by its headings (Components, Data
+     model, Interfaces & contracts, Decisions & alternatives).
 
 6. **Hand off.** Next stage is UX Design if `ux: required`, otherwise
    Architect. Say which and how to get there. Commit the artifact on the

@@ -3,9 +3,8 @@
 The one owner of the Bash shapes a worktree-isolated worker may use
 (#2319). `implement-queue` (its worker brief and its work-order brief)
 and `autorun` copy the block below verbatim into the prompt of every
-worker they dispatch with `isolation: "worktree"`, and `conduct` names
-its own variant below. Each of them cites this file; none restates the
-block.
+worker they dispatch with `isolation: "worktree"`. Each of them cites
+this file; none restates the block.
 
 Why: the harness refuses a worktree-isolated worker's command it cannot
 prove stays inside the worktree. A harvest of 505 transcripts over 14
@@ -30,15 +29,3 @@ directory. Every refusal costs the worker a turn and a retry.
 >   (`python3 <absolute script path>`).
 > - A refused command is reshaped to these rules, never retried as it
 >   was.
-
-## conduct's variant
-
-`conduct`'s Workers are not dispatched with `isolation: "worktree"`:
-each is a headless run whose working directory is its item worktree and
-whose Bash is limited by `--allowedTools` patterns such as `git add *`.
-Its brief, which `conductor_run.compose_brief` writes, carries a
-`## Bash shapes` section with the same one-command, no-`cd`,
-Write-or-Edit and script rules, and two differences the allowlist
-forces: git runs in its plain allowed form from that working directory,
-never `git -C`, which the patterns do not match; and there is no gh
-rule, since a Worker never runs gh.

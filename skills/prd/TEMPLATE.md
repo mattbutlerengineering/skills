@@ -10,8 +10,7 @@ ux: required | not-applicable
 
 <!-- Ambiguity mid-draft? Mark it inline at the exact clause:
      `[NEEDS CLARIFICATION: <question>]`. The clarify pass resolves every
-     marker before the PRD's approval gate, and gates.py detector N fails
-     a prd.md that still carries one (ADR-0071). -->
+     marker before the PRD's approval gate. -->
 
 ## Problem statement
 
