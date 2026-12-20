@@ -340,7 +340,9 @@ Its steps and lock release: [merge-train.md](references/merge-train.md).
 
 - Run the `reap` hook. A worker that committed keeps its worktree, so
   nothing else reclaims it; a reaper must refuse any worktree with an
-  open PR or a live process, and needs positive evidence of a merge.
+  open PR or a live process, and needs positive evidence of a merge
+  (stale `update-branch`ed and closed-unmerged PR worktrees:
+  [loop-and-cleanup.md](references/loop-and-cleanup.md#reaping-stale-and-closed-pr-worktrees)).
 - Remove empty worktrees this session's dispatch cut:
   [loop-and-cleanup.md](references/loop-and-cleanup.md#empty-worktrees).
 - Persist the telemetry the session appended:
