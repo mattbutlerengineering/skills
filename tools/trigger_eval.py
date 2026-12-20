@@ -23,12 +23,19 @@ routing-case schema with confusion-matrix reporting.
 `--metrics RESULTS_FILE [--kind KIND]` runs nothing: it derives per-skill
 precision/recall/F1 from an already-recorded results file (read-only).
 
+`--offline [--similarity-threshold 0.35]` runs nothing against a model: it
+computes pairwise TF-IDF cosine similarity across skill descriptions
+(collision risk) and scores `evals/routing.json` queries lexically to spot
+missing vocabulary for free, strictly apart from recorded model evals.
+
 POSIX-only (cli.harness_run selects on pipes). Requires the `claude`
 CLI (or the `omp` CLI with --harness omp).
 """
 import argparse
 import datetime
 import json
+import math
+import re
 import shutil
 import sys
 import tempfile
@@ -633,6 +640,177 @@ def load_results(path):
     return (None, problems) if problems else (output, [])
 
 
+# Offline lexical routing + pairwise description similarity (free, no model).
+# Reported strictly apart from paid trigger evals and never recorded to
+# evals/results/ or LEDGER.md.
+_TOKEN = re.compile(r"[a-z][a-z0-9-]{2,}")
+_NOT_CLAUSE = re.compile(r"(?:^|[.!?]\s+)Not\b.*$", re.S)
+_STOPWORDS = frozenset((
+    "about", "after", "all", "also", "and", "any", "are", "ask", "asks",
+    "before", "but", "can", "does", "for", "from", "get", "has", "have",
+    "here", "how", "into", "its", "just", "make", "more", "need", "needs",
+    "new", "not", "now", "one", "only", "other", "out", "over", "own",
+    "run", "says", "see", "skill", "some", "that", "the", "their", "them",
+    "then", "there", "these", "they", "this", "time", "use", "used", "user",
+    "using", "want", "wants", "was", "what", "when", "where", "which",
+    "who", "why", "will", "with", "work", "you", "your",
+))
+DEFAULT_SIMILARITY_THRESHOLD = 0.35
+
+
+def positive_description(text):
+    """TEXT up to any trailing `Not ...` disambiguation clause, so
+    cross-references in negative clauses do not look like scope overlap."""
+    return _NOT_CLAUSE.sub("", text or "").strip()
+
+
+def _lexical_tokens(text):
+    """Normalized non-stopword tokens (splitting hyphenated words too)."""
+    raw = _TOKEN.findall((text or "").lower())
+    out = []
+    for tok in raw:
+        parts = [tok] + (tok.split("-") if "-" in tok else [])
+        for part in parts:
+            if len(part) >= 3 and part not in _STOPWORDS:
+                out.append(part)
+    return out
+
+
+def _tfidf_vectors(docs):
+    """{key: {token: weight}} over {key: token_list} using smooth IDF."""
+    n = len(docs)
+    df = Counter()
+    for tokens in docs.values():
+        df.update(set(tokens))
+    vectors = {}
+    for key, tokens in docs.items():
+        tf = Counter(tokens)
+        vectors[key] = {
+            tok: count * (math.log((n + 1) / (df[tok] + 1)) + 1.0)
+            for tok, count in tf.items()
+        }
+    return vectors
+
+
+def _cosine(a, b):
+    if not a or not b:
+        return 0.0
+    dot = sum(weight * b.get(tok, 0.0) for tok, weight in a.items())
+    if dot == 0.0:
+        return 0.0
+    norm_a = math.sqrt(sum(w * w for w in a.values()))
+    norm_b = math.sqrt(sum(w * w for w in b.values()))
+    return dot / (norm_a * norm_b) if norm_a and norm_b else 0.0
+
+
+def description_similarity(descriptions,
+                           threshold=DEFAULT_SIMILARITY_THRESHOLD):
+    """Pairwise TF-IDF cosine similarity over positive skill descriptions.
+
+    Returns {"warnings": [(score, slug_a, slug_b), ...], "top": [...]}.
+    Warnings list every pair at or above THRESHOLD, highest first.
+    """
+    docs = {slug: _lexical_tokens(positive_description(desc))
+            for slug, desc in descriptions.items()}
+    vectors = _tfidf_vectors(docs)
+    slugs = sorted(descriptions)
+    pairs = []
+    for i, a in enumerate(slugs):
+        for b in slugs[i + 1:]:
+            score = round(_cosine(vectors[a], vectors[b]), 3)
+            pairs.append((score, a, b))
+    pairs.sort(key=lambda item: (-item[0], item[1], item[2]))
+    warnings = [p for p in pairs if p[0] >= threshold]
+    return {"warnings": warnings, "top": pairs[:5]}
+
+
+def lexical_routing(cases, descriptions):
+    """Score skill-expected routing cases by IDF-weighted lexical overlap.
+
+    Pure offline diagnostic: counts top-1/top-3 hits, zero-overlap queries
+    (missing vocabulary in the skill's positive description), and cases
+    where another skill outscores the expected one.
+    """
+    docs = {slug: _lexical_tokens(f"{slug} {positive_description(desc)}")
+            for slug, desc in descriptions.items()}
+    n = len(docs)
+    df = Counter()
+    for tokens in docs.values():
+        df.update(set(tokens))
+    idf = {tok: math.log((n + 1) / (count + 1)) + 1.0
+           for tok, count in df.items()}
+    skill_sets = {slug: set(tokens) for slug, tokens in docs.items()}
+
+    evaluated = top1 = top3 = 0
+    zero_overlap, collisions = [], []
+    for case in cases:
+        expected = case.get("expected")
+        if expected is None or expected not in skill_sets:
+            continue
+        evaluated += 1
+        q_tokens = set(_lexical_tokens(case.get("query", "")))
+        scores = sorted(
+            ((sum(idf.get(tok, 1.0) for tok in q_tokens & vocab), slug)
+             for slug, vocab in skill_sets.items()),
+            key=lambda item: (-item[0], item[1]),
+        )
+        exp_score = next(s for s, slug in scores if slug == expected)
+        if exp_score == 0.0:
+            zero_overlap.append(case["id"])
+            continue
+        ranked = [slug for score, slug in scores if score > 0.0]
+        if ranked and ranked[0] == expected:
+            top1 += 1
+            top3 += 1
+        elif expected in ranked[:3]:
+            top3 += 1
+            collisions.append((case["id"], expected, ranked[0]))
+        else:
+            collisions.append((case["id"], expected,
+                               ranked[0] if ranked else "none"))
+    return {
+        "evaluated": evaluated,
+        "top1": top1,
+        "top3": top3,
+        "zero_overlap": zero_overlap,
+        "collisions": collisions,
+    }
+
+
+def offline_report(cases, descriptions,
+                   threshold=DEFAULT_SIMILARITY_THRESHOLD):
+    """Human-readable lines for --offline (never written to evals/results/)."""
+    sim = description_similarity(descriptions, threshold=threshold)
+    lex = lexical_routing(cases, descriptions)
+    lines = [
+        "offline lexical routing (free diagnostic — never LEDGER evidence)",
+        f"description similarity (threshold >= {threshold:.2f}):"
+        f" {len(sim['warnings'])} warning(s)",
+    ]
+    for score, a, b in sim["warnings"]:
+        lines.append(f"  WARN {score:.3f}  {a} <-> {b}")
+    if not sim["warnings"] and sim["top"]:
+        lines.append("  top pairs:")
+        for score, a, b in sim["top"][:3]:
+            lines.append(f"    {score:.3f}  {a} <-> {b}")
+    ev = lex["evaluated"]
+    if ev:
+        lines.append(
+            f"lexical recall: top-1 {lex['top1']}/{ev}"
+            f" ({lex['top1'] / ev:.3f}), top-3 {lex['top3']}/{ev}"
+            f" ({lex['top3'] / ev:.3f})")
+    else:
+        lines.append("lexical recall: n/a (0 skill-expected cases)")
+    lines.append(f"zero-overlap queries: {len(lex['zero_overlap'])}")
+    for cid in lex["zero_overlap"][:10]:
+        lines.append(f"  missing-vocab: {cid}")
+    lines.append(f"lexical collisions (other skill outranked expected):"
+                 f" {len(lex['collisions'])}")
+    for cid, exp, winner in lex["collisions"][:10]:
+        lines.append(f"  collision: {cid} (expected {exp}, top {winner})")
+    return lines
+
+
 def print_metrics(path, kind):
     """Print metrics_report() for one recorded results file; never writes."""
     output, problems = load_results(path)
@@ -680,7 +858,20 @@ def main(argv=None):
                         choices=eval_schema.KINDS,
                         help="with --metrics, only cases of this kind "
                              "(e.g. near-miss)")
+    parser.add_argument("--offline", action="store_true",
+                        help="run nothing against a model: print offline "
+                             "pairwise description similarity and lexical "
+                             "routing diagnostics (free, read-only)")
+    parser.add_argument("--similarity-threshold", type=float,
+                        default=DEFAULT_SIMILARITY_THRESHOLD,
+                        help="cosine similarity threshold for --offline "
+                             "pairwise warnings (default: 0.35)")
     args = parser.parse_args(argv)
+
+    if args.offline and args.record:
+        print("error: --offline cannot be combined with --record "
+              "(evals/results/ holds real model runs only)", file=sys.stderr)
+        return 2
 
     if args.metrics:
         return print_metrics(Path(args.metrics), args.kind)
@@ -700,6 +891,11 @@ def main(argv=None):
             return 1
 
     descriptions = load_descriptions(Path(args.skills_root))
+    if args.offline:
+        for line in offline_report(cases, descriptions,
+                                   threshold=args.similarity_threshold):
+            print(line)
+        return 0
     isolate = not args.no_isolate_settings
 
     output = {

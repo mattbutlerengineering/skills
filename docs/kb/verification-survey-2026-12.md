@@ -1,7 +1,7 @@
 ---
 summary: How outside repos prove work done versus our verify stage and gates; ranked gaps (no automated vacuous-test canary, coarse kb staleness, env-vs-patch failures), each with its ADR-0135 metric.
-sources: skills/verify/SKILL.md, tools/run_tests.py, docs/adr/0135-project-goal-and-prioritization.md
-verified: 192bf07
+sources: skills/verify/SKILL.md, tools/run_tests.py#discover, docs/adr/0135-project-goal-and-prioritization.md
+verified: a1799edf450d543e00043d34db64fc857ddf0783
 related: cross-pr-merge-hazards, main-unprotected
 ---
 
@@ -62,18 +62,16 @@ Fetched pages were thin; where a page was silent the row says so, and silence is
 
 Each is a seed in docs/backlog.md or declined here. No issues were filed.
 
-1. Automated vacuous-test canary (seed). Metric: escape rate. Evidence: e133251
-   and the 2026-08-30 sweep, both manual; mutmut's "no tests" class (code no
-   test reaches) is the same idea made a tool. An on-demand free offline tool
-   that empties each registered collection and runs the suite, listing
-   collections nothing fails on.
-2. Finer kb staleness (seed). Metric: overhead ratio. Evidence: the 61
-   re-verify commits; mutmut re-tests only functions whose source changed.
-   Today a page goes stale when any cited file changes. Suspicion: most of
-   those commits found the claim still true; count that before building.
+1. Automated vacuous-test canary (**shipped** in `tools/test_canary.py`,
+   PR #2500). Metric: escape rate. Empties each registered collection in
+   an isolated child process and confirms the owning suite fails on it.
+2. Finer kb staleness (**shipped** in `tools/kb.py` `path.py#symbol`
+   scoping, PR #2506). Metric: overhead ratio. Compares the cited Python
+   symbol's AST at `verified:` vs `HEAD` instead of flagging whole-file
+   edits elsewhere.
 3. Classify a failing check as environment, patch or ambiguous in the merge
-   train (seed). Metric: unattended share. Evidence: SWE-bench's five outcomes;
-   the 2026-11-20 stuck and zero-run glitches needed a human.
+   train (**shipped** in `skills/implement-queue/references/merge-train.md`
+   and `gate.md`, PR #2509). Metric: unattended share.
 4. Record repeat count and variance with each eval result (seed, low
    confidence). Metric: escape rate. Evidence: Inspect reports stderr; our
    eval_trends.py names flake rate in a note but this survey did not check

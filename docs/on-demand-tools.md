@@ -6,7 +6,9 @@ names them and points here; read a tool's entry before running it.
 On demand only (real model runs, costs money, never CI; both need
 the `claude` CLI):
 
-- `python3 tools/trigger_eval.py` — routing eval
+- `python3 tools/trigger_eval.py` — routing eval (`--offline` runs a free
+  offline lexical routing and pairwise description-similarity diagnostic,
+  never writing to `evals/results/` or `LEDGER.md`)
 - `claude plugin eval . --scaffold --model claude-sonnet-5
   --judge-model claude-haiku-4-5 --max-cost-usd 15 --no-publish
   --allow-tools Write Edit "Bash(python3 *)" "Bash(git *)"` — per-skill
