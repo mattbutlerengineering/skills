@@ -50,14 +50,15 @@ command, the exit codes and what the output is never evidence for.
 
 - **Stdlib only.** Every script is standalone Python 3 standard library.
   No third-party dependencies.
-- **Feature and fix branches never touch `.claude-plugin/plugin.json`'s
-  version** (ADR-0095). A wave's `chore(release)` PR bumps it once after
-  the wave lands, and a Conductor merge bumps it at merge step 3
+- **Feature and fix branches never touch plugin manifest versions**
+  (`.claude-plugin/plugin.json`, `.antigravity-plugin/plugin.json`,
+  `.codex-plugin/plugin.json`; ADR-0095, ADR-0144). A wave's `chore(release)` PR bumps them once in lockstep after
+  the wave lands, and a Conductor merge bumps them at merge step 3
   (`conductor_merge.bump_version`). Installed plugin caches refresh only
   when the version moves, so a payload-only wave still gets its release
   PR; the daily `release.yml` cuts and merges it when shipped paths
   changed (ADR-0143, `tools/release_due.py`); `lint.py` checks only that
-  the field exists.
+  the field exists and that the three manifests agree.
 - **Seam modules, everything else thin callers**: `protocol.py`
   (ADR-0021 — taxonomy, artifact table, frontmatter, next-stage),
   `eval_schema.py` (ADR-0022, ADR-0024 — all eval knowledge: routing

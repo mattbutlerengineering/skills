@@ -6,6 +6,7 @@ the workflow prints and the version it computes.
 """
 import json
 import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -89,6 +90,16 @@ class TestPlan(unittest.TestCase):
         self.assertEqual(problems, [
             "release: plugin version 'v1' is not MAJOR.MINOR.PATCH"])
 
+    def test_antigravity_and_codex_manifest_changes_owe_a_release(self):
+        for path in (".antigravity-plugin/plugin.json",
+                     ".codex-plugin/plugin.json",
+                     ".agents/plugins/marketplace.json"):
+            with self.subTest(path=path):
+                git = fake_git(commits=[("feat: harness manifest", [path])])
+                result, problems = release_due.plan(git)
+                self.assertEqual(problems, [])
+                self.assertEqual(result["new"], "0.30.0")
+
     def test_a_failed_git_call_is_a_problem(self):
         def broken(args):
             raise subprocess.CalledProcessError(1, "git", stderr="boom\n")
@@ -115,6 +126,27 @@ class TestApplyVersion(unittest.TestCase):
         self.assertEqual(
             release_due.at_version(text, "0.30.0"),
             '{\n  "name": "x",\n  "version": "0.30.0",\n  "a": "0.29.0"\n}\n')
+
+    def test_apply_bumps_all_present_plugin_manifests(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for rel in (".claude-plugin/plugin.json",
+                        ".antigravity-plugin/plugin.json",
+                        ".codex-plugin/plugin.json"):
+                path = root / rel
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text('{\n  "name": "x",\n  "version": "0.29.0"\n}\n',
+                                encoding="utf-8")
+            called = []
+            release_due.apply({"current": "0.29.0", "new": "0.30.0"},
+                              root=root, run=lambda cmd, check=False: called.append(cmd))
+            for rel in (".claude-plugin/plugin.json",
+                        ".antigravity-plugin/plugin.json",
+                        ".codex-plugin/plugin.json"):
+                self.assertEqual(
+                    json.loads((root / rel).read_text(encoding="utf-8"))["version"],
+                    "0.30.0")
+            self.assertEqual(len(called), 1)
 
 
 if __name__ == "__main__":

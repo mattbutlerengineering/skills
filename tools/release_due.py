@@ -26,10 +26,13 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 PLUGIN = ".claude-plugin/plugin.json"
+PLUGIN_MIRRORS = (".antigravity-plugin/plugin.json",
+                  ".codex-plugin/plugin.json")
 # What an install receives. docs/, tests/, evals/ and the ledgers are not
 # in the plugin payload, so a change there owes no release.
 SHIPPED_PREFIXES = ("skills/", "tools/", "factory/", "output-styles/",
-                    "vendor/", ".claude-plugin/")
+                    "vendor/", ".claude-plugin/", ".antigravity-plugin/",
+                    ".codex-plugin/", ".agents/")
 RECORD = "\x1e"
 VERSION = re.compile(r'("version"\s*:\s*")([^"]*)(")')
 SEMVER = re.compile(r"(\d+)\.(\d+)\.(\d+)")
@@ -99,10 +102,13 @@ def plan(git):
 
 
 def apply(result, root=ROOT, run=subprocess.run):
-    """Write the new version and regenerate the manifest that pins it."""
-    path = root / PLUGIN
-    path.write_text(at_version(path.read_text(encoding="utf-8"),
-                               result["new"]), encoding="utf-8")
+    """Write the new version to every plugin manifest and regenerate the
+    manifest that pins it."""
+    for rel in (PLUGIN, *PLUGIN_MIRRORS):
+        path = root / rel
+        if rel == PLUGIN or path.is_file():
+            path.write_text(at_version(path.read_text(encoding="utf-8"),
+                                       result["new"]), encoding="utf-8")
     run(["python3", str(root / "tools" / "factory_init.py"),
          "update-manifest"], check=True)
 

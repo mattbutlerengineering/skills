@@ -29,7 +29,7 @@ artifact. The run artifacts are the **knowledge plane**; this is the
 | A merged PR, a retro, a research note, a hard-won lesson | **Ingest** — step 2 |
 | "What did the last sessions keep tripping over?" | **Ingest from transcripts** — step 2a |
 | "Is it still true?", or before trusting a page | **Lint and maintain** — step 3 |
-| "Are CLAUDE.md / AGENTS.md / the rules still right?" | **Instruction-file drift** — step 4 |
+| "Are CLAUDE.md / AGENTS.md / GEMINI.md / the rules still right?" | **Instruction-file drift** — step 4 |
 | "What did we ask for, decide and hear back about X, and when?" | **Trace** — step 5 |
 
 ## The tool
@@ -45,7 +45,7 @@ two directories above this skill's directory in the same checkout:
 
 `index` writes one line per page — `- docs/kb/<slug>.md: <summary>` —
 between managed markers in every always-loaded file present (`CLAUDE.md`,
-`AGENTS.md`), idempotently, and refuses when a page has no summary or the
+`AGENTS.md`, `GEMINI.md`), idempotently, and refuses when a page has no summary or the
 block would pass its ~2KB budget. `lint` prints problem strings and exits
 nonzero when there are any. Never hand-edit the managed block and never
 re-derive what the tool states.
@@ -124,7 +124,7 @@ human promotes.
 
 The target is the consumer's choice: `docs/kb/` by default, or the file
 the user names (some repos keep gotchas in a rules file such as
-`.claude/rules/gotchas.md`). Ask once when the always-loaded file does
+`.claude/rules/gotchas.md` or `.agents/rules/gotchas.md`). Ask once when the always-loaded file does
 not already say where gotchas go. Outside `docs/kb/`, propose bullets
 for that file instead of pages, and skip `kb.py index`.
 
@@ -175,7 +175,7 @@ because their staleness is project knowledge going stale; doctor checks
 the pipeline install, not what a repo tells its sessions.
 
 Run `kb.py drift`. Each problem string is one false claim in CLAUDE.md,
-AGENTS.md, .claude/CLAUDE.md or .claude/rules/**:
+AGENTS.md, GEMINI.md, .claude/CLAUDE.md or .claude/rules/**:
 
 - **names path X, which does not exist** — the path moved or went.
   Propose the corrected path or removing the sentence. A path a session

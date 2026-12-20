@@ -1,0 +1,23 @@
+{
+  "name": "idea-to-prod",
+  "version": "0.31.0",
+  "description": "Lifecycle-pipeline skills that guide work from raw idea to production: Idea, PRD, UX Design, Architect, Decompose, Implement, Verify, Review, Ship, Operate, a Capture entry for maintenance runs, plus a /next router and utility skills (animated-diagram, assembly-line, audit, automate, autorun, conduct, deepen, doctor, factory-init, house-voice, implement-queue, knowledge-base, launch-demo, lean, pipeline-board, polish, prisma-migrations, ux-patterns, ux-writing).",
+  "author": {
+    "name": "Matt Butler"
+  },
+  "homepage": "https://github.com/mattbutlerengineering/skills",
+  "repository": "https://github.com/mattbutlerengineering/skills",
+  "license": "MIT",
+  "skills": "./skills/",
+  "interface": {
+    "displayName": "Idea to Prod",
+    "shortDescription": "Lifecycle-pipeline skills that guide work from raw idea to production.",
+    "developerName": "Matt Butler",
+    "category": "Developer Tools",
+    "capabilities": [
+      "Interactive",
+      "Write"
+    ],
+    "websiteURL": "https://github.com/mattbutlerengineering/skills"
+  }
+}

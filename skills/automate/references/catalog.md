@@ -16,7 +16,9 @@ makes a recommendation worth reading is the located friction.
 
 Shell commands the harness runs around tool use: `PreToolUse` (before,
 can block), `PostToolUse` (after, for formatting and checks),
-`SessionStart`, `Stop`. Configured in `settings.json`.
+`SessionStart`, `Stop`. Configured in `.claude/settings.json` (Claude
+Code), `.agents/hooks.json` or a plugin root `hooks.json` (Antigravity),
+or `.codex/config.toml` / `hooks.json` (Codex).
 
 **Evidenced by:**
 
@@ -50,7 +52,8 @@ repos never test them. Say so; it is part of the cost.
 ## 2. Subagents
 
 Task-scoped agents with their own context, tool set, and system prompt,
-defined in `.claude/agents/*.md`.
+defined in `.claude/agents/*.md` (Claude Code), `.codex/agents/` (Codex),
+or registered dynamically through the harness's subagent tool (Antigravity).
 
 **Evidenced by:**
 

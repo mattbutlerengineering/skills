@@ -43,7 +43,7 @@ from protocol import read_frontmatter
 
 LABEL = "kb"
 KB_DIR = Path("docs") / "kb"
-TARGETS = ("CLAUDE.md", "AGENTS.md")
+TARGETS = ("CLAUDE.md", "AGENTS.md", "GEMINI.md")
 # Bytes of the whole managed block, markers included. It is paid on every
 # turn of every session, so it is held to the ~2KB the evidence prices
 # (docs/research/knowledge-base-evidence.md, change 1).

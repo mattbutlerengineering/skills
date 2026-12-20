@@ -78,6 +78,13 @@ class TestIndex(Tree):
             "kb: no docs/kb/ directory — the knowledge-base skill's"
             " setup flow creates it"])
 
+    def test_index_also_updates_gemini_md_when_present(self):
+        write(self.root / "GEMINI.md", "# Antigravity notes\n")
+        self.kb_page("cache-key")
+        self.assertEqual(kb.index(self.root), [])
+        self.assertIn("docs/kb/cache-key.md",
+                      (self.root / "GEMINI.md").read_text(encoding="utf-8"))
+
     def test_no_always_loaded_file_is_a_problem(self):
         (self.root / "CLAUDE.md").unlink()
         self.kb_page("cache")

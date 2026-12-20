@@ -69,7 +69,7 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git checkout -b "$RELEASE_BRANCH"
-          git add -u .claude-plugin factory
+          git add -u .claude-plugin .antigravity-plugin .codex-plugin factory
           git commit -m "chore(release): plugin $VERSION (automatic)"
           git push --force origin "$RELEASE_BRANCH"
           number=$(gh pr list --head "$RELEASE_BRANCH" --state open --json number --jq '.[0].number // empty')

@@ -32,6 +32,28 @@ repository, 2026-10-16). "tier 1 skipped" is the factory not being
 stamped, which is the normal state at this point; anything else on the
 line names the problem and its fix.
 
+**Antigravity (`agy`):** installs the full plugin natively via
+`.antigravity-plugin/plugin.json`
+([ADR-0144](docs/adr/0144-antigravity-and-codex-supported-harnesses.md)).
+
+```
+agy plugin install https://github.com/mattbutlerengineering/skills
+```
+
+Invoke `/next` or ask naturally in any workspace. To verify a local
+checkout, run `agy plugin validate .`.
+
+**Codex (`codex`):** installs the full plugin natively via
+`.agents/plugins/marketplace.json` and `.codex-plugin/plugin.json`
+([ADR-0144](docs/adr/0144-antigravity-and-codex-supported-harnesses.md)).
+
+```
+codex plugin marketplace add mattbutlerengineering/skills
+codex plugin add idea-to-prod@skills
+```
+
+Invoke `$next` (or pick a skill from `/skills` or by prompt).
+
 **Grok:** the same marketplace. Grok reads `.claude-plugin/` directly
 ([ADR-0076](docs/adr/0076-grok-supported-harness.md)).
 
@@ -57,8 +79,9 @@ Fallbacks: omp inherits `.claude` skills on first run, or copy `skills/*` into
 
 **Other agents (`npx skills`):** the third-party
 [skills CLI](https://github.com/vercel-labs/skills) installs every skill
-into Claude Code, Codex, Cursor and the other agents it supports, from this
-repo's generated `npx` branch:
+into Cursor, Windsurf and the other agents it supports (and also works
+for Claude Code, Antigravity and Codex if you prefer standalone skill
+copies over native plugins), from this repo's generated `npx` branch:
 
 ```
 npx skills add mattbutlerengineering/skills#npx
@@ -91,14 +114,15 @@ available.
 
 Two ways in:
 
-- **Guided:** invoke `/next` (Claude Code and Grok) or `/skill:next` (omp).
+- **Guided:** invoke `/next` (Claude Code, Antigravity, Grok), `$next`
+  (Codex), or `/skill:next` (omp).
   On Grok, a name that collides with a built-in stays available as
   `/idea-to-prod:next`. It reads your repo's artifact state, tells you where
   the run stands, and hands off to the right stage skill.
-- **Direct:** invoke any stage skill (`/prd`, `/architect`, … — `/skill:prd`
-  on omp, `/idea-to-prod:prd` on Grok when the bare name collides) to enter
-  mid-stream. If a predecessor artifact is missing, the skill offers a quick
-  backfill — it never blocks.
+- **Direct:** invoke any stage skill (`/prd`, `/architect`, … — `$prd` on
+  Codex, `/skill:prd` on omp, `/idea-to-prod:prd` on Grok when the bare
+  name collides) to enter mid-stream. If a predecessor artifact is
+  missing, the skill offers a quick backfill — it never blocks.
 
 The pipeline runs at three scales: a **product run** (greenfield; artifacts
 at your repo's `docs/` root), a **feature run** (artifacts under

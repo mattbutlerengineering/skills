@@ -96,7 +96,7 @@ the canonical vocabulary.
 | [0073](0073-standards-index-seam-and-detector-letters-k-m.md) | Standards index as a seam module; detector letters K and M | accepted |
 | [0074](0074-a-gate-stay-ends-at-its-pass-label.md) | A gate stay ends at its pass label | accepted |
 | [0075](0075-the-guarded-file-read-joins-the-cli-seam.md) | The guarded local-file read joins the cli seam | provisional |
-| [0076](0076-grok-supported-harness.md) | Grok is a supported harness (Claude primary) | accepted |
+| [0076](0076-grok-supported-harness.md) | Grok is a supported harness (Claude primary) | amended by ADR-0144 |
 | [0077](0077-the-dispatched-agent-holds-no-write-credential.md) | The dispatched agent holds no write credential | provisional |
 | [0078](0078-a-project-knowledge-base-indexed-inline.md) | A project knowledge base, indexed inline in the always-loaded file | amended by ADR-0125 (optional outside-check page fields that lint ages offline; provisional) |
 | [0079](0079-a-utility-skill-may-own-a-project-reference-file.md) | A utility skill may own a project reference file, by section | provisional |
@@ -164,3 +164,4 @@ the canonical vocabulary.
 | [0141](0141-this-repo-carries-no-codeowners.md) | This repo carries no CODEOWNERS; the stamped one is authored | accepted |
 | [0142](0142-a-workers-peak-context-is-read-from-its-transcript.md) | A worker's peak context is read from its transcript | accepted |
 | [0143](0143-a-daily-workflow-cuts-the-plugin-release.md) | A daily workflow cuts the plugin release | accepted (Owner, 2026-12-13) |
+| [0144](0144-antigravity-and-codex-supported-harnesses.md) | Antigravity and Codex are supported harnesses (Claude primary) | accepted |

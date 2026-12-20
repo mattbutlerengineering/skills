@@ -505,10 +505,13 @@ questions. Anything specific to one harness (Claude Code invocation
 mechanics, plugin paths) belongs in packaging (README, manifests), not in
 stage skill instructions.
 
-This is not hypothetical: the skills run on three harnesses — Claude Code
-(primary), oh-my-pi/omp (ADR-0027), and Grok (ADR-0076) — from a single
-neutral body. Claude Code and Grok share the `.claude-plugin/` manifests;
-omp discovers the skills through the root `package.json` `pi.skills` entry.
+This is not hypothetical: the skills run on five harnesses — Claude Code
+(primary), oh-my-pi/omp (ADR-0027), Grok (ADR-0076), Antigravity and
+Codex (ADR-0144) — from a single neutral body. Claude Code and Grok
+share the `.claude-plugin/` manifests; Antigravity reads
+`.antigravity-plugin/plugin.json`; Codex reads
+`.codex-plugin/plugin.json` and `.agents/plugins/marketplace.json`; omp
+discovers the skills through the root `package.json` `pi.skills` entry.
 The stage instructions know about none of these.
 
 Operative hand-offs name the mechanism, never one harness's tool. The

@@ -12,6 +12,8 @@ gate_paths:
   - "factory/templates/**"
   - ".github/**"
   - ".claude-plugin/plugin.json"
+  - ".antigravity-plugin/plugin.json"
+  - ".codex-plugin/plugin.json"
   - "docs/factory/**"
   - "docs/pipeline-protocol.md"
   - "docs/standards.json"

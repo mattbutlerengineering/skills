@@ -58,7 +58,9 @@ class TestClassification(unittest.TestCase):
     def test_the_gate_paths_this_repo_adds_are_review(self):
         for path in ("factory/templates/Makefile",
                      ".github/workflows/validator.yml",
-                     ".claude-plugin/plugin.json"):
+                     ".claude-plugin/plugin.json",
+                     ".antigravity-plugin/plugin.json",
+                     ".codex-plugin/plugin.json"):
             with self.subTest(path=path):
                 code, out, _ = run([path])
                 self.assertEqual((code, out),
