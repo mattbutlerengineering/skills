@@ -162,6 +162,9 @@ file's Rules section.
    `agent-failed`, stale `in-progress`), and apply the closed-unmerged
    rule to each `has-pr` issue whose PRs all closed unmerged:
    [lifecycle.md](references/lifecycle.md#phase-0-step-5-count-the-leaks).
+6. Confirm a worker-dispatch mechanism exists before claiming anything:
+   [preflight.md](references/preflight.md#step-6-worker-dispatch-capability)
+   and [harness-needs.md](references/harness-needs.md#no-dispatch-mechanism-at-all).
 
 ## Phase 1: Claim a batch
 
