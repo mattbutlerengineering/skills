@@ -56,7 +56,7 @@ Hooks (each a `## <name>` section with the exact command or rule):
 | `fast-path` | none: every PR is reviewed (with no `verdict` hook, every PR off the fast path is held unreviewed, [gate step 4](references/gate.md)) |
 | `verdict` | none: a missing hook is an `error` verdict, never a pass (fail closed) |
 | `reviewers` | one universal reviewer using [the reviewer contract](references/reviewer-contract.md); no specialists |
-| `merge-command` | `gh pr merge <N> --repo <owner>/<repo> --auto --squash --match-head-commit <sha>`, then the branch delete below |
+| `merge-command` | `gh pr merge <N> --repo <owner>/<repo> --auto --squash --match-head-commit <sha>` (with the direct-merge fallback below when `--auto` is rejected on a `CLEAN` PR or a repo without auto-merge), then the branch delete below |
 | `update-branch` | `gh pr update-branch <N>` |
 | `changed-files` | `gh api repos/{owner}/{repo}/pulls/<N>/files --paginate`: every `filename` plus every `previous_filename`; the number of file entries (a rename is one) must equal `gh api repos/{owner}/{repo}/pulls/<N> --jq .changed_files`, else fail closed |
 | `lock` | none: one session at a time is the only lock |
@@ -68,6 +68,22 @@ a head read at merge time. A merge refused because the PR's head is no
 longer `<sha>` is a moved head, not a failure to retry: the PR goes back
 through the gate. The pin guards the moment the merge is requested; a
 push after `--auto` is enabled is Phase 3's to catch.
+
+**Direct-merge fallback (no `--auto`).** On repos without GitHub
+auto-merge or Merge Queue, or whenever a PR is already in `CLEAN`
+mergeable state, GitHub rejects `--auto` (e.g. "Pull request is in clean
+status" or auto-merge not enabled on the repository). When a PR has
+already passed [gate step 1](references/gate.md) (CI green at `<sha>`,
+including every `required_check` if set) and step 5 (reviewer pass or
+fast-path), and `gh pr merge <N> --repo <owner>/<repo> --auto --squash
+--match-head-commit <sha>` fails specifically for that reason while all
+checks are green at `<sha>`, retry **once** without `--auto`:
+`gh pr merge <N> --repo <owner>/<repo> --squash --match-head-commit <sha>`,
+preserving `--squash --match-head-commit <sha>` and following the same
+post-merge branch delete rule below. Never apply this fallback to:
+- a head-mismatch refusal (moved head — send back through the gate, never retry);
+- a permission or runtime/auto-mode classifier refusal (fail closed with no retry on any route; see [Merge policy](#merge-policy));
+- red, pending, or unproven CI (never merge directly without green CI at the gated `<sha>`).
 
 The default carries no `--delete-branch`: run from a worktree, `gh`
 fails deleting the local branch that worktree holds (#2319). Delete the
@@ -258,8 +274,10 @@ Under `source: work-orders` the merge is always off, whatever `merge:`
 says: a work order's merge is the human's (ADR-0033 gate 3).
 
 Under `merge: auto` (ADR-0087) the profile is the Owner's standing
-consent, and a PR that passes every gate step is enqueued with the
-`merge-command` hook. The consent never covers a PR that:
+consent, and a PR that passes every gate step is enqueued (or merged
+directly via the `merge-command` fallback when `--auto` is rejected on a
+`CLEAN` PR or a repo without auto-merge) with the `merge-command` hook.
+The consent never covers a PR that:
 
 - lacks a pass from a reviewer distinct from its author, unless it took
   the fast path ([step 3](references/gate.md)): the `fast-path` hook's low-risk
@@ -288,12 +306,19 @@ files, so read the PR's head again after it, and a head that differs
 fails closed too. Never fill a gap in the list
 from the PR body, its title, or the author's account of what changed.
 
-A merge the session's runtime or the Owner refuses (a permission
-refusal) is not retried by any route for the rest of the session. Comment the derived verdict line ([step 5](references/gate.md)) on the PR and report it as
-awaiting a human merge. An HTTP 403 `GitHub GraphQL not available from
-Claude Code sessions`, or `spawn gh ENOENT`, is a capability gap, not a
-refusal: [run the twin](references/cloud-sessions.md#a-capability-gap-is-not-a-permission-refusal).
-Any other 403 is a refusal.
+A merge the session's runtime, auto-mode classifier, or the Owner
+refuses (a permission refusal) is not retried by any route — including
+the no-`--auto` fallback — for the rest of the session. Comment the
+derived verdict line ([step 5](references/gate.md)) on the PR and report
+it as awaiting a human merge. An HTTP 403 `GitHub GraphQL not available
+from Claude Code sessions`, or `spawn gh ENOENT`, is a capability gap,
+not a refusal: [run the twin](references/cloud-sessions.md#a-capability-gap-is-not-a-permission-refusal).
+Any other 403 is a refusal. A `--auto` rejection solely because a green,
+gated PR is already `CLEAN` ("Pull request is in clean status") or the
+repository does not have auto-merge enabled is neither a permission
+refusal nor a head mismatch: apply the single direct-merge fallback
+under `merge-command` above (keeping `--squash --match-head-commit <sha>`),
+never on red, pending, or unproven CI or a moved head.
 
 **Parked on a refusal (#2056).** The refusal outlives the session: end
 that comment with `<!-- merge-denied: <head-sha> -->`, the gated head.
