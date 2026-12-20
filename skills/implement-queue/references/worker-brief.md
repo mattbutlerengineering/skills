@@ -10,8 +10,16 @@ Every worker prompt carries:
 2. First steps: the base-freshness check and the repo's dependency
    install (worktrees have none).
 3. TDD per vertical slice: a failing test first, then the minimal code.
-4. The repo's gates on the affected code before declaring done, typecheck
-   included where the language has one.
+4. Run the repo's gates **scoped to the affected files or packages
+   first** (targeted tests, lint, and typecheck where the language has
+   one) before declaring done. Avoid running an unscoped repo-wide
+   precheck up front when scoped checks cover the change: a repo-wide
+   check can exhaust memory or context budget before any scoped signal
+   returns. Run a broader suite only after scoped checks pass and local
+   memory/time allows; if a repo-wide check hits out-of-memory or a time
+   bound, do not retry it unchanged — keep local verification scoped and
+   list the skipped repo-wide check under `not verified locally`
+   (item 10) for CI.
 5. Push the branch and open a PR with `Closes #<N>`; confirm its base is
    `main`. End the PR body with the line `Driver: implement-queue`, which
    marks the PR as queue-driven; Phase 0 step 3 reads the `Driver:` line
@@ -48,7 +56,13 @@ Every worker prompt carries:
    scan, bundle size, generated-artifact drift) in its own prose, as a
    hint; when it does, the orchestrator repeats it in the brief.
 11. Finish or hand off within 45 minutes from dispatch, and answer the
-   orchestrator's check-in at once.
+   orchestrator's check-in at once. Pace turns and context as well as
+   wall-clock time: read only the files the issue needs, avoid repeating
+   broad exploratory sweeps or re-reading large command outputs, and if
+   approaching the harness's turn limit with usable work, stop
+   exploring, commit what passes scoped checks, and open a draft PR (or
+   hand off) cleanly rather than hitting the turn cap and stalling for a
+   nudge.
 12. Before opening the PR, check your diff against the four catch classes
    of [the reviewer contract](reviewer-contract.md) (what the
    review catches): hallucination, regression, gate bypass and criteria
