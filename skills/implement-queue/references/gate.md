@@ -27,8 +27,11 @@ that needs it. A phrase such as "this file", "above", "below" or
    list of names), green means every named check is **present and
    successful**. A missing named check is never green: a rollup with no
    failures and no pending checks is not green when any named check
-   never ran. Treat a missing check as its own state, re-trigger CI once
-   if the repo's hook says how, and never enqueue on it. Pending CI does
+   never ran. Treat a missing or stuck check as an **`environment`**
+   outcome (see [merge-train.md](merge-train.md) step 4 for the
+   `environment` / `patch` / `ambiguous` classification): re-trigger CI
+   at most once if the repo's hook or workflow supports it, fail closed
+   on `ambiguous`, and never enqueue on it. Pending CI does
    not stop steps 2 to 4: the review needs the recorded head, not CI's
    result, so it may be dispatched while the check is pending. Steps 2
    and 3 are still decided before any reviewer is dispatched, so a held

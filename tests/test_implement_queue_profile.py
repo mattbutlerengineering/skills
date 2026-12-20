@@ -201,3 +201,31 @@ class TestRequiredCheckAcceptsAList(unittest.TestCase):
                    if l.startswith("| `required_check`"))
         self.assertIn("list", row)
         self.assertIn("every one", row)
+
+
+class TestCiOutcomeClassificationAndIssueDedupe(unittest.TestCase):
+    """Merge train classifies failing/stuck checks into environment, patch,
+    or ambiguous (docs/kb/verification-survey-2026-12.md); capture and
+    audit search existing issues before filing."""
+
+    def test_merge_train_and_gate_classify_ci_outcomes(self):
+        train = (SKILL_DIR / "references" / "merge-train.md").read_text(
+            encoding="utf-8")
+        gate = (SKILL_DIR / "references" / "gate.md").read_text(
+            encoding="utf-8")
+        for token in ("`environment`", "`patch`", "`ambiguous`",
+                      "at most once", "Fail closed"):
+            with self.subTest(token=token):
+                self.assertIn(token, train)
+        for token in ("`environment`", "`patch`", "`ambiguous`",
+                      "merge-train.md"):
+            with self.subTest(gate_token=token):
+                self.assertIn(token, gate)
+
+    def test_capture_and_audit_search_existing_issues(self):
+        for rel in ("skills/capture/SKILL.md",
+                    "skills/audit/references/routing.md"):
+            with self.subTest(file=rel):
+                text = (ROOT / rel).read_text(encoding="utf-8")
+                self.assertIn("gh issue list", text)
+                self.assertIn("--search", text)

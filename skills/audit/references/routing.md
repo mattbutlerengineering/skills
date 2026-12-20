@@ -20,7 +20,9 @@ One finding, one carrier. The ladder:
    worth building.
 4. **Nothing.** A verdict, recorded in the report.
 
-Before appending anything: **read `docs/backlog.md` first and drop
-findings it already carries.** The dedupe happens before the write, not
-after — an append is not undone by noticing, and a backlog that repeats
-itself stops being read.
+Before appending anything or filing a new tracker issue: **read
+`docs/backlog.md` and search existing issues (`gh issue list --state all
+--search "<keywords>"`, when `gh` is available) first, and drop or link
+findings already carried there.** The dedupe happens before the write,
+not after — an append is not undone by noticing, and a backlog or issue
+tracker that repeats itself stops being read.

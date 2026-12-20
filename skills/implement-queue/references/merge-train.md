@@ -47,8 +47,25 @@ the head of every enqueued PR, then unsticks the ones that fell behind
    `merge-command` (and, if `--auto` is rejected on that green, `CLEAN`
    PR or repo without auto-merge, its single direct-merge fallback
    without `--auto`, never on red, pending, or unproven CI).
-4. A red check after the update gets one small fix in this session, or a
-   CI-fix issue and `agent-failed` on the original. It counts toward the
-   circuit breaker.
+4. Before acting on a red, stuck, or missing check after the update,
+   classify the failure into one of three outcomes — **`environment`**,
+   **`patch`**, or **`ambiguous`** — from the check run's conclusion,
+   workflow run list, and failing log tail:
+   - **`environment`** — zero workflow runs started for the commit, a
+     stuck check (still pending past timeout or inconsistent status),
+     runner/infrastructure failure, or transient network/registry outage
+     with no failing assertion from the PR's code. Re-run or re-trigger
+     CI **at most once** automatically without touching the branch (never
+     merge or enqueue while unproven); if the retry still fails or
+     stalls, treat it as `ambiguous` and hold for a human.
+   - **`patch`** — deterministic test, lint, type, build, or conflict
+     failure traced to the PR's diff. Never re-run blindly: take one
+     small fix in this session, or file a CI-fix issue and mark
+     `agent-failed` on the original. It counts toward the circuit
+     breaker.
+   - **`ambiguous`** — logs unreadable, empty failure output, or cause
+     could be either environment or patch. Fail closed: do not merge and
+     do not retry further; hold the PR for a human with the check URL
+     and observed status.
 
 Release every lock you took when the train ends, on any exit.
