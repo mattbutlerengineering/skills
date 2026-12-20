@@ -103,5 +103,18 @@ class TestWorkStartingSkillsRecite(unittest.TestCase):
                         text.index("dispatch one subagent"))
 
 
+class TestContextAtTheStageBoundary(unittest.TestCase):
+    """Protocol declares every stage boundary safe to clear context, and
+    the router reminds the user in its announcement."""
+
+    def test_protocol_and_next_state_the_boundary_rule(self):
+        protocol_text = flat(PROTOCOL_DOC.read_text(encoding="utf-8"))
+        next_text = flat(skill_text("next"))
+        self.assertIn("## context at the stage boundary", protocol_text)
+        self.assertIn("safe to clear context", protocol_text)
+        self.assertIn("context at the stage boundary", next_text)
+        self.assertIn("safe to clear context", next_text)
+
+
 if __name__ == "__main__":
     unittest.main()

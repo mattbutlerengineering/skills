@@ -49,6 +49,10 @@ the correct stage skill. This skill never produces an artifact itself.
    A prepared release announces the write-back: "Feature run `dark-mode`:
    `release.md` is `prepared`, waiting on <PR url> — confirm the pull
    request merged, then record it; next stage is Ship."
+   End the announcement with one boundary line (per the protocol's
+   *Context at the stage boundary* section): "Stage boundary: safe to
+   clear context or start a fresh session before `<stage>` — the artifact
+   is the state."
 
 5. **Hand off — open pull requests first.** When the repo has open pull
    requests, run the protocol's "Open pull requests first" pre-flight

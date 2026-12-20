@@ -115,6 +115,16 @@ class VerificationGapPassTest(unittest.TestCase):
         self.assertIn("lenses-ran:", template)
         self.assertIn("verification-gaps", template)
 
+    def test_review_skill_and_template_include_spec_conformance(self):
+        skill = (ROOT / "skills" / "review" / "SKILL.md").read_text(
+            encoding="utf-8")
+        template = (ROOT / "skills" / "review" / "TEMPLATE.md").read_text(
+            encoding="utf-8")
+        self.assertIn("**Spec conformance**", skill)
+        self.assertIn("## Spec conformance", skill)
+        self.assertIn("## Spec conformance", template)
+        self.assertIn("spec-conformance", template)
+
 
 if __name__ == "__main__":
     unittest.main()

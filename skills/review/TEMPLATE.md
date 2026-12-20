@@ -2,7 +2,7 @@
 stage: review
 run: product | feature:<slug>
 date: YYYY-MM-DD
-lenses-ran: correctness, verification-gaps, design, security, complexity, adr-compliance
+lenses-ran: spec-conformance, correctness, verification-gaps, design, security, complexity, adr-compliance
 ---
 
 # Review: <title>
@@ -10,6 +10,12 @@ lenses-ran: correctness, verification-gaps, design, security, complexity, adr-co
 ## Scope
 
 <What diff was examined — commits/files in this run.>
+
+## Spec conformance
+
+<Criterion-by-criterion verdict against `prd.md` `## Success criteria` and
+`## Out of scope` (or `defect.md` on a maintenance run), judged from the
+diff itself.>
 
 ## Findings
 
@@ -21,9 +27,9 @@ lenses-ran: correctness, verification-gaps, design, security, complexity, adr-co
 
 ## Passes with no findings
 
-<Which of correctness / verification gaps / design / security / complexity /
-ADR compliance came back clean, and which domain passes ran clean or were
-not selected.>
+<Which of spec conformance / correctness / verification gaps / design /
+security / complexity / ADR compliance came back clean, and which domain
+passes ran clean or were not selected.>
 
 ## Verdict
 

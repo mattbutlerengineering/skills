@@ -23,7 +23,13 @@ arbitrate severity.
 3. **Scope the diff.** The review covers what this run changed — the diff
    since the run began, not the whole repo.
 
-4. **Review in six passes:**
+4. **Review in seven passes:**
+   - **Spec conformance** — grade the diff directly against `prd.md`'s
+     `## Success criteria` and `## Out of scope` (or `defect.md`'s
+     reproduction and work items on a maintenance run), independently of
+     `verification.md`. Report the criterion-by-criterion verdict under
+     `## Spec conformance` in `review.md`; any unmet criterion or
+     unapproved out-of-scope addition is a finding.
    - **Correctness** — logic errors, unhandled failure modes, edge cases the
      tests missed. For each suspected bug, state the concrete failure
      scenario (inputs → wrong behavior); a bug you can't scenario-ize is a
