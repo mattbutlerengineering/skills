@@ -8,8 +8,67 @@ that needs it. A phrase such as "this file", "above", "below" or
 tool. On Antigravity, `invoke_subagent` provides isolated workspaces
 (`Workspace: "share"` or `"branch"`) and messaging (`send_message`); on
 Codex, use subagents or `codex exec` in a worktree cut by the fallback
-below. Any harness that lacks one of these features uses its fallback,
-and under `source: issues` none of them stops the run.
+below. When the harness has no Agent/Task/subagent tool at all, use the
+session-creation fallback below if available; without any dispatch tool,
+Phase 2 cannot run. Once a dispatch mechanism exists, any harness that
+lacks one of the four Agent-tool features below uses its fallback, and
+under `source: issues` none of those four stops the run.
+
+## No Agent or Task tool
+
+In a remote or triggered session (such as a Claude Code Remote session
+fired by a RemoteTrigger), the harness may expose **no Agent/Task tool at
+all**.
+
+- **Session-creation fallback.** When the harness exposes a
+  session-creation tool (for example
+  `mcp__claude-code-remote__create_session`), dispatch each worker as its
+  own independent session. Each child session runs in its own container
+  with its own repo clone — stronger isolation than a git worktree — so
+  the orchestrator cuts no local worktree and removes none. Live runs
+  expose three operational caveats that the orchestrator must account
+  for:
+  - **No messaging into a running child session.** Even when a
+    cross-session `SendMessage` tool is present, session credentials may
+    refuse delivering to another session. Treat child sessions as
+    unmessageable: the 45-minute check-in in
+    [the wall-clock bound](worker-finish.md#wall-clock-bound) becomes
+    unconditionally stopping the child at the bound (for example with
+    `interrupt_session`), with no guarantee the worker gets a chance to
+    push cleanly first.
+  - **Stale or frozen progress polling.** Polling a child session (for
+    example with `get_session`) can return byte-identical `task_summary`
+    and `updated_at` snapshots across long stretches of active work. Do
+    not burn wall-clock time trusting those summary fields or judging
+    liveness from them; rely on external signals (pushed branches, open
+    PRs, issue comments) and coarse status or commit fields when present
+    (such as `status_bucket` or
+    `external_metadata.checkout_commits`/`current_branches`), not
+    `task_summary`.
+  - **Unrecoverable local work on stop.** Stopping or interrupting a
+    child session can report unpushed local work (for example
+    `unpushed_work: true`) with no tool to reach into the child container
+    to recover or push it. Do not wait indefinitely or retry blindly:
+    [reconcile](worker-finish.md#reconcile-before-phase-4) the issue
+    strictly on what landed externally (with no PR or usable external
+    outcome, treat it as "no usable change" → `agent-failed`), and post
+    a comment on the issue naming the child session id so a human can
+    resume it directly.
+
+## No dispatch mechanism at all
+
+If the harness exposes neither an Agent/Task/subagent tool nor a
+session-creation equivalent (and under `source: work-orders` the
+[Cloud fallback](work-orders.md#cloud-fallback) is not used),
+`implement-queue` **cannot run Phase 2 at all**. Phase 0 checks for a
+worker-dispatch mechanism and reports this capability gap **before**
+Phase 1 claims any issues
+([preflight.md](preflight.md#step-6-worker-dispatch-capability)), rather
+than claiming issues into `in-progress` and discovering the gap mid-run
+in Phase 2. With no dispatch mechanism, claim nothing in Phase 1 and
+skip Phase 2.
+
+## Partial Agent-tool feature fallbacks
 
 - Per-worker worktree. Absent (no `isolation` argument): the
   orchestrator cuts each worktree after `base-freshness`, under
@@ -37,5 +96,5 @@ Under `source: work-orders`, a worker with no usage gets no
 `budget_guard.py record` row, and the run report names each unrecorded
 order, because the ledger then reads low. Under `source: work-orders`,
 a harness without worktree isolation follows the Cloud fallback in
-[references/work-orders.md](work-orders.md), not the
+[references/work-orders.md](work-orders.md#cloud-fallback), not the
 orchestrator-cut worktree.

@@ -1,4 +1,4 @@
-# Phase 0 pre-flight: steps 2 to 4 in full
+# Phase 0 pre-flight: steps 2 to 4 and step 6 in full
 
 Moved verbatim from [SKILL.md](../SKILL.md), which links here from the step
 that needs it. A phrase such as "this file", "above", "below" or
@@ -144,3 +144,21 @@ that needs it. A phrase such as "this file", "above", "below" or
    through the lifecycle machine in
    [references/work-orders.md](work-orders.md), and the pull
    request list still applies.
+
+## Step 6: worker-dispatch capability
+
+6. Confirm before Phase 1 claims anything that this harness exposes a
+   way to dispatch Phase 2 workers: an Agent/Task/subagent tool (such as
+   Claude Code's Agent tool, Antigravity's `invoke_subagent`, or Codex
+   subagents / `codex exec`), a session-creation equivalent (such as
+   `mcp__claude-code-remote__create_session`, per
+   [harness-needs.md](harness-needs.md#no-agent-or-task-tool)), or —
+   under `source: work-orders` — the
+   [Cloud fallback](work-orders.md#cloud-fallback). When the harness
+   exposes **none** of these, `implement-queue` cannot run Phase 2 at
+   all: report the dispatch capability gap here in Phase 0, claim
+   nothing in Phase 1, and skip Phase 2 rather than claiming issues into
+   `in-progress` and discovering the gap mid-run. Open-PR gating and
+   Phase 3 merge-train steps that need no worker (for example fast-path
+   PRs or already-reviewed green PRs) may still run; otherwise stop and
+   report the gap.
