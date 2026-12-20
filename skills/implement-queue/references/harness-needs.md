@@ -5,8 +5,11 @@ that needs it. A phrase such as "this file", "above", "below" or
 "the Rules" can name SKILL.md or a part of it.
 
 **Harness needs.** The dispatch above is written for Claude Code's Agent
-tool. A harness that lacks one of these features uses its fallback, and
-under `source: issues` none of them stops the run.
+tool. On Antigravity, `invoke_subagent` provides isolated workspaces
+(`Workspace: "share"` or `"branch"`) and messaging (`send_message`); on
+Codex, use subagents or `codex exec` in a worktree cut by the fallback
+below. Any harness that lacks one of these features uses its fallback,
+and under `source: issues` none of them stops the run.
 
 - Per-worker worktree. Absent (no `isolation` argument): the
   orchestrator cuts each worktree after `base-freshness`, under

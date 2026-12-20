@@ -180,6 +180,161 @@ def check_grok_marketplace(root):
     return problems
 
 
+def _author_name(data):
+    author = data.get("author") if isinstance(data, dict) else None
+    name = author.get("name") if isinstance(author, dict) else None
+    return name if isinstance(name, str) and name else None
+
+
+def _manifest_parity(label, data, primary):
+    """Fields that a sibling plugin manifest must keep in lockstep with
+    .claude-plugin/plugin.json (ADR-0144). Absent when primary is
+    missing or unreadable (check_manifest owns that defect)."""
+    if not isinstance(primary, dict):
+        return []
+    problems = []
+    for field in ("name", "version", "description"):
+        expected = primary.get(field)
+        found = data.get(field)
+        if expected and found and found != expected:
+            problems.append(
+                f"{label} {field} is {found!r}, expected {expected!r}"
+                " (from .claude-plugin/plugin.json)")
+    expected_author = _author_name(primary)
+    found_author = _author_name(data)
+    if expected_author and found_author != expected_author:
+        problems.append(
+            f"{label} author.name is {found_author!r},"
+            f" expected {expected_author!r} (from .claude-plugin/plugin.json)")
+    return problems
+
+
+def check_antigravity_plugin(root):
+    """The Antigravity plugin manifest (ADR-0144). Antigravity's
+    validator reads `.antigravity-plugin/plugin.json` directly and warns
+    on Claude Code's `experimental` field, so it sits beside
+    `.claude-plugin/plugin.json` and stays in lockstep with it."""
+    label = ".antigravity-plugin/plugin.json"
+    data, problem = read_file(root / ".antigravity-plugin" / "plugin.json",
+                              label, dict)
+    if problem:
+        return [problem]
+    if data is None:
+        return [f"missing {label}"]
+    problems = [f"{label} missing field: {field}"
+                for field in ("name", "description", "version")
+                if not data.get(field)]
+    if data.get("description") and not isinstance(data["description"], str):
+        problems.append(f"{label} description is not a string")
+    if "experimental" in data:
+        problems.append(f"{label} must not set 'experimental'"
+                        " (agy plugin validate warns on unknown fields)")
+    primary, primary_problem = read_file(
+        root / ".claude-plugin" / "plugin.json", "plugin.json", dict)
+    if primary_problem is None:
+        problems += _manifest_parity(label, data, primary)
+    return problems
+
+
+def _codex_marketplace_source(source):
+    """The relative path a Codex marketplace plugin source names, or
+    None. Codex expects {"source": "local", "path": "..."}."""
+    if not isinstance(source, dict) or source.get("source") != "local":
+        return None
+    raw = source.get("path")
+    if not isinstance(raw, str) or not raw:
+        return None
+    candidate = Path(raw)
+    if candidate.is_absolute() or ".." in candidate.parts:
+        return None
+    return raw
+
+
+def check_codex_plugin(root):
+    """The Codex plugin and marketplace manifests (ADR-0144):
+    `.codex-plugin/plugin.json` (in lockstep with
+    `.claude-plugin/plugin.json` and pointing `skills` at `./skills/`)
+    and `.agents/plugins/marketplace.json` naming the plugin at a
+    relative local source inside the repo."""
+    manifest_label = ".codex-plugin/plugin.json"
+    data, problem = read_file(root / ".codex-plugin" / "plugin.json",
+                              manifest_label, dict)
+    problems = []
+    codex_name = None
+    if problem:
+        problems.append(problem)
+    elif data is None:
+        problems.append(f"missing {manifest_label}")
+    else:
+        codex_name = data.get("name") or None
+        problems += [f"{manifest_label} missing field: {field}"
+                     for field in ("name", "description", "version", "skills")
+                     if not data.get(field)]
+        if data.get("description") and not isinstance(data["description"],
+                                                      str):
+            problems.append(f"{manifest_label} description is not a string")
+        skills_rel = data.get("skills")
+        if skills_rel:
+            if not isinstance(skills_rel, str):
+                problems.append(f"{manifest_label} skills must be a string")
+            else:
+                candidate = Path(skills_rel)
+                if candidate.is_absolute() or ".." in candidate.parts:
+                    problems.append(
+                        f"{manifest_label} skills must be a relative path"
+                        " inside the repo")
+                elif (root / candidate).resolve() != (root / "skills").resolve():
+                    problems.append(
+                        f"{manifest_label} skills {skills_rel!r} must point"
+                        " to './skills/'")
+        primary, primary_problem = read_file(
+            root / ".claude-plugin" / "plugin.json", "plugin.json", dict)
+        if primary_problem is None:
+            problems += _manifest_parity(manifest_label, data, primary)
+
+    mp_label = ".agents/plugins/marketplace.json"
+    mp, mp_problem = read_file(
+        root / ".agents" / "plugins" / "marketplace.json", mp_label, dict)
+    if mp_problem:
+        return problems + [mp_problem]
+    if mp is None:
+        return problems + [f"missing {mp_label}"]
+    plugins = mp.get("plugins")
+    if not isinstance(plugins, list):
+        return problems + [f"{mp_label} plugins must be a list"]
+    if codex_name is None:
+        primary, primary_problem = read_file(
+            root / ".claude-plugin" / "plugin.json", "plugin.json", dict)
+        if primary is not None and primary_problem is None:
+            codex_name = primary.get("name") or None
+    matches = [plugin for plugin in plugins
+               if isinstance(plugin, dict)
+               and (codex_name is None or plugin.get("name") == codex_name)]
+    if not matches:
+        if codex_name:
+            return problems + [f"{mp_label} names no plugin {codex_name!r}"]
+        return problems + [f"{mp_label} names no plugin"]
+    for plugin in matches:
+        source = _codex_marketplace_source(plugin.get("source"))
+        if source is None:
+            problems.append(
+                f"{mp_label} plugin source must be a local relative path"
+                " inside the repo")
+            continue
+        skills = (root / source / "skills").resolve()
+        try:
+            skills.relative_to(root.resolve())
+        except ValueError:
+            problems.append(
+                f"{mp_label} plugin source must be a local relative path"
+                " inside the repo")
+            continue
+        if not skills.is_dir():
+            problems.append(
+                f"{mp_label} plugin source {source!r} has no skills directory")
+    return problems
+
+
 def extra_skills(root):
     """Skill directories on disk that the protocol taxonomy doesn't know —
     a dir under skills/ installs as a skill, so the frontmatter and ledger
@@ -1209,7 +1364,8 @@ def check_ledger_counts(root):
 
 
 CHECKERS = (check_manifest, check_plugin_skills,
-            check_pi_package, check_grok_marketplace, check_skills,
+            check_pi_package, check_grok_marketplace,
+            check_antigravity_plugin, check_codex_plugin, check_skills,
             check_description_budget,
             check_skill_authors, check_skill_recitals, check_skill_assets, check_templates,
             check_router, check_router_conditionals,

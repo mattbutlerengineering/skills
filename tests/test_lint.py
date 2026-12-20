@@ -105,6 +105,31 @@ def make_clean_tree(root):
          "plugins": [{"name": "t", "source": "./"}]}),
         encoding="utf-8")
 
+    # check_antigravity_plugin and check_codex_plugin hold the native
+    # Antigravity and Codex manifests in lockstep with plugin.json
+    # (ADR-0144).
+    desc = ("t — utility skills ("
+            + ", ".join(protocol.UTILITY_SKILLS) + ")")
+    agy_dir = root / ".antigravity-plugin"
+    agy_dir.mkdir(parents=True)
+    (agy_dir / "plugin.json").write_text(json.dumps(
+        {"name": "t", "version": "0", "author": {"name": "A"},
+         "description": desc}),
+        encoding="utf-8")
+    codex_dir = root / ".codex-plugin"
+    codex_dir.mkdir(parents=True)
+    (codex_dir / "plugin.json").write_text(json.dumps(
+        {"name": "t", "version": "0", "author": {"name": "A"},
+         "description": desc, "skills": "./skills/"}),
+        encoding="utf-8")
+    agents_mp = root / ".agents" / "plugins"
+    agents_mp.mkdir(parents=True)
+    (agents_mp / "marketplace.json").write_text(json.dumps(
+        {"name": "skills",
+         "plugins": [{"name": "t",
+                      "source": {"source": "local", "path": "./"}}]}),
+        encoding="utf-8")
+
     (root / "package.json").write_text(json.dumps(
         {"name": "t", "version": "0", "private": True,
          "keywords": ["pi-package"], "pi": {"skills": ["./skills"]}}),
@@ -511,6 +536,107 @@ class TestGrokMarketplace(CheckerTreeTest):
         self._write([{"name": "t", "source": {
             "type": "local", "path": "./"}}])
         self.assertEqual(lint.check_grok_marketplace(self.root), [])
+
+
+class TestAntigravityPlugin(CheckerTreeTest):
+    """Antigravity plugin manifest parity and validity (ADR-0144)."""
+
+    def _path(self):
+        return self.root / ".antigravity-plugin" / "plugin.json"
+
+    def _write(self, data):
+        self._path().write_text(json.dumps(data), encoding="utf-8")
+
+    def test_missing_manifest(self):
+        self._path().unlink()
+        self.assertEqual(lint.check_antigravity_plugin(self.root),
+                         ["missing .antigravity-plugin/plugin.json"])
+
+    def test_invalid_json(self):
+        self._path().write_text("{bad", encoding="utf-8")
+        problems = lint.check_antigravity_plugin(self.root)
+        self.assertEqual(len(problems), 1)
+        self.assertTrue(problems[0].startswith(
+            ".antigravity-plugin/plugin.json is not valid JSON:"), problems)
+
+    def test_experimental_field_is_rejected(self):
+        data = json.loads(self._path().read_text(encoding="utf-8"))
+        data["experimental"] = {"evals": "plugin-evals"}
+        self._write(data)
+        self.assertEqual(
+            lint.check_antigravity_plugin(self.root),
+            [".antigravity-plugin/plugin.json must not set 'experimental'"
+             " (agy plugin validate warns on unknown fields)"])
+
+    def test_version_and_author_drift_against_primary_are_flagged(self):
+        data = json.loads(self._path().read_text(encoding="utf-8"))
+        data["version"] = "9.9.9"
+        data["author"] = {"name": "Other"}
+        self._write(data)
+        self.assertEqual(
+            lint.check_antigravity_plugin(self.root),
+            [".antigravity-plugin/plugin.json version is '9.9.9', expected"
+             " '0' (from .claude-plugin/plugin.json)",
+             ".antigravity-plugin/plugin.json author.name is 'Other',"
+             " expected 'A' (from .claude-plugin/plugin.json)"])
+
+
+class TestCodexPlugin(CheckerTreeTest):
+    """Codex plugin manifest and .agents/plugins/marketplace.json (ADR-0144)."""
+
+    def _manifest(self):
+        return self.root / ".codex-plugin" / "plugin.json"
+
+    def _marketplace(self):
+        return self.root / ".agents" / "plugins" / "marketplace.json"
+
+    def test_missing_manifest(self):
+        self._manifest().unlink()
+        self.assertEqual(lint.check_codex_plugin(self.root),
+                         ["missing .codex-plugin/plugin.json"])
+
+    def test_missing_marketplace(self):
+        self._marketplace().unlink()
+        self.assertEqual(lint.check_codex_plugin(self.root),
+                         ["missing .agents/plugins/marketplace.json"])
+
+    def test_skills_must_point_to_repo_skills_dir(self):
+        data = json.loads(self._manifest().read_text(encoding="utf-8"))
+        data["skills"] = "./docs/"
+        self._manifest().write_text(json.dumps(data), encoding="utf-8")
+        self.assertEqual(
+            lint.check_codex_plugin(self.root),
+            [".codex-plugin/plugin.json skills './docs/' must point to"
+             " './skills/'"])
+
+    def test_version_drift_against_primary_is_flagged(self):
+        data = json.loads(self._manifest().read_text(encoding="utf-8"))
+        data["version"] = "9.9.9"
+        self._manifest().write_text(json.dumps(data), encoding="utf-8")
+        self.assertEqual(
+            lint.check_codex_plugin(self.root),
+            [".codex-plugin/plugin.json version is '9.9.9', expected '0'"
+             " (from .claude-plugin/plugin.json)"])
+
+    def test_marketplace_requires_local_source_with_skills(self):
+        self._marketplace().write_text(json.dumps(
+            {"name": "skills",
+             "plugins": [{"name": "t", "source": "./"}]}),
+            encoding="utf-8")
+        self.assertEqual(
+            lint.check_codex_plugin(self.root),
+            [".agents/plugins/marketplace.json plugin source must be a local"
+             " relative path inside the repo"])
+
+    def test_marketplace_names_the_plugin(self):
+        self._marketplace().write_text(json.dumps(
+            {"name": "skills",
+             "plugins": [{"name": "other",
+                          "source": {"source": "local", "path": "./"}}]}),
+            encoding="utf-8")
+        self.assertEqual(
+            lint.check_codex_plugin(self.root),
+            [".agents/plugins/marketplace.json names no plugin 't'"])
 
 
 class TestSkills(CheckerTreeTest):

@@ -1,13 +1,13 @@
 ---
 name: automate
-description: Use when asked what Claude Code automation a repo should add — hooks, subagents, skills, plugins, MCP servers, checks for unenforced rules. Recommends only. Not doctor (is the install wired up), audit (defects) or deepen (module shape).
+description: Use when asked what agent automation a repo should add — hooks, subagents, skills, plugins, MCP servers, checks for unenforced rules (Claude Code, Antigravity, Codex). Recommends only. Not doctor (is the install wired up), audit (defects) or deepen (module shape).
 metadata:
   author: Matt Butler
 ---
 
 # Automate
 
-Look at a repo and answer one question: **what Claude Code automation is
+Look at a repo and answer one question: **what agent automation is
 missing, and what would it cost?** The product is a short ranked list where
 every row carries the friction it removes, the thing that would construct
 it, and its price.
@@ -38,11 +38,11 @@ exists is the fastest way to be ignored:
 
 | Surface | Where |
 |---|---|
-| Agent instructions | `CLAUDE.md`, `AGENTS.md`, `.cursorrules`, `CONTEXT.md`, `GLOSSARY.md` |
-| Hooks and settings | `.claude/settings.json`, `settings.local.json`, `~/.claude/settings.json` if the ask is about this user |
-| Subagents | `.claude/agents/*.md` |
-| Skills and plugins | `.claude/skills/`, `skills/`, `.claude-plugin/plugin.json`, `marketplace.json` |
-| MCP servers | `.mcp.json`, `settings.json` `mcpServers` |
+| Agent instructions | `CLAUDE.md`, `AGENTS.md`, `GEMINI.md`, `.claude/rules/*.md`, `.agents/rules/*.md`, `.cursorrules`, `CONTEXT.md`, `GLOSSARY.md` |
+| Hooks and settings | `.claude/settings.json`, `settings.local.json`, `~/.claude/settings.json`, `.agents/hooks.json`, `~/.gemini/config/hooks.json`, `.codex/config.toml` |
+| Subagents | `.claude/agents/*.md`, `.codex/agents/` |
+| Skills and plugins | `.claude/skills/`, `.agents/skills/`, `.codex/skills/`, `skills/`, `.claude-plugin/plugin.json`, `.antigravity-plugin/plugin.json`, `.codex-plugin/plugin.json`, `marketplace.json`, `.agents/plugins/marketplace.json`, `.agents/skills.json`, `.agents/plugins.json` |
+| MCP servers | `.mcp.json`, `.agents/mcp_config.json`, `settings.json` `mcpServers`, `.codex/config.toml` |
 | The real command set | `Makefile`, `package.json` scripts, `justfile`, CI workflow files |
 | Decisions already taken | `docs/adr/`, design notes, `CONTRIBUTING` |
 | Environment retrospectives | the `## Environment` section of every `docs/**/retro.md` — a mistake the run recorded, its evidence, its class (`mechanical` or `judgement`) and the carrier that would have caught it |
@@ -73,7 +73,7 @@ somewhere. Four sources, best first:
    README section titled "before you commit"; a CI job whose first line is a
    comment apologising for it. These are the strongest signal because
    someone already felt the friction and wrote it down.
-2. **Rules stated and unenforced.** Everything `CLAUDE.md`, the ADRs and the
+2. **Rules stated and unenforced.** Everything `CLAUDE.md`, `AGENTS.md`, `GEMINI.md`, the ADRs and the
    contributor docs assert, checked against what CI actually runs. A rule
    that is stated, believed, and unchecked is drift waiting to happen, and
    this is the category no marker-file detector can produce.
@@ -90,7 +90,7 @@ Marker files (`package.json`, `pyproject.toml`, `go.mod`) tell you the
 justify one.
 
 A fifth source sits outside the repo and is optional. Where the
-`last30days` skill is installed, it reads what the Claude Code ecosystem
+`last30days` skill is installed, it reads what the coding-agent ecosystem
 shipped and complained about in the last 30 days. That window is the right
 one for this category specifically — the harness moves fast enough that a
 six-month-old best practice is often already wrong, and this is the only

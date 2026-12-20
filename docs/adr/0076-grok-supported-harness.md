@@ -1,6 +1,6 @@
 # Grok is a supported harness; Claude Code stays primary
 
-- Status: accepted
+- Status: amended by ADR-0144
 - Date: 2026-10-08
 - Amends: ADR-0027
 

@@ -127,8 +127,11 @@ removing the setting turns it off. ADR-0119 records why the opt-in is a
 style and not a hook.
 
 Without the opt-in, invoke this skill when a session starts. It then holds
-for the rest of that session. Output styles are a Claude Code feature, so
-other harnesses get the skill alone.
+for the rest of that session. Output styles are a Claude Code feature: on
+Antigravity or Codex, either invoke this skill per session or copy the
+rules block above into your user-global rules file
+(`~/.gemini/config/AGENTS.md` or `GEMINI.md` on Antigravity;
+`~/.codex/AGENTS.md` on Codex).
 
 If the style appears under a different name in the `/output-style` menu,
 type the name the menu shows.

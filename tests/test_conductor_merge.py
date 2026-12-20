@@ -595,6 +595,20 @@ class TestConductorCommits(TurnCase):
                          [".claude-plugin/plugin.json",
                           "factory/manifest.json"])
 
+    def test_the_version_bump_syncs_antigravity_and_codex_manifests(self):
+        self.item({
+            "skills/x/SKILL.md": "x\n",
+            ".antigravity-plugin/plugin.json": '{\n  "name": "p",\n  "version": "0.7.3"\n}\n',
+            ".codex-plugin/plugin.json": '{\n  "name": "p",\n  "version": "0.7.3"\n}\n',
+        })
+        self.assertEqual(merge.bump_version(self.git, self.tool(), self.wt,
+                                            BRANCH), "0.7.4")
+        for rel in (".claude-plugin/plugin.json",
+                    ".antigravity-plugin/plugin.json",
+                    ".codex-plugin/plugin.json"):
+            self.assertEqual(
+                json.loads((self.wt / rel).read_text())["version"], "0.7.4")
+
     def test_a_manifest_conflict_commits_only_what_it_regenerated(self):
         self.item({"factory/manifest.json": '{"files": "item"}\n'})
         self.main_moves({"factory/manifest.json": '{"files": "main"}\n'})

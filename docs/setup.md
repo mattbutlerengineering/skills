@@ -17,8 +17,9 @@ them works on a bare install — no third-party tools, MCP servers, or other
 plugins.
 
 - [ ] Plugin installed
-- [ ] `/next` resolves (Claude Code or Grok) or `/skill:next` (omp). On Grok
-      a colliding name is `/idea-to-prod:next`.
+- [ ] `/next` resolves (Claude Code, Antigravity, Grok), `$next` (Codex),
+      or `/skill:next` (omp). On Grok a colliding name is
+      `/idea-to-prod:next`.
 
 ## 2. Verify the skills before touching CI
 
@@ -35,10 +36,14 @@ stamp — because it needs nothing but the installed plugin.
 
 From a clone of this repo (`git clone
 https://github.com/mattbutlerengineering/skills`), or from the installed
-plugin's cache directory,
-`~/.claude/plugins/cache/<marketplace>/idea-to-prod/<version>/`, which holds
-the same `tools/`. Pick the highest `<version>` there: an older cache's stamp
-may lack the `factory-init: next:` lines described below.
+plugin's cache directory:
+- Claude Code: `~/.claude/plugins/cache/<marketplace>/idea-to-prod/<version>/`
+- Antigravity: `~/.gemini/config/plugins/idea-to-prod/`
+- Codex: `~/.codex/plugins/cache/skills/idea-to-prod/<version>/`
+
+Each holds the same `tools/`. Where versions are nested, pick the highest
+`<version>`: an older cache's stamp may lack the `factory-init: next:`
+lines described below.
 
 ```
 python3 tools/factory_init.py stamp <path-to-target-repo>
@@ -215,8 +220,8 @@ the factory stamp.
 - **Knowledge base** — `/knowledge-base` sets up `docs/kb/`: pages hold
   only what the code doesn't tell an agent (invariants, gotchas,
   cross-module flows, the why with its ADR). Its tool `kb.py` writes a
-  compressed index of page summaries inline into `CLAUDE.md` or
-  `AGENTS.md` between managed markers, so every session sees it (ADR-0078).
+  compressed index of page summaries inline into `CLAUDE.md`, `AGENTS.md`
+  or `GEMINI.md` between managed markers, so every session sees it (ADR-0078).
   Ingest proposes page edits and a human promotes them. On this repo the
   first paired test showed equal pass rates and roughly half the turns and
   cost on tasks where the agent had to dig

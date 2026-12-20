@@ -139,6 +139,8 @@ def cover_problems(rows, item, blobs, policy=None):
 # --- the merge turn (WO-0161) ------------------------------------------
 
 PLUGIN = ".claude-plugin/plugin.json"
+PLUGIN_MIRRORS = (".antigravity-plugin/plugin.json",
+                  ".codex-plugin/plugin.json")
 MANIFEST = "factory/manifest.json"
 VERSION = re.compile(r'("version"\s*:\s*")([^"]*)(")')
 SEMVER = re.compile(r"(\d+)\.(\d+)\.(\d+)")
@@ -231,44 +233,57 @@ def plugin_resolution(base, ours, theirs):
     return ours if theirs == base else None
 
 
-def _stage(git, worktree, number):
-    """The conflicted plugin.json's text at merge stage `number` (1 base,
+def _plugin_manifests(worktree):
+    """Every plugin manifest present in the factory source repo, primary
+    first."""
+    return [PLUGIN, *(p for p in PLUGIN_MIRRORS
+                      if (worktree / p).is_file())]
+
+
+def _stage(git, worktree, number, path=PLUGIN):
+    """The conflicted manifest's text at merge stage `number` (1 base,
     2 ours, 3 theirs), or None when that side has none."""
     try:
         return git(["-C", str(worktree), "show",
-                    f":{number}:{PLUGIN}"]).stdout
+                    f":{number}:{path}"]).stdout
     except CLI_FAILURES:
         return None
 
 
 def _mechanical(git, worktree, conflicted):
     """True when the conflicts are mechanical in the factory source repo:
-    the manifest, which regeneration rewrites, and plugin.json when its
-    version line alone conflicts, which this resolves by writing
+    the manifest, which regeneration rewrites, and any plugin manifest
+    when its version line alone conflicts, which this resolves by writing
     plugin_resolution's text."""
-    if not conflicted or not set(conflicted) <= {MANIFEST, PLUGIN} \
+    plugins = set(_plugin_manifests(worktree))
+    if not conflicted or not set(conflicted) <= ({MANIFEST} | plugins) \
             or not factory_source(worktree):
         return False
-    if PLUGIN not in conflicted:
+    plugin_conflicts = [p for p in conflicted if p in plugins]
+    if not plugin_conflicts:
         return True
-    resolved = plugin_resolution(*(_stage(git, worktree, number)
-                                   for number in (1, 2, 3)))
-    if resolved is None:
-        return False
-    (worktree / PLUGIN).write_text(resolved, encoding="utf-8")
+    resolved_texts = {}
+    for path in plugin_conflicts:
+        resolved = plugin_resolution(*(_stage(git, worktree, number, path)
+                                       for number in (1, 2, 3)))
+        if resolved is None:
+            return False
+        resolved_texts[path] = resolved
+    for path, text in resolved_texts.items():
+        (worktree / path).write_text(text, encoding="utf-8")
     return True
 
 
 def rollback_writes(git, worktree, item):
-    """(problems): restore the Conductor's own write slots, plugin.json
-    and the manifest, to HEAD in the item worktree when a stalled turn
-    left them uncommitted (#2211): left dirty, a retry's merge of
-    origin/main is refused once main changes either. Only those two
+    """(problems): restore the Conductor's own write slots, plugin
+    manifests and the manifest, to HEAD in the item worktree when a
+    stalled turn left them uncommitted (#2211): left dirty, a retry's
+    merge of origin/main is refused once main changes either. Only those
     paths; any other uncommitted change is left for the retry to report.
     Nothing to do in a consumer repo, where the turn writes neither."""
     if not factory_source(worktree):
         return []
-    slots = [PLUGIN, MANIFEST]
+    slots = [*_plugin_manifests(worktree), MANIFEST]
     try:
         if git(["-C", str(worktree), "status", "--porcelain", "--",
                 *slots]).stdout.strip():
@@ -349,10 +364,18 @@ def bump_version(git, tool, worktree, branch):
     bumped = _at_version(text, version)
     if bumped == text:
         return None
+    written = [PLUGIN]
     (worktree / PLUGIN).write_text(bumped, encoding="utf-8")
+    for mirror in PLUGIN_MIRRORS:
+        target = worktree / mirror
+        if target.is_file():
+            target.write_text(
+                _at_version(target.read_text(encoding="utf-8"), version),
+                encoding="utf-8")
+            written.append(mirror)
     _regenerate(tool, worktree)
     _git(git, worktree, ["add", "--",
-                         *_written(worktree, PLUGIN, MANIFEST)],
+                         *_written(worktree, *written, MANIFEST)],
          "staging the version bump")
     _git(git, worktree, ["commit", "-m",
                          f"chore(release): plugin version {version}"],

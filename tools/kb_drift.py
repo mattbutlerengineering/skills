@@ -43,7 +43,7 @@ from knowledge_plane import fenced, local_link_targets, repo_path, resolve_link
 from protocol import parse_frontmatter
 
 LABEL = "drift"
-INSTRUCTION_FILES = ("CLAUDE.md", "AGENTS.md", ".claude/CLAUDE.md")
+INSTRUCTION_FILES = ("CLAUDE.md", "AGENTS.md", "GEMINI.md", ".claude/CLAUDE.md")
 RULES_DIR = Path(".claude") / "rules"
 SURFACES = (".claude/agents", ".claude/commands", ".claude/skills",
             ".claude/hooks", "plugins")
@@ -64,7 +64,8 @@ FS_ROOTS = frozenset(("tmp", "usr", "etc", "var", "dev", "opt", "home",
                       "bin", "private", "Users"))
 SKIP_DIRS = frozenset((".git", "node_modules", ".venv", "venv",
                        "__pycache__", "dist", "build"))
-KEPT_HIDDEN = frozenset((".claude", ".github", ".claude-plugin"))
+KEPT_HIDDEN = frozenset((".claude", ".github", ".claude-plugin",
+                         ".antigravity-plugin", ".codex-plugin", ".agents"))
 SPAN = re.compile(r"`([^`\n]+)`")
 COMMAND = re.compile(r"(?:^|\s)(?:python3?|node|bash|sh|zsh|bun|deno|"
                      r"ruby|tsx)\s+(\S+)")

@@ -37,9 +37,10 @@ still gets a real verdict; silence would read as a pass.
    `protocol.py` to fall back on. Read the installed plugin's version too,
    from `.claude-plugin/plugin.json` two levels above this skill's base
    directory, and name it in the report above the summary
-   (`plugin: idea-to-prod <version>`). `claude plugin update` refreshes
-   the cache only when that version moves, so a stale cache looks
-   exactly like a current one until something names the number.
+   (`plugin: idea-to-prod <version>`). Plugin caches (Claude Code,
+   Antigravity, Codex) refresh only when that version moves, so a stale
+   cache looks exactly like a current one until something names the
+   number.
 
 3. **Any run artifacts parse.** Walk the candidate run directories (`docs/`
    plus every `docs/features/*/` and `docs/fixes/*/`). Skip every run the
@@ -105,10 +106,13 @@ installed plugin. Equal versions are not a problem. A difference is one
   `factory-init update --tools-only` on a tools-only stamp).
 - **The plugin is older.** The installed cache is stale: the repo was
   stamped from a newer plugin than this session runs, so these skills
-  may not match the tools they drive. Fix:
-  `claude plugin marketplace update skills`, then
-  `claude plugin update idea-to-prod@skills`, then start a new session,
-  because skills load at session start.
+  may not match the tools they drive. Fix (for your harness), then start
+  a new session, because skills load at session start:
+  - Claude Code: `claude plugin marketplace update skills`, then
+    `claude plugin update idea-to-prod@skills`
+  - Antigravity: `agy plugin install https://github.com/mattbutlerengineering/skills`
+  - Codex: `codex plugin marketplace upgrade skills`, then
+    `codex plugin add idea-to-prod@skills`
 
 4. **Run the installed detectors** and read their problem strings — never
    re-derive a finding they already report:

@@ -46,7 +46,8 @@ import cli
 GATE_PREFIXES = ("docs/adr/", "docs/design/", "factory/templates/",
                  ".github/", "docs/factory/")
 GATE_NAMES = ("prd.md", "architecture.md", "autorun-brief.md")
-GATE_FILES = (".claude-plugin/plugin.json", "docs/pipeline-protocol.md",
+GATE_FILES = (".claude-plugin/plugin.json", ".antigravity-plugin/plugin.json",
+              ".codex-plugin/plugin.json", "docs/pipeline-protocol.md",
               "docs/standards.json")
 LOW_RISK_PREFIX = "docs/"
 USAGE = ("usage: python3 tools/fast_path.py <base> <head>\n"

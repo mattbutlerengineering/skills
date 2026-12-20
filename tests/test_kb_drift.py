@@ -49,8 +49,14 @@ class Tree(unittest.TestCase):
 class TestFiles(Tree):
     def test_no_instruction_file_is_one_problem(self):
         self.assertEqual(self.drift(), [
-            "drift: no instruction file (CLAUDE.md, AGENTS.md,"
+            "drift: no instruction file (CLAUDE.md, AGENTS.md, GEMINI.md,"
             " .claude/CLAUDE.md, .claude/rules/**/*.md) to audit"])
+
+    def test_gemini_md_is_audited(self):
+        self.file("GEMINI.md", "See `src/gone.py`.\n")
+        self.assertEqual(self.drift(), [
+            "drift: GEMINI.md:1 names path 'src/gone.py',"
+            " which does not exist"])
 
     def test_clean_file_has_no_problems(self):
         self.file("CLAUDE.md", "# Notes\n\nEdit `src/app.py`, then run"
