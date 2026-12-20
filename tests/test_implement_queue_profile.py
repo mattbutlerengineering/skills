@@ -163,3 +163,41 @@ class TestReviewerLoadsOnlyItsOwnSections(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestRequiredCheckAcceptsAList(unittest.TestCase):
+    """#2483: `required_check` is one name or a list of names, and green
+    means every named check is present and successful. The wording is
+    pinned in each file that states the rule, so one cannot drift back
+    to the single-string reading."""
+
+    REFS = SKILL_DIR / "references"
+    FILES = {
+        "SKILL.md": SKILL,
+        "gate.md": REFS / "gate.md",
+        "preflight.md": REFS / "preflight.md",
+        "cloud-sessions.md": REFS / "cloud-sessions.md",
+        "profile-migration.md": MIGRATION,
+    }
+
+    def text(self, name):
+        return " ".join(self.FILES[name].read_text(encoding="utf-8").split())
+
+    def test_every_file_documents_the_list_form(self):
+        for name in self.FILES:
+            with self.subTest(file=name):
+                self.assertRegex(self.text(name), r"required_check`? (name )?(or a )?list|list of",
+                                 f"{name} does not mention a list of checks")
+
+    def test_gate_and_preflight_need_every_named_check(self):
+        for name in ("gate.md", "preflight.md"):
+            with self.subTest(file=name):
+                text = self.text(name)
+                self.assertIn("every named check", text)
+                self.assertIn("never green", text)
+
+    def test_skill_table_row_accepts_name_or_list(self):
+        row = next(l for l in SKILL.read_text(encoding="utf-8").splitlines()
+                   if l.startswith("| `required_check`"))
+        self.assertIn("list", row)
+        self.assertIn("every one", row)

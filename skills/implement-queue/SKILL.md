@@ -36,7 +36,7 @@ Frontmatter keys (all optional):
 | `source` | `issues` | `issues`: plain `ready` issues. `work-orders`: factory work orders, per [references/work-orders.md](references/work-orders.md). An invocation that asks for work orders overrides it for that run. |
 | `merge` | `off` | `off`: stop at reviewed, green PRs. `auto`: enqueue them for merge (see Merge policy). |
 | `max_workers` | `3` | Workers in flight at once. |
-| `required_check` | none | The check name that must be present and green (e.g. a CI gate job). |
+| `required_check` | none | A check name or a list of names; every one must be present and green. |
 | `hold_labels` | `[needs-review]` | A PR or issue carrying one is never merged by this skill. |
 | `priority` | `[security, ci-fix, feature, audit]` | Label order for claiming; oldest first within a tier. |
 | `gate_paths` | `[docs/adr/**, docs/design/**, **/prd.md, **/architecture.md]` | A PR changing a match, old path of a rename included, always needs a human merge (ADR-0036). |
@@ -261,7 +261,7 @@ consent, and a PR that passes every gate step is enqueued with the
 - lacks a pass from a reviewer distinct from its author, unless it took
   the fast path ([step 3](references/gate.md)): the `fast-path` hook's low-risk
   classification is the Owner's written review for it (ADR-0088);
-- lacks the `required_check` present and green;
+- lacks any `required_check` name present and green;
 - has a head other than the gated head: a pass covers only the head
   the gate recorded, so the PR is merged, or left enqueued, only at
   that head;
