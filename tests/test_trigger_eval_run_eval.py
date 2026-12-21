@@ -30,6 +30,14 @@ from trigger_eval import _claude_invocation  # noqa: E402
 FAKE_CLAUDE = r"""#!/bin/sh
 query="$2"
 slug="${query#fire:}"
+if [ "$slug" = "auth-error" ]; then
+  echo '{"type":"assistant","error":"oauth_org_not_allowed"}'
+  exit 1
+fi
+if [ "$slug" = "result-error" ]; then
+  echo '{"type":"result","subtype":"success","is_error":true}'
+  exit 1
+fi
 if [ "$slug" = "none" ]; then
   echo '{"type": "result"}'
   exit 0
@@ -49,6 +57,16 @@ printf '%s%s%s\n' "$prefix" "$name" "$suffix"
 class FakeClaudeTest(RunEvalContract, unittest.TestCase):
     FAKE = FAKE_CLAUDE
     HARNESS = "claude"
+
+    def test_cli_errors_cannot_pass_distractors(self):
+        cases = [case(kind, None, kind, kind="distractor")
+                 for kind in ("auth-error", "result-error")]
+        output, _ = self.run_quiet(
+            cases, {"idea": "d"}, workers=2, runs_per_query=1,
+            timeout=10, threshold=0.5, model=None, isolate=True)
+        self.assertEqual(output["summary"]["errors"], 2)
+        self.assertEqual(output["summary"]["passed"], 0)
+        self.assertEqual(output["confusion"], {})
 
 
 class TestHarnessRegistry(unittest.TestCase):

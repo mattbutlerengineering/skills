@@ -73,6 +73,10 @@ with skipped judge graders is never cited.
 
 ## Known limitation
 
+Claude assistant errors and error results count as failed runs, not
+observations. Check `summary.errors` before comparing scores: an
+unavailable model cannot demonstrate that a distractor routed correctly.
+
 Trigger evals install descriptions as command files — a proxy for installed
 plugin skills, not the thing itself. Before over-trusting a run's absolute
 numbers, spot-check a few queries against the actually-installed plugin;

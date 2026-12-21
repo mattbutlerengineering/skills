@@ -21,11 +21,14 @@ arbitrate severity.
    If missing, apply soft gating — but note that reviewing unverified work inverts the usual
    order, and say so in the artifact.
 
-3. **Scope the diff.** The review covers what this run changed — the diff
-   since the run began, not the whole repo. Run the deterministic pre-pass
-   first (domain pass selection, ADR Decision immutability,
-   `docs/standards.json` filtering, skipped/stale test detection, `lean:`
-   marker validation, and Interface/Migrations diff scans):
+3. **Scope the diff.** Resolve the run's starting revision. Review the
+   run's commits plus its staged, unstaged and untracked changes, excluding
+   unrelated work. If the base is unclear or the diff unexpectedly empty,
+   resolve that before grading. Record the base and scope in `review.md`.
+   Run the deterministic pre-pass first (domain pass selection, ADR
+   Decision immutability, `docs/standards.json` filtering, skipped/stale
+   test detection, `lean:` marker validation, and Interface/Migrations diff
+   scans):
 
        python3 <this skill's directory>/../../tools/review_preflight.py <base> HEAD --run-dir <run-dir>
        python3 <this skill's directory>/../../tools/pipeline.py criteria <run-dir>

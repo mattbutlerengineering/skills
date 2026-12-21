@@ -39,11 +39,13 @@ verdict.
    `## Reproduction / Evidence`) plus every work item's acceptance
    criterion.
 
-4. **Verify each criterion.** Prefer automated evidence (run the test suite;
-   quote the relevant results) over manual walkthroughs, but do the manual
-   check when that's what the criterion needs. Record for each: the
+4. **Verify each criterion.** Map criteria to checks before running them.
+   Run shared checks once on the final code and cite the relevant result
+   for each criterion. Keep required gates; use a walkthrough where a test
+   can't show the outcome. A skipped test, empty selection or setup failure
+   leaves that behavior `NOT RUN`, not green. Record for each: the
    criterion, the check performed, the evidence (actual output, not a
-   summary of it), and pass/fail. The artifact's `## Summary` counts or
+   summary of it), and PASS, FAIL or NOT RUN. The artifact's `## Summary` counts or
    names every NOT RUN / unknown criterion and never reads as an
    unqualified pass over them (the fail-closed roll-up; claim kinds in
    `../../CONTEXT.md`). A zero count ("0 NOT RUN") names nothing (ADR-0108)
