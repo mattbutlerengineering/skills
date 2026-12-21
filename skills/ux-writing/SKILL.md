@@ -52,6 +52,10 @@ the next mode it supports.
 
 ### 2. Inventory the strings
 
+Run the static inventory, glossary, and copy/i18n/a11y scanner first:
+
+    python3 <this skill's directory>/../../tools/ui_audit.py --mode writing [repo root] [paths...]
+
 Find them mechanically — a search, not a stroll through the screens you
 happen to open:
 

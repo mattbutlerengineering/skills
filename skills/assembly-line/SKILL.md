@@ -21,11 +21,13 @@ Work these steps in order.
 Run the shipped tool — it lives two directories above this skill's
 directory in the same checkout:
 
-    python3 <this skill's directory>/../../tools/assembly_line.py [repo root]
+    python3 <this skill's directory>/../../tools/assembly_line.py [repo root] --summary
 
 The repo root defaults to the working directory. The tool writes the
 page to a new file in the system temp directory, outside the repo's
-tracked tree, and prints its absolute path. `--out PATH` writes exactly
+tracked tree, prints its absolute path on line 1, and (with `--summary`)
+prints a JSON summary (`repo`, `active`, `completed`, `attention`,
+`as_of`) on line 2. `--out PATH` writes exactly
 that path instead.
 
 **A nonzero exit means no page.** Print the tool's problem output and
@@ -38,9 +40,9 @@ work has stopped.
 ## 2. Hand it over
 
 Open the page, or hand its path to the user, whichever the session
-supports. Tell the user what it holds, in one or two sentences, from
-the page's own header line (repo, active and completed counts, as-of
-date) — not from your own count. Point at the five things to do on it:
+supports. Tell the user what it holds, in one or two sentences, from the tool's `--summary` JSON line (repo, active, completed, and
+attention counts, as-of date) — not from your own count or by parsing
+the HTML. Point at the five things to do on it:
 
 - Read it at a glance: the chip strip across the top is the pipeline in
   order with each station's live count, the amber chip and sign mark the

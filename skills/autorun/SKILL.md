@@ -61,7 +61,9 @@ table says when `implement-queue` fits instead.
    run's branch the way a stage commits its artifact (the protocol's
    "Commit at the stage boundary" section), subject
    `docs(<slug>): autorun — brief`: a resume in a fresh checkout has
-   nothing else to read. The brief is not an artifact: it never counts
+   nothing else to read. Validate the brief with
+   `python3 <this skill's directory>/../../tools/pipeline.py check-artifact <run-dir>/autorun-brief.md`
+   before dispatching. The brief is not an artifact: it never counts
    toward orientation or active-run discovery. A `stop-after: <stage>`
    line naming a stage that is not on the run's own ladder (`prd` on a
    maintenance run) is refused here, before any dispatch.
@@ -73,8 +75,10 @@ table says when `implement-queue` fits instead.
    dispatch. In a session with no Owner present, report the list and go
    on.
 
-2. **Orient.** Apply the protocol's orientation rules to the run
-   directory fixed in step 1, exactly as the `next` router would. The
+2. **Orient.** Run
+   `python3 <this skill's directory>/../../tools/pipeline.py orient --run <run-dir>`
+   to apply the protocol's orientation rules to the run directory fixed in
+   step 1, exactly as the `next` router would. The
    next stage is the first incomplete one; a fresh run starts at Idea.
 
 3. **Dispatch one subagent for the current stage.** Where dispatching a
@@ -97,8 +101,9 @@ table says when `implement-queue` fits instead.
      worktree-isolated worker; one file owns it:
      `../implement-queue/references/worker-bash-shapes.md`.
 
-4. **Gate between stages.** When the subagent returns, confirm the stage
-   artifact exists, is complete per the protocol, and is committed on
+4. **Gate between stages.** When the subagent returns, run
+   `python3 <this skill's directory>/../../tools/pipeline.py boundary <run-dir> <stage>`
+   to confirm the stage artifact exists, is complete per the protocol, and is committed on
    the run's branch (the protocol's "Commit at the stage boundary"
    section: `git ls-files --error-unmatch -- <artifact>` succeeds and
    `git status --porcelain --untracked-files=all --ignored -- <artifact>`
@@ -145,8 +150,12 @@ table says when `implement-queue` fits instead.
    entries, verification evidence, anything flagged for human review —
    including a release that was prepared but not executed (and the pull
    request it waits on), and each ADR
-   written unattended (status `provisional`, per the protocol). Aggregate
-   every assumption from the artifacts' frontmatter into one list; note
+   written unattended (status `provisional`, per the protocol). Run
+   `python3 <this skill's directory>/../../tools/pipeline.py assumptions <run-dir>`
+   and
+   `python3 <this skill's directory>/../../tools/adr_status.py`
+   to aggregate every assumption from the artifacts' frontmatter and list
+   all `provisional` ADRs; note
    that the run was autorun-driven and, when the brief said `skip` or
    its `operate:` condition was not yet met, that operate did not run
    and the run stays active. Autorun stops at Ship — or at Operate when

@@ -107,7 +107,11 @@ that needs it. A phrase such as "this file", "above", "below" or
      comment or merge-trigger label, leave the PR open and unmerged, and
      emit a clear status report handing the PR off for human or
      distinct-session review.
-5. **Verdict.** Run the `verdict` hook on the universal reviewer's
+5. **Verdict.** Run the `verdict` hook (or default shipped tool
+   `python3 <this skill's directory>/../../tools/reviewer_verdict.py <score>`,
+   and parse prior verdict comments with
+   `python3 <this skill's directory>/../../tools/queue_helper.py parse-verdict`)
+   on the universal reviewer's
    `score`, passed as one quoted argument and only after it reads as a
    usable score, a bare finite number from 0 to 10 (the score is the
    reviewer's text, never a shell fragment; a score that fails the check

@@ -150,5 +150,71 @@ class TestThisRepo(unittest.TestCase):
              if e["standing"] == "unrecognized"], [])
 
 
+class TestNewFlags(unittest.TestCase):
+    def test_next_number_empty_and_populated(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                code = adr_status.main(["--next-number", tmp])
+            self.assertEqual((code, out.getvalue().strip()), (0, "0001"))
+            adr(tmp, "0007-seven.md", "Seven", "- Status: accepted")
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                code = adr_status.main(["--next-number", tmp])
+            self.assertEqual((code, out.getvalue().strip()), (0, "0008"))
+
+    def test_check_index_detects_drift(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            adr(tmp, "0001-a.md", "A", "- Status: accepted")
+            write(Path(tmp) / "docs/adr/README.md",
+                  "| [0001](0001-a.md) |\n| [0002](0002-gone.md) |\n")
+            adr(tmp, "0003-unlisted.md", "C", "- Status: accepted")
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                code = adr_status.main(["--check-index", tmp])
+            self.assertEqual(code, 1)
+            text = out.getvalue()
+            self.assertIn("0003-unlisted.md is not listed", text)
+            self.assertIn("missing file 0002-gone.md", text)
+
+    def test_check_collisions_flags_conflicting_adr_number(self):
+        import subprocess
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        import git_repo
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            git_repo.init(root, "-b", "main")
+            subprocess.run(["git", "-C", str(root), "config", "user.email", "t@t"],
+                           check=True, capture_output=True)
+            subprocess.run(["git", "-C", str(root), "config", "user.name", "t"],
+                           check=True, capture_output=True)
+            adr(root, "0001-base.md", "Base", "- Status: accepted")
+            subprocess.run(["git", "-C", str(root), "add", "."],
+                           check=True, capture_output=True)
+            subprocess.run(["git", "-C", str(root), "commit", "-m", "base"],
+                           check=True, capture_output=True)
+            subprocess.run(["git", "-C", str(root), "checkout", "-b", "feat"],
+                           check=True, capture_output=True)
+            adr(root, "0002-feat.md", "Feat", "- Status: accepted")
+            subprocess.run(["git", "-C", str(root), "add", "."],
+                           check=True, capture_output=True)
+            subprocess.run(["git", "-C", str(root), "commit", "-m", "feat"],
+                           check=True, capture_output=True)
+            subprocess.run(["git", "-C", str(root), "checkout", "main"],
+                           check=True, capture_output=True)
+            adr(root, "0002-main.md", "Main", "- Status: accepted")
+            subprocess.run(["git", "-C", str(root), "add", "."],
+                           check=True, capture_output=True)
+            subprocess.run(["git", "-C", str(root), "commit", "-m", "main"],
+                           check=True, capture_output=True)
+            subprocess.run(["git", "-C", str(root), "checkout", "feat"],
+                           check=True, capture_output=True)
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                code = adr_status.main(["--check-collisions", "main", str(root)])
+            self.assertEqual(code, 1)
+            self.assertIn("collision on ADR-0002", out.getvalue())
+
+
 if __name__ == "__main__":
     unittest.main()

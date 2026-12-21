@@ -15,8 +15,15 @@ describes.
 This is not a stage in the lifecycle pipeline and it owns no run
 artifact. It is reference knowledge for any repo that uses Prisma
 Migrate, whether or not the repo has ever heard of the pipeline. Its
-assets are templates a consumer repo copies and adapts; nothing here
-runs from the plugin's own checkout.
+assets are templates a consumer repo copies and adapts. Before giving
+any Prisma command, run the read-only static pre-flight from the repo
+root (zero database connection required):
+
+    python3 <this skill's directory>/../../tools/prisma_inspect.py [repo root] [--diff-base <ref>]
+
+It detects Prisma 5–6 vs 7 `migrate diff` flags, package manager, schema
+and migrations paths, edits to committed `migration.sql` files,
+directory naming drift, unsafe CI commands, and hardcoded database URLs.
 
 Paths below assume Prisma's defaults (`prisma/schema.prisma`,
 `prisma/migrations/`) and `npx` as the runner. Read the repo's actual

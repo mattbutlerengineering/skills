@@ -49,6 +49,10 @@ critique of taste.
 
 ### 2. Derive the patterns from the code
 
+Run the static variant counter and `docs/ux-patterns.md` linter first:
+
+    python3 <this skill's directory>/../../tools/ui_audit.py --mode patterns [repo root]
+
 Extract before asking. For each section in
 [`references/sections.md`](references/sections.md), find how the
 product already does it:

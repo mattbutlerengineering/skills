@@ -23,6 +23,10 @@ that needs it. A phrase such as "this file", "above", "below" or
 
 ## Reaping stale and closed-PR worktrees
 
+Where available, run the shipped reaper (`--apply` only to remove; dry
+run by default):
+`python3 <this skill's directory>/../../tools/reap_worktrees.py [--apply | --no-fetch]`.
+
 The `Empty worktrees` rule above handles only 0-commit worktrees cut by
 the current session, and a `reap` hook that checks only direct
 `headRefOid` equality or `refs/remotes/origin/main` ancestry misses

@@ -135,3 +135,12 @@ rules block above into your user-global rules file
 
 If the style appears under a different name in the `/output-style` menu,
 type the name the menu shows.
+
+## Check a reply
+
+To grade a saved reply file for proxy token count and banned patterns
+outside code, run:
+
+    python3 <this skill's directory>/../../tools/voice_grade.py <reply.md>
+
+It exits 0 when clean and 1 when a pattern matches.

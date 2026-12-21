@@ -19,11 +19,20 @@ from dataclasses import dataclass, field
 from xml.parsers import expat
 
 LABEL = "svg-check"
-USAGE = (f"{LABEL}: usage: python3 tools/svg_check.py <file.svg>"
-         " [--embed-width PX]")
+USAGE = (f"{LABEL}: usage: python3 tools/svg_check.py <file.svg|file.html>"
+         " [--embed-width PX] [--animated]")
 DEFAULT_EMBED = 830.0
 REFUSED = ("refused: the file declares a DTD or an entity (remove the"
            " <!DOCTYPE>; the check does not expand either)")
+DOT_BUDGET = 6
+_INLINE_SVG_RE = re.compile(r"<svg\b[^>]*>.*?</svg>", re.I | re.S)
+_DOCTYPE_ENTITY_RE = re.compile(r"<!(?:DOCTYPE|ENTITY)\b", re.I)
+_KEYFRAMES_RE = re.compile(r"@keyframes\s+([\w-]+)\s*\{((?:[^{}]|\{[^{}]*\})*)\}", re.S)
+_ANIM_NAME_RE = re.compile(r"\banimation(?:-name)?\s*:\s*([^;}]+)")
+_DASHARRAY_RE = re.compile(r"\bstroke-dasharray\s*:\s*([^;}]+)")
+_DASHOFFSET_RE = re.compile(r"\bstroke-dashoffset\s*:\s*([-+]?\d*\.?\d+)(?:px)?")
+_FILL_RE = re.compile(r"\bfill\s*:\s*([^;}\s]+)", re.I)
+_NUM_RE = re.compile(r"[-+]?\d*\.?\d+")
 
 
 @dataclass
@@ -359,13 +368,154 @@ def _css_urls(problems, ids, text, where):
             problems.append(f"dangling url({target}) in {where}")
 
 
+def _parse_css_blocks(css):
+    """[(prelude, body)] for top-level CSS blocks in CSS."""
+    blocks, i = [], 0
+    while True:
+        brace = css.find("{", i)
+        if brace < 0:
+            return blocks
+        prelude, depth, j = css[i:brace].strip(), 1, brace + 1
+        while j < len(css) and depth:
+            depth += (css[j] == "{") - (css[j] == "}")
+            j += 1
+        body, i = css[brace + 1:j - 1], j
+        while prelude.startswith("@") and ";" in prelude:
+            prelude = prelude.partition(";")[2].strip()
+        blocks.append((prelude, body))
+
+
+def _dasharray_period(raw):
+    nums = [float(n) for n in _NUM_RE.findall(raw)]
+    if not nums or any(n <= 0 for n in nums):
+        return None
+    total = sum(nums)
+    return total * 2 if len(nums) % 2 == 1 else total
+
+
+def _keyframe_delta(body):
+    vals = [float(v) for v in _DASHOFFSET_RE.findall(body)]
+    if len(vals) < 2:
+        return None
+    return vals[-1] - vals[0]
+
+
+def _animated_defects(root, problems):
+    """Check animation contracts: reduced-motion, mpath targets, dash seams, dot budget."""
+    style_text = CSS_COMMENT_RE.sub("", "\n".join(
+        "".join(e.itertext()) for e in root.iter()
+        if _local(e.tag) == "style"))
+    elements = list(root.iter())
+    by_id = {e.get("id"): e for e in elements if e.get("id")}
+    has_smil = any(_local(e.tag) in ("animate", "animateMotion", "animateTransform")
+                   for e in elements)
+    has_keyframes = bool(_KEYFRAMES_RE.search(style_text))
+    if (has_smil or has_keyframes) and "prefers-reduced-motion" not in style_text:
+        problems.append("animated diagram lacks prefers-reduced-motion media query")
+    dots = sum(1 for e in elements if _local(e.tag) == "animateMotion")
+    if dots > DOT_BUDGET:
+        problems.append(f"too many animated dots: {dots} (budget <= {DOT_BUDGET})")
+    blocks = _parse_css_blocks(style_text)
+    class_fills = {}
+    class_dash = {}
+    class_anim = {}
+    keyframes = {}
+    for prelude, body in blocks:
+        if prelude.startswith("@keyframes"):
+            kf_name = prelude.split(None, 1)[1].strip() if len(prelude.split(None, 1)) > 1 else ""
+            if kf_name:
+                keyframes[kf_name] = body
+            continue
+        if prelude.startswith("@"):
+            continue
+        fill_m = _FILL_RE.search(body)
+        dash_m = _DASHARRAY_RE.search(body)
+        anim_m = _ANIM_NAME_RE.search(body)
+        for sel in prelude.split(","):
+            sel = sel.strip()
+            if sel.startswith("."):
+                cls = sel[1:].split(":")[0].split()[0]
+                if fill_m:
+                    class_fills[cls] = fill_m.group(1).lower()
+                if dash_m:
+                    p = _dasharray_period(dash_m.group(1))
+                    if p:
+                        class_dash[cls] = p
+                if anim_m:
+                    token = anim_m.group(1).strip().split()[0]
+                    class_anim[cls] = token
+    for cls, period in class_dash.items():
+        kf_name = class_anim.get(cls)
+        if not kf_name or kf_name not in keyframes:
+            continue
+        delta = _keyframe_delta(keyframes[kf_name])
+        if delta is not None and delta != 0:
+            ratio = abs(delta) / period
+            if abs(ratio - round(ratio)) > 1e-6:
+                problems.append(
+                    f'stroke-dashoffset delta ({delta:g}) on .{cls} is not a multiple of stroke-dasharray period ({period:g})')
+    for e in elements:
+        if _local(e.tag) != "mpath":
+            continue
+        href = None
+        for attr, val in e.attrib.items():
+            if _local(attr) == "href":
+                href = val.strip()
+                break
+        if not href or not href.startswith("#"):
+            continue
+        target = by_id.get(href[1:])
+        if target is None:
+            continue
+        if _local(target.tag) != "path":
+            problems.append(f'mpath target "{href}" is {_local(target.tag)}, not path')
+            continue
+        inline_fill = _FILL_RE.search(target.get("style", ""))
+        classes = (target.get("class") or "").split()
+        cls_fill = next((class_fills[c] for c in classes if c in class_fills), None)
+        attr_fill = (target.get("fill") or "").strip().lower() or None
+        eff_fill = (inline_fill.group(1).lower() if inline_fill else
+                    (cls_fill if cls_fill is not None else attr_fill))
+        if eff_fill != "none":
+            problems.append(f'mpath target "{href}" must have fill="none" (got {eff_fill or "default"})')
+
+
+def check_animated(data, embed_width=DEFAULT_EMBED):
+    """Like check(), plus animation contract checks."""
+    report = check(data, embed_width)
+    if report.refusal:
+        return report
+    try:
+        root = ET.fromstring(data)
+    except ET.ParseError:
+        return report
+    if root.tag == f"{{{SVG_NS}}}svg":
+        _animated_defects(root, report.problems)
+    return report
+
+
+def extract_inline_svgs(html_bytes):
+    """([svg_bytes, ...], refusal_or_None) from HTML bytes."""
+    text = html_bytes.decode("utf-8", errors="replace")
+    blocks = []
+    for match in _INLINE_SVG_RE.finditer(text):
+        snippet = match.group(0)
+        if _DOCTYPE_ENTITY_RE.search(snippet):
+            return [], REFUSED
+        if "xmlns=" not in snippet.split(">", 1)[0]:
+            snippet = snippet.replace("<svg", f'<svg xmlns="{SVG_NS}"', 1)
+        blocks.append(snippet.encode("utf-8"))
+    return blocks, None
+
+
 def _usage(argv):
-    """(path, embed_width) or None when argv is not one file and an
-    optional --embed-width."""
-    path, embed, args = None, DEFAULT_EMBED, list(argv)
+    """(path, embed_width, animated) or None when argv is invalid."""
+    path, embed, animated, args = None, DEFAULT_EMBED, False, list(argv)
     while args:
         a = args.pop(0)
-        if a == "--embed-width" or a.startswith("--embed-width="):
+        if a == "--animated":
+            animated = True
+        elif a == "--embed-width" or a.startswith("--embed-width="):
             raw = a.partition("=")[2] if "=" in a else (
                 args.pop(0) if args else None)
             try:
@@ -378,11 +528,11 @@ def _usage(argv):
             return None
         else:
             path = a
-    return None if path is None else (path, embed)
+    return None if path is None else (path, embed, animated)
 
 
 def main(argv):
-    """`python3 tools/svg_check.py <file.svg> [--embed-width PX]` — exit 0 clean,
+    """`python3 tools/svg_check.py <file.svg|file.html> [--embed-width PX] [--animated]` — exit 0 clean,
     1 with defects, 2 when the file was not checked (usage, unreadable,
     refused). Writes nothing."""
     if argv in (["-h"], ["--help"]):
@@ -392,14 +542,37 @@ def main(argv):
     if parsed is None:
         print(USAGE)
         return 2
-    path, embed = parsed
+    path, embed, animated = parsed
     try:
         with open(path, "rb") as f:
             data = f.read()
     except OSError as e:
         print(f"{LABEL}: {path}: cannot read: {e.strerror or e}")
         return 2
-    report = check(data, embed)
+    checker = check_animated if animated else check
+    if path.lower().endswith((".html", ".htm")):
+        blocks, refusal = extract_inline_svgs(data)
+        if refusal:
+            print(f"{LABEL}: {path}: {refusal}")
+            return 2
+        if not blocks:
+            print(f"{LABEL}: {path}: no inline <svg> element found")
+            return 1
+        any_problem = False
+        for idx, block in enumerate(blocks, 1):
+            report = checker(block, embed)
+            tag = f"{path} [svg #{idx}]" if len(blocks) > 1 else path
+            if report.refusal:
+                print(f"{LABEL}: {tag}: {report.refusal}")
+                return 2
+            for problem in report.problems:
+                print(f"{LABEL}: {tag}: {problem}")
+            line = _text_line(report)
+            print(f"{LABEL}: {tag}: {line}" if report.problems
+                  else f"{LABEL}: {tag}: pass — {line}")
+            any_problem = any_problem or bool(report.problems)
+        return 1 if any_problem else 0
+    report = checker(data, embed)
     if report.refusal:
         print(f"{LABEL}: {path}: {report.refusal}")
         return 2

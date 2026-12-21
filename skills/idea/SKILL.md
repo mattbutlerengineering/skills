@@ -19,9 +19,10 @@ the user's head at this stage, so this skill interviews — it does not draft.
    `docs/`) or a feature of an existing one (feature run, artifacts at
    `docs/features/<slug>/`)? For a feature, agree on the slug now. When
    starting from a backlog seed, claim it in place — append
-   `(claimed: <run-ref>)` to the seed's line in `docs/backlog.md` per the
-   protocol's seed-backlog section — and record the seed as the origin in
-   `idea.md`.
+   `(claimed: <run-ref>)` to the seed's line in `docs/backlog.md` via
+   `python3 <this skill's directory>/../../tools/pipeline.py backlog claim --line <N> --by <run-ref>`
+   per the protocol's seed-backlog section — and record the seed as the
+   origin in `idea.md`.
 
 3. **Check what is already in flight.** Whenever this run starts from a
    backlog seed — and before `idea.md` exists — look over the work already
@@ -30,11 +31,11 @@ the user's head at this stage, so this skill interviews — it does not draft.
    and a run someone else has already built sits on a branch where no
    directory listing reaches it. Review is not the only place: a run whose
    verify failed never opened a pull request and sits on an unmerged
-   branch or worktree. Run `git branch -a --no-merged origin/main` and
-   `git worktree list`; for candidates whose name touches the same surface,
-   `git diff --name-only origin/main...<branch> -- docs/features
-   docs/fixes` (the run artifacts the branch added, not the runs it
-   inherited from main). A branch carrying run artifacts for the same
+   branch or worktree. Run
+   `python3 <this skill's directory>/../../tools/pipeline.py in-flight`
+   (which runs `git branch -a --no-merged origin/main`, `git worktree list`,
+   `git diff --name-only origin/main...<branch> -- docs/features docs/fixes`
+   and checks open PRs, reporting an explicit 3-way status). A branch carrying run artifacts for the same
    surface is something already doing this work: stop and surface it. Say which of the three outcomes happened;
    a check that could not run is reported as that, never as a clean one. A
    greenfield product run with no review surface to read satisfies this by
@@ -111,8 +112,10 @@ the user's head at this stage, so this skill interviews — it does not draft.
 
    Save the larger rungs you did not take as backlog seeds: seed every
    unchosen rung larger than the pick. Solid is never seeded and the
-   Moonshot always is. Append one line each to `docs/backlog.md` in the form
-   `- <seed text> (from: <run-ref>)`, with the run-ref being feature: plus
+   Moonshot always is. Append one line each to `docs/backlog.md` via
+   `python3 <this skill's directory>/../../tools/pipeline.py backlog append --from <run-ref> --dedupe "<seed text>"`
+   (form `- <seed text> (from: <run-ref>)`, creating the file with its
+   header if absent, and skipping duplicates on re-run), with the run-ref being feature: plus
    the slug on a feature run and product on a product run. The seed text is
    one line with no parentheses and no typed ids. The file is append only:
    add below the last line, start each seed on a new line of its own
@@ -138,6 +141,8 @@ the user's head at this stage, so this skill interviews — it does not draft.
    into the run directory as `idea.md`, with protocol frontmatter. Quote
    the user's own framing of the idea verbatim under the title, from their
    pitch or first message, so a phrase they coined survives the sharpening.
+   Validate it with
+   `python3 <this skill's directory>/../../tools/pipeline.py check-artifact <run-dir>/idea.md`.
 
 6. **Hand off.** State that the next stage is PRD and how to get there
    (the `prd` skill, or the router). Commit the artifact on the run's branch

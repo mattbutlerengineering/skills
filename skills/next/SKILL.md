@@ -15,7 +15,15 @@ the correct stage skill. This skill never produces an artifact itself.
 1. Read `../../docs/pipeline-protocol.md` (relative to this skill's base
    directory) — it defines run discovery and the orientation table.
 
-2. **Discover the run.** Apply the protocol's run-discovery rules. If no run
+2. **Discover the run.** Run the shipped orientation tool first:
+
+       python3 <this skill's directory>/../../tools/pipeline.py orient
+
+   It applies the protocol's run-discovery rules, classifies active vs.
+   complete runs, computes each run's `next_stage`, checkbox progress,
+   and `prepared` release URL, and lists unclaimed seeds from
+   `docs/backlog.md` when no run is active. Stop and surface any problem
+   it reports rather than guessing. If no run
    exists at all, the next stage is Idea (ask product or feature first) —
    and if `docs/backlog.md` exists, list its unclaimed seeds and offer to
    start from one (the protocol's seed-backlog section). Route the chosen

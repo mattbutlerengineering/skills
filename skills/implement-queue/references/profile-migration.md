@@ -4,7 +4,9 @@ What a queue profile (`.claude/implement-queue.md`) loses by lacking an
 entry the skill's tables now name. The Phase 0 profile check reads this
 file: a profile written before a row existed keeps working, but the
 default for that row may be the fail-closed one, and nothing else tells
-its Owner.
+its Owner. Run
+`python3 <this skill's directory>/../../tools/queue_helper.py check-profile [path]`
+to flag unknown keys/sections and missing hooks deterministically.
 
 **Keeping this file whole.** Every row of the skill's key table and hook
 table has a row here, by name and in the same order. Adding a hook or a

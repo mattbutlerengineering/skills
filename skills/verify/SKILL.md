@@ -18,11 +18,15 @@ verdict.
 
 2. **Soft gate.** Predecessor: the run's breakdown with all items checked
    (`breakdown.md`, or every unfenced checkbox in `defect.md` with
-   `re-entry: implement`). If
-   items are open, say which and offer to route back to Implement (or
+   `re-entry: implement`). Run
+   `python3 <this skill's directory>/../../tools/pipeline.py gate <run-dir> verify`.
+   If items are open, say which and offer to route back to Implement (or
    verify the completed subset, noting the gap).
 
-3. **Build the criteria list.** Every success criterion from `prd.md`, plus
+3. **Build the criteria list.** Run
+   `python3 <this skill's directory>/../../tools/pipeline.py criteria <run-dir>`
+   to extract every success criterion from `prd.md` (or `defect.md`), every
+   `Accept:` line from the breakdown, and `ux_required`. Every success criterion from `prd.md`, plus
    every acceptance criterion from `breakdown.md` not already covered by a
    PRD criterion. Whenever `prd.md` says `ux: required`, also add the
    accessibility floor and named blockers from `../polish/SKILL.md` (step 5)
@@ -53,6 +57,9 @@ verdict.
 
 6. **Write the artifact.** Fill `TEMPLATE.md` (in this skill's directory)
    into the run directory as `verification.md` with protocol frontmatter.
+   Run
+   `python3 <this skill's directory>/../../tools/pipeline.py check-artifact <run-dir>/verification.md`
+   to verify frontmatter, placeholders, and the fail-closed NOT RUN roll-up.
 
 7. **Hand off.** Failures route back to Implement. Otherwise next stage is
    Review. Commit the artifact on the run's branch — the protocol's

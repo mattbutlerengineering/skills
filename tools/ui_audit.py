@@ -1,0 +1,406 @@
+#!/usr/bin/env python3
+"""ui-audit: static scanner for polish WCAG patterns, ux-patterns counts, and ux-writing copy.
+
+Modes:
+  polish   - static WCAG 2.2 / inspect pattern checks across UI files
+  patterns - UI pattern variant counts + docs/ux-patterns.md link/date lint
+  writing  - UI string inventory, glossary synonym check, copy/i18n/a11y lint
+Stdlib only, portable across any target repo.
+"""
+import json
+import os
+import re
+import sys
+from collections import Counter
+from pathlib import Path
+
+import cli
+
+LABEL = "ui-audit"
+USAGE = (f"{LABEL}: usage: python3 tools/ui_audit.py --mode <polish|patterns|writing>"
+         " [root] [paths...] [--glossary <path>] [--json]")
+
+_IGNORE_DIRS = {".git", "node_modules", "dist", "build", "vendor", "__pycache__", ".venv", ".next", "out"}
+_UI_SUFFIXES = {
+    ".html", ".htm", ".tsx", ".jsx", ".vue", ".svelte", ".astro",
+    ".css", ".scss", ".sass", ".less", ".erb", ".hbs", ".ejs",
+    ".njk", ".twig", ".liquid", ".jinja", ".jinja2", ".pug",
+}
+_CODE_SUFFIXES = _UI_SUFFIXES | {".ts", ".js", ".mjs", ".cjs"}
+_I18N_SUFFIXES = {".json", ".po", ".arb", ".strings"}
+
+_OUTLINE_NONE = re.compile(r"outline\s*:\s*(?:none|0)\b", re.IGNORECASE)
+_CLICK_ON_NON_INTERACTIVE = re.compile(r"<(?:div|span)\b[^>]*\bon[Cc]lick\s*=[^>]*>", re.DOTALL)
+_POS_TABINDEX = re.compile(r"\btab[Ii]ndex\s*=\s*(?:\{\s*[1-9]\d*\s*\}|[\"'][1-9]\d*[\"'])")
+_VIEWPORT_LOCK = re.compile(r"<meta\b[^>]*name=[\"']viewport[\"'][^>]*>", re.IGNORECASE)
+_ASSERTIVE = re.compile(r"""aria-live\s*=\s*["']assertive["']|role\s*=\s*["']alert["']""", re.IGNORECASE)
+_SUBMIT_DISABLED = re.compile(r"<button\b[^>]*type=[\"']submit[\"'][^>]*\bdisabled\b[^>]*>", re.IGNORECASE)
+_IMG_TAG = re.compile(r"<img\b[^>]*>", re.IGNORECASE | re.DOTALL)
+_INPUT_TAG = re.compile(r"<input\b[^>]*>", re.IGNORECASE | re.DOTALL)
+_CSS_BLOCK = re.compile(r"([^{}]+)\{([^{}]+)\}")
+_FIXED_H_OVERFLOW = re.compile(r"\bheight\s*:\s*\d+(?:px|rem|em)\b", re.IGNORECASE)
+_OVERFLOW_HIDDEN = re.compile(r"\boverflow(?:-[xy])?\s*:\s*hidden\b", re.IGNORECASE)
+
+_PATTERN_PROBES = {
+    "destructive": (
+        ("window-confirm", re.compile(r"\b(?:window\.)?confirm\(")),
+        ("dialog-component", re.compile(r"<(?:Alert)?Dialog\b|ConfirmModal\b")),
+        ("undo-toast", re.compile(r"\bundo\b", re.IGNORECASE)),
+    ),
+    "loading": (
+        ("spinner", re.compile(r"\bspinner\b|animate-spin", re.IGNORECASE)),
+        ("skeleton", re.compile(r"\bskeleton\b", re.IGNORECASE)),
+        ("suspense", re.compile(r"<Suspense\b")),
+    ),
+    "errors": (
+        ("error-boundary", re.compile(r"\bErrorBoundary\b|componentDidCatch\b")),
+        ("toast-alert", re.compile(r"\btoast\.(?:error|warn)\b|\brole=[\"']alert[\"']")),
+    ),
+    "forms": (
+        ("on-change", re.compile(r"\bonChange\b")),
+        ("on-blur", re.compile(r"\bonBlur\b")),
+        ("on-submit", re.compile(r"\bonSubmit\b")),
+        ("disabled-attr", re.compile(r"\bdisabled\s*=")),
+    ),
+    "navigation": (
+        ("link-el", re.compile(r"<(?:Link|a)\b")),
+        ("imperative-nav", re.compile(r"\b(?:router\.push|navigate)\(")),
+    ),
+    "focus": (
+        ("tabindex", re.compile(r"\btab[Ii]ndex\b")),
+        ("autofocus", re.compile(r"\bauto[Ff]ocus\b")),
+    ),
+}
+
+_FILLER_RE = re.compile(
+    r"\b(?:please|simply|just|in order to|successfully|you can now)\b", re.IGNORECASE
+)
+_GENERIC_LABELS = {"ok", "submit", "yes", "no", "click here", "learn more", "get started"}
+_DIRECTIONAL_RE = re.compile(r"\b(?:on the right|on the left|above|below)\b", re.IGNORECASE)
+_CLAIM_ADJ_RE = re.compile(r"\b(?:seamless|powerful|revolutionary|effortless)\b", re.IGNORECASE)
+_ALT_FILENAME_RE = re.compile(r"\.(?:png|jpe?g|svg|webp|gif)\b|\b(?:image|picture|photo) of\b", re.IGNORECASE)
+_TERNARY_PLURAL_RE = re.compile(r"===\s*1\s*\?")
+_CONCAT_COUNT_RE = re.compile(r"""["']\s*\+\s*\w*count\w*\s*\+\s*["']""", re.IGNORECASE)
+_ATTR_STR_RE = re.compile(r"""\b(aria-label|placeholder|title|alt)\s*=\s*["']([^"']+)["']""", re.IGNORECASE)
+_TAG_TEXT_RE = re.compile(r"<(button|a|h[1-6])\b[^>]*>([^<>{}\n]+)</\1>", re.IGNORECASE)
+_BACKTICK_PATH_RE = re.compile(r"`([A-Za-z0-9_./-]+\.[A-Za-z0-9]+)`")
+_DATED_RE = re.compile(r"\b\d{4}-\d{2}-\d{2}\b")
+
+
+def _line_of(text, offset):
+    return text.count("\n", 0, offset) + 1
+
+
+def _collect_files(root, extra_paths, suffixes):
+    files = []
+    if extra_paths:
+        targets = [Path(p) if Path(p).is_absolute() else root / p for p in extra_paths]
+        for t in targets:
+            if t.is_file():
+                files.append(t)
+            elif t.is_dir():
+                for dp, dns, fns in os.walk(t):
+                    dns[:] = sorted(d for d in dns if d not in _IGNORE_DIRS)
+                    for fn in sorted(fns):
+                        p = Path(dp) / fn
+                        if p.suffix.lower() in suffixes:
+                            files.append(p)
+        return sorted(files)
+    for dp, dns, fns in os.walk(root):
+        dns[:] = sorted(d for d in dns if d not in _IGNORE_DIRS)
+        for fn in sorted(fns):
+            p = Path(dp) / fn
+            if p.suffix.lower() in suffixes and not fn.lower().endswith(".min.css"):
+                files.append(p)
+    return sorted(files)
+
+
+def scan_polish(root, paths):
+    root = Path(root).resolve()
+    findings = []
+    for path in _collect_files(root, paths, _UI_SUFFIXES):
+        rel = path.relative_to(root).as_posix() if path.is_relative_to(root) else str(path)
+        text, prob = cli.read_file(path, rel, str)
+        if prob or not text:
+            continue
+        is_css = path.suffix.lower() in {".css", ".scss", ".sass", ".less"}
+        has_focus_vis = ":focus-visible" in text
+        if not has_focus_vis:
+            for m in _OUTLINE_NONE.finditer(text):
+                findings.append({"file": rel, "line": _line_of(text, m.start()),
+                                 "rule": "outline-removed", "wcag": "2.4.7",
+                                 "detail": "outline removed without :focus-visible"})
+        if not is_css:
+            for m in _CLICK_ON_NON_INTERACTIVE.finditer(text):
+                tag = m.group(0)
+                if not re.search(r"\b(?:role|tab[Ii]ndex|onKey(?:Down|Up|Press))\s*=", tag):
+                    findings.append({"file": rel, "line": _line_of(text, m.start()),
+                                     "rule": "clickable-non-interactive", "wcag": "2.1.1",
+                                     "detail": "click handler on div/span without role, tabindex, or key handler"})
+            for m in _POS_TABINDEX.finditer(text):
+                findings.append({"file": rel, "line": _line_of(text, m.start()),
+                                 "rule": "positive-tabindex", "wcag": "2.4.3",
+                                 "detail": f"positive tabindex disrupts focus order: {m.group(0)}"})
+            for m in _VIEWPORT_LOCK.finditer(text):
+                if re.search(r"maximum-scale\s*=\s*1(?:\.0)?\b|user-scalable\s*=\s*no\b", m.group(0), re.I):
+                    findings.append({"file": rel, "line": _line_of(text, m.start()),
+                                     "rule": "viewport-zoom-locked", "wcag": "1.4.4",
+                                     "detail": "viewport disables pinch zoom"})
+            for m in _ASSERTIVE.finditer(text):
+                findings.append({"file": rel, "line": _line_of(text, m.start()),
+                                 "rule": "assertive-live-region", "wcag": "4.1.3",
+                                 "detail": "verify assertive live region / alert is truly urgent"})
+            for m in _SUBMIT_DISABLED.finditer(text):
+                findings.append({"file": rel, "line": _line_of(text, m.start()),
+                                 "rule": "disabled-submit", "wcag": "3.3.1",
+                                 "detail": "disabled submit button hides validation feedback"})
+            for m in _IMG_TAG.finditer(text):
+                if not re.search(r"\balt\s*=", m.group(0), re.I):
+                    findings.append({"file": rel, "line": _line_of(text, m.start()),
+                                     "rule": "img-missing-alt", "wcag": "1.1.1",
+                                     "detail": "<img> element lacks alt attribute"})
+            for m in _INPUT_TAG.finditer(text):
+                tag = m.group(0)
+                if re.search(r"\bplaceholder\s*=", tag, re.I) and not re.search(
+                        r"\b(?:aria-label|aria-labelledby|id)\s*=", tag, re.I):
+                    findings.append({"file": rel, "line": _line_of(text, m.start()),
+                                     "rule": "placeholder-only-input", "wcag": "3.3.2",
+                                     "detail": "<input> uses placeholder without label/id/aria-label"})
+        if is_css or "<style" in text.lower():
+            for m in _CSS_BLOCK.finditer(text):
+                sel, body = m.group(1).strip(), m.group(2)
+                if ":hover" in sel and ":focus" not in sel:
+                    findings.append({"file": rel, "line": _line_of(text, m.start()),
+                                     "rule": "hover-without-focus", "wcag": "1.4.13",
+                                     "detail": f"selector '{sel[:50]}' styles :hover without :focus"})
+                if _FIXED_H_OVERFLOW.search(body) and _OVERFLOW_HIDDEN.search(body):
+                    findings.append({"file": rel, "line": _line_of(text, m.start()),
+                                     "rule": "fixed-height-clipped", "wcag": "1.4.4",
+                                     "detail": f"selector '{sel[:50]}' pairs fixed height with overflow:hidden"})
+            if (re.search(r"@keyframes\b|\btransition\s*:", text)
+                    and "prefers-reduced-motion" not in text):
+                findings.append({"file": rel, "line": 1,
+                                 "rule": "missing-reduced-motion", "wcag": "2.3.3",
+                                 "detail": "animations/transitions present without prefers-reduced-motion"})
+    return findings
+
+
+def scan_patterns(root, paths):
+    root = Path(root).resolve()
+    counts = {cat: Counter() for cat in _PATTERN_PROBES}
+    for path in _collect_files(root, paths, _CODE_SUFFIXES):
+        rel = path.relative_to(root).as_posix() if path.is_relative_to(root) else str(path)
+        text, prob = cli.read_file(path, rel, str)
+        if prob or not text:
+            continue
+        for cat, probes in _PATTERN_PROBES.items():
+            for name, regex in probes:
+                n = len(regex.findall(text))
+                if n:
+                    counts[cat][name] += n
+    doc_problems = []
+    ux_doc = root / "docs" / "ux-patterns.md"
+    if ux_doc.is_file():
+        text, prob = cli.read_file(ux_doc, "docs/ux-patterns.md", str)
+        if not prob and text:
+            for m in _BACKTICK_PATH_RE.finditer(text):
+                cand = m.group(1)
+                if "/" in cand and not cand.startswith(("http", "<", "docs/ux-patterns.md")):
+                    if not (root / cand).exists():
+                        doc_problems.append({
+                            "file": "docs/ux-patterns.md",
+                            "line": _line_of(text, m.start()),
+                            "rule": "dangling-evidence-path",
+                            "wcag": "-",
+                            "detail": f"cited path '{cand}' does not exist",
+                        })
+            in_log = False
+            for idx, line in enumerate(text.splitlines(), 1):
+                if line.startswith("## "):
+                    in_log = "decision" in line.lower() and "log" in line.lower()
+                    continue
+                if in_log and line.lstrip().startswith("- ") and not _DATED_RE.search(line):
+                    doc_problems.append({
+                        "file": "docs/ux-patterns.md",
+                        "line": idx,
+                        "rule": "undated-decision",
+                        "wcag": "-",
+                        "detail": "decision log entry lacks YYYY-MM-DD date",
+                    })
+    return {k: dict(v) for k, v in counts.items()}, doc_problems
+
+
+def _parse_glossary(glossary_path):
+    """Return [(preferred, avoid_term)] from a `## Voice & terms` table."""
+    if not glossary_path or not Path(glossary_path).is_file():
+        return []
+    text, prob = cli.read_file(glossary_path, str(glossary_path), str)
+    if prob or not text:
+        return []
+    pairs = []
+    in_table = False
+    for line in text.splitlines():
+        if not line.lstrip().startswith("|"):
+            in_table = False
+            continue
+        cells = [c.strip() for c in line.strip().strip("|").split("|")]
+        if not in_table:
+            low = [c.lower() for c in cells]
+            if any("avoid" in c for c in low) and len(cells) >= 2:
+                in_table = True
+                avoid_idx = next(i for i, c in enumerate(low) if "avoid" in c)
+                prefer_idx = 0 if avoid_idx != 0 else 1
+            continue
+        if set(line) <= set("|- :"):
+            continue
+        if len(cells) > avoid_idx:
+            pref = cells[prefer_idx].strip("` ")
+            for bad in re.split(r"[,;/]", cells[avoid_idx]):
+                b = bad.strip("` \"'")
+                if b and b.lower() not in ("—", "-", "none"):
+                    pairs.append((pref, b))
+    return pairs
+
+
+def _flatten_json_strings(obj, prefix=""):
+    out = []
+    if isinstance(obj, dict):
+        for k, v in obj.items():
+            out.extend(_flatten_json_strings(v, f"{prefix}.{k}" if prefix else str(k)))
+    elif isinstance(obj, str):
+        out.append((prefix, obj))
+    return out
+
+
+def scan_writing(root, paths, glossary_path=None):
+    root = Path(root).resolve()
+    gpath = Path(glossary_path) if glossary_path else (root / "docs" / "ux-patterns.md")
+    glossary = _parse_glossary(gpath)
+    inventory = []
+    findings = []
+    for path in _collect_files(root, paths, _CODE_SUFFIXES | _I18N_SUFFIXES):
+        rel = path.relative_to(root).as_posix() if path.is_relative_to(root) else str(path)
+        if path.name in ("package.json", "package-lock.json", "tsconfig.json"):
+            continue
+        text, prob = cli.read_file(path, rel, str)
+        if prob or not text:
+            continue
+        if path.suffix.lower() == ".json":
+            if not any(seg in rel.lower() for seg in ("i18n", "locale", "locales", "lang", "messages", "strings")):
+                continue
+            try:
+                data = json.loads(text)
+            except ValueError:
+                continue
+            for key, val in _flatten_json_strings(data):
+                inventory.append({"file": rel, "line": 1, "kind": "i18n", "key": key, "text": val})
+        else:
+            for m in _ATTR_STR_RE.finditer(text):
+                inventory.append({"file": rel, "line": _line_of(text, m.start()),
+                                  "kind": m.group(1).lower(), "key": "", "text": m.group(2)})
+            for m in _TAG_TEXT_RE.finditer(text):
+                s = " ".join(m.group(2).split())
+                if s:
+                    inventory.append({"file": rel, "line": _line_of(text, m.start()),
+                                      "kind": m.group(1).lower(), "key": "", "text": s})
+            for m in _TERNARY_PLURAL_RE.finditer(text):
+                findings.append({"file": rel, "line": _line_of(text, m.start()),
+                                 "rule": "ternary-plural", "wcag": "-",
+                                 "detail": "hand-rolled ternary plural breaks i18n languages"})
+            for m in _CONCAT_COUNT_RE.finditer(text):
+                findings.append({"file": rel, "line": _line_of(text, m.start()),
+                                 "rule": "concat-count", "wcag": "-",
+                                 "detail": "concatenated count string breaks word order in translation"})
+    for item in inventory:
+        s = item["text"]
+        if item["kind"] == "alt" and _ALT_FILENAME_RE.search(s):
+            findings.append({"file": item["file"], "line": item["line"],
+                             "rule": "bad-alt-text", "wcag": "1.1.1",
+                             "detail": f"alt text uses filename or 'image of': {s!r}"})
+        if item["kind"] in ("button", "a") and s.lower() in _GENERIC_LABELS:
+            findings.append({"file": item["file"], "line": item["line"],
+                             "rule": "generic-label", "wcag": "2.4.4",
+                             "detail": f"generic label {s!r} lacks action/destination"})
+        if _FILLER_RE.search(s):
+            findings.append({"file": item["file"], "line": item["line"],
+                             "rule": "filler-word", "wcag": "-",
+                             "detail": f"filler phrasing in UI copy: {s[:60]!r}"})
+        if _DIRECTIONAL_RE.search(s):
+            findings.append({"file": item["file"], "line": item["line"],
+                             "rule": "directional-copy", "wcag": "1.3.3",
+                             "detail": f"directional language in copy: {s[:60]!r}"})
+        if _CLAIM_ADJ_RE.search(s):
+            findings.append({"file": item["file"], "line": item["line"],
+                             "rule": "claim-adjective", "wcag": "-",
+                             "detail": f"marketing claim adjective in UI copy: {s[:60]!r}"})
+        for pref, avoid in glossary:
+            if re.search(rf"\b{re.escape(avoid)}\b", s, re.IGNORECASE):
+                findings.append({"file": item["file"], "line": item["line"],
+                                 "rule": "glossary-avoid", "wcag": "-",
+                                 "detail": f"use {pref!r} instead of {avoid!r}"})
+    return inventory, findings
+
+
+def main(argv):
+    """`python3 tools/ui_audit.py --mode <polish|patterns|writing> [root] [paths...] [--json]`."""
+    if not argv or argv[0] in ("-h", "--help"):
+        print(USAGE)
+        return 0 if argv else 2
+    args = list(argv)
+    as_json = "--json" in args
+    if as_json:
+        args.remove("--json")
+    mode = None
+    if "--mode" in args:
+        i = args.index("--mode")
+        if i + 1 >= len(args):
+            print(USAGE)
+            return 2
+        mode = args[i + 1]
+        del args[i:i + 2]
+    glossary = None
+    if "--glossary" in args:
+        i = args.index("--glossary")
+        if i + 1 >= len(args):
+            print(USAGE)
+            return 2
+        glossary = args[i + 1]
+        del args[i:i + 2]
+    if mode not in ("polish", "patterns", "writing"):
+        print(USAGE)
+        return 2
+    root = args[0] if args else "."
+    extra = args[1:] if len(args) > 1 else []
+    if not Path(root).is_dir():
+        print(f"{LABEL}: {root} is not a directory")
+        return 2
+    if mode == "polish":
+        findings = scan_polish(root, extra)
+        if as_json:
+            print(json.dumps({"mode": mode, "findings": findings}, indent=2))
+            return 1 if findings else 0
+        problems = [f"{LABEL}: {f['file']}:{f['line']}: [{f['rule']}] {f['detail']} (WCAG {f['wcag']})"
+                    for f in findings]
+        return cli.report(LABEL, problems)
+    if mode == "patterns":
+        counts, doc_probs = scan_patterns(root, extra)
+        if as_json:
+            print(json.dumps({"mode": mode, "counts": counts, "findings": doc_probs}, indent=2))
+            return 1 if doc_probs else 0
+        for cat, cmap in counts.items():
+            if cmap:
+                print(f"{cat}: " + ", ".join(f"{k}={v}" for k, v in sorted(cmap.items())))
+        problems = [f"{LABEL}: {f['file']}:{f['line']}: [{f['rule']}] {f['detail']}"
+                    for f in doc_probs]
+        return cli.report(LABEL, problems)
+    inventory, findings = scan_writing(root, extra, glossary_path=glossary)
+    if as_json:
+        print(json.dumps({"mode": mode, "strings": len(inventory), "inventory": inventory, "findings": findings}, indent=2))
+        return 1 if findings else 0
+    problems = [f"{LABEL}: {f['file']}:{f['line']}: [{f['rule']}] {f['detail']}"
+                for f in findings]
+    return cli.report(LABEL, problems, prefix=f"{len(inventory)} string(s), ")
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

@@ -22,11 +22,14 @@ error. Same seam discipline as board.py: functions take `root` and read
 real files under it, tested against tempfile fixture trees.
 """
 import json
+import re
 import sys
 from pathlib import Path
 
 import cli
-from knowledge_plane import adr_records
+from knowledge_plane import adr_file_number, adr_records
+
+_README_ADR_FILE = re.compile(r"(?:\./)?([0-9]+-[A-Za-z0-9._-]+\.md)")
 
 
 def _entry(root, record):
@@ -54,7 +57,93 @@ def gather(root):
     return {"adrs": [_entry(root, record) for record in records]}, []
 
 
-USAGE = "adr-status: usage: python3 tools/adr_status.py [root]"
+def next_number(root):
+    """(number_str, problems): next free 4-digit ADR number in docs/adr/."""
+    model, problems = gather(root)
+    if problems:
+        return None, problems
+    if not model["adrs"]:
+        return "0001", []
+    highest = max(int(entry["id"].split("-", 1)[1]) for entry in model["adrs"])
+    return f"{highest + 1:04d}", []
+
+
+def check_index(root):
+    """Problem strings for drift between docs/adr/ files and README.md."""
+    root = Path(root)
+    model, problems = gather(root)
+    if problems:
+        return problems
+    adr_dir = root / "docs" / "adr"
+    readme = adr_dir / "README.md"
+    files = {Path(entry["file"]).name for entry in model["adrs"]}
+    if not files and not readme.is_file():
+        return []
+    if not readme.is_file():
+        return [f"adr-status: missing docs/adr/README.md ({len(files)} ADR(s) unindexed)"]
+    text, problem = cli.read_file(readme, "docs/adr/README.md", str)
+    if problem:
+        return [f"adr-status: {problem}"]
+    listed = set(_README_ADR_FILE.findall(text))
+    for name in sorted(files - listed):
+        problems.append(f"adr-status: docs/adr/{name} is not listed in docs/adr/README.md")
+    for name in sorted(listed - files):
+        problems.append(f"adr-status: docs/adr/README.md lists missing file {name}")
+    return problems
+
+
+def _adr_refs_in_repo(root, token):
+    """Repo-relative paths containing TOKEN (excluding .git and binary)."""
+    pattern = re.compile(rf"\b{re.escape(token)}\b")
+    hits = []
+    for path in sorted(Path(root).rglob("*.md")):
+        rel = path.relative_to(root).as_posix()
+        if rel.startswith(".git/"):
+            continue
+        text, problem = cli.read_file(path, rel, str)
+        if not problem and text and pattern.search(text):
+            hits.append(rel)
+    return hits
+
+
+def check_collisions(root, base, git=None):
+    """(problems, exit_code): compare ADRs added on HEAD vs BASE."""
+    root = Path(root)
+    if not root.is_dir():
+        return [f"adr-status: {root} is not a directory"], 2
+    git = git or cli.runner("git")
+    try:
+        added_out = git(
+            ["-C", str(root), "diff", "--name-only", "-z",
+             "--diff-filter=A", f"{base}...HEAD", "--", "docs/adr/"]).stdout
+        base_out = git(
+            ["-C", str(root), "ls-tree", "-r", "--name-only", "-z",
+             base, "--", "docs/adr/"]).stdout
+    except cli.CLI_FAILURES as err:
+        return [f"adr-status: git check failed: {cli.detail(err, every_line=True)}"], 2
+    base_by_num = {}
+    for rel in (p for p in base_out.split("\0") if p):
+        parsed = adr_file_number(Path(rel).name)
+        if parsed is not None:
+            base_by_num.setdefault(int(parsed[0]), []).append(rel)
+    problems = []
+    for rel in sorted(p for p in added_out.split("\0") if p):
+        parsed = adr_file_number(Path(rel).name)
+        if parsed is None:
+            continue
+        existing = base_by_num.get(int(parsed[0]), [])
+        if existing:
+            token = f"ADR-{parsed[0]}"
+            refs = _adr_refs_in_repo(root, token)
+            ref_note = f" (cited in: {', '.join(refs[:10])})" if refs else ""
+            problems.append(
+                f"adr-status: collision on {token}: {rel} conflicts with"
+                f" {', '.join(sorted(existing))} on {base}{ref_note}")
+    return problems, (1 if problems else 0)
+
+
+USAGE = ("adr-status: usage: python3 tools/adr_status.py"
+         " [--next-number | --check-index | --check-collisions <base>] [root]")
 
 
 def main(argv):
@@ -63,7 +152,42 @@ def main(argv):
     if argv and argv[0] in ("-h", "--help"):
         print(USAGE)
         return 0
-    root = argv[0] if argv else "."
+    args = list(argv)
+    if args and args[0] == "--next-number":
+        if len(args) > 2:
+            print(USAGE)
+            return 2
+        root = args[1] if len(args) == 2 else "."
+        num, problems = next_number(root)
+        if problems:
+            return cli.report("adr-status", problems)
+        print(num)
+        return 0
+    if args and args[0] == "--check-index":
+        if len(args) > 2:
+            print(USAGE)
+            return 2
+        root = args[1] if len(args) == 2 else "."
+        return cli.report("adr-status", check_index(root))
+    if args and args[0] == "--check-collisions":
+        if len(args) not in (2, 3):
+            print(USAGE)
+            return 2
+        base = args[1]
+        root = args[2] if len(args) == 3 else "."
+        problems, code = check_collisions(root, base)
+        if code == 2:
+            for problem in problems:
+                print(problem)
+            return 2
+        return cli.report("adr-status", problems)
+    if args and args[0].startswith("-"):
+        print(USAGE)
+        return 2
+    if len(args) > 1:
+        print(USAGE)
+        return 2
+    root = args[0] if args else "."
     model, problems = gather(root)
     if problems:
         return cli.report("adr-status", problems)

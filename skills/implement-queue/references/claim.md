@@ -20,6 +20,11 @@ in [work-orders.md](work-orders.md) replaces this file.
 
 ## What may be claimed
 
+When composing a batch from ready issues JSON, run
+`python3 <this skill's directory>/../../tools/queue_helper.py batch-plan [file|-] [--priorities p1,p2] [--max N]`
+to sort by priority, filter open `Depends on: #N` blockers, and prevent
+file-path overlap deterministically.
+
 An issue the queue's Phase 1 drop list drops is not claimable by any
 driver. For a driver other than the queue, "an issue already taken in
 this batch" in that list reads as an issue this driver holds.

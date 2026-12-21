@@ -261,6 +261,8 @@ def main(argv):
     outside the repo's tracked tree) and prints its absolute path."""
     parser = argparse.ArgumentParser(prog="python3 tools/assembly_line.py")
     parser.add_argument("root", nargs="?", default=".")
+    parser.add_argument("--summary", action="store_true",
+                        help="print a JSON summary line after the page path")
     where = parser.add_mutually_exclusive_group()
     where.add_argument("--out")
     where.add_argument("--publish")
@@ -287,6 +289,15 @@ def main(argv):
         return cli.report("assembly_line",
                           [f"assembly_line: cannot write the page: {err}"])
     print(target.resolve())
+    if args.summary:
+        runs = model["runs"]
+        print(json.dumps({
+            "repo": model["repo"],
+            "active": sum(1 for r in runs if r["status"] == "active"),
+            "completed": sum(1 for r in runs if r["status"] == "completed"),
+            "attention": sum(1 for r in runs if r["status"] == "attention"),
+            "as_of": model["generated"],
+        }))
     return 0
 
 

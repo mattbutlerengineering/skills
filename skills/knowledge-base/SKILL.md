@@ -53,7 +53,9 @@ re-derive what the tool states.
 ## 1. Setup
 
 1. Create `docs/kb/`.
-2. Find candidate pages. Read `references/page-rubric.md` first. Good
+2. Find candidate pages. Read `references/page-rubric.md` first. Run
+   `python3 <this skill's directory>/../../tools/adr_status.py [repo root]`
+   to list live and provisional ADRs cleanly. Good
    sources are the repo's own record of pain: ADRs with a "Context"
    section that names a failure, review findings, retros, commit messages
    that say "fix" twice for the same thing, and anything the always-loaded

@@ -21,6 +21,7 @@ same checkout, and is run from the repo root:
 
     python3 <this skill's directory>/../../tools/launch_demo.py config
     python3 <this skill's directory>/../../tools/launch_demo.py probe
+    python3 <this skill's directory>/../../tools/launch_demo.py check <slug>
     python3 <this skill's directory>/../../tools/launch_demo.py render <slug>
 
 Each prints lines prefixed `launch-demo: `, then a verdict word alone
@@ -46,8 +47,9 @@ It is not `ship`: ship releases; this records what a release shipped.
 A feature reference, one of:
 
 - a run directory or slug under `docs/features/` (or the product run at
-  `docs/`); with none named, the one active run by the protocol's run
-  discovery (`../../docs/pipeline-protocol.md`), and when several are
+  `docs/`); with none named, run
+  `python3 <this skill's directory>/../../tools/pipeline.py orient`
+  (the protocol's run discovery, `../../docs/pipeline-protocol.md`), and when several are
   active, ask which;
 - `--pr <n>`, for a feature that shipped from a bare pull request with
   no run. The slug is a kebab-case cut of the pull request's title.
@@ -142,7 +144,9 @@ existing storyboard is never edited.
 
 ### 7. Render and report
 
-Run the `render` leg with the slug, from the repo root. Report its
+First run `python3 <this skill's directory>/../../tools/launch_demo.py check <slug>`
+to validate `launch.md` frontmatter, required headings, and storyboard
+sentence parity offline. Then run the `render` leg with the slug, from the repo root. Report its
 lines verbatim — the scratch directory it names, what it wrote, the
 stream summary — then its verdict word. Then finish `launch.md`'s
 `video:` line from that verdict: `launch.mp4` on `PRODUCED`; otherwise

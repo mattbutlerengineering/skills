@@ -29,7 +29,16 @@ suspicions list.
 ### 1. Recon — name the tree, then read what is already there
 
 The recon both skills share is `audit`'s: read
-`../audit/references/recon.md` now. Its first step comes first here too —
+`../audit/references/recon.md` now. First run the shipped deterministic
+inventory and inertness scanner (plus ADR standing and instruction-file
+drift):
+
+    python3 <this skill's directory>/../../tools/automate_scan.py [repo root]
+    python3 <this skill's directory>/../../tools/adr_status.py [repo root]
+    python3 <this skill's directory>/../../tools/kb.py drift [repo root]
+    python3 <this skill's directory>/../../tools/pipeline.py backlog check [repo root]
+
+Its first step comes first here too —
 state the **absolute repo root** and `git rev-parse --short HEAD` in the
 report's first two lines. A recommendation is scoped to a tree at a commit.
 

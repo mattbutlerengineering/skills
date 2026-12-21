@@ -20,8 +20,9 @@ trade-off exists. Technical design only: no UX (upstream), no scheduling
 
 2. **Soft gate.** Predecessor artifacts: `prd.md`, plus `ux.md` when the PRD
    says `ux: required` — or, in a maintenance run (`re-entry: architect`),
-   `defect.md` alone; never backfill a PRD into `docs/fixes/`. If missing,
-   apply soft gating.
+   `defect.md` alone; never backfill a PRD into `docs/fixes/`. Run
+   `python3 <this skill's directory>/../../tools/pipeline.py gate <run-dir> architect`.
+   If missing, apply soft gating.
 
 3. **Study before drafting.** For feature runs, explore the existing
    codebase: patterns, layering, naming, prior art for similar features. The
@@ -51,7 +52,10 @@ trade-off exists. Technical design only: no UX (upstream), no scheduling
 7. **Write ADRs sparingly.** Apply the protocol's "When to write an ADR"
    test to each decision in the draft. Write an ADR for each one that
    passes all three legs, following the protocol's placement, status and
-   numbering rules, and cite it from that decision's line in the artifact.
+   numbering rules — run
+   `python3 <this skill's directory>/../../tools/adr_status.py --next-number`
+   for the next free number and `adr_status.py` to check existing ADRs —
+   and cite it from that decision's line in the artifact.
    A decision that fails any leg keeps only its one-line record.
 
 8. **Write the artifact.** Walk the closing checklist in
@@ -59,7 +63,8 @@ trade-off exists. Technical design only: no UX (upstream), no scheduling
    it is written against the template's own sections, so a miss names the
    line to fix. Then save as `architecture.md` in the run directory with
    protocol frontmatter. If UX Design was skipped, echo it:
-   `ux: skipped — <ux-reason from prd.md>`.
+   `ux: skipped — <ux-reason from prd.md>`. Validate with
+   `python3 <this skill's directory>/../../tools/pipeline.py check-artifact <run-dir>/architecture.md`.
 
 9. **Hand off.** Next stage is Decompose. Commit the artifact on the run's
    branch — the protocol's "Commit at the stage boundary" section owns the

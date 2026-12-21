@@ -129,7 +129,11 @@ is not a tell.
 Reasoning about a stylesheet is how a screen ends up correct on paper
 and wrong on the glass.
 
-- **Render it and look.** At a narrow width and a wide one. In each
+- **Render it and look.** At a narrow width and a wide one. First run
+  the static pattern scan:
+  `python3 <this skill's directory>/../../tools/ui_audit.py --mode polish [repo root] [paths...]`
+  (checks deterministic WCAG 2.2 code patterns from `references/moves.md`
+  before visual review). Then render the surface in each
   theme the product ships. With real-length content: the long name, the
   empty list, the error. With the keyboard alone.
 - **Measure what you claim.** A contrast ratio is computed, not
