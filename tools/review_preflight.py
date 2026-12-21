@@ -162,7 +162,7 @@ def _scan_added_lines(diff_text):
     for line in diff_text.splitlines():
         if line.startswith("+++ b/"):
             cur = line[6:]
-        elif line.startswith("+") and not line.startswith("+++"):
+        elif line.startswith("+") and not line.startswith(("+++ b/", "+++ /dev/null")):
             yield cur, line[1:]
 
 
@@ -172,7 +172,7 @@ def _scan_removed_lines(diff_text):
     for line in diff_text.splitlines():
         if line.startswith("--- a/"):
             cur = line[6:]
-        elif line.startswith("-") and not line.startswith("---"):
+        elif line.startswith("-") and not line.startswith(("--- a/", "--- /dev/null")):
             yield cur, line[1:]
 
 
