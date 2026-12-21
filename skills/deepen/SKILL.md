@@ -38,7 +38,11 @@ Two inputs constrain everything you may propose:
   `review.md` decision. These exist so a review does not re-litigate
   settled questions.
 
-**Check each decision's status before treating it as binding.** They are
+**Check each decision's status before treating it as binding.** Run
+`python3 <this skill's directory>/../../tools/adr_status.py [repo root]`
+(never classify ADR statuses by hand), and
+`python3 <this skill's directory>/../../tools/lean_markers.py [repo root]`
+when checking recorded shortcuts. They are
 not equivalent, and this is where reviews waste their credibility:
 
 - *accepted* — binding. A candidate that contradicts it is surfaced only

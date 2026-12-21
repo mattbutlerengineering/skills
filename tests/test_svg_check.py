@@ -520,5 +520,44 @@ class TestScaffolds(unittest.TestCase):
                              (str(w), str(h)), rel)
 
 
+class TestHtmlAndAnimated(unittest.TestCase):
+    def test_html_inline_svg_clean_and_defect(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            clean_html = Path(tmp) / "clean.html"
+            clean_html.write_text(
+                '<html><body><svg width="200" height="100" viewBox="0 0 200 100">'
+                '<text font-size="12">Hi</text></svg></body></html>',
+                encoding="utf-8")
+            code, lines = run_main(str(clean_html))
+            self.assertEqual(code, 0, lines)
+            no_svg = Path(tmp) / "empty.html"
+            no_svg.write_text("<html><body>hi</body></html>", encoding="utf-8")
+            code, lines = run_main(str(no_svg))
+            self.assertEqual(code, 1)
+            self.assertIn("no inline <svg>", lines[0])
+
+    def test_animated_checks_reduced_motion_mpath_and_dash_seam(self):
+        bad = wrap(
+            '<style>.flow { stroke-dasharray: 6 6; animation: move 1s linear infinite; }'
+            '@keyframes move { from { stroke-dashoffset: 0; } to { stroke-dashoffset: -10; } }'
+            '</style>'
+            '<rect id="r" width="10" height="10"/>'
+            '<path id="p" d="M0 0 H10" fill="red"/>'
+            '<circle r="2"><animateMotion><mpath href="#r"/></animateMotion></circle>'
+            '<circle r="2"><animateMotion><mpath href="#p"/></animateMotion></circle>'
+        )
+        r = svg_check.check_animated(bad)
+        joined = "\n".join(r.problems)
+        self.assertIn("prefers-reduced-motion", joined)
+        self.assertIn("not a multiple of stroke-dasharray period", joined)
+        self.assertIn('mpath target "#r" is rect, not path', joined)
+        self.assertIn('mpath target "#p" must have fill="none"', joined)
+
+    def test_animated_boilerplate_passes_animated_check(self):
+        path = ROOT / "skills/animated-diagram/assets/boilerplate.svg"
+        code, lines = run_main(str(path), "--animated")
+        self.assertEqual(code, 0, lines)
+
+
 if __name__ == "__main__":
     unittest.main()

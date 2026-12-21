@@ -30,6 +30,12 @@ Then map the territory:
 
 - `README`, `CLAUDE.md`/`AGENTS.md`, `CONTEXT.md`/`GLOSSARY.md`, contributing
   notes, root config, CI config, directory shape.
+- Run the deterministic recon, ADR-standing, and backlog checks first:
+
+      python3 <this skill's directory>/../../tools/automate_scan.py [repo root]
+      python3 <this skill's directory>/../../tools/adr_status.py [repo root]
+      python3 <this skill's directory>/../../tools/pipeline.py backlog check [repo root]
+
 - The **exact** build, test, lint, and gate commands. These go into every
   finding's reproduction, so guessing them poisons the whole round.
 - Conventions worth matching: error handling, naming, layout, where the

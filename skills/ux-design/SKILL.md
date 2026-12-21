@@ -16,7 +16,9 @@ Interview-driven: taste and intent live with the user.
 1. Read `../../docs/pipeline-protocol.md` for run discovery, gating, and
    frontmatter conventions.
 
-2. **Soft gate.** Predecessor artifact: `prd.md`. If missing, apply soft
+2. **Soft gate.** Predecessor artifact: `prd.md`. Run
+   `python3 <this skill's directory>/../../tools/pipeline.py gate <run-dir> ux-design`.
+   If missing, apply soft
    gating. If `prd.md` says `ux: not-applicable`, stop and say so — this
    stage doesn't apply; route to Architect. If, mid-interview, it turns out
    there is genuinely no UI surface, correct `prd.md` frontmatter to
@@ -65,7 +67,11 @@ Interview-driven: taste and intent live with the user.
    guessing. Confirm each sketch with the user before moving on.
 
 7. **Write the artifact.** Fill `TEMPLATE.md` (in this skill's directory)
-   into the run directory as `ux.md`, with protocol frontmatter.
+   into the run directory as `ux.md`, with protocol frontmatter. Verify
+   frontmatter/placeholders with
+   `python3 <this skill's directory>/../../tools/pipeline.py check-artifact <run-dir>/ux.md`
+   and cited Code facts paths with
+   `python3 <this skill's directory>/../../tools/md_claims.py check . <run-dir>/ux.md`.
 
 8. **Independent review before hand-off.** Dispatch a fresh reviewer
    (a subagent with its own context) on the written `ux.md`. Give the

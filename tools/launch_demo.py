@@ -35,7 +35,14 @@ from protocol import frontmatter_end
 
 LABEL = "launch-demo"
 CONFIG = "docs/launch-demo.json"
-USAGE = "usage: python3 tools/launch_demo.py config | probe | render <slug>"
+USAGE = ("usage: python3 tools/launch_demo.py"
+         " config | probe | render <slug> | check <slug>")
+_REQUIRED_COPY_HEADINGS = (
+    "## What it is",
+    "## What it does",
+    "## How it helps",
+)
+_REQUIRED_COPY_FIELDS = ("launch", "date", "video")
 
 # The timeline's constants: the title card's floor, the pause after each
 # narration line, the recorder's typing cadence, the band of recorded ÷
@@ -673,9 +680,38 @@ def _missing_line(entry):
     return f"{LABEL}: missing {name} — {purpose}; install: {hint}"
 
 
+def check_copy(root, slug, platform=sys.platform):
+    """Dry-run validate docs/launches/<slug>/launch.md and storyboard.json."""
+    root = Path(root)
+    if not (_plain_relative(slug) and len(Path(slug).parts) == 1):
+        return [f"{LABEL}: slug must be a plain directory name"]
+    config, config_problems = _read_config(root, platform)
+    publish = config["publish"] if config else "docs/launches"
+    recorder = config["recorder"] if config else "terminal"
+    shown_dir = f"{publish}/{slug}"
+    slug_dir = root / publish / slug
+    copy, board, problems = _read_sources(root, shown_dir, slug_dir)
+    if problems:
+        return problems
+    from protocol import parse_frontmatter
+    fields = parse_frontmatter(copy)
+    if fields is None:
+        problems.append(f"{LABEL}: {shown_dir}/launch.md has no frontmatter block")
+    else:
+        for key in _REQUIRED_COPY_FIELDS:
+            if not fields.get(key):
+                problems.append(f"{LABEL}: {shown_dir}/launch.md missing frontmatter {key}:")
+    body = _body(copy)
+    for heading in _REQUIRED_COPY_HEADINGS:
+        if heading not in body:
+            problems.append(f"{LABEL}: {shown_dir}/launch.md missing heading {heading!r}")
+    problems.extend(check_storyboard(board, body, recorder))
+    return problems
+
+
 def main(argv, root=None, which=shutil.which, runner=cli.runner,
          platform=sys.platform):
-    """`python3 tools/launch_demo.py config | probe | render <slug>` from the
+    """`python3 tools/launch_demo.py config | probe | check <slug> | render <slug>` from the
     repo root: problems then `launch-demo: N problem(s)` (exit 1), or
     the leg's lines, its verdict word alone, and the zero summary
     (exit 0); unrecognised argv is usage (exit 2)."""
@@ -698,6 +734,11 @@ def main(argv, root=None, which=shutil.which, runner=cli.runner,
         for entry in missing:
             print(_missing_line(entry))
         print("COPY-ONLY" if missing else "READY")
+        return cli.report(LABEL, problems)
+    if len(argv) == 2 and argv[0] == "check":
+        problems = check_copy(root, argv[1], platform)
+        if not problems:
+            print("OK")
         return cli.report(LABEL, problems)
     if len(argv) == 2 and argv[0] == "render":
         config, problems = load(root, platform)

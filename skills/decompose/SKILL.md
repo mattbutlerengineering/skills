@@ -16,8 +16,9 @@ architecture contains the answers; the user reviews the cut lines.
 1. Read `../../docs/pipeline-protocol.md` for run discovery, gating, and
    frontmatter conventions.
 
-2. **Soft gate.** Predecessor artifact: `architecture.md`. If missing, apply
-   soft gating.
+2. **Soft gate.** Predecessor artifact: `architecture.md`. Run
+   `python3 <this skill's directory>/../../tools/pipeline.py gate <run-dir> decompose`.
+   If missing, apply soft gating.
 
 3. **Read past lessons.** If the target repo has
    `docs/factory/decompose-lessons.jsonl`, read it. Line 1 is a `seen`
@@ -54,7 +55,13 @@ architecture contains the answers; the user reviews the cut lines.
      `(tracker: #123)` form — the same form imported items already carry.
      The breakdown remains the state; the tracker is the mirror.
 
-5. **Check the draft before presenting it.** Read it as the implementer
+5. **Check the draft before presenting it.** Run the deterministic
+   breakdown grader and artifact check first:
+
+       python3 <this skill's directory>/../../tools/decompose_grade.py <run-dir>/breakdown.md <run-dir>/architecture.md <run-dir>/prd.md
+       python3 <this skill's directory>/../../tools/pipeline.py check-artifact <run-dir>/breakdown.md
+
+   (Omit `<run-dir>/prd.md` on maintenance runs.) Then read the draft as the implementer
    who will pick up one item cold, and fix what you find in place:
    - No template slot survives: no `<...>` placeholder from `TEMPLATE.md`,
      no TBD or TODO, no "same as the item above". An item that cannot be

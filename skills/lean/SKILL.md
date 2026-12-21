@@ -129,11 +129,15 @@ that starts editing has stopped being one.
 
 ### 5. Debt: harvest the markers
 
-Search the tree for `lean:` comments, skipping vendored and generated
-directories, and report one row per marker, grouped by file: where, what
-was simplified, the ceiling it names, the trigger it names.
+Run the shipped harvester over the target repo:
 
-Flag every marker that names no trigger. Those are the ones that rot.
+    python3 <this skill's directory>/../../tools/lean_markers.py [repo root]
+
+It skips vendored and generated directories, collects single- and
+multi-line `lean:` comments grouped by file, and flags every marker
+that names no trigger (exit 1 when any lacks a trigger). Those are the
+ones that rot. Report one row per marker: where, what was simplified,
+the ceiling it names, the trigger it names.
 
 Report only. The ledger goes into a file only when the user asks for
 one.

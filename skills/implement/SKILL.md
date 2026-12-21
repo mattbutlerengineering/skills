@@ -20,10 +20,14 @@ document — the code is the artifact, and progress is the checkboxes.
 2. **Soft gate.** Predecessor artifact: `breakdown.md` — or, in a
    maintenance run with `re-entry: implement`, `defect.md` with its
    `## Work items`; never backfill a `breakdown.md` there, the router reads
-   only `defect.md`'s boxes. If missing, apply soft gating (for a trivial change, the backfill can be a three-item
+   only `defect.md`'s boxes. Run
+   `python3 <this skill's directory>/../../tools/pipeline.py gate <run-dir> implement`.
+   If missing, apply soft gating (for a trivial change, the backfill can be a three-item
    breakdown — but make the items and criteria real).
 
-3. **Pick the next item.** The first unchecked item whose blockers are all
+3. **Pick the next item.** Run
+   `python3 <this skill's directory>/../../tools/pipeline.py next-item <run-dir>`
+   to list checked/total progress and unblocked items whose blockers are all
    checked. Confirm the pick with the user if several are eligible.
 
 4. **Per item, test-first:**
@@ -65,7 +69,10 @@ document — the code is the artifact, and progress is the checkboxes.
    write an ADR" test gets an ADR (superseding or amending one it
    contradicts), cited from the Notes entry — never a silent divergence.
 
-6. **Hand off.** When every checkbox is checked (a box inside a fenced
+6. **Hand off.** Run
+   `python3 <this skill's directory>/../../tools/pipeline.py next-item <run-dir>`
+   (and `python3 <this skill's directory>/../../tools/lean_markers.py` if any
+   `lean:` comments were added). When every checkbox is checked (a box inside a fenced
    code block, or not followed by whitespace, is not a work item), the
    stage is complete; next
    stage is Verify. Commit the artifact on the run's branch — the

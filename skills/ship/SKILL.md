@@ -19,7 +19,11 @@ branch.
    frontmatter conventions.
 
 2. **Soft gate.** Predecessor artifact: `review.md` with no unfixed critical
-   findings. If missing or blocked, apply soft gating — shipping past an
+   findings. Run
+   `python3 <this skill's directory>/../../tools/pipeline.py gate <run-dir> ship`
+   and check both predecessor artifacts with
+   `python3 <this skill's directory>/../../tools/pipeline.py check-artifact <run-dir>/review.md`
+   and `<run-dir>/verification.md`. If missing or blocked, apply soft gating — shipping past an
    unfixed critical requires the user to say so explicitly, logged in the
    artifact.
 
@@ -29,7 +33,9 @@ branch.
      environment.
    - Migrations/data changes have a tested forward path.
    - Each ADR the run added has a number free on the base branch and a
-     row in `docs/adr/README.md`'s index; a collision renumbers per the
+     row in `docs/adr/README.md`'s index — verify with
+     `python3 <this skill's directory>/../../tools/adr_status.py --check-collisions <base>`
+     and `--check-index`; a collision renumbers per the
      protocol's "When to write an ADR" numbering rule.
    - The rollback plan exists and is concrete: the actual commands or steps
      to undo this release, not "revert if needed", and its trigger: the
@@ -82,7 +88,8 @@ branch.
    into the run directory as `release.md` with protocol frontmatter,
    including the `outcome:` the release actually reached — `released`,
    `rolled-back`, or `prepared` with its `pending-merge:` — as the
-   protocol's "The Ship outcome" section defines them.
+   protocol's "The Ship outcome" section defines them. Validate with
+   `python3 <this skill's directory>/../../tools/pipeline.py check-artifact <run-dir>/release.md`.
 
 8. **Hand off.** Next stage is Operate once `outcome:` is `released` or
    `rolled-back`; with `outcome: prepared` the run stays at Ship until the

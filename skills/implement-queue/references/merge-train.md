@@ -37,7 +37,9 @@ the head of every enqueued PR, then unsticks the ones that fell behind
    the head after the hook as the gated head only when the hook exited 0
    having made a new commit with exactly two parents: the head read just
    before the hook first, and a commit already on
-   `refs/remotes/origin/main` second (after `git fetch origin`; `gh api
+   `refs/remotes/origin/main` second (verify locally with
+   `python3 <this skill's directory>/../../tools/queue_helper.py check-update-branch <old-head> <new-head> origin/main`,
+   or after `git fetch origin`; `gh api
    repos/{owner}/{repo}/commits/<head> --jq '[.parents[].sha]'` lists
    them). A branch that was already up-to-date makes no commit, and any
    other head, an author's own merge of `main` included, is a mismatch:
@@ -48,7 +50,9 @@ the head of every enqueued PR, then unsticks the ones that fell behind
    PR or repo without auto-merge, its single direct-merge fallback
    without `--auto`, never on red, pending, or unproven CI).
 4. Before acting on a red, stuck, or missing check after the update,
-   classify the failure into one of three outcomes — **`environment`**,
+   classify the failure (default helper:
+   `python3 <this skill's directory>/../../tools/queue_helper.py classify-ci [file|-]`)
+   into one of three outcomes — **`environment`**,
    **`patch`**, or **`ambiguous`** — from the check run's conclusion,
    workflow run list, and failing log tail:
    - **`environment`** — zero workflow runs started for the commit, a

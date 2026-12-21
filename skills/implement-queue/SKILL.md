@@ -100,7 +100,9 @@ file's Rules section.
 
 ## Phase 0: Pre-flight
 
-1. Check the profile against the two tables above and
+1. Check the profile via
+   `python3 <this skill's directory>/../../tools/queue_helper.py check-profile`
+   against the two tables above and
    [references/profile-migration.md](references/profile-migration.md):
    every `## <name>` section is a row of the hook table, every
    frontmatter key a row of the key table. Report each hook the profile

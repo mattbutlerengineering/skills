@@ -1,0 +1,206 @@
+"""Unit tests for tools/pipeline.py."""
+import json
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import cli_contract  # noqa: E402
+import git_repo  # noqa: E402
+import pipeline  # noqa: E402
+
+
+def write(path, text):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+
+
+def init_git(root):
+    git_repo.init(root, "-b", "main")
+    subprocess.run(["git", "-C", str(root), "config", "user.email", "t@t"], check=True, capture_output=True)
+    subprocess.run(["git", "-C", str(root), "config", "user.name", "t"], check=True, capture_output=True)
+
+
+class TestOrientAndGate(unittest.TestCase):
+    def test_orient_empty_and_active(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "docs").mkdir()
+            write(root / "docs" / "backlog.md", "- Add export (from: session:2026-12-01)\n")
+            code, out = cli_contract.capture(pipeline.main, ["orient", str(root), "--json"])
+            self.assertEqual(code, 0)
+            model = json.loads(out)
+            self.assertEqual(model["runs"], [])
+            self.assertEqual(len(model["unclaimed_seeds"]), 1)
+
+            rdir = root / "docs" / "features" / "demo"
+            write(rdir / "idea.md", "---\nstage: idea\nrun: feature:demo\ndate: 2026-12-20\n---\n\n# Idea\n")
+            code, out = cli_contract.capture(pipeline.main, ["orient", str(root), "--json"])
+            self.assertEqual(code, 0)
+            model = json.loads(out)
+            self.assertEqual(len(model["runs"]), 1)
+            self.assertEqual(model["runs"][0]["next_stage"], "prd")
+
+    def test_gate_detects_missing_and_ux_skip(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            rdir = Path(tmp) / "docs" / "features" / "f"
+            write(rdir / "idea.md", "---\nstage: idea\nrun: feature:f\ndate: 2026-12-20\n---\n")
+            code, out = cli_contract.capture(pipeline.main, ["gate", str(rdir), "prd"])
+            self.assertEqual(code, 0, out)
+            code, out = cli_contract.capture(pipeline.main, ["gate", str(rdir), "architect"])
+            self.assertEqual(code, 1, out)
+            self.assertIn("missing predecessor prd", out)
+            write(rdir / "prd.md", "---\nstage: prd\nrun: feature:f\ndate: 2026-12-20\nux: not-applicable\nux-reason: CLI\n---\n")
+            code, out = cli_contract.capture(pipeline.main, ["gate", str(rdir), "ux-design"])
+            self.assertEqual(code, 1)
+            self.assertIn("ux-design is skipped", out)
+            code, out = cli_contract.capture(pipeline.main, ["gate", str(rdir), "architect"])
+            self.assertEqual(code, 0, out)
+
+
+class TestBoundaryAndBacklog(unittest.TestCase):
+    def test_boundary_requires_committed_artifact_and_handles_prepared_ship(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            init_git(root)
+            rdir = root / "docs" / "features" / "f"
+            write(rdir / "idea.md", "---\nstage: idea\nrun: feature:f\ndate: 2026-12-20\n---\n")
+            code, out = cli_contract.capture(pipeline.main, ["boundary", str(rdir), "idea"])
+            self.assertEqual(code, 1)
+            self.assertIn("not tracked in git", out)
+            subprocess.run(["git", "-C", str(root), "add", "."], check=True, capture_output=True)
+            subprocess.run(["git", "-C", str(root), "commit", "-m", "idea"], check=True, capture_output=True)
+            code, out = cli_contract.capture(pipeline.main, ["boundary", str(rdir), "idea"])
+            self.assertEqual(code, 0, out)
+            write(rdir / "release.md",
+                  "---\nstage: ship\nrun: feature:f\ndate: 2026-12-20\noutcome: prepared\npending-merge: https://example.com/pr/1\n---\n")
+            subprocess.run(["git", "-C", str(root), "add", "."], check=True, capture_output=True)
+            subprocess.run(["git", "-C", str(root), "commit", "-m", "ship"], check=True, capture_output=True)
+            code, out = cli_contract.capture(pipeline.main, ["boundary", str(rdir), "ship", "--json"])
+            self.assertEqual(code, 0, out)
+            self.assertEqual(json.loads(out)["status"], "prepared")
+
+    def test_backlog_append_dedupe_claim_and_check(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            code, _ = cli_contract.capture(pipeline.main, [
+                "backlog", "append", str(root), "--from", "session:2026-12-20", "Improve cache hit rate"])
+            self.assertEqual(code, 0)
+            code, _ = cli_contract.capture(pipeline.main, [
+                "backlog", "append", str(root), "--from", "session:2026-12-20", "--dedupe", "Improve cache hit rate"])
+            self.assertEqual(code, 0)
+            code, out = cli_contract.capture(pipeline.main, ["backlog", "list", str(root), "--json"])
+            self.assertEqual(code, 0)
+            seeds = json.loads(out)["seeds"]
+            self.assertEqual(len(seeds), 1)
+            # Reject typed ID in seed text
+            code, out = cli_contract.capture(pipeline.main, [
+                "backlog", "append", str(root), "--from", "session:2026-12-20", "Fix PRD-0001"])
+            self.assertEqual(code, 1)
+            self.assertIn("typed IDs", out)
+            # Claim the seed
+            code, _ = cli_contract.capture(pipeline.main, [
+                "backlog", "claim", str(root), "--line", str(seeds[0]["line"]), "--by", "feature:cache"])
+            self.assertEqual(code, 0)
+            code, out = cli_contract.capture(pipeline.main, ["backlog", "list", str(root), "--json"])
+            self.assertEqual(json.loads(out)["seeds"], [])
+            code, out = cli_contract.capture(pipeline.main, ["backlog", "check", str(root)])
+            self.assertEqual(code, 0, out)
+
+
+class TestCheckArtifactAndHelpers(unittest.TestCase):
+    def test_verification_fail_closed_rollup(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "verification.md"
+            write(p, (
+                "---\nstage: verify\nrun: feature:x\ndate: 2026-12-20\n---\n\n"
+                "## Summary\n\nAll green, 0 NOT RUN.\n\n"
+                "## Criteria & evidence\n\nResult: NOT RUN\n"
+            ))
+            code, out = cli_contract.capture(pipeline.main, ["check-artifact", str(p)])
+            self.assertEqual(code, 1)
+            self.assertIn("0 NOT RUN", out)
+
+    def test_prd_and_release_and_retro_checks(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            prd = Path(tmp) / "prd.md"
+            write(prd, "---\nstage: prd\nrun: feature:x\ndate: 2026-12-20\nux: not-applicable\n---\n\n[NEEDS CLARIFICATION: auth?]\n")
+            code, out = cli_contract.capture(pipeline.main, ["check-artifact", str(prd)])
+            self.assertEqual(code, 1)
+            self.assertIn("ux-reason:", out)
+            self.assertIn("NEEDS CLARIFICATION", out)
+
+            rel = Path(tmp) / "release.md"
+            write(rel, "---\nstage: ship\nrun: feature:x\ndate: 2026-12-20\noutcome: released\n---\n\nDoor: two-way\nBlast radius: local\n")
+            code, out = cli_contract.capture(pipeline.main, ["check-artifact", str(rel)])
+            self.assertEqual(code, 0, out)
+
+            retro = Path(tmp) / "retro.md"
+            write(retro, "---\nstage: operate\nrun: feature:x\ndate: 2026-12-20\nusers-observed: 0\nsignal-source: none yet\n---\n\nSignal strength: strong\n")
+            code, out = cli_contract.capture(pipeline.main, ["check-artifact", str(retro)])
+            self.assertEqual(code, 1)
+            self.assertIn("unobserved", out)
+
+    def test_next_item_criteria_assumptions_and_compact_plan(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            init_git(root)
+            rdir = root / "docs" / "features" / "demo"
+            write(rdir / "prd.md", (
+                "---\nstage: prd\nrun: feature:demo\ndate: 2026-12-20\nid: PRD-0001\nux: required\nassumptions: [default A]\n---\n\n"
+                "## Success criteria\n\n- Works fast\n"
+            ))
+            write(rdir / "breakdown.md", (
+                "---\nstage: decompose\nrun: feature:demo\ndate: 2026-12-20\n---\n\n"
+                "- [x] **First** — setup\n  - Accept: exits 0\n"
+                "- [ ] **Second** — build (Blocked by: First)\n  - Accept: prints ok\n"
+                "- [ ] **Third** — ship (Blocked by: Second)\n  - Accept: deployed\n"
+            ))
+            write(rdir / "retro.md", "---\nstage: operate\nrun: feature:demo\ndate: 2026-12-20\nusers-observed: 0\nsignal-source: day-0\n---\n")
+            write(root / "docs" / "note.md", "See [breakdown](features/demo/breakdown.md).\n")
+            subprocess.run(["git", "-C", str(root), "add", "."], check=True, capture_output=True)
+            subprocess.run(["git", "-C", str(root), "commit", "-m", "init"], check=True, capture_output=True)
+
+            code, out = cli_contract.capture(pipeline.main, ["next-item", str(rdir), "--json"])
+            self.assertEqual(code, 0)
+            ni = json.loads(out)
+            self.assertEqual([i["label"] for i in ni["ready"]], ["Second"])
+
+            code, out = cli_contract.capture(pipeline.main, ["criteria", str(rdir), "--json"])
+            self.assertEqual(code, 0)
+            crit = json.loads(out)
+            self.assertTrue(crit["ux_required"])
+            self.assertEqual(len(crit["accept_criteria"]), 3)
+
+            code, out = cli_contract.capture(pipeline.main, ["assumptions", str(rdir), "--json"])
+            self.assertEqual(code, 0)
+            self.assertEqual(len(json.loads(out)["assumptions"]), 1)
+
+            code, out = cli_contract.capture(pipeline.main, ["compact-plan", str(rdir), "--json"])
+            self.assertEqual(code, 0, out)
+            plan = json.loads(out)
+            self.assertIn("prd.md", plan["keep"])
+            self.assertIn("breakdown.md", plan["remove"])
+            self.assertEqual(len(plan["inbound_links"]), 1)
+
+    def test_in_flight_reports_status_honestly(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            init_git(root)
+            write(root / "README.md", "hi\n")
+            subprocess.run(["git", "-C", str(root), "add", "."], check=True, capture_output=True)
+            subprocess.run(["git", "-C", str(root), "commit", "-m", "init"], check=True, capture_output=True)
+            res = pipeline.in_flight(root, gh=lambda args: (_ for _ in ()).throw(OSError("no gh")))
+            self.assertEqual(res["status"], "check-incomplete")
+            self.assertTrue(res["prs_status"].startswith("unavailable:"))
+
+    def test_usage_and_bad_args(self):
+        code, out = cli_contract.capture(pipeline.main, [])
+        self.assertEqual(code, 2)
+        self.assertIn("pipeline: usage:", out)
+
+
+if __name__ == "__main__":
+    unittest.main()

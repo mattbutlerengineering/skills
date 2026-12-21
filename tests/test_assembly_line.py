@@ -584,5 +584,23 @@ class TestPagesWorkflowPaths(unittest.TestCase):
                 f"{path.relative_to(ROOT).parts[0]}/**", self.paths)
 
 
+class TestSummaryFlag(unittest.TestCase):
+    def test_summary_flag_prints_json_counts_after_path(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = build_snapshot_tree(tmp)
+            out_path = Path(tmp) / "line.html"
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                code = assembly_line.main([str(root), "--out", str(out_path), "--summary"])
+            self.assertEqual(code, 0)
+            lines = buf.getvalue().splitlines()
+            self.assertEqual(lines[0], str(out_path.resolve()))
+            summary = json.loads(lines[1])
+            self.assertEqual(summary["active"], 6)
+            self.assertEqual(summary["completed"], 2)
+            self.assertEqual(summary["attention"], 1)
+            self.assertTrue(summary["as_of"])
+
+
 if __name__ == "__main__":
     unittest.main()

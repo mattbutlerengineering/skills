@@ -13,77 +13,53 @@ and rendered verbatim; the taste comes from the family design system.
 The board is a snapshot: generated on demand, written outside the
 repo's tracked tree, never committed.
 
-Two resources, loaded when reached:
+Two resources document the contract `board.py --svg` implements:
 
 - **`references/board-grammar.md`** — lane geometry, the glyph roster,
   the model's keys, empty/attention states, and the aesthetic
-  checklist Verify applies. Shared visual values defer to
+  checklist. Shared visual values defer to
   `references/design-system.md`.
-- **`assets/boilerplate.svg`** — the working scaffold: theme-aware
-  tokens and a complete four-run sample demonstrating every pattern
-  (capture span, progress ring, skip marks, attention strip, legend).
-  Copy it to the destination and replace the sample; never edit the
-  asset itself.
+- **`assets/boilerplate.svg`** — the visual reference scaffold:
+  theme-aware tokens and a complete four-run sample demonstrating every
+  pattern (capture span, progress ring, skip marks, attention strip,
+  legend). Never edit the asset itself.
 
 Work these steps in order.
 
-## 1. State the facts
+## 1. Generate the board
 
 Run the shipped tool — it lives two directories above this skill's
 directory in the same checkout:
 
-    python3 <this skill's directory>/../../tools/board.py [repo root]
+    python3 <this skill's directory>/../../tools/board.py [repo root] --svg
 
-The repo root defaults to the working directory. The tool prints one
-JSON document: `generated`, `repo`, `runs` (pre-sorted; each with
-`ref`, `kind`, `slug`, `dir`, `ladder`, `progress`), and `attention`.
+(Drop `--svg` for the JSON model, or pass `--out <path.svg>` outside the
+repo's tracked tree to choose the destination.) The repo root defaults to
+the working directory. With `--svg`, the tool derives run placement from
+`protocol.py`, XML-escapes every model string, renders a self-contained
+SVG matching `references/board-grammar.md` and `assets/boilerplate.svg`,
+and prints its absolute path.
 
 **A nonzero exit means no board.** Print the tool's problem output and
 stop — never draw from guessed or remembered state, and never derive a
-run's stage yourself. The tool is the only owner of placement.
+run's stage or edit SVG coordinates by hand. The tool is the only owner
+of placement and rendering.
 
-Done when: the JSON is in hand, or the failure has been surfaced and
-work has stopped.
+Done when: the SVG path exists outside the tracked tree, or the failure
+has been surfaced and work has stopped.
 
-## 2. Lay out the board
+## 2. Verify and hand over
 
-Read `references/board-grammar.md`. Compute the canvas height from the
-run and attention counts per its formula. Note which glyphs this
-particular model needs, which rows are maintenance rows (capture span,
-1:1 columns from architect on), and whether the attention strip or the
-empty state applies.
+Confirm the generated file with the shipped checker:
 
-Done when: height is computed and every run maps to a lane plan with
-no leftover states.
+    python3 -I <this skill's directory>/../../tools/svg_check.py <file.svg>
 
-## 3. Render from the scaffold
-
-Copy `assets/boilerplate.svg` to a temporary destination outside the
-repo's tracked tree (never into the repo). Replace the sample: header
-(repo name, active-run count, the model's `generated` timestamp as the
-snapshot line), one lane per run **in the model's order**, glyph per
-ladder state, progress count under an in-progress implement mark,
-attention strip only when non-empty, legend kept. Update root `width`/`height`,
-`viewBox`, the ground rect, and the `<title>`/`<desc>` to match the real content.
-XML-escape every model string you write (`&`, `<`, `>`; quotes inside
-attributes) — see the grammar's "The model, verbatim".
-
-Done when: the file exists and contains every run from the model
-exactly once.
-
-## 4. Verify and hand over
-
-Walk the render against the model: every `runs` entry has one lane,
-every lane's marks match its `ladder` states in order, counts equal
-`progress`, attention rows match `attention`. Walk the aesthetic
-checklist in the grammar reference item by item. Confirm the file
-parses as XML (`python3 -c "import xml.etree.ElementTree as E;
-E.parse('<file>')"`) and makes no external requests (the only URL is
-the SVG namespace).
+(It checks XML well-formedness, refuses DTD/entities, verifies root
+`width`/`height`, duplicate IDs, dangling refs, and external requests.)
 
 Then show the file — open it or hand its path to the user, whichever
-the session supports. Regenerate any time by running the steps again;
+the session supports. Regenerate any time by running step 1 again;
 the board is disposable by design.
 
-Done when: the user has the rendered board and the repo tree is
-untouched.
+Done when: the check exits 0, the user has the rendered board, and the
+repo tree is untouched.

@@ -16,7 +16,9 @@ lives in the user's head, not in the codebase.
 1. Read `../../docs/pipeline-protocol.md` for run discovery, gating, scale,
    and frontmatter conventions.
 
-2. **Soft gate.** Predecessor artifact: `idea.md`. If missing, apply the
+2. **Soft gate.** Predecessor artifact: `idea.md`. Run
+   `python3 <this skill's directory>/../../tools/pipeline.py gate <run-dir> prd`
+   to check predecessors deterministically. If missing, apply the
    protocol's soft-gating options (backfill interview or proceed with logged
    assumptions). A feature run entering at PRD backfills: write a minimal
    `idea.md` from what the user has said, because proceeding with
@@ -62,7 +64,10 @@ lives in the user's head, not in the codebase.
      with no measure) and turn them into checkable criteria.
    - Markers left after the pass mean the PRD is not ready for approval:
      resolve every `[NEEDS CLARIFICATION: ...]` marker before handing off
-     to UX Design or Architect. The same pass works ad hoc on
+     to UX Design or Architect. Run
+     `python3 <this skill's directory>/../../tools/pipeline.py check-artifact <run-dir>/prd.md`
+     to verify frontmatter (`ux:`, `ux-reason:`), zero remaining markers,
+     and actor consistency. The same pass works ad hoc on
      `architecture.md`, prioritized by its headings (Components, Data
      model, Interfaces & contracts, Decisions & alternatives).
 

@@ -15,6 +15,15 @@ command to run is the end of its job.
 
 ## Process
 
+Run the shipped read-only checker from the target repo root and surface its
+output verbatim:
+
+    python3 <this skill's directory>/../../tools/doctor.py [repo root]
+
+Pass `--all-runs` to inspect completed runs too. The tool runs all four
+Tier 0 checks below deterministically; stop and report any nonzero exit
+or problem line without editing files.
+
 ### Tier 0 — plugin side (any repo)
 
 1. **Every skill resolves.** Ask the harness for the installed skills and

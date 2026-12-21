@@ -9,10 +9,15 @@ retro.md's presence — ADR-0102) appear nowhere.
 Same seam discipline as orientation_pack: functions take `root` and
 read real files under it, tested against tempfile fixture trees.
 """
+import argparse
 import json
+import math
+import os
 import sys
+import tempfile
 from datetime import datetime
 from pathlib import Path
+from xml.sax.saxutils import escape
 
 import cli
 from knowledge_plane import active_runs
@@ -21,6 +26,66 @@ from protocol import breakdown_path, checkbox_progress, run_ref, stage_states
 
 # An attention row is one mono-10 line inside the 832px content width.
 REASON_MAX = 120
+SLUG_MAX = 24
+ATTENTION_MAX = 130
+_COL_HEADS = ("Idea", "PRD", "UX", "Arch", "Dcmp",
+              "Impl", "Vrfy", "Rvw", "Ship", "Oper")
+_MAINT_OFFSET = 3  # architect aligns with column index 3
+_BOARD_STYLE = """  :root {
+    --paper: #f6f5f1;
+    --raised: #ffffff;
+    --ink: #262a33;
+    --muted: #5b6472;
+    --soft: #666e7b;
+    --rule: rgba(38,42,51,0.12);
+    --accent: #d9622b;
+    --accent-text: #b84f1c;
+    --accent-tint: rgba(217,98,43,0.08);
+    --assumed: #8a5c00;
+    --ahead: rgba(38,42,51,0.25);
+    --skip: rgba(38,42,51,0.30);
+    --chip: rgba(38,42,51,0.03);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --paper: #0d1117;
+      --raised: #161b22;
+      --ink: #e6edf3;
+      --muted: #8b949e;
+      --soft: #8b949e;
+      --rule: rgba(230,237,243,0.12);
+      --accent: #f0925e;
+      --accent-text: #f0925e;
+      --accent-tint: rgba(240,146,94,0.10);
+      --assumed: #d29922;
+      --ahead: rgba(230,237,243,0.25);
+      --skip: rgba(230,237,243,0.30);
+      --chip: rgba(230,237,243,0.03);
+    }
+  }
+  .eyebrow { font: 500 8px ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+             letter-spacing: 0.14em; text-transform: uppercase; fill: var(--soft); }
+  .title   { font: 400 20px Georgia, "Times New Roman", serif; fill: var(--ink); }
+  .subtitle{ font: 400 11px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; fill: var(--muted); }
+  .colhead { font: 400 9px ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+             letter-spacing: 0.06em; text-transform: uppercase; fill: var(--soft); text-anchor: middle; }
+  .slug    { font: 600 13px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; fill: var(--ink); }
+  .kind    { font: 400 10px ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace; fill: var(--muted); }
+  .count   { font: 400 9px ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+             fill: var(--accent-text); text-anchor: middle; }
+  .chiplbl { font: 500 8px ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+             letter-spacing: 0.10em; text-transform: uppercase; fill: var(--muted); text-anchor: middle; }
+  .chiplbl-cur { font: 500 8px ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+                 letter-spacing: 0.10em; text-transform: uppercase; fill: var(--accent-text); text-anchor: middle; }
+  .warnhead{ font: 500 8px ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+             letter-spacing: 0.14em; text-transform: uppercase; fill: var(--assumed); }
+  .warnrow { font: 400 10px ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace; fill: var(--muted); }
+  .legend  { font: 500 9px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+             letter-spacing: 0.04em; text-transform: uppercase; fill: var(--soft); }
+  .rule    { stroke: var(--rule); stroke-width: 1; }
+  .done    { stroke: var(--muted); stroke-width: 1.4; fill: none; stroke-linecap: round; stroke-linejoin: round; }
+  .skipline{ stroke: var(--skip); stroke-width: 1.2; stroke-linecap: round; }
+  .gapring { stroke: var(--muted); stroke-width: 1.2; fill: none; }"""
 
 
 def reason(err):
@@ -102,19 +167,156 @@ def gather(root, clock=None):
     return model, []
 
 
-USAGE = "board: usage: python3 tools/board.py [root]"
+def _truncate(text, limit):
+    return text if len(text) <= limit else text[:limit - 1] + "…"
+
+
+def _glyph_svg(state, stage, cx, cy, progress):
+    if state == "done":
+        return [f'<path class="done" d="M{cx - 5} {cy} l3.5 4 6.5 -8"/>']
+    if state == "current":
+        if stage == "implement" and progress is not None:
+            done, total = progress["done"], progress["total"]
+            return [
+                f'<circle cx="{cx}" cy="{cy - 2}" r="5.5" fill="none" stroke="var(--accent)" stroke-width="1.2"/>',
+                f'<path d="M{cx} {cy - 7.5} a5.5 5.5 0 0 1 0 11 Z" fill="var(--accent)"/>',
+                f'<text class="count" x="{cx}" y="{cy + 14}">{done}/{total}</text>',
+            ]
+        return [f'<circle cx="{cx}" cy="{cy - 2}" r="5.5" fill="var(--accent)"/>']
+    if state == "ahead":
+        return [f'<circle cx="{cx}" cy="{cy - 2}" r="1.5" fill="var(--ahead)"/>']
+    if state == "missing":
+        return [f'<circle class="gapring" cx="{cx}" cy="{cy - 2}" r="3.5"/>']
+    if state == "skipped":
+        return [f'<line class="skipline" x1="{cx - 5}" y1="{cy - 2}" x2="{cx + 5}" y2="{cy - 2}"/>']
+    return []
+
+
+def render_svg(model):
+    """Render a board model dict as a self-contained theme-aware SVG."""
+    runs = model["runs"]
+    attention = model["attention"]
+    lane_count = max(len(runs), 1)
+    att_h = (24 + 18 * len(attention) + 14) if attention else 0
+    raw_h = 112 + 56 * lane_count + att_h + 56
+    height = int(math.ceil(raw_h / 8.0) * 8)
+    repo = escape(str(model["repo"]))
+    generated = escape(str(model["generated"]))
+    n_runs = len(runs)
+    run_word = "run" if n_runs == 1 else "runs"
+    desc_parts = [f"{r['ref']} at {next((s['stage'] for s in r['ladder'] if s['state'] == 'current'), 'complete')}" for r in runs]
+    att_parts = [f"{a['dir']}: {a['reason']}" for a in attention]
+    desc_text = escape("; ".join(desc_parts + att_parts) or "No active runs.")
+    lines = [
+        f'<svg xmlns="http://www.w3.org/2000/svg" width="880" height="{height}" viewBox="0 0 880 {height}" role="img" aria-labelledby="pb-title pb-desc">',
+        f'<title id="pb-title">Pipeline board — {repo}</title>',
+        f'<desc id="pb-desc">{desc_text}</desc>',
+        "<style>",
+        _BOARD_STYLE,
+        "</style>",
+        f'<rect x="0" y="0" width="880" height="{height}" fill="var(--paper)"/>',
+        '<text class="eyebrow" x="24" y="34">Pipeline board</text>',
+        f'<text class="title" x="24" y="58">{repo}</text>',
+        f'<text class="subtitle" x="24" y="76">{n_runs} active {run_word} · snapshot {generated}</text>',
+        '<g class="colhead">',
+    ]
+    for i, head in enumerate(_COL_HEADS):
+        lines.append(f'  <text x="{248 + 64 * i}" y="104">{head}</text>')
+    lines += ["</g>", '<line class="rule" x1="24" y1="112" x2="856" y2="112"/>']
+    y = 112
+    if not runs:
+        lines.append(f'<text class="subtitle" x="440" y="{y + 32}" text-anchor="middle">No active runs</text>')
+        lines.append(f'<line class="rule" x1="24" y1="{y + 56}" x2="856" y2="{y + 56}"/>')
+        y += 56
+    for run in runs:
+        cy = y + 24
+        slug = escape(_truncate(str(run["slug"]), SLUG_MAX))
+        kind = escape(str(run["kind"]))
+        lines.append(f'<text class="slug" x="24" y="{y + 28}">{slug}</text>')
+        lines.append(f'<text class="kind" x="24" y="{y + 42}">{kind}</text>')
+        ladder = run["ladder"]
+        if run["kind"] == "maintenance" and ladder:
+            cap_state = ladder[0]["state"]
+            is_cur = cap_state == "current"
+            stroke = "var(--accent)" if is_cur else "var(--rule)"
+            lbl_cls = "chiplbl-cur" if is_cur else "chiplbl"
+            lbl_txt = "Capture" if is_cur else ("Capture ✓" if cap_state == "done" else "Capture")
+            lines.append(f'<rect x="224" y="{cy - 10}" width="176" height="20" rx="2" fill="var(--chip)" stroke="{stroke}"/>')
+            lines.append(f'<text class="{lbl_cls}" x="312" y="{cy + 3}">{lbl_txt}</text>')
+            for idx, row in enumerate(ladder[1:], start=_MAINT_OFFSET):
+                lines.extend(_glyph_svg(row["state"], row["stage"], 248 + 64 * idx, cy, run.get("progress")))
+        else:
+            for idx, row in enumerate(ladder):
+                lines.extend(_glyph_svg(row["state"], row["stage"], 248 + 64 * idx, cy, run.get("progress")))
+        y += 56
+        lines.append(f'<line class="rule" x1="24" y1="{y}" x2="856" y2="{y}"/>')
+    if attention:
+        lines.append(f'<text class="warnhead" x="24" y="{y + 24}">Needs attention</text>')
+        row_y = y + 42
+        for entry in attention:
+            row_txt = escape(_truncate(f"{entry['dir']} — {entry['reason']}", ATTENTION_MAX))
+            lines.append(f'<text class="warnrow" x="24" y="{row_y}">{row_txt}</text>')
+            row_y += 18
+        y = row_y - 4
+        lines.append(f'<line class="rule" x1="24" y1="{y}" x2="856" y2="{y}"/>')
+    legend_y = height - 34
+    lines += [
+        f'<g transform="translate(24,{legend_y})">',
+        '  <path class="done" d="M0 0 l3.5 4 6.5 -8"/>',
+        '  <text class="legend" x="16" y="3">done</text>',
+        '  <circle cx="66" cy="0" r="5" fill="var(--accent)"/>',
+        '  <text class="legend" x="78" y="3">current</text>',
+        '  <circle cx="140" cy="0" r="5" fill="none" stroke="var(--accent)" stroke-width="1.2"/>',
+        '  <path d="M140 -5 a5 5 0 0 1 0 10 Z" fill="var(--accent)"/>',
+        '  <text class="legend" x="152" y="3">in progress n/m</text>',
+        '  <circle cx="256" cy="0" r="1.5" fill="var(--ahead)"/>',
+        '  <text class="legend" x="266" y="3">ahead</text>',
+        '  <circle class="gapring" cx="320" cy="0" r="3.5"/>',
+        '  <text class="legend" x="330" y="3">missing</text>',
+        '  <line class="skipline" x1="396" y1="0" x2="406" y2="0"/>',
+        '  <text class="legend" x="414" y="3">skipped</text>',
+        '  <text class="legend" x="832" y="3" text-anchor="end">sorted furthest-along first</text>',
+        "</g>",
+        "</svg>",
+    ]
+    return "\n".join(lines) + "\n"
+
+
+USAGE = "board: usage: python3 tools/board.py [root] [--svg] [--out PATH]"
 
 
 def main(argv):
-    """`python3 tools/board.py [root]` — root defaults to the working
+    """`python3 tools/board.py [root] [--svg] [--out PATH]` — root defaults to the working
     directory, the way the skill invokes it from a target repo."""
     if argv and argv[0] in ("-h", "--help"):
         print(USAGE)
         return 0
-    root = argv[0] if argv else "."
-    model, problems = gather(root)
+    parser = argparse.ArgumentParser(prog="python3 tools/board.py", add_help=False)
+    parser.add_argument("root", nargs="?", default=".")
+    parser.add_argument("--svg", action="store_true")
+    parser.add_argument("--out")
+    try:
+        args = parser.parse_args(argv)
+    except SystemExit:
+        print(USAGE)
+        return 2
+    model, problems = gather(args.root)
     if problems:
         return cli.report("board", problems)
+    if args.svg or args.out:
+        svg = render_svg(model)
+        if args.out:
+            target = Path(args.out)
+        else:
+            handle, name = tempfile.mkstemp(prefix="pipeline-board-", suffix=".svg")
+            os.close(handle)
+            target = Path(name)
+        try:
+            target.write_text(svg, encoding="utf-8")
+        except OSError as err:
+            return cli.report("board", [f"board: cannot write {target}: {err}"])
+        print(target.resolve())
+        return 0
     print(json.dumps(model, indent=2))
     return 0
 

@@ -1539,5 +1539,34 @@ class TestRenderBrowser(CwdMixin, RenderMixin, unittest.TestCase):
         self.assertIn("adelay=11000|11000", graph)
 
 
+class TestCheckLeg(unittest.TestCase):
+    def test_check_validates_frontmatter_headings_and_storyboard(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            slug_dir = root / "docs" / "launches" / "demo"
+            slug_dir.mkdir(parents=True)
+            (slug_dir / "launch.md").write_text(
+                "---\nlaunch: demo\ndate: 2026-12-20\nvideo: launch.mp4\n---\n\n"
+                "## What it is\n\nA tool that prints ok.\n\n"
+                "## What it does\n\nIt prints ok fast.\n\n"
+                "## How it helps\n\nLess guesswork.\n",
+                encoding="utf-8")
+            (slug_dir / "storyboard.json").write_text(json.dumps({
+                "title": "Demo",
+                "tagline": "Fast ok.",
+                "intro": "A tool that prints ok.",
+                "outro": "Less guesswork.",
+                "steps": [{"say": "It prints ok fast.", "do": ["echo ok"]}],
+            }), encoding="utf-8")
+            code, out = cli_contract.capture(launch_demo.main, ["check", "demo"], root=root)
+            self.assertEqual(code, 0, out)
+            self.assertIn("OK", out)
+            (slug_dir / "launch.md").write_text("# Missing everything\n", encoding="utf-8")
+            code, out = cli_contract.capture(launch_demo.main, ["check", "demo"], root=root)
+            self.assertEqual(code, 1, out)
+            self.assertIn("no frontmatter block", out)
+            self.assertIn("missing heading '## What it is'", out)
+
+
 if __name__ == "__main__":
     unittest.main()

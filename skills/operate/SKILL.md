@@ -17,7 +17,9 @@ Scoped to feedback capture and retrospective — not monitoring infrastructure.
    frontmatter conventions.
 
 2. **Soft gate.** Predecessor artifact: `release.md` with a reached
-   outcome. If it records `outcome: prepared`, resolve that before
+   outcome. Run
+   `python3 <this skill's directory>/../../tools/pipeline.py gate <run-dir> operate`.
+   If it records `outcome: prepared`, resolve that before
    anything else, per the protocol's "The Ship outcome" section: read the
    pull request `pending-merge:` names through the forge CLI; merged →
    rewrite `outcome: released` with `released-at:` and commit the
@@ -72,12 +74,16 @@ Scoped to feedback capture and retrospective — not monitoring infrastructure.
    preventive work: if the same bug recurs, the retro asks whether the
    pipeline missed a regression test, a review finding, or a design
    constraint that should have been captured earlier. Append each seed to
-   `docs/backlog.md` as a well-formed entry per the protocol's seed-backlog
+   `docs/backlog.md` via
+   `python3 <this skill's directory>/../../tools/pipeline.py backlog append --from <run-ref> "<seed text>"`
+   as a well-formed entry per the protocol's seed-backlog
    section, creating the file if absent — never rewrite existing lines.
 
 8. **Write the artifact.** Fill `TEMPLATE.md` (in this skill's directory)
    into the run directory as `retro.md` with protocol frontmatter, the
-   population line included. This completes the run. Commit the artifact on the run's branch — the
+   population line included. Validate with
+   `python3 <this skill's directory>/../../tools/pipeline.py check-artifact <run-dir>/retro.md`.
+   This completes the run. Commit the artifact on the run's branch — the
    protocol's "Commit at the stage boundary" section owns the rule and the
    commit subject. Then, for a feature or fix run, offer Compaction
    (below).
@@ -85,7 +91,9 @@ Scoped to feedback capture and retrospective — not monitoring infrastructure.
 ## Compaction (offered after the retro)
 
 With `retro.md` committed, offer to collapse a feature or fix run
-directory into one `summary.md`. Offer it once and act only on the
+directory into one `summary.md`. Run
+`python3 <this skill's directory>/../../tools/pipeline.py compact-plan <run-dir>`
+first to compute the keep-list, delete-list, and inbound links. Offer it once and act only on the
 user's yes; silence or "not now" leaves the run as it is. Never compact
 the product run at `docs/`, since that directory holds the project's own
 docs too. Finished runs are records nobody edits, and on a busy repo

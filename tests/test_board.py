@@ -211,6 +211,48 @@ class TestMain(unittest.TestCase):
             self.assertEqual(code, 1)
             self.assertIn("board: 1 problem(s)", out.getvalue())
 
+    def test_svg_flag_writes_valid_svg_with_xml_escaping(self):
+        import svg_check
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "repo"
+            write(root / "docs" / "features" / "a&b" / "idea.md",
+                  frontmatter(stage="idea", run="feature:a&b"))
+            write(root / "docs" / "fixes" / "m" / "defect.md",
+                  frontmatter(stage="capture", **{"re-entry": "implement"})
+                  + "- [x] one\n- [ ] two\n")
+            bad = root / "docs" / "fixes" / "bad"
+            write(bad / "defect.md",
+                  frontmatter(stage="capture", **{"re-entry": "implement"}))
+            (bad / "defect.md").write_bytes(
+                (bad / "defect.md").read_bytes() + b"- [ ] \xff\xfe\n")
+            svg_path = Path(tmp) / "board.svg"
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                code = board.main([str(root), "--svg", "--out", str(svg_path)])
+            self.assertEqual(code, 0)
+            self.assertEqual(out.getvalue().strip(), str(svg_path.resolve()))
+            data = svg_path.read_bytes()
+            report = svg_check.check(data)
+            self.assertIsNone(report.refusal)
+            self.assertEqual(report.problems, [])
+            self.assertIsNotNone(report.smallest_px)
+            text = data.decode("utf-8")
+            self.assertIn("a&amp;b", text)
+            self.assertIn("1/2", text)
+            self.assertIn("Needs attention", text)
+
+    def test_empty_board_svg_renders_empty_state(self):
+        import svg_check
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "repo"
+            (root / "docs").mkdir(parents=True)
+            model, _ = board.gather(root)
+            svg = board.render_svg(model)
+            self.assertIn("No active runs", svg)
+            report = svg_check.check(svg.encode("utf-8"))
+            self.assertIsNone(report.refusal)
+            self.assertEqual(report.problems, [])
+
 
 if __name__ == "__main__":
     unittest.main()

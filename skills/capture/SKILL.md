@@ -25,7 +25,9 @@ interviews — it does not draft.
 
    When starting from a backlog seed, claim it in place — append
    `(claimed: maintenance:<slug>)` to the seed's line in
-   `docs/backlog.md` per the protocol's seed-backlog section — and record
+   `docs/backlog.md` via
+   `python3 <this skill's directory>/../../tools/pipeline.py backlog claim --line <N> --by maintenance:<slug>`
+   per the protocol's seed-backlog section — and record
    the seed as the origin in `defect.md`. A parked defect re-enters here,
    not through `idea`: it is still a defect, and a maintenance run is
    what keeps Verify mandatory.
@@ -39,12 +41,11 @@ interviews — it does not draft.
    nothing matched, the check could not run, or something already does
    this and the run stops here instead of building it twice. Review is
    not the only place: a run whose verify failed never opened a pull
-   request and sits on an unmerged branch or worktree. Run `git branch -a
-   --no-merged origin/main` and `git worktree list`; for candidates whose
-   name touches the same surface, `git diff --name-only
-   origin/main...<branch> -- docs/features docs/fixes` — the run
-   artifacts the branch itself added, not the runs it inherited from
-   main. A branch carrying run artifacts for the same surface is
+   request and sits on an unmerged branch or worktree. Run
+   `python3 <this skill's directory>/../../tools/pipeline.py in-flight`
+   (which runs `git branch -a --no-merged origin/main`, `git worktree list`,
+   `git diff --name-only origin/main...<branch> -- docs/features docs/fixes`
+   and checks open PRs). A branch carrying run artifacts for the same surface is
    something already doing this work. Also search existing tracker
    issues (`gh issue list --state all --search "<keywords>"`, when `gh`
    is available) so a defect already filed or recently fixed is linked
@@ -99,6 +100,8 @@ interviews — it does not draft.
 
 7. **Write the artifact.** Fill `TEMPLATE.md` (in this skill's directory)
    into the run directory as `defect.md`, with protocol frontmatter.
+   Validate with
+   `python3 <this skill's directory>/../../tools/pipeline.py check-artifact <run-dir>/defect.md`.
 
 8. **Hand off.** State the next stage per the recorded re-entry — the
    `implement` skill or the `architect` skill (or the router). Commit the
@@ -112,7 +115,9 @@ interviews — it does not draft.
 - A missing capability is a new feature, not a defect — route the user to
   the `idea` skill and a feature run instead.
 - A defect worth remembering but not worth a run today may be parked as a
-  seed in `docs/backlog.md` (the protocol's seed-backlog section) instead
+  seed in `docs/backlog.md` via
+  `python3 <this skill's directory>/../../tools/pipeline.py backlog append --from session:YYYY-MM-DD "<seed text>"`
+  (the protocol's seed-backlog section) instead
   of opening a run.
 - Record hypotheses as hypotheses. A guess dressed as a root cause sends
   the fixer down the wrong path with confidence.
