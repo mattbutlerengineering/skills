@@ -22,7 +22,10 @@ MIT); nothing is copied verbatim.
 3. **Broken-verification gap** — a test is skipped, conditionally
    bypassed, asserts on a mock's own canned return value instead of the
    code under test, catches the assertion/error it claims to verify, or
-   runs zero test cases silently.
+   runs zero test cases silently. Check a suspect boundary mock against
+   the dependency's documented contract or a recorded response. For
+   example, a mock that throws on HTTP 404 can hide a missing status
+   check when the real client returns a response.
 4. **Stale-verification gap** — `verification.md` or test assertions
    reflect an earlier version of the code (old commit, old fixture, or a
    criterion amended after the last run) and were never re-run against

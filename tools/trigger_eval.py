@@ -164,6 +164,8 @@ def detect_fired(events, name_to_slug):
                     return None
 
         elif event.get("type") == "assistant":
+            if event.get("error"):
+                raise RuntimeError(f"claude assistant error: {event['error']}")
             for item in event.get("message", {}).get("content", []):
                 if item.get("type") != "tool_use":
                     continue
@@ -176,6 +178,8 @@ def detect_fired(events, name_to_slug):
                 return _match_slug(target, name_to_slug)
 
         elif event.get("type") == "result":
+            if event.get("is_error"):
+                raise RuntimeError("claude returned an error result")
             return None
     return None
 

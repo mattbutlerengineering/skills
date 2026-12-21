@@ -26,7 +26,7 @@ fail-closed roll-up; claim kinds in the plugin's CONTEXT.md). A zero count
   ```
   <actual output — quoted, not summarized>
   ```
-- Result: PASS | FAIL
+- Result: PASS | FAIL | NOT RUN (give the reason)
 
 ## Failures
 
