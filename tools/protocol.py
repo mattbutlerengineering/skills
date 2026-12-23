@@ -6,8 +6,8 @@ implementation. It owns the stage/skill taxonomy, the artifact tables
 reading and where a file's frontmatter ends (ADR-0118), the skill-file contract (path shape and frontmatter rules,
 ADR-0052), the UX conditional, the re-entry conditional, the Ship
 outcome (ADR-0101), the checkbox rule, the Operate population
-(ADR-0102), the retro short-circuit, and
-next-stage derivation (ADR-0021).
+(ADR-0102), delivery completion at Ship (ADR-0147), the retro
+short-circuit, and next-stage derivation (ADR-0021).
 Tools — the structural lint, the trigger-eval runner — are thin
 callers.
 """
@@ -506,19 +506,36 @@ def _maintenance_stage_complete(stage, artifact, run_dir):
     return (run_dir / artifact).is_file()
 
 
+def retro_pending(run_dir):
+    """Whether a run still owes a post-launch Operate retrospective
+    (ADR-0147). False before Ship reaches a real outcome, once a retro
+    is populated (or predates ADR-0102), or once compacted."""
+    run_dir = Path(run_dir)
+    if _compacted(run_dir) and not (run_dir / "retro.md").is_file():
+        return False
+    if (run_dir / "retro.md").is_file():
+        return not _retro_populated(run_dir)
+    return _ship_reached(run_dir)
+
+
 def next_stage(run_dir):
     """First stage in pipeline order that is not complete. A populated
     retro.md marks the whole run complete regardless of earlier gaps
     (the protocol's run-discovery rule and the router's step 6 both
     key on it); a retro.md without its population line is Operate not
     yet complete, whatever lies before it (ADR-0102). Without a retro, a
-    compacted feature or fix run (summary.md, #2058) is complete.
-    Maintenance runs walk their own rows (ADR-0025); every other run
-    walks the product/feature table."""
+    compacted feature or fix run (summary.md, #2058) is complete, and a
+    reached release.md (released, rolled-back, or legacy without
+    outcome:) completes delivery so shipped runs leave the active queue
+    while Operate runs post-launch on demand (ADR-0147). Maintenance
+    runs walk their own rows (ADR-0025); every other run walks the
+    product/feature table."""
     run_dir = Path(run_dir)
     if (run_dir / "retro.md").is_file():
         return "complete" if _retro_populated(run_dir) else "operate"
     if _compacted(run_dir):
+        return "complete"
+    if _ship_reached(run_dir):
         return "complete"
     if is_maintenance_run(run_dir):
         rows = MAINTENANCE_STAGE_ARTIFACTS
@@ -579,14 +596,21 @@ def stage_states(run_dir):
     if _compacted(run_dir) and not (run_dir / "retro.md").is_file():
         return [(stage, "done") for stage, _ in rows]
     current = next_stage(run_dir)  # "complete" matches no row
+    shipped_only = (current == "complete"
+                    and not (run_dir / "retro.md").is_file()
+                    and _ship_reached(run_dir))
     # Past current, an incomplete stage is ahead; before it (and
-    # throughout a complete run, which matches no row) it is missing.
+    # throughout a retro-complete run, which matches no row) it is
+    # missing. A delivery-complete run without a retro keeps Operate
+    # ahead (post-launch, ADR-0147) while earlier gaps stay missing.
     past_current = False
     states = []
     for stage, artifact in rows:
         if complete(stage, artifact, run_dir):
             state = ("skipped" if skipped(stage, artifact, run_dir)
                      else "done")
+            if shipped_only and stage == "ship":
+                past_current = True
         elif stage == current:
             state = "current"
             past_current = True

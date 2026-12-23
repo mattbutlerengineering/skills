@@ -1,6 +1,6 @@
 ---
 name: operate
-description: Use when shipped work has been in users' hands — capture feedback and run a retrospective — or the user asks how the release is landing in production, or what we learned post-launch. Produces retro.md, completing the run.
+description: Use when shipped work has been in users' hands — capture feedback and run a retrospective — or the user asks how the release is landing in production, or what we learned post-launch. Produces retro.md, closing the post-launch loop.
 metadata:
   author: Matt Butler
 ---
@@ -88,7 +88,8 @@ Scoped to feedback capture and retrospective — not monitoring infrastructure.
    into the run directory as `retro.md` with protocol frontmatter, the
    population line included. Validate with
    `python3 <this skill's directory>/../../tools/pipeline.py check-artifact <run-dir>/retro.md`.
-   This completes the run. Commit the artifact on the run's branch — the
+   This closes the post-launch loop (delivery already left the active
+   queue when `release.md` reached its outcome, ADR-0147). Commit the artifact on the run's branch — the
    protocol's "Commit at the stage boundary" section owns the rule and the
    commit subject. Then, for a feature or fix run, offer Compaction
    (below).

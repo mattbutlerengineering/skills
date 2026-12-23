@@ -22,9 +22,11 @@ the correct stage skill. This skill never produces an artifact itself.
        python3 <this skill's directory>/../../tools/pipeline.py orient
 
    It applies the protocol's run-discovery rules, classifies active vs.
-   complete runs, computes each run's `next_stage`, checkbox progress,
+   complete runs (including shipped runs awaiting a post-launch retro),
+   computes each run's `next_stage`, checkbox progress,
    and `prepared` release URL, and lists unclaimed seeds from
-   `docs/backlog.md` when no run is active. Stop and surface any problem
+   `docs/backlog.md` when no run is active. Pass `--awaiting-retro`
+   when the user asks which shipped runs still have no `retro.md`. Stop and surface any problem
    it reports rather than guessing. If no run
    exists at all, the next stage is Idea (ask product or feature first) —
    and if `docs/backlog.md` exists, list its unclaimed seeds and offer to
@@ -51,7 +53,11 @@ the correct stage skill. This skill never produces an artifact itself.
    walk first: populated or predating the line means complete,
    unpopulated means Operate, whatever earlier stage is missing. In a
    feature or maintenance run with no `retro.md`, an existing `summary.md`
-   (a compacted run) also settles the run as complete.
+   (a compacted run) also settles the run as complete. Without a
+   `retro.md` or `summary.md`, a reached `release.md` (`outcome: released`,
+   `outcome: rolled-back`, or a legacy `release.md` with no `outcome:`)
+   completes delivery and takes the run out of active discovery while
+   leaving `operate` available post-launch on demand.
 
 4. **Announce.** Tell the user, in one or two sentences: which run this is,
    what exists, what's next, and why. Example: "Feature run `dark-mode`: PRD
@@ -95,9 +101,13 @@ the correct stage skill. This skill never produces an artifact itself.
 6. **Completed run?** If `retro.md` exists and carries its population
    line (`users-observed:` and `signal-source:`), or carries neither field
    (it predates the line) — or if a feature or maintenance run carries
-   `summary.md` with no `retro.md` (compacted) — the run is
+   `summary.md` with no `retro.md` (compacted) — or if `release.md`
+   records a reached outcome (`released`, `rolled-back`, or legacy no
+   `outcome:`) with no `retro.md` — the run is
    complete (a retro with a placeholder or half the line is Operate not
-   yet complete, routed in step 5). Offer to start the next run — the retro's "seeds for next ideas" section is the
+   yet complete, routed in step 5, and a `prepared` release stays at
+   Ship). When no `retro.md` exists yet, note that `operate` remains
+   available post-launch once there is real usage to reflect on. Offer to start the next run — the retro's "seeds for next ideas" section is the
    natural input to a fresh `idea` invocation, and if `docs/backlog.md`
    exists, list its unclaimed seeds and offer to start from one, routing
    each by what it describes exactly as in step 2.

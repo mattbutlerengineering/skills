@@ -44,8 +44,9 @@ or problem line without editing files.
 
 3. **Any run artifacts parse.** Walk the candidate run directories (`docs/`
    plus every `docs/features/*/` and `docs/fixes/*/`). Skip every run the
-   protocol calls complete (a populated `retro.md`, or a `summary.md`
-   left by compaction) unless the user asks for every run, and say how
+   protocol calls complete (a reached `release.md`, a populated
+   `retro.md`, or a `summary.md` left by compaction) unless the user asks
+   for every run, and say how
    many complete runs you skipped. For each artifact present in the runs
    left, check what the protocol requires: a frontmatter block that
    parses, a `stage:` matching the artifact, a `run:` in a legal form

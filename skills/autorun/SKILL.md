@@ -131,13 +131,15 @@ table says when `implement-queue` fits instead.
    run stays at Ship until the merge is written back. And regardless of
    what the brief
    authorizes, never release unattended past unfixed critical review
-   findings — stop and surface instead. Run operate only when
-   orientation returns operate — a prepared Ship ends the loop whatever
-   the `operate:` section says (operate refuses a release still waiting
-   on its merge) — and then only as the brief's `operate:` section
-   says: after its `wait`, once its `minimum-signal` exists, or not at
+   findings — stop and surface instead. A reached Ship (`outcome: released`
+   or `rolled-back`) completes delivery and takes the run out of the
+   active queue (ADR-0147); run operate only when the brief's `operate:`
+   section says so (and never on a `prepared` Ship, which stays active
+   at Ship because operate refuses a release still waiting on its merge):
+   after its `wait`, once its `minimum-signal` exists, or not at
    all on `skip` — a protocol-sanctioned skip, recorded in the report,
-   that leaves the run active until someone has feedback. A brief with
+   leaving only the post-launch retro pending (`--awaiting-retro`), not
+   an active delivery run. A brief with
    no `operate:` section does not run operate; say so. A
    `stop-after: <stage>` line in `autorun-brief.md` ends the loop
    earlier: stop once the protocol's stage states (`stage_states`)
@@ -159,11 +161,13 @@ table says when `implement-queue` fits instead.
    all `provisional` ADRs; note
    that the run was autorun-driven and, when the brief said `skip` or
    its `operate:` condition was not yet met, that operate did not run
-   and the run stays active. Autorun stops at Ship — or at Operate when
+   and only the post-launch retro remains pending (`--awaiting-retro`).
+   Autorun stops at Ship — or at Operate when
    the brief's `operate:` section ran it (step 5) — or at the brief's
-   `stop-after:` stage: without a retro the run stays active until
-   `retro.md` exists, and operate remains available once there is
-   feedback to capture.
+   `stop-after:` stage: a reached `release.md` closes delivery out of
+   the active queue, while a `prepared` release stays active at Ship,
+   and operate remains available on demand once there is feedback to
+   capture.
 
 ## Rules
 

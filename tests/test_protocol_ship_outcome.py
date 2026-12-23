@@ -59,14 +59,14 @@ class TestShipCompletesOnTheOutcome(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             run = feature_run(tmp, "outcome: released\n"
                                    "released-at: 2026-07-03\n")
-            self.assertEqual(next_stage(run), "operate")
+            self.assertEqual(next_stage(run), "complete")
 
     def test_rolled_back_is_a_reached_outcome_and_completes_ship(self):
         # The ship skill's own rule: a failed ship whose rollback plan
         # ran is a valid, complete release.md.
         with tempfile.TemporaryDirectory() as tmp:
             run = feature_run(tmp, "outcome: rolled-back\n")
-            self.assertEqual(next_stage(run), "operate")
+            self.assertEqual(next_stage(run), "complete")
 
     def test_prepared_leaves_ship_pending(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -96,7 +96,7 @@ class TestShipCompletesOnTheOutcome(unittest.TestCase):
         # to Ship on the board and the dashboard.
         with tempfile.TemporaryDirectory() as tmp:
             run = feature_run(tmp, "")
-            self.assertEqual(next_stage(run), "operate")
+            self.assertEqual(next_stage(run), "complete")
 
     def test_no_release_md_is_still_ship(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -148,7 +148,7 @@ class TestMaintenanceShipCompletesOnTheOutcome(unittest.TestCase):
     def test_released_moves_a_maintenance_run_to_operate(self):
         with tempfile.TemporaryDirectory() as tmp:
             run = self.maintenance_run(tmp, "outcome: released\n")
-            self.assertEqual(next_stage(run), "operate")
+            self.assertEqual(next_stage(run), "complete")
 
 
 def flat(text):
