@@ -2532,5 +2532,78 @@ class TestAuditHardening(unittest.TestCase):
                             for p in problems), problems)
 
 
+class TestHarnessPortability(CheckerTreeTest):
+    """Cross-harness lint checks: Pi's UTF-8 byte description cap, no
+    non-portable skill:// URIs, and no bare Claude-only /clear outside
+    fenced code blocks."""
+
+    def seed(self, slug, description="d", body="body\n"):
+        directory = self.root / "skills" / slug
+        directory.mkdir(exist_ok=True)
+        (directory / "SKILL.md").write_text(
+            f"---\nname: {slug}\ndescription: {description}\n---\n\n{body}",
+            encoding="utf-8")
+
+    def test_the_checker_runs_in_lint(self):
+        self.assertIn(lint.check_harness_portability, lint.CHECKERS)
+
+    def test_multibyte_description_at_1024_utf8_bytes_passes(self):
+        desc = ("\u2014" * 341) + "x"  # 342 chars, exactly 1024 UTF-8 bytes
+        self.assertEqual(len(desc.encode("utf-8")), 1024)
+        self.seed("idea", description=desc)
+        self.assertEqual(lint.check_harness_portability(self.root), [])
+
+    def test_multibyte_description_over_1024_utf8_bytes_fails(self):
+        desc = "\u2014" * 342  # 342 chars (<= 1024), 1026 UTF-8 bytes
+        self.assertLessEqual(len(desc), 1024)
+        self.assertEqual(len(desc.encode("utf-8")), 1026)
+        self.seed("idea", description=desc)
+        self.assertEqual(
+            lint.check_harness_portability(self.root),
+            ["skills/idea/SKILL.md description is 1026 UTF-8 bytes, "
+             "over Pi's 1024-byte limit"])
+
+    def test_block_scalar_multibyte_description_is_measured(self):
+        desc = "|\n  " + ("\u00e9" * 513)  # 513 chars, 1026 UTF-8 bytes
+        self.seed("rogue", description=desc)
+        self.assertEqual(
+            lint.check_harness_portability(self.root),
+            ["skills/rogue/SKILL.md description is 1026 UTF-8 bytes, "
+             "over Pi's 1024-byte limit"])
+
+    def test_skill_uri_in_prose_is_flagged_and_fenced_is_ignored(self):
+        body = (
+            "Read `skill://idea-to-prod/docs/pipeline-protocol.md`.\n"
+            "\n"
+            "```text\n"
+            "skill://quoted-example/should-be-ignored\n"
+            "```\n"
+        )
+        self.seed("idea", body=body)
+        self.assertEqual(
+            lint.check_harness_portability(self.root),
+            ["skills/idea/SKILL.md line 6 uses non-portable 'skill://' URI"])
+
+    def test_bare_clear_in_prose_is_flagged_with_no_false_positives(self):
+        body = (
+            "Paths like `src/clear`, `https://example.com/clear`, and "
+            "`/clear-cache` are fine.\n"
+            "```sh\n"
+            "/clear\n"
+            "```\n"
+            "Run `/clear` before implementing.\n"
+        )
+        self.seed("idea", body=body)
+        self.assertEqual(
+            lint.check_harness_portability(self.root),
+            ["skills/idea/SKILL.md line 10 uses Claude-specific '/clear'; "
+             "use portable wording ('clear context or start a fresh "
+             "session')"])
+
+    def test_missing_skill_file_is_skipped(self):
+        (self.root / "skills" / "idea" / "SKILL.md").unlink()
+        self.assertEqual(lint.check_harness_portability(self.root), [])
+
+
 if __name__ == "__main__":
     unittest.main()

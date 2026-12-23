@@ -21,7 +21,7 @@ from pathlib import Path
 import eval_schema
 import protocol
 from cli import read_file, report
-from knowledge_plane import local_link_targets, resolve_link
+from knowledge_plane import local_link_targets, resolve_link, unfenced
 from protocol import (ALL_SKILLS, MAINTENANCE_STAGES, STAGES,
                       TEMPLATED_STAGES, UTILITY_SKILLS)
 
@@ -1514,10 +1514,54 @@ def check_ledger_counts(root):
     return problems
 
 
+SKILL_URI = re.compile(r"skill://")
+# Bare /clear slash command (Claude Code's context-reset command).
+# Lookbehind excludes file/URL paths such as src/clear or https://.../clear.
+BARE_CLEAR = re.compile(r"(?<![A-Za-z0-9_.:/-])/clear(?![A-Za-z0-9_/-])")
+
+
+def check_harness_portability(root):
+    """Cross-harness constraints on every SKILL.md beyond the char-based
+    checks already owned by check_skills and check_description_budget:
+    - Pi (oh-my-pi) caps descriptions at SKILL_DESCRIPTION_LIMIT UTF-8 bytes;
+      a multi-byte description can stay under 1024 chars yet drop on omp.
+    - `skill://` URIs outside fenced code blocks break outside omp.
+    - Bare `/clear` slash commands outside fenced code blocks assume Claude
+      Code; use portable wording ('clear context or start a fresh session').
+    """
+    problems = []
+    limit = protocol.SKILL_DESCRIPTION_LIMIT
+    for slug in list(ALL_SKILLS) + extra_skills(root):
+        path = protocol.skill_path(root, slug)
+        if not path.is_file():
+            continue
+        label = f"skills/{slug}/SKILL.md"
+        fields = protocol.read_frontmatter(path)
+        description = (fields or {}).get("description")
+        if isinstance(description, str):
+            byte_len = len(description.encode("utf-8"))
+            if byte_len > limit:
+                problems.append(
+                    f"{label} description is {byte_len} UTF-8 bytes, "
+                    f"over Pi's {limit}-byte limit")
+        lines = path.read_text(encoding="utf-8").splitlines()
+        for lineno, line in unfenced(lines):
+            if SKILL_URI.search(line):
+                problems.append(
+                    f"{label} line {lineno} uses non-portable 'skill://' URI")
+            if BARE_CLEAR.search(line):
+                problems.append(
+                    f"{label} line {lineno} uses Claude-specific '/clear'; "
+                    "use portable wording ('clear context or start a fresh "
+                    "session')")
+    return problems
+
+
 CHECKERS = (check_manifest, check_plugin_skills,
             check_pi_package, check_grok_marketplace,
             check_antigravity_plugin, check_codex_plugin, check_skills,
             check_description_budget, check_skill_size,
+            check_harness_portability,
             check_skill_authors, check_skill_recitals, check_skill_assets,
             check_unused_skill_assets, check_templates,
             check_router, check_router_conditionals,
