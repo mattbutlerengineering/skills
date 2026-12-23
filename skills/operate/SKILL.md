@@ -46,7 +46,11 @@ Scoped to feedback capture and retrospective — not monitoring infrastructure.
    it was deferred from the Review stage or cites the run's `review.md`
    or `verification.md`, is the run's own — list it under Open debt and
    count it toward nothing. The protocol's "The Operate population"
-   section owns both rules.
+   section owns both rules. If `prd.md` carries a non-empty
+   `## Spec deltas (optional)` section (`ADDED` / `MODIFIED` / `REMOVED`),
+   confirm the delta-fold landed in `docs/spec/<product>/<capability>.md`
+   — fold any deferred or post-launch correction directly and re-run
+   `python3 <this skill's directory>/../../tools/spec_lint.py`.
 
 5. **Retrospect on the run itself.** Walk the stages: where did the pipeline
    help, where did it drag, which artifact earned its keep, which stage got

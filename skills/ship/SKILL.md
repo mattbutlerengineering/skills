@@ -87,6 +87,13 @@ branch.
      `intake-duplicates:` — with a comment referencing the run directory.
      "Closed" on the tracker means fixed in a release, not "a run
      started" (the protocol's tracker-mirror section).
+   - **Living spec delta-fold (when applicable).** If `prd.md` carries a
+     non-empty `## Spec deltas (optional)` section (`ADDED` / `MODIFIED`
+     / `REMOVED`), edit the matching
+     `docs/spec/<product>/<capability>.md` directly to reflect the
+     shipped behavior, invariants, and `REQ-` entries linked to automated
+     tests (max 16,384 UTF-8 bytes; no merge engine). Validate with
+     `python3 <this skill's directory>/../../tools/spec_lint.py`.
 
 7. **Write the artifact.** Fill `TEMPLATE.md` (in this skill's directory)
    into the run directory as `release.md` with protocol frontmatter,

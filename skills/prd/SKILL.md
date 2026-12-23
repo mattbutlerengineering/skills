@@ -53,6 +53,10 @@ lives in the user's head, not in the codebase.
    the interview did not settle gets an inline marker at the exact clause
    — `[NEEDS CLARIFICATION: <question>]` — rather than a guess; "Open
    questions" stays for what is genuinely open at the artifact's close.
+   When modifying a capability tracked under
+   `docs/spec/<product>/<capability>.md`, record changes in the optional
+   `## Spec deltas (optional)` section (`ADDED` / `MODIFIED` / `REMOVED`);
+   otherwise omit it.
 
 5. **Clarify (bounded).** If `prd.md` carries markers, run one clarify
    pass before hand-off (ADR-0071):

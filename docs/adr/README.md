@@ -166,3 +166,4 @@ the canonical vocabulary.
 | [0143](0143-a-daily-workflow-cuts-the-plugin-release.md) | A daily workflow cuts the plugin release | accepted (Owner, 2026-12-13) |
 | [0144](0144-antigravity-and-codex-supported-harnesses.md) | Antigravity and Codex are supported harnesses (Claude primary) | accepted |
 | [0145](0145-retire-work-order-factory-subsystem.md) | Retire the zero-traffic work-order and factory stamping subsystem | accepted |
+| [0146](0146-living-product-spec-and-delta-merge.md) | Lightweight living product spec and delta-merge convention | accepted |

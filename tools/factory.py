@@ -63,6 +63,7 @@ VERBS = {
     "review-preflight": ("review_preflight", "argv"),
     "reviewer-verdict": ("reviewer_verdict", "argv"),
     "run-tests": ("run_tests", "argv"),
+    "spec-lint": ("spec_lint", "argv"),
     "svg-check": ("svg_check", "argv"),
     "test-canary": ("test_canary", "argv"),
     "trace": ("trace", "argv"),
