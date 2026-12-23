@@ -126,5 +126,30 @@ class VerificationGapPassTest(unittest.TestCase):
         self.assertIn("spec-conformance", template)
 
 
+class DocCodeDriftSchemaTest(unittest.TestCase):
+    """skills/review and skills/audit carry the 3-class doc-vs-code drift
+    schema: dual citations, three classes, and one explicit action."""
+
+    TARGETS = ("skills/review/SKILL.md", "skills/audit/SKILL.md")
+    REQUIRED = (
+        "doc-vs-code drift",
+        "doc:line",
+        "code:line",
+        "Missing implementation",
+        "Intentional deviation",
+        "Unexplained deviation",
+        "Code change | Design correction | Accept deviation",
+        "commit, ADR, or comment",
+        "never propose `Code change` for an `Intentional deviation`",
+    )
+
+    def test_review_and_audit_include_drift_schema(self):
+        for rel in self.TARGETS:
+            flat = " ".join((ROOT / rel).read_text(encoding="utf-8").split())
+            for phrase in self.REQUIRED:
+                with self.subTest(file=rel, phrase=phrase):
+                    self.assertIn(phrase, flat)
+
+
 if __name__ == "__main__":
     unittest.main()
