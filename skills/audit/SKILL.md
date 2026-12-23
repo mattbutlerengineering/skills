@@ -125,6 +125,15 @@ Findings table, ranked by leverage:
 
 | # | Finding | Category | Evidence | Reproduction | Impact | Effort | Risk | Keeps it fixed |
 
+For any **doc-vs-code drift** finding (docs, specs, or skills
+contradicting tools or code — including `audit claims`, `audit docs`,
+and `audit branch`), cite both `doc:line` and `code:line` in `Evidence`,
+classify it as `Missing implementation`, `Intentional deviation` (must
+cite commit, ADR, or comment — cf. step 3's **By design**), or
+`Unexplained deviation`, and recommend one action: `Code change | Design
+correction | Accept deviation` — never propose `Code change` for an
+`Intentional deviation`.
+
 Then, separately and never merged into that table:
 
 - **Direction findings** — options for the maintainer to weigh, not
