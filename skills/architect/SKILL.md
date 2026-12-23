@@ -61,7 +61,15 @@ trade-off exists. Technical design only: no UX (upstream), no scheduling
 8. **Write the artifact.** Walk the closing checklist in
    [`references/canon.md`](references/canon.md) against the draft first —
    it is written against the template's own sections, so a miss names the
-   line to fix. Then save as `architecture.md` in the run directory with
+   line to fix. Then run two readiness checks on the draft:
+   - **Paraphrase First**: as a fresh reader (ideally a zero-context
+     subagent), restate "What this proposes" and "How the existing system
+     works" in 2–5 sentences before checking terms — catches disconnected
+     sections that checklists miss. Fix any gap before saving.
+   - **Zero-design-choice readiness**: confirm the draft leaves no
+     unmade design choice that would force an implementer to invent a
+     schema, API signature, or error-handling policy.
+   Then save as `architecture.md` in the run directory with
    protocol frontmatter. If UX Design was skipped, echo it:
    `ux: skipped — <ux-reason from prd.md>`. Validate with
    `python3 <this skill's directory>/../../tools/pipeline.py check-artifact <run-dir>/architecture.md`.

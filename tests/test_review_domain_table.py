@@ -151,5 +151,41 @@ class DocCodeDriftSchemaTest(unittest.TestCase):
                     self.assertIn(phrase, flat)
 
 
+class ReviewAndReadinessChecksTest(unittest.TestCase):
+    """skills/review carries fresh-context review and importance-ranked
+    chapters; skills/architect and skills/decompose carry Paraphrase First
+    and zero-design-choice readiness checks."""
+
+    def _flat(self, rel):
+        return " ".join((ROOT / rel).read_text(encoding="utf-8").split())
+
+    def test_review_includes_fresh_context_and_chapters(self):
+        flat = self._flat("skills/review/SKILL.md").lower()
+        for phrase in (
+            "fresh-context review",
+            "zero-context subagent",
+            "authoring session",
+            "review.md",
+            "importance-ranked chapters",
+        ):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, flat)
+
+    def test_architect_and_decompose_include_paraphrase_and_readiness(self):
+        for rel in ("skills/architect/SKILL.md", "skills/decompose/SKILL.md"):
+            flat = self._flat(rel).lower()
+            for phrase in (
+                "paraphrase first",
+                "what this proposes",
+                "how the existing system works",
+                "zero-design-choice",
+                "schema",
+                "api signature",
+                "error-handling policy",
+            ):
+                with self.subTest(file=rel, phrase=phrase):
+                    self.assertIn(phrase, flat)
+
+
 if __name__ == "__main__":
     unittest.main()
