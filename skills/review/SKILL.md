@@ -19,8 +19,9 @@ explicitly in `review.md` (`## Scope` and `## Verdict`) that the review
 shares the author's context (`implement-queue` already enforces distinct
 reviewers).
 
-1. Read `../../docs/pipeline-protocol.md` for run discovery, gating, and
-   frontmatter conventions.
+1. Read only these sections of `../../docs/pipeline-protocol.md`:
+   "Runs and run directories", "Soft gating", "Artifact frontmatter",
+   and "Fail-closed roll-up" (do not load the whole file).
 
 2. **Soft gate.** Predecessor artifact: `verification.md`. Run
    `python3 <this skill's directory>/../../tools/pipeline.py gate <run-dir> review`.

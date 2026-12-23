@@ -13,8 +13,10 @@ lives in the user's head, not in the codebase.
 
 ## Process
 
-1. Read `../../docs/pipeline-protocol.md` for run discovery, gating, scale,
-   and frontmatter conventions.
+1. Read only these sections of `../../docs/pipeline-protocol.md`:
+   "Runs and run directories", "Soft gating", "Run scale",
+   "Artifact frontmatter", and "The UX Design conditional" (do not load
+   the whole file).
 
 2. **Soft gate.** Predecessor artifact: `idea.md`. Run
    `python3 <this skill's directory>/../../tools/pipeline.py gate <run-dir> prd`

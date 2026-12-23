@@ -15,8 +15,9 @@ trade-off exists. Technical design only: no UX (upstream), no scheduling
 
 ## Process
 
-1. Read `../../docs/pipeline-protocol.md` for run discovery, gating, and
-   frontmatter conventions.
+1. Read only these sections of `../../docs/pipeline-protocol.md`:
+   "Runs and run directories", "Soft gating", and
+   "Artifact frontmatter" (do not load the whole file).
 
 2. **Soft gate.** Predecessor artifacts: `prd.md`, plus `ux.md` when the PRD
    says `ux: required` — or, in a maintenance run (`re-entry: architect`),
