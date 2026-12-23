@@ -1,7 +1,7 @@
 # idea-to-prod
 
 A multi-harness plugin of lifecycle-pipeline skills (Claude Code primary;
-Antigravity, Codex, Grok and oh-my-pi supported) that guide work from a raw
+Antigravity, Codex, Grok, OpenCode and oh-my-pi supported) that guide work from a raw
 idea all the way to production. Each stage produces an artifact the next stage
 consumes; the artifacts themselves are the pipeline state.
 
@@ -75,6 +75,24 @@ omp --skill ./skills/skills/next   # or add the cloned dir as a Pi package
 Fallbacks: omp inherits `.claude` skills on first run, or copy `skills/*` into
 `~/.pi/agent/skills/`.
 
+**OpenCode (`opencode`):** installs every skill standalone from this repo's
+generated `npx` branch via the [skills CLI](https://github.com/vercel-labs/skills)
+([ADR-0120](docs/adr/0120-skills-cli-installs-from-a-generated-branch.md)) — no
+extra tracked plugin manifest:
+
+```
+npx skills add mattbutlerengineering/skills#npx -a opencode
+```
+
+OpenCode discovers standalone skills under `.opencode/skills/` or
+`.agents/skills/`. Keep the generated `idea-to-prod-runtime` skill installed
+beside them so plugin-root paths (`docs/pipeline-protocol.md` and `tools/`)
+resolve. Invoke `/next` or ask naturally.
+
+See [`docs/harnesses.md`](docs/harnesses.md) for the full five-harness matrix
+(install paths, discovery surfaces, dispatch fallbacks, known limits, and
+recorded smoke checks).
+
 **Other agents (`npx skills`):** the third-party
 [skills CLI](https://github.com/vercel-labs/skills) installs every skill
 into Cursor, Windsurf and the other agents it supports (and also works
@@ -103,7 +121,7 @@ third-party tools, MCP servers, or other plugins required.
 
 Two ways in:
 
-- **Guided:** invoke `/next` (Claude Code, Antigravity, Grok), `$next`
+- **Guided:** invoke `/next` (Claude Code, Antigravity, Grok, OpenCode), `$next`
   (Codex), or `/skill:next` (omp).
   On Grok, a name that collides with a built-in stays available as
   `/idea-to-prod:next`. It reads your repo's artifact state, tells you where
