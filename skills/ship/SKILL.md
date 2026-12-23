@@ -15,8 +15,9 @@ branch.
 
 ## Process
 
-1. Read `../../docs/pipeline-protocol.md` for run discovery, gating, and
-   frontmatter conventions.
+1. Read only these sections of `../../docs/pipeline-protocol.md`:
+   "Runs and run directories", "Soft gating", "Artifact frontmatter",
+   and "The Ship outcome" (do not load the whole file).
 
 2. **Soft gate.** Predecessor artifact: `review.md` with no unfixed critical
    findings. Run

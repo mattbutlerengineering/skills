@@ -12,8 +12,9 @@ the user's head at this stage, so this skill interviews — it does not draft.
 
 ## Process
 
-1. Read `../../docs/pipeline-protocol.md` for run discovery, scale, and
-   frontmatter conventions.
+1. Read only these sections of `../../docs/pipeline-protocol.md`:
+   "Runs and run directories", "Run scale", and "Artifact frontmatter"
+   (do not load the whole file).
 
 2. **Establish scale.** Is this a new product (product run, artifacts at
    `docs/`) or a feature of an existing one (feature run, artifacts at

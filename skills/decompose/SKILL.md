@@ -13,8 +13,9 @@ architecture contains the answers; the user reviews the cut lines.
 
 ## Process
 
-1. Read `../../docs/pipeline-protocol.md` for run discovery, gating, and
-   frontmatter conventions.
+1. Read only these sections of `../../docs/pipeline-protocol.md`:
+   "Runs and run directories", "Soft gating", and
+   "Artifact frontmatter" (do not load the whole file).
 
 2. **Soft gate.** Predecessor artifact: `architecture.md`. Run
    `python3 <this skill's directory>/../../tools/pipeline.py gate <run-dir> decompose`.

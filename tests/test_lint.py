@@ -1946,6 +1946,111 @@ class TestProtocol(CheckerTreeTest):
              "no pull request lives"])
 
 
+class TestProtocolSections(CheckerTreeTest):
+    """Section-scoped loading of docs/pipeline-protocol.md (#2526): every
+    cited section heading exists (outside fenced code blocks), and no
+    skill reverts to an unscoped `Read ../../docs/pipeline-protocol.md`."""
+
+    def seed(self, slug, body):
+        (self.root / "skills" / slug / "SKILL.md").write_text(
+            f"---\nname: {slug}\ndescription: d\n{SKILL_METADATA}---\n\n{body}",
+            encoding="utf-8")
+
+    def test_valid_section_list_and_inline_ref_pass(self):
+        self.seed(
+            "prd",
+            "1. Read only these sections of `../../docs/pipeline-protocol.md`:\n"
+            '   "Artifacts are the state" and "Maintenance-run orientation"\n'
+            "   (do not load the whole file).\n"
+            f'2. Follow the protocol\'s "{lint.IN_FLIGHT_HEADING}" section.\n',
+        )
+        self.assertEqual(lint.check_protocol_sections(self.root), [])
+
+    def test_wrapped_heading_name_is_normalized_and_passes(self):
+        self.seed(
+            "prd",
+            "1. Read only these sections of `../../docs/pipeline-protocol.md`:\n"
+            '   "Artifacts are the\n   state".\n'
+            '2. See the protocol\'s "Maintenance-run\n   orientation" section.\n',
+        )
+        self.assertEqual(lint.check_protocol_sections(self.root), [])
+
+    def test_missing_section_heading_in_list_is_flagged(self):
+        self.seed(
+            "prd",
+            "1. Read only these sections of `../../docs/pipeline-protocol.md`:\n"
+            '   "Artifacts are the state" and "No such heading".\n',
+        )
+        self.assertEqual(
+            lint.check_protocol_sections(self.root),
+            ["skills/prd/SKILL.md cites unknown docs/pipeline-protocol.md "
+             "heading 'No such heading'"],
+        )
+
+    def test_missing_inline_protocol_heading_is_flagged(self):
+        self.seed(
+            "implement",
+            'See the protocol\'s "Where the breakdown lives" rule.\n',
+        )
+        self.assertEqual(
+            lint.check_protocol_sections(self.root),
+            ["skills/implement/SKILL.md cites unknown "
+             "docs/pipeline-protocol.md heading "
+             "'Where the breakdown lives'"],
+        )
+
+    def test_comment_inside_fenced_code_block_is_not_a_heading(self):
+        proto = self.root / "docs" / "pipeline-protocol.md"
+        proto.write_text(
+            proto.read_text(encoding="utf-8")
+            + "\n```yaml\n# fake comment heading\n```\n",
+            encoding="utf-8",
+        )
+        self.seed(
+            "prd",
+            "1. Read only these sections of `../../docs/pipeline-protocol.md`:\n"
+            '   "fake comment heading".\n',
+        )
+        self.assertEqual(
+            lint.check_protocol_sections(self.root),
+            ["skills/prd/SKILL.md cites unknown docs/pipeline-protocol.md "
+             "heading 'fake comment heading'"],
+        )
+
+    def test_unscoped_read_is_flagged(self):
+        self.seed(
+            "idea",
+            "1. Read `../../docs/pipeline-protocol.md` for run discovery.\n",
+        )
+        self.assertEqual(
+            lint.check_protocol_sections(self.root),
+            ["skills/idea/SKILL.md reads docs/pipeline-protocol.md without "
+             "naming sections"],
+        )
+
+    def test_absent_doc_belongs_to_check_protocol(self):
+        (self.root / "docs" / "pipeline-protocol.md").unlink()
+        self.seed(
+            "prd",
+            "1. Read only these sections of `../../docs/pipeline-protocol.md`:\n"
+            '   "Anything".\n',
+        )
+        self.assertEqual(lint.check_protocol_sections(self.root), [])
+
+    def test_real_repo_passes_and_stage_skills_scope_protocol_reads(self):
+        self.assertIn(lint.check_protocol_sections, lint.CHECKERS)
+        self.assertEqual(lint.check_protocol_sections(ROOT), [])
+        for slug in list(STAGES) + list(MAINTENANCE_STAGES) + ["next", "autorun"]:
+            text = (ROOT / "skills" / slug / "SKILL.md").read_text(
+                encoding="utf-8")
+            with self.subTest(slug=slug):
+                self.assertIsNotNone(
+                    lint.PROTOCOL_SECTIONS_BLOCK.search(text),
+                    f"skills/{slug}/SKILL.md must cite specific sections of "
+                    "docs/pipeline-protocol.md",
+                )
+
+
 class TestEvals(CheckerTreeTest):
     def test_invalid_expected_and_thin_coverage(self):
         data = json.loads(

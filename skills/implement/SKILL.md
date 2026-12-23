@@ -9,13 +9,16 @@ metadata:
 
 Work through the run's breakdown item by item, test-first — `breakdown.md`,
 or in a maintenance run with `re-entry: implement` every unfenced
-checkbox in `defect.md`, whatever section holds it (the protocol's
-"Where the breakdown lives"). This stage produces no
+checkbox in `defect.md`, whatever section holds it (see "Where the
+breakdown lives" under the protocol's "Maintenance-run orientation"
+section). This stage produces no
 document — the code is the artifact, and progress is the checkboxes.
 
 ## Process
 
-1. Read `../../docs/pipeline-protocol.md` for run discovery and gating.
+1. Read only these sections of `../../docs/pipeline-protocol.md`:
+   "Runs and run directories", "Soft gating", and
+   "Maintenance-run orientation" (do not load the whole file).
 
 2. **Soft gate.** Predecessor artifact: `breakdown.md` — or, in a
    maintenance run with `re-entry: implement`, `defect.md` with its

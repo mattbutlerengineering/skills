@@ -1217,6 +1217,90 @@ def check_protocol_tables(root):
     return problems
 
 
+PROTOCOL_HEADING_LINE = re.compile(r"^#{1,6}\s+(.+?)\s*#*\s*$")
+PROTOCOL_FENCE_LINE = re.compile(r"^\s*(`{3,}|~{3,})")
+PROTOCOL_SECTIONS_BLOCK = re.compile(
+    r"sections?\s+of\s+`(?:(?:\.\./)+)?docs/pipeline-protocol\.md`\s*:\s*"
+    r"((?:\"[^\"]+\"\s*(?:,\s*(?:and\s+)?|\band\s+)?)+)",
+    re.S,
+)
+PROTOCOL_QUOTED_REF = re.compile(r"protocol's\s+\"([^\"]+)\"")
+PROTOCOL_UNSCOPED_READ = re.compile(
+    r"\bread\s+`(?:(?:\.\./)+)?docs/pipeline-protocol\.md`",
+    re.I,
+)
+QUOTED_HEADING = re.compile(r'"([^"]+)"')
+
+
+def _strip_fences(text):
+    """Lines of TEXT outside fenced code blocks (` ``` ` or `~~~`)."""
+    kept = []
+    fence = None
+    for line in text.splitlines():
+        match = PROTOCOL_FENCE_LINE.match(line)
+        if match:
+            marker = match.group(1)
+            if fence is None:
+                fence = marker
+            elif marker[0] == fence[0] and len(marker) >= len(fence):
+                fence = None
+            continue
+        if fence is None:
+            kept.append(line)
+    return "\n".join(kept)
+
+
+def _protocol_headings(text):
+    """Every normalized markdown heading text in docs/pipeline-protocol.md,
+    ignoring lines inside fenced code blocks (such as `# comment` lines in
+    the YAML frontmatter example)."""
+    headings = set()
+    for line in _strip_fences(text).splitlines():
+        match = PROTOCOL_HEADING_LINE.match(line)
+        if match:
+            headings.add(" ".join(match.group(1).split()))
+    return headings
+
+
+def check_protocol_sections(root):
+    """Every docs/pipeline-protocol.md heading cited by a skill's SKILL.md
+    actually exists, and no skill reverts to an unscoped
+    `Read ../../docs/pipeline-protocol.md` (#2526). Absent doc is
+    check_protocol's finding, not repeated here."""
+    proto = root / "docs" / "pipeline-protocol.md"
+    if not proto.is_file():
+        return []  # absence already reported by check_protocol
+    headings = _protocol_headings(proto.read_text(encoding="utf-8"))
+    problems = []
+    for slug in list(ALL_SKILLS) + extra_skills(root):
+        path = protocol.skill_path(root, slug)
+        if not path.is_file():
+            continue
+        text = _strip_fences(path.read_text(encoding="utf-8"))
+        label = f"skills/{slug}/SKILL.md"
+        if PROTOCOL_UNSCOPED_READ.search(text):
+            problems.append(
+                f"{label} reads docs/pipeline-protocol.md without naming "
+                "sections"
+            )
+        cited = []
+        for match in PROTOCOL_SECTIONS_BLOCK.finditer(text):
+            cited.extend(QUOTED_HEADING.findall(match.group(1)))
+        cited.extend(PROTOCOL_QUOTED_REF.findall(text))
+        seen = set()
+        for raw in cited:
+            heading = " ".join(raw.split())
+            if heading in seen:
+                continue
+            seen.add(heading)
+            if heading not in headings:
+                problems.append(
+                    f"{label} cites unknown docs/pipeline-protocol.md "
+                    f"heading {heading!r}"
+                )
+    return problems
+
+
 def check_evals(root):
     _, problems = eval_schema.load(root / "evals" / "routing.json",
                                    ALL_SKILLS, label="evals/routing.json")
@@ -1439,7 +1523,8 @@ CHECKERS = (check_manifest, check_plugin_skills,
             check_router, check_router_conditionals,
             check_readme_skills, check_readme_no_orphans,
             check_readme_figure, check_protocol,
-            check_protocol_tables, check_backlog, check_evals,
+            check_protocol_tables, check_protocol_sections,
+            check_backlog, check_evals,
             check_output_evals, check_ledger, check_ledger_no_orphans,
             check_ledger_links, check_ledger_counts)
 

@@ -13,8 +13,9 @@ verdict.
 
 ## Process
 
-1. Read `../../docs/pipeline-protocol.md` for run discovery, gating, and
-   frontmatter conventions.
+1. Read only these sections of `../../docs/pipeline-protocol.md`:
+   "Runs and run directories", "Soft gating", "Artifact frontmatter",
+   and "Fail-closed roll-up" (do not load the whole file).
 
 2. **Soft gate.** Predecessor: the run's breakdown with all items checked
    (`breakdown.md`, or every unfenced checkbox in `defect.md` with
