@@ -70,6 +70,16 @@ arbitrate severity.
      reading of status lines. Each violation is a finding naming its
      ADR id.
 
+   When the diff touches docs, specs, or skills alongside tools or code,
+   also check **doc-vs-code drift** (same evidence bar as **Spec
+   conformance** and **Design**):
+   - Cite both `doc:line` and `code:line` for every reported drift.
+   - Classify each as `Missing implementation`, `Intentional deviation`
+     (must cite commit, ADR, or comment), or `Unexplained deviation`.
+   - Recommend one action: `Code change | Design correction | Accept
+     deviation` — never propose `Code change` for an `Intentional
+     deviation`.
+
 5. **Run the domain passes the diff selects.** Match the changed paths
    against the table in `references/domain-reviewers.md`, and run each
    selected pass from its reference: `references/payments.md`,
