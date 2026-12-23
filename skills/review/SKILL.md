@@ -13,6 +13,12 @@ arbitrate severity.
 
 ## Process
 
+**Fresh-context review.** For interactive `review`, prefer running in a
+fresh zero-context subagent; if reviewing in the authoring session, warn
+explicitly in `review.md` (`## Scope` and `## Verdict`) that the review
+shares the author's context (`implement-queue` already enforces distinct
+reviewers).
+
 1. Read `../../docs/pipeline-protocol.md` for run discovery, gating, and
    frontmatter conventions.
 
@@ -108,6 +114,10 @@ arbitrate severity.
 8. **Write the artifact.** Fill `TEMPLATE.md` (in this skill's directory)
    into the run directory as `review.md` with protocol frontmatter. Record
    what was examined, findings, and the fix/defer decision per finding.
+   For large diffs, order the walkthrough / summary into
+   **importance-ranked chapters** (highest-risk logic, contracts, or
+   security hunks first; mechanical edits, tests, and docs last) so
+   critical hunks aren't skimmed past.
    Validate with
    `python3 <this skill's directory>/../../tools/pipeline.py check-artifact <run-dir>/review.md`.
 

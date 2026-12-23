@@ -65,6 +65,10 @@ architecture contains the answers; the user reviews the cut lines.
 
    (Omit `<run-dir>/prd.md` on maintenance runs.) Then read the draft as the implementer
    who will pick up one item cold, and fix what you find in place:
+   - **Paraphrase First**: before checking terms or slots, restate "What
+     this proposes" and "How the existing system works" in 2–5 sentences
+     as a fresh reader (ideally a zero-context subagent) — catches
+     disconnected sections that checklists miss.
    - No template slot survives: no `<...>` placeholder from `TEMPLATE.md`,
      no TBD or TODO, no "same as the item above". An item that cannot be
      written yet is a design gap (see Rules), not a placeholder.
@@ -76,6 +80,10 @@ architecture contains the answers; the user reviews the cut lines.
      spelling, and every `Blocked by:` names an item that exists, by its
      exact title or its `WO-####` id where rows carry one. A dependency
      that names nothing real orders nothing.
+   - **Zero-design-choice readiness**: confirm no work item forces the
+     implementer to invent a schema, API signature, or error-handling
+     policy. If one does, record it under `## Design gaps found` and route
+     back to Architect.
 
    This check matters most when nobody reviews the cut live: an autorun,
    or a user who accepts the recommended boundaries as-is.
