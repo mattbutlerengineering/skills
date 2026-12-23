@@ -102,6 +102,14 @@ pre-pass, deliberately **not** a gate:
   check`, like the three above. The count is a proxy, not Claude's
   tokenizer: it is valid only for comparing two replies to the same
   prompt. `python3 tools/factory.py voice-grade` is the same tool.
+- `python3 tools/spec_lint.py [root]` — validates optional living product
+  specs under `docs/spec/<product>/<capability>.md` (ADR-0146): layout
+  depth, lowercase kebab-case names, UTF-8 decoding, 16,384-byte UTF-8
+  cap, required `##` sections (`Current shipped behavior`, `Invariants`,
+  `Requirements`), and unique `REQ-` IDs linked to automated test paths.
+  Absent `docs/spec/` reports 0 problems and exits 0; exit 1 on problems,
+  2 on bad usage. Free and offline, outside `make check`.
+  `python3 tools/factory.py spec-lint` is the same tool.
 - `python3 tools/svg_check.py <file.svg> [--embed-width PX]` — refuses a DTD or
   entity without expanding it, names every duplicate id, dangling
   `url(#…)` or `href`, external link and missing root `width`/`height` in

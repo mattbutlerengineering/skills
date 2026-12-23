@@ -39,3 +39,20 @@ ux: required | not-applicable
 ## Open questions
 
 - <Question> — <who/what can answer it>
+
+## Spec deltas (optional)
+
+<!-- Omit when this run does not change a living capability spec under
+     docs/spec/<product>/<capability>.md (ADR-0146). -->
+
+### ADDED
+
+- **REQ-001**: <new shipped behavior> — `<test-path>`
+
+### MODIFIED
+
+- **REQ-001**: <updated shipped behavior> — `<test-path>`
+
+### REMOVED
+
+- **REQ-001**: <retired behavior and reason>
