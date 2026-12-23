@@ -73,7 +73,10 @@ branch.
    — an unattended run's prepare-and-stop default — push the branch,
    open the pull request, and stop there: the artifact records
    `outcome: prepared` and `pending-merge: <PR url>`, and the run stays
-   at Ship until the merge is written back.
+   at Ship until the merge is written back. For any `fix:` PR, put a
+   line starting with `Fixes-PR: #<pr>` (when repairing a prior PR's
+   regression) or `Fixes-PR: none` (for a standalone fix) in the PR
+   body so `escape_rate` does not fall back to file-overlap guessing.
 
 6. **Post-release.** Check the shipped thing actually works where users get
    it (smoke check the deployed surface, install the published package).

@@ -21,9 +21,13 @@ Every worker prompt carries:
    list the skipped repo-wide check under `not verified locally`
    (item 10) for CI.
 5. Push the branch and open a PR with `Closes #<N>`; confirm its base is
-   `main`. End the PR body with the line `Driver: implement-queue`, which
-   marks the PR as queue-driven; Phase 0 step 3 reads the `Driver:` line
-   to tell this queue's PRs from another driver's. Never merge.
+   `main`. For any `fix:` PR, put a line starting with
+   `Fixes-PR: #<pr>` (when repairing a prior PR's regression) or
+   `Fixes-PR: none` (for a standalone fix) in the PR body so
+   `escape_rate` does not fall back to file-overlap guessing. End the PR
+   body with the line `Driver: implement-queue`, which marks the PR as
+   queue-driven; Phase 0 step 3 reads the `Driver:` line to tell this
+   queue's PRs from another driver's. Never merge.
 6. Never commit secrets or credentials; validate external input at
    boundaries; an existing vulnerability found on the way is fixed first.
 7. Run every subprocess in the foreground under a time bound
