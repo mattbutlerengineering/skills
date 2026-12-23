@@ -26,11 +26,15 @@ maintenance run.
 **Run discovery:** candidate run directories are `docs/` plus every
 `docs/features/*/` and every `docs/fixes/*/`. A run is *complete* when
 `retro.md` exists and carries its population line (The Operate
-population, below), or when it was compacted to `summary.md` (below the
-orientation table); *active* when it has at least one artifact and is
-not complete. If the user named a feature or fix, use (or create) its directory.
-If exactly one run is active, use it. Otherwise, list the candidates and ask
-which one.
+population, below), when it was compacted to `summary.md` (below the
+orientation table), or when `release.md` exists with a reached outcome
+(ADR-0147; `outcome: released`, `outcome: rolled-back`, or a legacy
+`release.md` with no `outcome:` — see The Ship outcome, below); *active*
+when it has at least one artifact and is not complete. A shipped run
+with no `retro.md` leaves active discovery while remaining available for
+post-launch Operate (`pipeline.py orient --awaiting-retro`). If the user
+named a feature or fix, use (or create) its directory. If exactly one
+run is active, use it. Otherwise, list the candidates and ask which one.
 
 ### Work already in flight
 
@@ -132,6 +136,11 @@ stage is missing (ADR-0102, The Operate population below). Without a
 complete too: it is a finished run that `operate` compacted, its stage
 artifacts deleted and kept in git history (#2058). The product run at
 `docs/` is never compacted, so a `docs/summary.md` decides nothing.
+Without a `retro.md` or `summary.md`, a reached `release.md`
+(`outcome: released`, `outcome: rolled-back`, or legacy `release.md`
+with no `outcome:`) completes delivery and removes the run from active
+discovery, even if an earlier stage has a gap (ADR-0147); Operate runs
+post-launch on demand once real usage exists.
 
 ### Commit at the stage boundary
 
@@ -179,7 +188,10 @@ without release authorization, and is waiting on a pull request the
 artifact names as `pending-merge: <PR url>`. Only a reached outcome
 completes the stage: `prepared` leaves Ship pending, as does any value
 outside that vocabulary, while a `release.md` with no `outcome:` field
-predates the field and still counts as complete.
+predates the field and still counts as complete. A reached outcome also
+completes delivery and takes the run out of active discovery so shipped
+runs do not stay active waiting on post-launch feedback (ADR-0147);
+`operate` runs on demand once usage exists.
 
 Nothing in orientation reads the forge — the tables read files
 (ADR-0100). So a prepared release is written back by whoever next

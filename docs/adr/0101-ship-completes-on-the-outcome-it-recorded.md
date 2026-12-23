@@ -1,6 +1,6 @@
 # Ship completes on the outcome it recorded, not on release.md existing
 
-- Status: provisional
+- Status: provisional (amended by ADR-0147: a reached outcome completes delivery)
 - Date: 2026-10-15
 
 Amends ADR-0021's completion rule for one stage. "Complete when: file

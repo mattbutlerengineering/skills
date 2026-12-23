@@ -102,8 +102,10 @@ branch.
    protocol's "The Ship outcome" section defines them. Validate with
    `python3 <this skill's directory>/../../tools/pipeline.py check-artifact <run-dir>/release.md`.
 
-8. **Hand off.** Next stage is Operate once `outcome:` is `released` or
-   `rolled-back`; with `outcome: prepared` the run stays at Ship until the
+8. **Hand off.** Delivery is complete once `outcome:` is `released` or
+   `rolled-back` and the run leaves the active queue (ADR-0147); next
+   stage is Operate on demand once there is real usage to reflect on.
+   With `outcome: prepared` the run stays active at Ship until the
    merge is written back (step 5). Commit the artifact on the run's
    branch — the protocol's "Commit at the stage boundary" section owns the
    rule and the commit subject.

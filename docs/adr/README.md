@@ -167,3 +167,4 @@ the canonical vocabulary.
 | [0144](0144-antigravity-and-codex-supported-harnesses.md) | Antigravity and Codex are supported harnesses (Claude primary) | accepted |
 | [0145](0145-retire-work-order-factory-subsystem.md) | Retire the zero-traffic work-order and factory stamping subsystem | accepted |
 | [0146](0146-living-product-spec-and-delta-merge.md) | Lightweight living product spec and delta-merge convention | accepted |
+| [0147](0147-delivery-completes-at-ship.md) | Delivery completes at Ship; Operate is post-launch | accepted |

@@ -1,6 +1,6 @@
 # A retro counts its population, and a run is complete once it has
 
-- Status: provisional
+- Status: provisional (amended by ADR-0147: a reached release.md completes delivery before Operate runs)
 - Date: 2026-10-16
 
 Amends ADR-0021's run-complete rule. "A run is complete when retro.md

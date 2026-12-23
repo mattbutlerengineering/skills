@@ -19,7 +19,7 @@ import reap_worktrees
 
 LABEL = "pipeline"
 USAGE = """pipeline: usage:
-  python3 tools/pipeline.py orient [root] [--run <dir>] [--json]
+  python3 tools/pipeline.py orient [root] [--run <dir>] [--awaiting-retro] [--json]
   python3 tools/pipeline.py gate <run-dir> <stage> [--json]
   python3 tools/pipeline.py boundary <run-dir> <stage> [--json]
   python3 tools/pipeline.py backlog list [root] [--json]
@@ -132,6 +132,7 @@ def _orient_one(root, run_dir):
         "dir": run_dir.relative_to(root).as_posix() if run_dir != root else ".",
         "next_stage": nxt,
         "complete": nxt == "complete",
+        "retro_pending": protocol.retro_pending(run_dir),
         "compacted": protocol._compacted(run_dir) and not (run_dir / "retro.md").is_file(),
         "stages": states,
         "progress": {"done": done, "total": total, "file": bpath.name} if total else None,
@@ -149,7 +150,7 @@ def _unclaimed_backlog(root):
     return [e for e in protocol.parse_backlog(text) if e["claimed"] is None]
 
 
-def orient(root, run_arg=None):
+def orient(root, run_arg=None, awaiting_retro=False):
     """(model, problems) for orient."""
     root = Path(root).resolve()
     if run_arg is not None:
@@ -160,13 +161,23 @@ def orient(root, run_arg=None):
             return None, [f"{LABEL}: run directory {run_arg} does not exist"]
         repo_root = _find_repo_root(rdir)
         entry = _orient_one(repo_root, rdir)
-        model = {"repo": repo_root.name, "runs": [entry], "complete_skipped": 0, "unclaimed_seeds": []}
+        awaiting = [entry] if (entry["complete"] and entry["retro_pending"]) else []
+        model = {
+            "repo": repo_root.name,
+            "runs": [entry],
+            "complete_skipped": 0,
+            "awaiting_retro_count": len(awaiting),
+            "unclaimed_seeds": [],
+        }
+        if awaiting_retro:
+            model["awaiting_retro"] = awaiting
         if entry["complete"]:
             model["unclaimed_seeds"] = _unclaimed_backlog(repo_root)
         return model, []
     if not (root / "docs").is_dir():
         return None, [f"{LABEL}: {root} has no docs/ tree"]
     active = []
+    awaiting = []
     complete_count = 0
     problems = []
     for rdir in kp.run_dirs(root):
@@ -181,21 +192,30 @@ def orient(root, run_arg=None):
             continue
         if entry["complete"]:
             complete_count += 1
+            if entry["retro_pending"]:
+                awaiting.append(entry)
         else:
             active.append(entry)
     model = {
         "repo": root.name,
         "runs": active,
         "complete_skipped": complete_count,
+        "awaiting_retro_count": len(awaiting),
         "unclaimed_seeds": _unclaimed_backlog(root) if not active else [],
     }
+    if awaiting_retro:
+        model["awaiting_retro"] = awaiting
     return model, problems
 
 
 def _print_orient(model):
     runs = model["runs"]
     if not runs:
-        print(f"{LABEL}: no active run(s) ({model['complete_skipped']} complete) — next stage is idea")
+        retro_note = ""
+        count = model.get("awaiting_retro_count", 0)
+        if count:
+            retro_note = f", {count} awaiting retro"
+        print(f"{LABEL}: no active run(s) ({model['complete_skipped']} complete{retro_note}) — next stage is idea")
     for r in runs:
         prog = ""
         if r["progress"]:
@@ -205,6 +225,8 @@ def _print_orient(model):
             pm = r["release"].get("pending_merge") or "(no URL)"
             rel = f" (prepared, pending-merge: {pm})"
         print(f"{LABEL}: {r['ref']} ({r['dir']}) -> {r['next_stage']}{prog}{rel}")
+    for r in model.get("awaiting_retro", []):
+        print(f"{LABEL}: awaiting-retro: {r['ref']} ({r['dir']})")
     seeds = model["unclaimed_seeds"]
     if seeds:
         print(f"{LABEL}: {len(seeds)} unclaimed backlog seed(s):")
@@ -858,6 +880,9 @@ def main(argv):
 
     if cmd == "orient":
         run_arg = None
+        awaiting_retro = "--awaiting-retro" in rest
+        if awaiting_retro:
+            rest.remove("--awaiting-retro")
         if "--run" in rest:
             idx = rest.index("--run")
             if idx + 1 >= len(rest):
@@ -869,7 +894,7 @@ def main(argv):
             print(USAGE)
             return 2
         root = rest[0] if rest else "."
-        model, problems = orient(root, run_arg=run_arg)
+        model, problems = orient(root, run_arg=run_arg, awaiting_retro=awaiting_retro)
         if model is None:
             return cli.report(LABEL, problems)
         _emit(model, as_json, _print_orient)
