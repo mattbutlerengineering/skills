@@ -109,6 +109,25 @@ interviews — it does not draft.
    artifact on the run's branch — the protocol's "Commit at the stage
    boundary" section owns the rule and the commit subject.
 
+## Optional companion tools
+
+`capture` works fully on a bare install — nothing below is required. When
+already installed, these optional tools turn messy bug reports into
+concrete reproduction evidence:
+
+- **`chrome-devtools-mcp`** ([`ChromeDevTools/chrome-devtools-mcp`](https://github.com/ChromeDevTools/chrome-devtools-mcp)):
+  captures live console errors, failing network requests, and DOM/LCP/CLS
+  traces when reproducing UI defects.
+- **`markitdown`** ([`microsoft/markitdown`](https://github.com/microsoft/markitdown)):
+  converts bug-report PDFs, screenshots, or attachments into clean
+  Markdown for `## Reproduction / Evidence`.
+- **`repomix`** ([`yamadashy/repomix`](https://github.com/yamadashy/repomix)):
+  MIT repository packer with token counts for assembling a minimal
+  reproduction slice when handing off a defect to an external reviewer.
+
+**Fallback:** reproduce directly from source, logs, and local test
+commands.
+
 ## Rules
 
 - Capture is an entry stage: it has no predecessor artifact, so there is

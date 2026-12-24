@@ -144,3 +144,18 @@ outside code, run:
     python3 <this skill's directory>/../../tools/voice_grade.py <reply.md>
 
 It exits 0 when clean and 1 when a pattern matches.
+
+## Optional companion tools
+
+`house-voice` works fully on a bare install; nothing below is required.
+When already installed:
+
+- **`i-have-adhd`** ([`ayghri/i-have-adhd`](https://github.com/ayghri/i-have-adhd)):
+  MIT cross-harness structured brevity rules (live `codex exec` A/B
+  measured **−50.0% output tokens**, **−43.6% latency**, PR-diff verdict
+  moved from line 26 to line 1) for users who want a standalone
+  installable brevity profile alongside or outside `house-voice`'s Claude
+  output style.
+
+**Fallback:** use `house-voice` and `tools/voice_grade.py` alone on a bare
+install.

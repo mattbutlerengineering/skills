@@ -155,6 +155,15 @@ pass:
   Apache-2.0 scanner for diffs that add or modify third-party `SKILL.md`
   files or prompt assets, checking for prompt-injection and supply-chain
   payloads.
+- **`code-review`** ([`anthropics/claude-plugins-official`](https://github.com/anthropics/claude-plugins-official/tree/main/plugins/code-review)):
+  Apache-2.0 Claude Code plugin running 4 parallel review agents with
+  confidence scoring.
+- **`pr-review-toolkit`** ([`anthropics/claude-plugins-official`](https://github.com/anthropics/claude-plugins-official/tree/main/plugins/pr-review-toolkit)):
+  Apache-2.0 Claude Code plugin adding 6 dimension-specific lenses (silent
+  failures, type design, test/comment quality) beside the seven passes.
+- **`brooks-lint`** ([`hyhmrright/brooks-lint`](https://github.com/hyhmrright/brooks-lint)):
+  MIT maintainability and design-decay reviewer complementing the **Design**
+  pass (never replaces correctness or security review).
 
 **Fallback:** complete the Security pass manually from the diff. Record
 scanner findings as observed evidence only when the tool actually ran.

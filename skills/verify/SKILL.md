@@ -83,6 +83,13 @@ mechanical verification:
   when behavior mutates (catches vacuous tests behind high line coverage).
   **Fallback:** rely on the existing test suite and note that mutation
   testing was not run.
+- **`chrome-devtools-mcp`** ([`ChromeDevTools/chrome-devtools-mcp`](https://github.com/ChromeDevTools/chrome-devtools-mcp)):
+  Apache-2.0 MCP server for frontend performance, Core Web Vitals
+  (LCP/CLS), console/network errors, and Lighthouse verification on web
+  apps.
+- **`playwright-cli`** ([`microsoft/playwright-cli`](https://github.com/microsoft/playwright-cli)):
+  Apache-2.0 plain-shell browser verification when a harness cannot run
+  MCP servers or loads MCP tool schemas eagerly.
 
 ## Rules
 

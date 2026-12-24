@@ -142,6 +142,13 @@ required. When already installed:
   Apache-2.0 scanner for checking authored or adapted `SKILL.md` folders
   for accidental prompt-injection patterns and supply-chain payloads
   during validation.
+- **`promptfoo`** ([`promptfoo/promptfoo`](https://github.com/promptfoo/promptfoo)):
+  MIT declarative, CI-gated eval assertions over prompts and skill outputs
+  (note: the red-team half requires vendor endpoints; use the eval half
+  locally or in CI).
+- **`agentlint`** ([`mauhpr/agentlint`](https://github.com/mauhpr/agentlint)):
+  MIT static linter for agent instruction files (`CLAUDE.md`, `AGENTS.md`,
+  `SKILL.md`) catching structural issues early.
 
 **Fallback:** rely on `tools/lint.py`, `tools/trigger_eval.py --offline`,
 `tools/kb.py drift`, and manual review.
