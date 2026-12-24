@@ -49,6 +49,7 @@ import eval_schema
 import protocol
 from protocol import ALL_SKILLS, read_frontmatter
 
+# one-owner: release_due.ROOT (ADR-0061) — independent root-only CLI entrypoint resolving its own repo root
 ROOT = Path(__file__).resolve().parent.parent
 
 

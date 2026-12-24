@@ -139,6 +139,7 @@ def _plugin(root):
     return data if isinstance(data, dict) else {}
 
 
+# one-owner: lint._author_name (ADR-0061) — independent root-only tool reading plugin manifest author.name
 def _author(plugin):
     """plugin.json's author.name, the runtime skill's metadata.author
     (#1785, matching lint's check_skill_authors), or None."""

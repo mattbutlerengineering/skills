@@ -40,6 +40,7 @@ _BLOCKED_BY = re.compile(r"blocked by:[ \t]*([^(\n]*)", re.IGNORECASE)
 # talks about "a `blocked by:` clause" names no edge).
 _BLOCKED_SUB = re.compile(r"^\s*[-*+]\s+blocked by:[ \t]*([^(\n]*)",
                           re.IGNORECASE | re.MULTILINE)
+# one-owner: voice_grade._INLINE (ADR-0061) — independent single-purpose offline grader with no shared seam
 _CODE_SPAN = re.compile(r"`[^`\n]*`")
 _CLAUSE = re.compile(r"[^(\n]*")
 _BOLD = re.compile(r"\*\*(.*?)\*\*")

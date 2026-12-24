@@ -60,6 +60,7 @@ from pathlib import Path
 # decodes strictly: a Latin-1 file at a ref, a non-UTF-8 path from
 # `diff -z`); callers turn that into a label-prefixed problem string
 # instead of a traceback.
+# one-owner: release_due.FAILURES (ADR-0091) — release_due is root-only and avoids importing mirrored cli.py
 CLI_FAILURES = (subprocess.CalledProcessError, subprocess.TimeoutExpired,
                 OSError, UnicodeDecodeError)
 

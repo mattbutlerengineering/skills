@@ -180,6 +180,7 @@ def check_grok_marketplace(root):
     return problems
 
 
+# one-owner: npx_bundle._author (ADR-0061) — independent root-only tool reading plugin manifest author.name
 def _author_name(data):
     author = data.get("author") if isinstance(data, dict) else None
     name = author.get("name") if isinstance(author, dict) else None

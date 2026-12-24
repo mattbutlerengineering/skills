@@ -24,6 +24,7 @@ import sys
 from pathlib import Path
 
 
+# one-owner: trigger_eval.ROOT (ADR-0061) — independent root-only CLI entrypoint resolving its own repo root
 ROOT = Path(__file__).resolve().parent.parent
 PLUGIN = ".claude-plugin/plugin.json"
 PLUGIN_MIRRORS = (".antigravity-plugin/plugin.json",
@@ -38,6 +39,7 @@ RECORD = "\x1e"
 VERSION = re.compile(r'("version"\s*:\s*")([^"]*)(")')
 SEMVER = re.compile(r"(\d+)\.(\d+)\.(\d+)")
 FEAT = re.compile(r"feat(\([^)]*\))?!?:")
+# one-owner: cli.CLI_FAILURES (ADR-0091) — release_due is root-only and avoids importing mirrored cli.py
 FAILURES = (subprocess.CalledProcessError, subprocess.TimeoutExpired,
             OSError, UnicodeDecodeError)
 

@@ -115,6 +115,7 @@ def run_identity(root, run_dir):
     return ref, kind, slug
 
 
+# one-owner: assembly_line._history (ADR-0061) — defines the {stage, state} ladder dicts consumed by assembly_line._history
 def run_entry(root, run_dir):
     """One run as the model's contract fields — active here, and any
     run for assembly_line, which places completed runs too. Raises

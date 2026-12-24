@@ -39,6 +39,7 @@ OVERLAP = ("intervals overlap: not distinguishable "
            "(descriptive, not a significance test)")
 SEPARATE = ("intervals do not overlap "
             "(descriptive, not a significance test)")
+# one-owner: kb.ISO_DATE (ADR-0061) — independent tool; sharing a one-line date regex adds unnecessary coupling
 DAY = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 PLUGIN_NAME = re.compile(r"^\d{4}-\d{2}-\d{2}(?:-(?:[2-9]|[1-9]\d+))?$")
 

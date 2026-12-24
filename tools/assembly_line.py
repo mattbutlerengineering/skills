@@ -63,6 +63,7 @@ def _artifact_day(path):
         return None
 
 
+# one-owner: board.run_entry (ADR-0061) — consumes the {stage, state} ladder dicts emitted by board.run_entry
 def _history(run_dir, ladder, status, fallback_day):
     """Station arrivals in belt order. The run enters its first station
     on that station's artifact date and reaches each later station on

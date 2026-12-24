@@ -41,6 +41,7 @@ LABEL = "goal"
 WINDOW = 1000
 HINDSIGHT = 14
 SUNSET_DAYS = 60
+# one-owner: trace.DAY (ADR-0061) — independent tool; sharing a one-line date regex adds unnecessary coupling
 DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 SHIPPED_PREFIXES = ("skills/", ".claude-plugin/", ".antigravity-plugin/",
                     ".codex-plugin/", ".agents/",

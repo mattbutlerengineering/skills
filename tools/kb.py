@@ -44,6 +44,7 @@ from protocol import read_frontmatter
 
 LABEL = "kb"
 KB_DIR = Path("docs") / "kb"
+# one-owner: md_claims.AGENT_FILES (ADR-0061) — independent standalone shipped tool with no shared seam
 TARGETS = ("CLAUDE.md", "AGENTS.md", "GEMINI.md")
 # Bytes of the whole managed block, markers included. It is paid on every
 # turn of every session, so it is held to the ~2KB the evidence prices
@@ -60,6 +61,7 @@ OPTIONAL_VALUE = ("related",)
 # checked-against; checked-against alone records where a claim was
 # verified and never ages.
 AGE_FIELDS = ("checked-against", "checked", "max-age")
+# one-owner: eval_trends.DAY (ADR-0061) — independent tool; sharing a one-line date regex adds unnecessary coupling
 ISO_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 # Nine digits keeps int() and timedelta in range; a longer value is
 # reported as malformed, never parsed.
