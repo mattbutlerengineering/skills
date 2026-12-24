@@ -1633,6 +1633,76 @@ def lint(root):
                                      for p in checker(root)]
 
 
+def budget_report(root):
+    """Structured headroom report reusing SKILL_BODY_BUDGET,
+    DESCRIPTION_BUDGET, and DESCRIPTION_TOTAL_BYTE_BUDGET."""
+    skills = []
+    descriptions = []
+    total_desc_bytes = 0
+    for slug in list(ALL_SKILLS) + extra_skills(root):
+        path = protocol.skill_path(root, slug)
+        if not path.is_file():
+            continue
+        size = len(path.read_bytes())
+        skills.append({
+            "slug": slug,
+            "bytes": size,
+            "pct": round(size * 100.0 / SKILL_BODY_BUDGET, 1),
+            "headroom": SKILL_BODY_BUDGET - size,
+            "over": size > SKILL_BODY_BUDGET,
+        })
+        fields = protocol.read_frontmatter(path)
+        desc = (fields or {}).get("description")
+        if isinstance(desc, str):
+            desc_bytes = len(desc.encode("utf-8"))
+            total_desc_bytes += desc_bytes
+            descriptions.append({
+                "slug": slug,
+                "chars": len(desc),
+                "bytes": desc_bytes,
+                "over": len(desc) > DESCRIPTION_BUDGET,
+            })
+    skills.sort(key=lambda r: (-r["bytes"], r["slug"]))
+    descriptions.sort(key=lambda r: (-r["bytes"], r["slug"]))
+    desc_over = total_desc_bytes > DESCRIPTION_TOTAL_BYTE_BUDGET
+    ok = (
+        not desc_over
+        and all(not s["over"] for s in skills)
+        and all(not d["over"] for d in descriptions)
+    )
+    return {
+        "skill_body_ceiling": SKILL_BODY_BUDGET,
+        "skills": skills,
+        "description_char_ceiling": DESCRIPTION_BUDGET,
+        "description_total_ceiling": DESCRIPTION_TOTAL_BYTE_BUDGET,
+        "description_total_bytes": total_desc_bytes,
+        "description_headroom_bytes": DESCRIPTION_TOTAL_BYTE_BUDGET - total_desc_bytes,
+        "description_pct": round(total_desc_bytes * 100.0 / DESCRIPTION_TOTAL_BYTE_BUDGET, 1),
+        "description_over": desc_over,
+        "top_descriptions": descriptions,
+        "ok": ok,
+    }
+
+
+def _print_budget_report(data):
+    print(
+        f"lint budgets: startup descriptions {data['description_total_bytes']}/"
+        f"{data['description_total_ceiling']} bytes ({data['description_pct']}%, "
+        f"headroom {data['description_headroom_bytes']} bytes)"
+    )
+    print(f"lint budgets: SKILL.md compaction ceiling {data['skill_body_ceiling']} bytes")
+    for s in data["skills"]:
+        flag = " OVER" if s["over"] else ""
+        print(
+            f"  {s['slug']:<22} {s['bytes']:>6} B  ({s['pct']:>5.1f}%, "
+            f"headroom {s['headroom']:>6} B){flag}"
+        )
+    print("lint budgets: top descriptions by UTF-8 bytes:")
+    for d in data["top_descriptions"][:10]:
+        flag = " OVER" if d["over"] else ""
+        print(f"  {d['slug']:<22} {d['chars']:>4} chars / {d['bytes']:>4} bytes{flag}")
+
+
 def main():
     root = Path(__file__).resolve().parent.parent
     problems = lint(root)
@@ -1644,12 +1714,21 @@ def main():
 
 
 if __name__ == "__main__":
-    if sys.argv[1:] in (["-h"], ["--help"]):
-        print("usage: python3 tools/lint.py (takes no arguments)")
+    argv = sys.argv[1:]
+    if argv in (["-h"], ["--help"]):
+        print("usage: python3 tools/lint.py [--budgets [--json]]")
         sys.exit(0)
-    if sys.argv[1:]:
+    if argv in (["--budgets"], ["--budgets", "--json"], ["--json", "--budgets"]):
+        data = budget_report(Path(__file__).resolve().parent.parent)
+        if "--json" in argv:
+            print(json.dumps(data, indent=2))
+        else:
+            _print_budget_report(data)
+        sys.exit(0 if data["ok"] else 1)
+    if argv:
         # Same refusal factory.py makes for the routed verb: an argument
         # silently dropped would look as if it applied.
-        print("lint: takes no arguments", file=sys.stderr)
+        print("lint: takes no arguments (use --budgets [--json] or --help)",
+              file=sys.stderr)
         sys.exit(2)
     sys.exit(main())
