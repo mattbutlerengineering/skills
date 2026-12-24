@@ -251,6 +251,15 @@ proposals without replacing `docs/kb/` or human promotion:
 - **`markitdown`** ([`microsoft/markitdown`](https://github.com/microsoft/markitdown)):
   converts binary architecture PDFs, Office docs, or decks into clean
   Markdown before proposing KB ingest items.
+- **`hindsight`** ([`hindsightai/hindsight`](https://github.com/hindsightai/hindsight)):
+  MIT (`MEASURED`) Postgres (`pg0`+`pgvector`) retain/recall/reflect
+  memory server across 24 harnesses (22/25 @1, 24/25 @3 recall; flags
+  contradictory facts). Heavy ~1.4 GB footprint — prefer `claude-mem` if
+  Claude-Code-only; `docs/kb/` stays authoritative.
+- **`agentmemory`** ([`rohitg00/agentmemory`](https://github.com/rohitg00/agentmemory)):
+  Apache-2.0 (`MEASURED`) lighter Node MCP memory engine (BM25 + free
+  on-device embeddings + knowledge-graph RRF). Enable on-device
+  embeddings (keyless BM25 matches grep); `docs/kb/` stays authoritative.
 
 **Fallback:** use `tools/kb.py` (`index`, `lint`, `drift`, `harvest`)
 alone on a bare install.

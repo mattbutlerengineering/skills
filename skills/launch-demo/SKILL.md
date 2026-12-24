@@ -167,6 +167,10 @@ When already installed:
 - **Playwright MCP** ([`microsoft/playwright-mcp`](https://github.com/microsoft/playwright-mcp)):
   dry-run and verify live browser flows, selectors, and accessibility
   snapshots before committing Playwright statements to `storyboard.json`.
+- **`agent-browser`** ([`vercel-labs/agent-browser`](https://github.com/vercel-labs/agent-browser)):
+  Apache-2.0 (`RUN`) terse shell CLI over a persistent Chrome daemon for
+  shell-first flow probes (**measured caveat:** ~5.07 s per pointer
+  action; skip `chat` without `AI_GATEWAY_API_KEY`).
 
 **Fallback:** run `tools/launch_demo.py` alone (copy-only when a browser
 or recorder is unavailable).
