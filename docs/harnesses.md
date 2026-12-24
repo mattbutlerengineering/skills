@@ -94,6 +94,18 @@ Distinguishing **repo-verified facts** from **upstream-reported quirks**
     without `CODEX_PROJECT_DIR` / `CODEX_WORKSPACE_ROOT` / `CODEX_CWD`.
   - **`firstmate` note:** `opencode.md` and `omp.md` in `firstmate` were not
     deep-read during the `#2528` survey.
+- **OpenCode Code Mode caveat** (measured in `mattbutlerengineering/ai-tooling#929`
+  on local `opencode v2.5.1` + upstream `v2.6.7` / `1df3dca3`): plain Code Mode
+  (`execute` lazy catalog for MCP/plugin tools) is on by default in OpenCode v2.x
+  and cut total prompt tokens −41.0% vs denying `execute`, while built-in tools
+  only move inside `execute` behind the experimental `full_codemode` flag
+  (deferred for `skills` runs: +21.4% steps / +15.6% total prompt tokens vs
+  plain Code Mode on the small benchmark). Per-tool denies still bind inside
+  `execute`, though `tools.automation.create` remains searchable with
+  `action.type: "shell"` unless `automation_create` is also denied alongside
+  `shell`, and model-level retries of partially-failed scripts can repeat
+  side effects. Escape hatch to pin behavior against future default flips:
+  `"permission": {"execute": "deny"}` in `opencode.json`.
 
 ## Live smoke verification (2026-12-23)
 
