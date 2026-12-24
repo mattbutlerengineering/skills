@@ -327,6 +327,50 @@ command = "$MCP_BIN"
             self.assertIn("package.json", problems[0])
             self.assertIn("./missing-skills", problems[0])
 
+    def test_companion_tools_detection_across_clis_and_mcp_configs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            write(root / ".mcp.json", json.dumps({
+                "mcpServers": {"context7": {"url": "https://example.com/sse"}}
+            }))
+            write(root / ".codex/config.toml", '[mcp_servers.playwright]\ncommand = "python3"\n')
+            write(root / ".agents/mcp_config.json", json.dumps({
+                "mcpServers": {"serena-local": {"command": "python3"}}
+            }))
+            write(root / "opencode.jsonc", '// comment\n{"mcp": {"chrome-devtools": {"type": "local", "command": ["python3"],},}}\n')
+            model, problems = automate_scan.scan(
+                root,
+                which=lambda name: f"/usr/bin/{name}" if name in ("ripwire", "wt", "deepsec", "python3") else None,
+            )
+            self.assertEqual(problems, [])
+            self.assertEqual(
+                model["companion_tools"],
+                {
+                    "installed_cli": ["deepsec", "ripwire", "worktrunk"],
+                    "configured_mcp": ["chrome-devtools-mcp", "context7", "playwright", "serena"],
+                },
+            )
+
+    def test_companion_tools_tolerates_malformed_configs_and_prints_line(self):
+        import io
+        from contextlib import redirect_stdout
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            write(root / ".mcp.json", "{broken")
+            write(root / ".codex/config.toml", "[broken")
+            write(root / "opencode.jsonc", "{/* unclosed")
+            model, _problems = automate_scan.scan(root, which=lambda _name: None)
+            self.assertEqual(
+                model["companion_tools"],
+                {"installed_cli": [], "configured_mcp": []},
+            )
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                automate_scan.main([str(root)])
+            self.assertIn("automate-scan: companion_tools installed=[", buf.getvalue())
+            self.assertIn("] mcp=[]", buf.getvalue())
+
 
 if __name__ == "__main__":
     unittest.main()

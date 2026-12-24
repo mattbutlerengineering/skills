@@ -608,6 +608,72 @@ def _check_makefile_readme(root, problems):
             problems.append(f"{LABEL}: README.md names 'make {tgt}' which is not a target in Makefile")
 
 
+COMPANION_CLI_BINS = (
+    ("codegraph", "codegraph"),
+    ("ripwire", "ripwire"),
+    ("markitdown", "markitdown"),
+    ("deepsec", "deepsec"),
+    ("jscpd", "jscpd"),
+    ("ccusage", "ccusage"),
+    ("abtop", "abtop"),
+    ("codeburn", "codeburn"),
+    ("claude-squad", "claude-squad"),
+    ("worktrunk", "wt"),
+    ("stryker-js", "stryker"),
+    ("promptfoo", "promptfoo"),
+    ("repomix", "repomix"),
+    ("agentlint", "agentlint"),
+    ("nono", "nono"),
+    ("playwright-cli", "playwright-cli"),
+    ("knip", "knip"),
+)
+COMPANION_MCP_KEYS = (
+    ("context7", ("context7",)),
+    ("playwright", ("playwright",)),
+    ("serena", ("serena",)),
+    ("chrome-devtools-mcp", ("chrome-devtools", "chrome_devtools")),
+    ("github-mcp-server", ("github",)),
+)
+
+
+def _detect_companion_tools(root, which):
+    installed_cli = sorted({name for name, binary in COMPANION_CLI_BINS if which(binary)})
+    mcp_keys = set()
+    for rel in (".mcp.json", ".claude/settings.json", ".claude/settings.local.json", ".agents/mcp_config.json"):
+        path = root / rel
+        if not path.is_file():
+            continue
+        data = _peek_json_dict(path)
+        servers = data.get("mcpServers") if data else None
+        if isinstance(servers, dict):
+            mcp_keys.update(str(k) for k in servers)
+    codex_toml = root / ".codex/config.toml"
+    if codex_toml.is_file():
+        try:
+            data = tomllib.loads(codex_toml.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError):
+            data = None
+        servers = data.get("mcp_servers") if isinstance(data, dict) else None
+        if isinstance(servers, dict):
+            mcp_keys.update(str(k) for k in servers)
+    for rel in ("opencode.json", "opencode.jsonc"):
+        path = root / rel
+        if not path.is_file():
+            continue
+        try:
+            data = _parse_jsonc(path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, ValueError, RecursionError):
+            data = None
+        servers = data.get("mcp") if isinstance(data, dict) else None
+        if isinstance(servers, dict):
+            mcp_keys.update(str(k) for k in servers)
+    configured_mcp = sorted({
+        name for name, tokens in COMPANION_MCP_KEYS
+        if any(tok in key.lower() for key in mcp_keys for tok in tokens)
+    })
+    return {"installed_cli": installed_cli, "configured_mcp": configured_mcp}
+
+
 def scan(root, git=None, which=shutil.which, target_cli="all"):
     root = Path(root).resolve()
     git = git or cli.runner("git")
@@ -637,11 +703,13 @@ def scan(root, git=None, which=shutil.which, target_cli="all"):
         _check_grok(root, add_problem)
     if target_cli == "all":
         _check_makefile_readme(root, problems)
+    companion_tools = _detect_companion_tools(root, which)
     return {
         "cli": target_cli,
         "clis": clis,
         "recon": recon,
         "surfaces": surfaces,
+        "companion_tools": companion_tools,
         "problems": problems,
     }, problems
 
@@ -705,6 +773,9 @@ def main(argv):
           f"hooks={len(s['hook_configs'])} agents={len(s['agents'])} skills={len(s['skills'])} "
           f"plugins={len(s['plugins'])} mcp={len(s['mcp_configs'])} "
           f"workflows={len(s['workflows'])} retros={len(s['retros'])}")
+    ct = model["companion_tools"]
+    print(f"{LABEL}: companion_tools installed=[{', '.join(ct['installed_cli'])}] "
+          f"mcp=[{', '.join(ct['configured_mcp'])}]")
     if r["top_churn"]:
         print(f"{LABEL}: top churn: " + ", ".join(f"{c['path']} ({c['commits']})" for c in r["top_churn"][:5]))
     return cli.report(LABEL, problems)
