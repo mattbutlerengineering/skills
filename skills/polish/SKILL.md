@@ -165,6 +165,23 @@ was deliberately left alone; and what could not be verified.
   backlog, or a maintenance run via `capture`. This skill never writes
   the backlog itself.
 
+## Optional companion tools
+
+`polish` works fully on a bare install — nothing below is required. When
+already installed, these optional tools turn visual and web-quality checks
+into measured evidence:
+
+- **Playwright MCP** ([`microsoft/playwright-mcp`](https://github.com/microsoft/playwright-mcp)):
+  renders the surface at 320px/wide viewports, 200% zoom, and
+  keyboard-only navigation using accessibility snapshots and computed
+  styles instead of eyeballing stylesheets.
+- **`web-quality-skills`** ([`addyosmani/web-quality-skills`](https://github.com/addyosmani/web-quality-skills)):
+  on web/UI repos, pairs for Core Web Vitals, performance, SEO, and
+  extended accessibility audits beyond the baseline floor.
+
+**Fallback:** run `tools/ui_audit.py --mode polish` and state on the
+report's first line that the surface was not rendered.
+
 ## Rules
 
 - The brief wins, then the existing system, then this skill's taste. In
