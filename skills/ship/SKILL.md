@@ -110,6 +110,22 @@ branch.
    branch — the protocol's "Commit at the stage boundary" section owns the
    rule and the commit subject.
 
+## Optional companion tools
+
+`ship` works fully on a bare install — nothing below is required. When
+already installed, these optional tools streamline PR triage and conflict
+resolution during Steps 3 and 5:
+
+- **`claude-code-action`** ([`anthropics/claude-code-action`](https://github.com/anthropics/claude-code-action)):
+  optional GitHub Actions workflow for async `@claude` PR review and
+  follow-up fixes once a pull request opens.
+- **`resolving-merge-conflicts`** ([`mattpocock/skills`](https://github.com/mattpocock/skills)):
+  optional intent-preserving conflict resolution (trace both sides,
+  resolve, re-run checks) when rebasing a release branch against moved
+  `main`.
+
+**Fallback:** run standard `git` conflict resolution and normal PR review.
+
 ## Rules
 
 - Never ship on a red verification — route back instead.

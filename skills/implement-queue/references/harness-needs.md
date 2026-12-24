@@ -98,3 +98,19 @@ order, because the ledger then reads low. Under `source: work-orders`,
 a harness without worktree isolation follows the Cloud fallback in
 [references/work-orders.md](work-orders.md#cloud-fallback), not the
 orchestrator-cut worktree.
+
+## Optional companion tools for multi-session supervision
+
+`implement-queue` requires no third-party tools or plugins. When you want
+interactive visibility or async CI triage alongside unattended runs:
+
+- **`claude-squad`** ([`smtg-ai/claude-squad`](https://github.com/smtg-ai/claude-squad)):
+  optional terminal TUI for supervising concurrent worktree agent
+  sessions when you prefer interactive oversight alongside autonomous
+  batches (requires Go and a TTY).
+- **`claude-code-action`** ([`anthropics/claude-code-action`](https://github.com/anthropics/claude-code-action)):
+  optional GitHub Actions workflow for async `@claude` PR review and
+  follow-up triage on queue-opened pull requests.
+
+**Fallback:** rely on `implement-queue`'s built-in subagent/worktree
+dispatch and standard PR checks.

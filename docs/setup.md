@@ -57,3 +57,12 @@ for the optional hooks (`fast-path`, `changed-files`, `verdict`, `reap`,
 To keep non-inferable project facts (invariants, gotchas, ADRs) indexed
 inline in `CLAUDE.md` / `AGENTS.md`, invoke `/knowledge-base` to
 initialize `docs/kb/` and maintain it with `kb.py index` and `kb.py drift`.
+
+## 5. Optional: recommended companion tools
+
+Every skill works on a bare install, so nothing extra is required. When you
+want faster loops, stronger mechanical evidence, or measured token spend,
+see [recommended-tools.md](recommended-tools.md) for Tier-1 verified
+companion tools (`context7`, `codegraph`/`ripwire`, `playwright` MCP,
+`security-guidance`/`deepsec`, `ccusage`, and more), why each is added,
+its measured benefit, multi-CLI setup notes, and deliberate exclusions.
