@@ -6,6 +6,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
 import automate_scan  # noqa: E402
 import cli_contract  # noqa: E402
 
@@ -15,7 +16,21 @@ def write(path, text):
     path.write_text(text, encoding="utf-8")
 
 
-class TestAutomateScan(unittest.TestCase):
+class TestAutomateScan(cli_contract.ReportContract,
+                       cli_contract.CliContract,
+                       unittest.TestCase):
+    summary_line = "automate-scan: 0 problem(s)"
+    usage_fragment = "automate-scan: usage:"
+    bad_argv = ("--bogus",)
+
+    def clean_cli(self):
+        self._clean_tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._clean_tmp.cleanup)
+        return cli_contract.capture(automate_scan.main, [self._clean_tmp.name])
+
+    def run_cli(self, argv):
+        return cli_contract.capture(automate_scan.main, argv)
+
     def test_detects_inert_agent_missing_hook_binary_and_bad_make_target(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -40,6 +55,277 @@ class TestAutomateScan(unittest.TestCase):
             code, out = cli_contract.capture(automate_scan.main, [tmp])
             self.assertEqual(code, 0, out)
             self.assertIn("automate-scan: 0 problem(s)", out)
+
+    def test_detects_all_six_clis_configured_and_installed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            write(root / ".claude/settings.json", "{}\n")
+            write(root / ".codex/config.toml", 'model = "gpt-5"\n')
+            write(root / ".agents/hooks.json", "{}\n")
+            write(root / ".antigravity-plugin/plugin.json", '{"name": "demo"}\n')
+            write(root / "opencode.json", "{}\n")
+            write(root / "skills/demo/SKILL.md", "---\nname: demo\ndescription: d\n---\n")
+            write(root / "package.json", json.dumps({"pi": {"skills": ["./skills"]}}))
+            write(root / ".claude-plugin/marketplace.json", '{"plugins": []}\n')
+
+            installed = {"codex", "agy", "omp"}
+            model, problems = automate_scan.scan(root, which=lambda name: f"/bin/{name}" if name in installed else None)
+            self.assertEqual(problems, [])
+            clis = model["clis"]
+            self.assertEqual(set(clis.keys()), {"claude", "codex", "agy", "opencode", "omp", "grok"})
+            for name in ("claude", "codex", "agy", "opencode", "omp", "grok"):
+                self.assertTrue(clis[name]["configured"], f"{name} should be configured")
+                self.assertEqual(clis[name]["installed"], name in installed, f"{name} installed mismatch")
+
+    def test_omp_package_json_without_pi_skills_is_not_configured(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            write(root / "package.json", json.dumps({"name": "plain-node-app"}))
+            model, problems = automate_scan.scan(root, which=lambda _name: None)
+            self.assertEqual(problems, [])
+            self.assertFalse(model["clis"]["omp"]["configured"])
+            self.assertFalse(model["clis"]["grok"]["configured"])
+
+    def test_cli_flag_filters_clis_and_problems(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            write(root / ".claude/agents/broken.md", "# No frontmatter\n")
+            write(root / ".codex/config.toml", 'model = "gpt-5"\n')
+            write(root / ".agents/hooks.json", "{}\n")
+
+            code, out = cli_contract.capture(automate_scan.main, [str(root), "--cli", "codex", "--json"])
+            self.assertEqual(code, 0, out)
+            payload = json.loads(out)
+            self.assertEqual(payload["cli"], "codex")
+            self.assertEqual(list(payload["clis"].keys()), ["codex"])
+            self.assertEqual(payload["problems"], [])
+
+            code2, out2 = cli_contract.capture(automate_scan.main, [str(root), "--cli=agy", "--json"])
+            self.assertEqual(code2, 0, out2)
+            payload2 = json.loads(out2)
+            self.assertEqual(payload2["cli"], "agy")
+            self.assertEqual(list(payload2["clis"].keys()), ["agy"])
+
+    def test_cli_flag_validation_errors(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for bad in (["--cli"], ["--cli", "unknown"], [tmp, "--cli", "claude", "--cli", "codex"],
+                        [tmp, "--unknown-flag"]):
+                with self.subTest(bad=bad):
+                    code, out = cli_contract.capture(automate_scan.main, bad)
+                    self.assertEqual(code, 2, out)
+                    self.assertIn("automate-scan: usage:", out)
+
+    def test_expanded_surface_inventory(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            write(root / "CLAUDE.md", "# c\n")
+            write(root / "AGENTS.md", "# a\n")
+            write(root / "GEMINI.md", "# g\n")
+            write(root / "CONTEXT.md", "# ctx\n")
+            write(root / "GLOSSARY.md", "# gl\n")
+            write(root / ".claude/agents/a.md", "---\nname: a\n---\n")
+            write(root / ".codex/agents/reviewer.toml", 'name = "reviewer"\n')
+            write(root / ".opencode/agents/op.md", "# op\n")
+            write(root / ".claude/settings.json", json.dumps({"mcpServers": {"s": {"command": "python3"}}}))
+            write(root / ".agents/hooks.json", "{}\n")
+            write(root / ".codex/hooks.json", "{}\n")
+            write(root / ".codex/config.toml", 'model = "gpt-5"\n')
+            write(root / ".opencode/plugins/lint.ts", "// plugin\n")
+            write(root / ".mcp.json", json.dumps({"mcpServers": {}}))
+            write(root / ".agents/mcp_config.json", json.dumps({"mcpServers": {}}))
+            write(root / "opencode.json", json.dumps({"mcp": {}}))
+            write(root / "opencode.jsonc", '// comment\n{"mcp": {}}\n')
+            write(root / "skills/alpha/SKILL.md", "---\nname: alpha\ndescription: d\n---\n")
+            write(root / ".opencode/skills/beta/SKILL.md", "---\nname: beta\ndescription: d\n---\n")
+            write(root / ".pi/skills/gamma/SKILL.md", "---\nname: gamma\ndescription: d\n---\n")
+            write(root / ".omp/skills/delta/SKILL.md", "---\nname: delta\ndescription: d\n---\n")
+            write(root / ".claude-plugin/plugin.json", '{"name": "p"}\n')
+            write(root / ".antigravity-plugin/plugin.json", '{"name": "p"}\n')
+            write(root / ".codex-plugin/plugin.json", '{"name": "p"}\n')
+            write(root / ".agents/plugins/marketplace.json", '{"plugins": []}\n')
+            write(root / "package.json", json.dumps({"pi": {"skills": ["./skills"]}}))
+
+            model, problems = automate_scan.scan(root, which=lambda name: f"/bin/{name}")
+            self.assertEqual(problems, [])
+            s = model["surfaces"]
+            self.assertIn(".claude/agents/a.md", s["agents"])
+            self.assertIn(".codex/agents/reviewer.toml", s["agents"])
+            self.assertIn(".opencode/agents/op.md", s["agents"])
+            for hook in (".claude/settings.json", ".agents/hooks.json", ".codex/hooks.json",
+                         ".codex/config.toml", ".opencode/plugins/lint.ts"):
+                self.assertIn(hook, s["hook_configs"])
+            for mcp in (".mcp.json", ".agents/mcp_config.json", ".codex/config.toml",
+                        "opencode.json", "opencode.jsonc", ".claude/settings.json"):
+                self.assertIn(mcp, s["mcp_configs"])
+            for skill in ("skills/alpha/SKILL.md", ".opencode/skills/beta/SKILL.md",
+                          ".pi/skills/gamma/SKILL.md", ".omp/skills/delta/SKILL.md"):
+                self.assertIn(skill, s["skills"])
+            for plugin in (".claude-plugin/plugin.json", ".antigravity-plugin/plugin.json",
+                           ".codex-plugin/plugin.json", ".agents/plugins/marketplace.json",
+                           ".opencode/plugins/lint.ts", "package.json"):
+                self.assertIn(plugin, s["plugins"])
+
+    def test_antigravity_hooks_top_level_key_traps(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            write(root / ".agents/hooks.json", json.dumps({
+                "version": 1,
+                "$schema": "https://example.com/hooks.json",
+                "hooks": {},
+                "PreToolUse": [{"type": "command", "command": "python3 -V"}],
+            }))
+            _model, problems = automate_scan.scan(root, which=lambda name: f"/bin/{name}")
+            joined = "\n".join(problems)
+            self.assertIn(".agents/hooks.json", joined)
+            self.assertIn("version", joined)
+            self.assertIn("$schema", joined)
+            self.assertIn("hooks", joined)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            write(root / ".agents/hooks.json", json.dumps({
+                "PreToolUse": [{"hooks": [{"type": "command", "command": "python3 -V"}]}],
+                "Stop": {"type": "command", "command": "echo done"},
+            }))
+            _model, problems = automate_scan.scan(root, which=lambda name: f"/bin/{name}")
+            self.assertEqual(problems, [])
+
+    def test_antigravity_plugin_forbids_experimental(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            write(root / ".antigravity-plugin/plugin.json", json.dumps({
+                "name": "demo",
+                "experimental": {"foo": True},
+            }))
+            _model, problems = automate_scan.scan(root, which=lambda _name: None)
+            self.assertTrue(any(".antigravity-plugin/plugin.json" in p and "experimental" in p for p in problems),
+                            problems)
+
+    def test_malformed_json_configs_reported(self):
+        for rel in (".claude/settings.json", ".mcp.json", ".agents/hooks.json",
+                    ".codex/hooks.json", "opencode.json", ".claude-plugin/plugin.json",
+                    ".antigravity-plugin/plugin.json", ".codex-plugin/plugin.json"):
+            with self.subTest(rel=rel), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                write(root / rel, "{not valid json\n")
+                _model, problems = automate_scan.scan(root, which=lambda _name: None)
+                self.assertTrue(any(rel in p for p in problems), f"expected error for {rel}, got {problems}")
+
+    def test_opencode_jsonc_parses_comments_urls_and_trailing_commas(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            write(root / "opencode.jsonc", """
+            {
+              // top comment
+              "mcp": {
+                "remote": {
+                  "type": "remote",
+                  "url": "https://example.com/mcp", // keep URL intact
+                },
+                "local": {
+                  "type": "local",
+                  "command": ["python3", "-m", "server"], /* block */
+                },
+              },
+            }
+            """)
+            _model, problems = automate_scan.scan(root, which=lambda name: "/usr/bin/python3" if name == "python3" else None)
+            self.assertEqual(problems, [])
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            write(root / "opencode.jsonc", '// broken\n{"mcp": [\n')
+            _model, problems = automate_scan.scan(root, which=lambda _name: None)
+            self.assertTrue(any("opencode.jsonc" in p for p in problems), problems)
+
+    def test_codex_toml_malformed_and_mcp_binary_check(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            write(root / ".codex/config.toml", "[broken toml\n")
+            write(root / ".codex/agents/bad.toml", "name = \n")
+            _model, problems = automate_scan.scan(root, which=lambda _name: None)
+            self.assertTrue(any(".codex/config.toml" in p for p in problems), problems)
+            self.assertTrue(any(".codex/agents/bad.toml" in p for p in problems), problems)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            write(root / ".codex/config.toml", """
+[mcp_servers.bad]
+command = "no_such_mcp_bin_xyz"
+args = ["--stdio"]
+
+[mcp_servers.good]
+command = "python3"
+
+[mcp_servers.remote]
+url = "https://example.com/mcp"
+
+[mcp_servers.envvar]
+command = "$MCP_BIN"
+""")
+            _model, problems = automate_scan.scan(
+                root, which=lambda name: "/usr/bin/python3" if name == "python3" else None
+            )
+            self.assertEqual(len(problems), 1, problems)
+            self.assertIn(".codex/config.toml", problems[0])
+            self.assertIn("no_such_mcp_bin_xyz", problems[0])
+
+    def test_mcp_command_binaries_across_claude_agy_and_opencode(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            write(root / ".mcp.json", json.dumps({
+                "mcpServers": {
+                    "bad": {"command": "no_such_dot_mcp"},
+                    "remote": {"url": "https://example.com/sse"},
+                    "env": {"command": "$ENV_MCP"},
+                }
+            }))
+            write(root / ".claude/settings.json", json.dumps({
+                "mcpServers": {"bad2": {"command": "no_such_claude_mcp"}}
+            }))
+            write(root / ".agents/mcp_config.json", json.dumps({
+                "mcpServers": {"bad3": {"command": "no_such_agy_mcp"}}
+            }))
+            write(root / "opencode.json", json.dumps({
+                "mcp": {
+                    "bad_list": {"command": ["no_such_oc_list", "--flag"]},
+                    "bad_str": {"command": "no_such_oc_str --flag"},
+                    "remote": {"type": "remote", "url": "https://example.com/mcp"},
+                }
+            }))
+            _model, problems = automate_scan.scan(root, which=lambda _name: None)
+            joined = "\n".join(problems)
+            for bin_name in ("no_such_dot_mcp", "no_such_claude_mcp", "no_such_agy_mcp",
+                             "no_such_oc_list", "no_such_oc_str"):
+                self.assertIn(bin_name, joined)
+            self.assertNotIn("example.com", joined)
+            self.assertNotIn("$ENV_MCP", joined)
+
+    def test_hook_binaries_in_codex_and_agy_hooks_json(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            write(root / ".codex/hooks.json", json.dumps({
+                "hooks": {"Stop": [{"hooks": [{"type": "command", "command": "no_such_codex_hook"}]}]}
+            }))
+            write(root / ".agents/hooks.json", json.dumps({
+                "PreToolUse": [{"type": "command", "command": "no_such_agy_hook"}]
+            }))
+            _model, problems = automate_scan.scan(root, which=lambda _name: None)
+            joined = "\n".join(problems)
+            self.assertIn("no_such_codex_hook", joined)
+            self.assertIn("no_such_agy_hook", joined)
+
+    def test_omp_pi_skills_missing_directory_flagged(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            write(root / "skills/real/SKILL.md", "---\nname: real\ndescription: d\n---\n")
+            write(root / "package.json", json.dumps({
+                "pi": {"skills": ["./skills", "./missing-skills"]}
+            }))
+            _model, problems = automate_scan.scan(root, which=lambda _name: None)
+            self.assertEqual(len(problems), 1, problems)
+            self.assertIn("package.json", problems[0])
+            self.assertIn("./missing-skills", problems[0])
 
 
 if __name__ == "__main__":
