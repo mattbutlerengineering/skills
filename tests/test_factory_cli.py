@@ -271,5 +271,63 @@ class TestIndex(unittest.TestCase):
         self.assertIn("factory: unknown verb 'deploy'", out.getvalue())
 
 
+class TestSchema(unittest.TestCase):
+    def test_schema_emits_draft_2020_12_for_every_verb(self):
+        import json
+
+        for verb in sorted(factory.VERBS):
+            with self.subTest(verb=verb):
+                out = io.StringIO()
+                with redirect_stdout(out):
+                    code = factory.main(["schema", verb])
+                self.assertEqual(code, 0)
+                doc = json.loads(out.getvalue())
+                self.assertEqual(
+                    doc["$schema"],
+                    "https://json-schema.org/draft/2020-12/schema",
+                )
+                self.assertEqual(doc["type"], "object")
+                self.assertEqual(doc["x-verb"], verb)
+                self.assertEqual(set(doc["x-exit-codes"]), {"0", "1", "2"})
+                self.assertIn("subcommand", doc["properties"])
+                self.assertIn("args", doc["properties"])
+                self.assertIn("flags", doc["properties"])
+
+    def test_schema_extracts_flags_subcommands_and_bare_style(self):
+        import json
+
+        out = io.StringIO()
+        with redirect_stdout(out):
+            self.assertEqual(factory.main(["schema", "automate-scan"]), 0)
+        scan_doc = json.loads(out.getvalue())
+        self.assertTrue(scan_doc["x-json-output"])
+        self.assertIn("--json", scan_doc["properties"]["flags"]["items"]["enum"])
+
+        out = io.StringIO()
+        with redirect_stdout(out):
+            self.assertEqual(factory.main(["schema", "kb"]), 0)
+        kb_doc = json.loads(out.getvalue())
+        self.assertIn("drift", kb_doc["properties"]["subcommand"].get("enum", []))
+
+        out = io.StringIO()
+        with redirect_stdout(out):
+            self.assertEqual(factory.main(["schema", "lint"]), 0)
+        lint_doc = json.loads(out.getvalue())
+        self.assertEqual(lint_doc["x-style"], "bare")
+        self.assertNotIn("enum", lint_doc["properties"]["flags"]["items"])
+        self.assertNotIn("enum", lint_doc["properties"]["subcommand"])
+
+    def test_schema_missing_or_unknown_verb_exits_2(self):
+        out = io.StringIO()
+        with redirect_stdout(out):
+            self.assertEqual(factory.main(["schema"]), 2)
+        self.assertIn("usage: python3 tools/factory.py schema <verb>", out.getvalue())
+
+        out = io.StringIO()
+        with redirect_stdout(out):
+            self.assertEqual(factory.main(["schema", "deploy"]), 2)
+        self.assertIn("factory: unknown verb 'deploy'", out.getvalue())
+
+
 if __name__ == "__main__":
     unittest.main()
