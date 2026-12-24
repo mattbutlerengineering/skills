@@ -813,6 +813,18 @@ def offline_report(cases, descriptions,
                  f" {len(lex['collisions'])}")
     for cid, exp, winner in lex["collisions"][:10]:
         lines.append(f"  collision: {cid} (expected {exp}, top {winner})")
+    sizes = sorted(
+        ((slug, len(text), len(text.encode("utf-8"))) for slug, text in descriptions.items()),
+        key=lambda row: (-row[2], row[0]),
+    )
+    total_chars = sum(c for _, c, _ in sizes)
+    total_bytes = sum(b for _, _, b in sizes)
+    lines.append(
+        f"description budget: {len(sizes)} skills, {total_chars} chars"
+        f" / {total_bytes} bytes (~{total_bytes // 4} tokens)"
+    )
+    for slug, chars, nbytes in sizes:
+        lines.append(f"  {slug}: {chars} chars / {nbytes} bytes")
     return lines
 
 
