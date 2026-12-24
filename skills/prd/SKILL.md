@@ -1,6 +1,6 @@
 ---
 name: prd
-description: Use when an idea needs requirements — turning an idea brief into a PRD with scope and success criteria, or when the user asks for a PRD directly. Interviews the user and produces prd.md.
+description: Use when turning problem context into formal requirements — actors, scope, out-of-scope, and checkable success criteria — or when asked for a PRD directly. Produces prd.md. Not idea (raw hunch) or architect (technical design).
 metadata:
   author: Matt Butler
 ---
