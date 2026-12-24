@@ -1,0 +1,174 @@
+# CLI capability and surface map
+
+Reference for tailoring every recommendation in `automate` to the target
+CLI(s) — **Claude Code (`claude`)**, **Codex (`codex`)**, **Antigravity
+(`agy`)**, **OpenCode (`opencode`)**, **oh-my-pi (`omp`)**, and **Grok
+(`grok`)**. Repo-verified facts descend from
+`docs/harnesses.md` and ADRs 0027, 0076,
+0120, and 0144; upstream-reported quirks descend from
+`docs/kb/firstmate-evaluation.md`
+and are labeled as such because they are not locally reproduced here.
+
+Never recommend a primitive a target CLI lacks without naming the fallback
+in the same row. Never embed secret values in any snippet — name the
+environment variable and the store it comes from.
+
+## Capability matrix
+
+| Category | Claude Code (`claude`) | Codex (`codex`) | Antigravity (`agy`) | OpenCode (`opencode`) | oh-my-pi (`omp`) | Grok (`grok`) |
+| --- | --- | --- | --- | --- | --- | --- |
+| **Instructions** | `CLAUDE.md`, `.claude/rules/*.md` | `AGENTS.md` | `GEMINI.md`, `.agents/rules/*.md` | `AGENTS.md` | `AGENTS.md` | `AGENTS.md`, `CLAUDE.md` |
+| **Invocation** | `/<skill>`, `/idea-to-prod:<skill>` | `$<skill>` (pick from `/skills`) | `/<skill>` | `/<skill>` or skill name (no plugin prefix) | `/skill:<skill>` | `/<skill>`, `/idea-to-prod:<skill>` |
+| **Hooks** | `.claude/settings.json`, `settings.local.json`, `~/.claude/settings.json` | `.codex/hooks.json`, `.codex/config.toml` (`notify` / hooks) | `.agents/hooks.json`, plugin root `hooks.json`, `~/.gemini/config/hooks.json` | `.opencode/plugins/*` (TS/JS plugin hooks) | `.pi/*`, `.omp/*` (no Claude-style `settings.json` hooks) | Inherits `.claude-plugin/` surface; verify hook support on installed CLI |
+| **Subagents** | `.claude/agents/*.md` (frontmatter `name:` required) | `.codex/agents/*.toml` (or `codex exec` in a worktree) | Dynamic via `invoke_subagent` (`Workspace: "share"` / `"branch"`) | `.opencode/agents/*.md` | `task` / `todo` / `bash` tools (fallback, no `.claude/agents/`) | Verify subagent file discovery before recommending |
+| **Skills** | `skills/*/SKILL.md`, `.claude/skills/*/SKILL.md` | `skills/*/SKILL.md`, `.codex/skills/*/SKILL.md` | `skills/*/SKILL.md`, `.agents/skills/*/SKILL.md` | `.opencode/skills/*/SKILL.md`, `.agents/skills/*/SKILL.md` (via `npx` bundle) | `package.json` `pi.skills`, `.pi/skills/`, `.omp/skills/` | `skills/*/SKILL.md` via `.claude-plugin/` |
+| **Plugins** | `.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json` | `.codex-plugin/plugin.json`, `.agents/plugins/marketplace.json` | `.antigravity-plugin/plugin.json` (no `experimental` key) | Standalone `npx` bundle (`idea-to-prod-runtime`), `.opencode/plugins/*` | Root `package.json` (`private: true`, keyword `pi-package`, `pi.skills`) | `.claude-plugin/plugin.json` and `marketplace.json` (no `.grok-plugin/`) |
+| **MCP servers** | `.mcp.json`, `.claude/settings.json` `mcpServers` | `.codex/config.toml` `[mcp_servers.<name>]` | `.agents/mcp_config.json` `mcpServers` | `opencode.json` / `opencode.jsonc` `mcp` | Verify MCP config surface on installed `omp` version | Verify MCP config surface on installed `grok` version |
+| **Drift detectors** | CI / `Makefile` / `scripts/` (CLI-neutral) | CI / `Makefile` / `scripts/` (CLI-neutral) | CI / `Makefile` / `scripts/` (CLI-neutral) | CI / `Makefile` / `scripts/` (CLI-neutral) | CI / `Makefile` / `scripts/` (CLI-neutral) | CI / `Makefile` / `scripts/` (CLI-neutral) |
+
+## Minimal config snippets (copy-pasteable, zero secrets)
+
+Use these shapes when populating a recommendation's **Config snippet**
+field after friction is evidenced. Substitute the repo's real command and
+env var names; never put token values in config files.
+
+### Claude Code (`.claude/settings.json` / `.mcp.json`)
+
+```json
+{
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "Edit|Write",
+        "hooks": [{ "type": "command", "command": "make lint-file" }]
+      }
+    ]
+  }
+}
+```
+
+```json
+{
+  "mcpServers": {
+    "example": {
+      "command": "uvx",
+      "args": ["example-mcp"],
+      "env": { "EXAMPLE_TOKEN": "${EXAMPLE_TOKEN}" }
+    }
+  }
+}
+```
+
+### Codex (`.codex/config.toml` / `.codex/hooks.json`)
+
+```toml
+[mcp_servers.example]
+command = "uvx"
+args = ["example-mcp"]
+env_vars = ["EXAMPLE_TOKEN"]
+```
+
+```json
+{
+  "hooks": {
+    "Stop": [
+      {
+        "hooks": [{ "type": "command", "command": "make check" }]
+      }
+    ]
+  }
+}
+```
+
+### Antigravity (`.agents/hooks.json` / `.agents/mcp_config.json`)
+
+Do **not** include a top-level `version`, `$schema`, or `hooks` wrapper in
+`.agents/hooks.json` — every top-level key is parsed as a hook spec:
+
+```json
+{
+  "Stop": [
+    {
+      "hooks": [{ "type": "command", "command": "make check" }]
+    }
+  ]
+}
+```
+
+```json
+{
+  "mcpServers": {
+    "example": {
+      "command": "uvx",
+      "args": ["example-mcp"],
+      "env": { "EXAMPLE_TOKEN": "${EXAMPLE_TOKEN}" }
+    }
+  }
+}
+```
+
+### OpenCode (`opencode.json` or `opencode.jsonc`)
+
+```jsonc
+{
+  // Local stdio MCP server — keep secret values in the shell environment.
+  "mcp": {
+    "example": {
+      "type": "local",
+      "command": ["uvx", "example-mcp"],
+      "enabled": true,
+      "environment": { "EXAMPLE_TOKEN": "{env:EXAMPLE_TOKEN}" }
+    }
+  }
+}
+```
+
+### oh-my-pi (`package.json`)
+
+```json
+{
+  "private": true,
+  "keywords": ["pi-package"],
+  "pi": {
+    "skills": ["./skills"]
+  }
+}
+```
+
+### Grok (`.claude-plugin/marketplace.json`)
+
+Grok reads `.claude-plugin/plugin.json` and `marketplace.json` directly
+(ADR-0076) — do not recommend a duplicate `.grok-plugin/` directory.
+
+## Known traps and unsupported-primitive fallbacks
+
+Separate **repo-verified facts** from **upstream-reported quirks** (not
+locally reproduced in this repo):
+
+| CLI | Trap / quirk | Source | Fallback / fix |
+| --- | --- | --- | --- |
+| `claude` | Agent `.md` without frontmatter `name:` is silently inert; registry snapshots at session start | Repo fact (`catalog.md`, `automate_scan.py`) | Add `name:` in frontmatter; restart session after adding |
+| `claude` | Interactive trust / `CLAUDE.md` imports / bypass dialogs are not suppressed by `--dangerously-skip-permissions` in TTY mode; `skillListingBudgetFraction` defaults to `0.01` | Upstream-reported (`firstmate-evaluation.md`) | Keep `SKILL.md` descriptions under 300 chars; document non-interactive CI flags |
+| `codex` | `/<skill>` rejected in favor of `$<skill>`; hook-trust modal requires interactive review; Stop hooks run at project root without `CODEX_PROJECT_DIR` / `CODEX_WORKSPACE_ROOT` / `CODEX_CWD` | Upstream-reported (`firstmate-evaluation.md`) | Use `$<skill>` in prose; resolve paths relative to repo root in hooks |
+| `agy` | `.agents/hooks.json` treats every top-level key as a hook spec (extra `version` key disables the file) | Upstream-reported (`firstmate-evaluation.md`) | Remove `version` / `$schema` / `hooks` wrapper keys (`automate_scan.py` flags these) |
+| `agy` | `.antigravity-plugin/plugin.json` forbids Claude Code's `experimental` key | Repo fact (ADR-0144, `check_antigravity_plugin`) | Omit `experimental`; keep metadata in lockstep |
+| `opencode` | No `/idea-to-prod:<skill>` plugin prefix; standalone `npx` bundle needs sibling `idea-to-prod-runtime` | Repo fact (ADR-0120, `docs/harnesses.md`) | Use bare skill names; keep runtime skill beside installed skills; put hooks in `.opencode/plugins/` or CI |
+| `omp` | Description limit is **1,024 UTF-8 bytes** (not just chars); `skill://` links fail outside `omp` | Repo fact (ADR-0027, `check_harness_portability`) | Check byte length; never emit `skill://` in shared skill prose |
+| `omp` | Lacks `.claude/agents/*.md` and `.claude/settings.json` hook registries | Repo fact (`docs/harnesses.md`, ADR-0027) | Use `AGENTS.md` + CI/`Makefile` drift detectors or a skill + `task`/`bash` workflow |
+| `grok` | Parallel `.grok-plugin/` duplicates `.claude-plugin/` | Repo fact (ADR-0076) | Point to `.claude-plugin/` and keep `marketplace.json` `source` valid |
+
+## Codebase-pattern tailoring (after friction is evidenced)
+
+Once a real friction source from step 2 is located, inspect stack and
+marker files (`package.json`, `pyproject.toml`, `go.mod`, `Cargo.toml`,
+`Makefile`, CI workflows) only to shape the **concrete command, matcher,
+and config path** in the snippet — never to invent a recommendation.
+Examples:
+
+- Detected formatter/linter in `pyproject.toml` or `package.json` shapes
+  the command inside a hook whose friction is recorded "fix lint" commits.
+- Detected `Makefile` target shapes a Stop hook or CI drift check whose
+  friction is a documented manual pre-commit step.
+- Detected CLI config (`configured` / `installed` in `automate_scan.py`)
+  determines which snippet format(s) to emit so the reader gets working
+  config for the CLI they actually run.

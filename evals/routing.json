@@ -1204,6 +1204,25 @@
       "expected": "lean",
       "query": "This function is too long, make it shorter.",
       "notes": "adjacency: house-voice vs lean \u2014 shortening code is lean's; house-voice shortens the agent's prose replies"
+    },
+    {
+      "id": "automate-multi-cli-1",
+      "kind": "direct",
+      "expected": "automate",
+      "query": "Run the automation recommender across Codex, Antigravity, OpenCode, omp, and Grok \u2014 what hooks, MCP servers, or drift checks should this repo add?"
+    },
+    {
+      "id": "automate-multi-cli-2",
+      "kind": "situational",
+      "expected": "automate",
+      "query": "We use Codex and OpenCode alongside Claude Code and keep hitting manual checklist steps. What agent automations fit each CLI here?"
+    },
+    {
+      "id": "automate-vs-doctor-multi-cli-1",
+      "kind": "near-miss",
+      "expected": "automate",
+      "query": "We only have AGENTS.md and a Codex config right now \u2014 act as an automation recommender and tell us what plugins, subagents, or hooks are worth adding.",
+      "notes": "adjacency: automate vs doctor \u2014 recommending new multi-CLI automation, not diagnosing whether an existing install is wired up"
     }
   ]
 }

@@ -1,6 +1,6 @@
 ---
 name: automate
-description: Use when asked what agent automation a repo should add — hooks, subagents, skills, plugins, MCP servers, checks for unenforced rules (Claude Code, Antigravity, Codex). Recommends only. Not doctor (is the install wired up), audit (defects) or deepen (module shape).
+description: Automation recommender for what agent automation a repo should add — hooks, subagents, skills, plugins, MCP servers, checks for unenforced rules (Claude Code, Codex, Antigravity, OpenCode, omp, Grok). Read-only. Not doctor (install check), audit (defects) or deepen (module shape).
 metadata:
   author: Matt Butler
 ---
@@ -9,8 +9,9 @@ metadata:
 
 Look at a repo and answer one question: **what agent automation is
 missing, and what would it cost?** The product is a short ranked list where
-every row carries the friction it removes, the thing that would construct
-it, and its price.
+every row carries the target CLI(s), the friction it removes, the thing
+that would construct it, its cost, its failure mode, and a copy-pasteable
+config snippet tailored to the detected CLI and stack.
 
 Nothing here writes automation. Proposing is the expensive half —
 understanding what a repo actually does by hand — and building a hook or a
@@ -30,17 +31,26 @@ suspicions list.
 
 The recon both skills share is `audit`'s: read
 `../audit/references/recon.md` now. First run the shipped deterministic
-inventory and inertness scanner (plus ADR standing and instruction-file
-drift):
+multi-CLI inventory and inertness scanner (plus ADR standing and
+instruction-file drift):
 
-    python3 <this skill's directory>/../../tools/automate_scan.py [repo root]
+    python3 <this skill's directory>/../../tools/automate_scan.py [repo root] [--cli <name|all>] [--json]
     python3 <this skill's directory>/../../tools/adr_status.py [repo root]
     python3 <this skill's directory>/../../tools/kb.py drift [repo root]
     python3 <this skill's directory>/../../tools/pipeline.py backlog check [repo root]
 
+Select the target CLI(s) from the user's prompt or from `automate_scan.py`'s
+detected `configured` and `installed` lists across all six supported
+harnesses (`claude`, `codex`, `agy`, `opencode`, `omp`, `grok`). Pass
+`--cli <name>` when the request names one CLI.
+
 Its first step comes first here too —
 state the **absolute repo root** and `git rev-parse --short HEAD` in the
 report's first two lines. A recommendation is scoped to a tree at a commit.
+
+Read [`references/cli-surfaces.md`](references/cli-surfaces.md) for each
+CLI's real config paths, capability matrix, copy-pasteable snippet shapes,
+known traps, and unsupported-primitive fallbacks.
 
 Then read what the repo already has, because recommending something that
 exists is the fastest way to be ignored:
@@ -48,10 +58,10 @@ exists is the fastest way to be ignored:
 | Surface | Where |
 |---|---|
 | Agent instructions | `CLAUDE.md`, `AGENTS.md`, `GEMINI.md`, `.claude/rules/*.md`, `.agents/rules/*.md`, `.cursorrules`, `CONTEXT.md`, `GLOSSARY.md` |
-| Hooks and settings | `.claude/settings.json`, `settings.local.json`, `~/.claude/settings.json`, `.agents/hooks.json`, `~/.gemini/config/hooks.json`, `.codex/config.toml` |
-| Subagents | `.claude/agents/*.md`, `.codex/agents/` |
-| Skills and plugins | `.claude/skills/`, `.agents/skills/`, `.codex/skills/`, `skills/`, `.claude-plugin/plugin.json`, `.antigravity-plugin/plugin.json`, `.codex-plugin/plugin.json`, `marketplace.json`, `.agents/plugins/marketplace.json`, `.agents/skills.json`, `.agents/plugins.json` |
-| MCP servers | `.mcp.json`, `.agents/mcp_config.json`, `settings.json` `mcpServers`, `.codex/config.toml` |
+| Hooks and settings | `.claude/settings.json`, `settings.local.json`, `~/.claude/settings.json`, `.codex/hooks.json`, `.codex/config.toml`, `.agents/hooks.json`, `~/.gemini/config/hooks.json`, `.opencode/plugins/*`, `.pi/*`, `.omp/*` |
+| Subagents | `.claude/agents/*.md`, `.codex/agents/*`, `.opencode/agents/*.md`, dynamic subagent tools (`agy`), `task`/`bash` fallback (`omp`) |
+| Skills and plugins | `skills/*/SKILL.md`, `.claude/skills/`, `.agents/skills/`, `.codex/skills/`, `.opencode/skills/`, `.pi/skills/`, `.omp/skills/`, `.claude-plugin/`, `.antigravity-plugin/`, `.codex-plugin/`, `.agents/plugins/marketplace.json`, `package.json` (`pi.skills`), `.opencode/plugins/*` |
+| MCP servers | `.mcp.json`, `.claude/settings*.json` `mcpServers`, `.codex/config.toml` `mcp_servers`, `.agents/mcp_config.json`, `opencode.json`, `opencode.jsonc` |
 | The real command set | `Makefile`, `package.json` scripts, `justfile`, CI workflow files |
 | Decisions already taken | `docs/adr/`, design notes, `CONTRIBUTING` |
 | Environment retrospectives | the `## Environment` section of every `docs/**/retro.md` — a mistake the run recorded, its evidence, its class (`mechanical` or `judgement`) and the carrier that would have caught it |
@@ -94,9 +104,9 @@ somewhere. Four sources, best first:
    targets and a README that documents three. Not automation-worthy on its
    own, but it tells you which surface a hook or a skill would sit on.
 
-Marker files (`package.json`, `pyproject.toml`, `go.mod`) tell you the
-*shape* of a recommendation — which linter, which test runner. They never
-justify one.
+Marker files (`package.json`, `pyproject.toml`, `go.mod`, `Cargo.toml`)
+tell you the *shape* of a recommendation — which linter, which test
+runner, which snippet command. They never justify one.
 
 A fifth source sits outside the repo and is optional. Where the
 `last30days` skill is installed, it reads what the coding-agent ecosystem
@@ -116,6 +126,11 @@ The catalog's six: **hooks**, **subagents**, **skills**, **plugins**, **MCP
 servers**, **drift detectors**. One friction, one category — a friction that
 seems to want two usually wants the cheaper one, and the catalog says which.
 
+Check [`references/cli-surfaces.md`](references/cli-surfaces.md) before
+committing a candidate to a category: if the target CLI lacks that
+primitive, switch to the documented fallback (usually a CI/`Makefile` drift
+detector or a portable skill).
+
 Cap the output: **two per category** on a bare invocation, expanding to five
 when the ask names one category. A list of thirty recommendations is a
 reading assignment, not advice.
@@ -125,13 +140,20 @@ reading assignment, not advice.
 For every candidate, name the thing that would **construct or fire** it. If
 you cannot, it does not ship:
 
-- a hook whose matcher fires on a tool the repo never uses;
+- a hook whose matcher fires on a tool the repo never uses, or a config
+  carrying a harness-breaking key (such as Antigravity's `.agents/hooks.json`
+  top-level `version` key, or a missing binary on `PATH`);
 - a subagent with no dispatcher — nothing invokes it, and in Claude Code an
   agent file missing a frontmatter `name:` is not dispatchable at all, no
   matter what the filename says;
-- a skill whose description overlaps one already installed, so the router
-  picks between them at random;
-- an MCP server for a service the repo does not call;
+- a skill whose description overlaps one already installed, exceeds the
+  300-char listing budget or `omp`'s 1,024 UTF-8 byte limit, or uses
+  non-portable `omp`-only URI schemes;
+- a plugin manifest targeting the wrong harness (`experimental` in
+  `.antigravity-plugin/plugin.json`, a redundant `.grok-plugin/`, or a
+  missing `pi.skills` directory in `package.json`);
+- an MCP server for a service the repo does not call, or a command missing
+  from the headless environment that runs it;
 - a detector for a convention the repo does not actually hold.
 
 This is the same rule `deepen` applies to seams: never propose one with a
@@ -159,10 +181,18 @@ Every row carries a cost, because the reader is deciding, not admiring:
 
 Ranked by leverage — friction removed over cost:
 
-| # | Recommendation | Category | Friction (with location) | What constructs it | Cost | How it fails |
+| # | Recommendation | Target CLI | Category | Friction (with location) | What constructs it | Cost | How it fails |
+
+Below the table, include a compact **Config snippets** block with the
+copy-pasteable config tailored to each recommendation's target CLI (using
+[`references/cli-surfaces.md`](references/cli-surfaces.md)) and detected
+repo tooling (zero secrets — env var names and stores only).
 
 Then, separately and never merged into that table:
 
+- **Detected CLIs** — which of the six CLIs (`claude`, `codex`, `agy`,
+  `opencode`, `omp`, `grok`) are `configured` and/or `installed`, and which
+  `--cli` filter was applied.
 - **Already there** — automation the repo has that a reader might expect
   this report to recommend. Naming them is how the report proves it looked.
 - **Inert** — installed automation that cannot fire, with the reason.
@@ -208,6 +238,8 @@ top recommendation is a complete result, and the hand-off is that spec.
 - Every row carries its cost and its failure mode. Wins-only rows are how an
   automation gets approved and then discovered to be a permanent tax on
   every tool call.
+- Never recommend a primitive a target CLI lacks without naming its
+  [`references/cli-surfaces.md`](references/cli-surfaces.md) fallback.
 - Respect recorded decisions. A repo that wrote down "we deliberately do not
   use hooks" gets that read back to it, not re-litigated — and a decision
   marked provisional is not a constraint.

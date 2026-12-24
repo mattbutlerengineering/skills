@@ -3,7 +3,10 @@
 The six categories, each with the same four questions answered: what it
 is, **what evidences it**, what makes it inert, and what it costs. Read
 the categories you are sweeping plus `## Recommendation format` at the
-bottom.
+bottom. For per-CLI config paths, schemas, invocation syntax, known traps,
+and unsupported-primitive fallbacks across all six harnesses (`claude`,
+`codex`, `agy`, `opencode`, `omp`, `grok`), see
+[`cli-surfaces.md`](cli-surfaces.md).
 
 The evidence question is the one that matters. Every category below can
 be recommended from marker files alone, and every such recommendation is
@@ -14,20 +17,23 @@ makes a recommendation worth reading is the located friction.
 
 ## 1. Hooks
 
-Shell commands the harness runs around tool use: `PreToolUse` (before,
-can block), `PostToolUse` (after, for formatting and checks),
-`SessionStart`, `Stop`. Configured in `.claude/settings.json` (Claude
-Code), `.agents/hooks.json` or a plugin root `hooks.json` (Antigravity),
-or `.codex/config.toml` / `hooks.json` (Codex).
+Shell commands or plugin callbacks the harness runs around tool use:
+`PreToolUse` (before, can block), `PostToolUse` (after, for formatting
+and checks), `SessionStart`, `Stop`. Configured in `.claude/settings.json`
+(Claude Code), `.codex/hooks.json` or `.codex/config.toml` (Codex),
+`.agents/hooks.json` or plugin root `hooks.json` (Antigravity), or
+`.opencode/plugins/*` (OpenCode). On `omp` (and where hooks are absent),
+prefer a CI / `Makefile` check — see [`cli-surfaces.md`](cli-surfaces.md).
 
 **Evidenced by:**
 
 - A formatting or lint step that CI runs and nothing runs locally, plus
   history showing "fix lint" commits — the fix belongs at write time, not
   at review time.
-- A rule in `CLAUDE.md` phrased as an instruction to the agent that the
-  agent demonstrably violates in the history ("always run X before Y",
-  followed by commits where X did not run).
+- A rule in `CLAUDE.md` / `AGENTS.md` / `GEMINI.md` phrased as an
+  instruction to the agent that the agent demonstrably violates in the
+  history ("always run X before Y", followed by commits where X did not
+  run).
 - A generated file that must be regenerated whenever a source changes,
   where the history shows it being forgotten. This is a `PostToolUse`
   hook on the source's path, and it is one of the highest-value hooks
@@ -35,9 +41,12 @@ or `.codex/config.toml` / `hooks.json` (Codex).
 - A destructive command that has actually been run by accident.
 
 **Inert when:** the matcher names a tool the repo's work never touches;
-the command depends on a binary the environment does not have; a
-`PreToolUse` hook blocks on a substring that legitimate code contains, so
-the real outcome is that contributors learn to route around it.
+the command depends on a binary the environment does not have; an
+Antigravity `.agents/hooks.json` carries a top-level `version` key that
+disables the file; a Codex hook assumes `CODEX_PROJECT_DIR` /
+`CODEX_WORKSPACE_ROOT` / `CODEX_CWD`; or a `PreToolUse` hook blocks on a
+substring that legitimate code contains, so the real outcome is that
+contributors learn to route around it.
 
 **Costs:** latency on every matching tool call, forever. A blocking hook
 costs more than its runtime — it costs the workflow of everyone it stops
@@ -52,8 +61,11 @@ repos never test them. Say so; it is part of the cost.
 ## 2. Subagents
 
 Task-scoped agents with their own context, tool set, and system prompt,
-defined in `.claude/agents/*.md` (Claude Code), `.codex/agents/` (Codex),
-or registered dynamically through the harness's subagent tool (Antigravity).
+defined in `.claude/agents/*.md` (Claude Code), `.codex/agents/*.toml`
+(Codex), `.opencode/agents/*.md` (OpenCode), or registered dynamically
+through the harness's subagent tool (Antigravity). On `omp`, fall back to
+a skill driving `task` / `todo` / `bash` — see
+[`cli-surfaces.md`](cli-surfaces.md).
 
 **Evidenced by:**
 
@@ -89,7 +101,10 @@ first trap above.
 ## 3. Skills
 
 Packaged instructions the agent loads when a task matches — a `SKILL.md`
-with a description that acts as the routing key.
+with a description that acts as the routing key. Shared across all six
+CLIs (`claude`, `codex`, `agy`, `opencode`, `omp`, `grok`); invocation
+syntax differs (`/<skill>`, `$<skill>`, `/skill:<skill>` — see
+[`cli-surfaces.md`](cli-surfaces.md)).
 
 **Evidenced by:**
 
@@ -103,8 +118,10 @@ with a description that acts as the routing key.
   where the rules disagree.
 
 **Inert when:** its description overlaps an installed skill's, so the
-router chooses between them by accident. Before recommending one, read
-the descriptions of what is already installed and say which pair could
+router chooses between them by accident; its description exceeds the
+300-char listing budget or `omp`'s 1,024 UTF-8 byte limit; or it emits
+non-portable `skill://` links. Before recommending one, read the
+descriptions of what is already installed and say which pair could
 collide — that is a real finding whether or not the new skill ships.
 
 **Costs:** a description in the router's namespace. The price is not the
@@ -122,7 +139,10 @@ near-miss case has not been shown to be distinguishable.
 ## 4. Plugins
 
 A distribution unit: several skills, agents, hooks and MCP config
-versioned and installed together.
+versioned and installed together across harnesses (`.claude-plugin/` for
+Claude Code and Grok, `.codex-plugin/` + `.agents/plugins/marketplace.json`
+for Codex, `.antigravity-plugin/` for Antigravity, root `package.json`
+`pi.skills` for `omp`, or the standalone `npx` bundle for OpenCode).
 
 **Evidenced by:**
 
@@ -130,9 +150,12 @@ versioned and installed together.
   document, copied between repos by hand.
 - A second repo that needs the same set — the copy is the evidence.
 
-**Inert when:** there is one consumer. A plugin for a single repo is a
-directory with a manifest and a release process on top, and the release
-process is the whole cost.
+**Inert when:** there is one consumer; `.antigravity-plugin/plugin.json`
+carries Claude Code's `experimental` key; `package.json` `pi.skills`
+points at a missing directory; or a redundant `.grok-plugin/` duplicates
+`.claude-plugin/`. A plugin for a single repo is a directory with a
+manifest and a release process on top, and the release process is the
+whole cost.
 
 **Costs:** versioning, a marketplace or install path, and the
 compatibility question every future change now has to answer.
@@ -145,7 +168,10 @@ the plugin and exercises one skill end to end.
 ## 5. MCP servers
 
 External tool surfaces the agent can call: databases, APIs, browsers,
-issue trackers.
+issue trackers. Configured in `.mcp.json` / `.claude/settings.json`
+(Claude Code), `.codex/config.toml` `mcp_servers` (Codex),
+`.agents/mcp_config.json` (Antigravity), or `opencode.json[c]` `mcp`
+(OpenCode) — see [`cli-surfaces.md`](cli-surfaces.md).
 
 **Evidenced by:**
 
@@ -155,11 +181,12 @@ issue trackers.
   in a web console, and come back — where the thing done has an API.
 
 **Inert when:** the repo does not call that service; the server needs a
-credential nobody has provisioned; the harness that runs the repo's
-automation is headless and the server authenticates interactively, so it
-is present in local sessions and absent in every scheduled run. That last
-one is the trap worth checking explicitly — it makes a scheduled job fail
-in a way that looks like a code defect.
+credential nobody has provisioned; the command binary is absent from
+`PATH`; or the harness that runs the repo's automation is headless and
+the server authenticates interactively, so it is present in local sessions
+and absent in every scheduled run. That last one is the trap worth
+checking explicitly — it makes a scheduled job fail in a way that looks
+like a code defect.
 
 **Costs:** a network dependency, an auth surface, and a tool schema
 occupying every context window that loads it. Where an existing CLI
@@ -179,14 +206,15 @@ you are standing in.
 
 A check that fails the build when a stated rule stops holding. This
 category is not in the automation catalogs this skill descends from, and
-it is usually the highest-leverage one available.
+it is usually the highest-leverage one available — and it works identically
+across all six CLIs.
 
 **Evidenced by** — and this is the whole method — reading everything the
 repo *asserts* about itself and asking, for each assertion, what fails if
 it stops being true:
 
-- Conventions in `CLAUDE.md` / `AGENTS.md` / `CONTRIBUTING`: "always X",
-  "never Y", "these two files stay in lockstep".
+- Conventions in `CLAUDE.md` / `AGENTS.md` / `GEMINI.md` / `CONTRIBUTING`:
+  "always X", "never Y", "these two files stay in lockstep".
 - Decisions in `docs/adr/` that describe an invariant rather than a
   choice.
 - Anything generated from something else — a manifest, a lockfile, a
@@ -204,8 +232,8 @@ Before recommending a detector, state the change that should fail it and
 confirm the proposed check would actually catch that change.
 
 **Costs:** a false-positive budget. A detector that fires on good changes
-gets disabled or worked around, and a disabled detector is worse than no
-detector.
+gets disabled or worked around, and a disabled detector is worse than none
+because the rule now looks enforced.
 
 **Kept honest by:** a self-test — plant the violation, assert the
 detector fires, remove it, assert it does not. A detector with no
@@ -220,6 +248,8 @@ One row per recommendation, and every field is required:
 - **Recommendation** — one line, imperative. "PostToolUse hook
   regenerating `manifest.json` when anything under `templates/` is
   written."
+- **Target CLI** — one or more of `claude`, `codex`, `agy`, `opencode`,
+  `omp`, `grok` (or `all` for CI/`Makefile` drift detectors).
 - **Category** — one of the six.
 - **Friction** — the located evidence. `path/file:line`, a commit range,
   or the artifact that records the manual step. Not a category of
@@ -230,6 +260,9 @@ One row per recommendation, and every field is required:
   repo.
 - **How it fails** — the false-positive path, or the way it goes silently
   inert.
+- **Config snippet** — minimal, copy-pasteable config for the target CLI's
+  real path (using [`cli-surfaces.md`](cli-surfaces.md)), tailored to the
+  detected repo stack, with zero secret values.
 
 A candidate missing **Friction** or **What constructs it** is not a
 recommendation. It is a suspicion, and it goes in the suspicions list
