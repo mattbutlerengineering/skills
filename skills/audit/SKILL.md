@@ -169,6 +169,28 @@ will re-surface those findings. That is a known cost — do not invent a
 file to hold them, because a file nothing reads and nothing checks is a
 category 11 finding waiting to happen.
 
+## Optional companion tools
+
+`audit` works fully on a bare install — nothing below is required. When
+already installed, these optional read-only tools surface candidate leads
+faster before you reproduce them:
+
+- **`codegraph`** ([`colbymchenry/codegraph`](https://github.com/colbymchenry/codegraph))
+  or CLI-first **`ripwire`** ([`redhat-et/ripwire`](https://github.com/redhat-et/ripwire)):
+  read-only structural queries to map module dependencies and hotspots
+  without dumping whole files into context (`ripwire` reports 96–99.9%
+  measured byte reduction with explicit `counts_floor`/`unproven` honesty
+  flags).
+- **`deepsec`** ([`vercel-labs/deepsec`](https://github.com/vercel-labs/deepsec)):
+  Apache-2.0 read-only static security sweep (198 matchers; 5/5 TP, 0/4 FP
+  in evaluation) for the `security` category.
+- **`jscpd`** ([`kucherenko/jscpd`](https://github.com/kucherenko/jscpd)):
+  read-only copy-paste duplication scan for the `debt` category.
+
+**Fallback:** run read-only repo search and shipped deterministic scanners
+(`automate_scan.py`, `adr_status.py`, `md_claims.py`). Reproduce every
+lead regardless of tool source; never install or mutate the tree.
+
 ## Rules
 
 - Never edit source, never fix "while you're in there", never run a

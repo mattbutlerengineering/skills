@@ -167,6 +167,28 @@ not worth a run today is a seed in `docs/backlog.md` instead. Where the
 pipeline is not installed, the hand-off is the report plus the agreed
 interface, and that is a complete result.
 
+## Optional companion tools
+
+`deepen` works fully on a bare install — nothing below is required. When
+already installed, these optional tools help surface seams and verify
+call sites across large codebases:
+
+- **`codegraph`** ([`colbymchenry/codegraph`](https://github.com/colbymchenry/codegraph))
+  or CLI-first **`ripwire`** ([`redhat-et/ripwire`](https://github.com/redhat-et/ripwire)):
+  spot high-fan-in modules and thin wrappers cheaply without reading
+  entire files into context.
+- **`serena`** ([`oraios/serena`](https://github.com/oraios/serena)):
+  LSP-accurate call-site enumeration to confirm every candidate seam
+  before rating it `Strong`. Scope per-project and keep
+  `execute_shell_command` disabled where the harness already provides
+  shell access.
+- **`graphify`** ([`Graphify-Labs/graphify`](https://github.com/Graphify-Labs/graphify)):
+  structural knowledge-graph view for spotting tightly coupled clusters
+  before proposing deeper interfaces.
+
+**Fallback:** enumerate call sites directly via standard repository
+search.
+
 ## Rules
 
 - Read-only on source, without exception. This skill proposes; it does
