@@ -193,6 +193,10 @@ runs:
   turning prose `CLAUDE.md`/`AGENTS.md`/`SKILL.md` rules into enforced
   checks with `fix:` replacements (3/3 lint defects, 0 FP; 14/14 hook
   deny/allow). Complements `cc-safety-net`.
+- **`TokenEconomizer`** ([`microsoft/TokenEconomizer`](https://github.com/microsoft/TokenEconomizer)):
+  MIT (`RUN`) zero-dependency Python 3.10+ stdlib plugin for `envfacts`,
+  tool pruning, and per-turn failure-loop intervention nudges during
+  repeated unattended sessions (state in `~/.tokeneconomizer`, `0o700`).
 
 **Fallback:** enforce `autorun`'s built-in prepare-and-stop boundary and
 the harness's own permission rules.

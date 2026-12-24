@@ -55,8 +55,27 @@ REQUIRED_TOOLS = (
     "ts-morph",
     "ponytail",
     "agentskills",
+    "hindsight",
+    "agentmemory",
+    "TokenEconomizer",
+    "agent-browser",
+    "claude-hud",
+    "roundtable",
+    "tokencost",
+    "herdr-app",
 )
-EXCLUDED_ONLY = ("beads",)
+EXCLUDED_ONLY = (
+    "beads",
+    "OpenSpec",
+    "software-factory-plugin",
+    "documentation-writer",
+    "verification-before-completion",
+    "cmux",
+    "openwork",
+    "FreeHand",
+    "herdr-over9k",
+    "awesome-claude-code",
+)
 SECRET_PATTERNS = (
     re.compile(r"sk-[A-Za-z0-9]{20,}"),
     re.compile(r"ghp_[A-Za-z0-9]{20,}"),

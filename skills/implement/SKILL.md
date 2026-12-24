@@ -112,6 +112,10 @@ large refactors safer:
   MIT (`RUN`) TypeScript Compiler API wrapper for deterministic AST
   codemods and batch TS/JS refactors (pairs with `serena` for interactive
   LSP edits).
+- **`TokenEconomizer`** ([`microsoft/TokenEconomizer`](https://github.com/microsoft/TokenEconomizer)):
+  MIT (`RUN`) zero-dependency Python 3.10+ stdlib plugin adding
+  `envfacts` micro-skills, tool pruning, and per-turn failure-loop nudges
+  (state in `~/.tokeneconomizer`, `0o700`; hooks fail open).
 
 **Fallback:** use standard repository search and editor tools.
 

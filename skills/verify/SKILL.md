@@ -90,6 +90,10 @@ mechanical verification:
 - **`playwright-cli`** ([`microsoft/playwright-cli`](https://github.com/microsoft/playwright-cli)):
   Apache-2.0 plain-shell browser verification when a harness cannot run
   MCP servers or loads MCP tool schemas eagerly.
+- **`agent-browser`** ([`vercel-labs/agent-browser`](https://github.com/vercel-labs/agent-browser)):
+  Apache-2.0 (`RUN`) terse shell CLI (~40 commands) over a persistent
+  Chrome daemon. **Caveat (measured):** ~5.07 s per pointer action; skip
+  `chat` without `AI_GATEWAY_API_KEY`; pick one browser tool.
 
 ## Rules
 

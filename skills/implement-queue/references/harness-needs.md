@@ -121,6 +121,10 @@ interactive visibility or async CI triage alongside unattended runs:
   positives, ~65 ms/call) for unattended worker worktrees.
 - **`sandcastle`** ([`mattpocock/sandcastle`](https://github.com/mattpocock/sandcastle)):
   MIT OS-level sandbox wrapper (`RUN`) for unattended AFK loops.
+- **`herdr-app`** ([`herdrdev/herdr-app`](https://github.com/herdrdev/herdr-app)):
+  Apache-2.0 (`RUN`) cross-platform GPUI desktop client on `herdr-core`
+  (`hc`) for multi-harness supervision (set `"telemetry": false`;
+  built-in `changes` mod is a read-only diff preview).
 
 **Fallback:** rely on `implement-queue`'s built-in subagent/worktree
 dispatch and standard PR checks.

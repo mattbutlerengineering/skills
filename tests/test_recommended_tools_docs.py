@@ -39,6 +39,8 @@ class RecommendedToolsDocsTest(unittest.TestCase):
             "skylos", "modern-web-guidance", "hallmark", "ui-ux-pro-max", "gepa",
             "elephant-goldfish-model", "ratchet", "gitingest", "ts-morph",
             "ponytail", "agentskills",
+            "hindsight", "agentmemory", "TokenEconomizer", "agent-browser",
+            "claude-hud", "roundtable", "tokencost", "herdr-app",
         ):
             self.assertIn(tool, rec_part)
         self.assertNotIn("beads", rec_part)

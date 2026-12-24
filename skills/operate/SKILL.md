@@ -155,6 +155,17 @@ measured token and cost data during Step 5:
 - **`codeburn`** ([`getagentseal/codeburn`](https://github.com/getagentseal/codeburn)):
   MIT retrospective cross-tool AI-spend analysis when a run spans multiple
   coding harnesses (treat dollar figures as estimates).
+- **`claude-hud`** ([`jarrodwatts/claude-hud`](https://github.com/jarrodwatts/claude-hud)):
+  MIT (`RUN`) Claude Code statusline HUD showing live context fill,
+  active tools, subagents, and rate limits (adopt only if your single
+  `statusLine` slot is free).
+- **`roundtable`** ([`Kostakurta8/roundtable`](https://github.com/Kostakurta8/roundtable)):
+  MIT (`MEASURED`) local read-only Claude Code session replay and
+  per-agent cost/output breakdown (7/7 exact fixture quantities).
+- **`tokencost`** ([`AgentOps-AI/tokencost`](https://github.com/AgentOps-AI/tokencost)):
+  MIT (`RUN`) Python library for offline pre-flight cost estimates across
+  400+ models (library only; Claude token counting calls Anthropic's
+  remote beta API and requires an API key).
 
 **Fallback:** omit token spend or record it as unobserved.
 
