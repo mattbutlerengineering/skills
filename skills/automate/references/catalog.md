@@ -163,6 +163,11 @@ compatibility question every future change now has to answer.
 **Kept honest by:** an install test — a scratch consumer that installs
 the plugin and exercises one skill end to end.
 
+For Tier-1 verified external plugin, skill, and CLI candidates (and
+deliberately excluded tools), check
+[`recommended-tools.md`](recommended-tools.md) only after locating
+matching friction in the repo.
+
 ---
 
 ## 5. MCP servers
@@ -199,6 +204,11 @@ and the store it comes from.
 **Kept honest by:** a startup check that the server resolves and
 authenticates in the environment that will actually run it — not the one
 you are standing in.
+
+Verified MCP server candidates (`context7`, `codegraph`, `serena`,
+`playwright`, `github-mcp-server`) — with their friction triggers, costs,
+and exclusions — are indexed in
+[`recommended-tools.md`](recommended-tools.md).
 
 ---
 
