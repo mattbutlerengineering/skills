@@ -232,6 +232,29 @@ cites one. It is a convention, not a gate.
 Done when: the user has the tool's output, or its problem string, and
 nothing else was stated as a repo fact.
 
+## Optional companion tools
+
+`knowledge-base` works fully on a bare install — nothing below is
+required. When already installed, these optional tools feed higher-signal
+proposals without replacing `docs/kb/` or human promotion:
+
+- **`claude-mem`** ([`thedotmack/claude-mem`](https://github.com/thedotmack/claude-mem)):
+  persistent cross-session timeline and semantic recall to surface
+  recurring gotchas for Step 2a ("Ingest from transcripts") — `docs/kb/`
+  remains the durable store, and a human still promotes every edit.
+- **`claude-reflect`** ([`BayramAnnakov/claude-reflect`](https://github.com/BayramAnnakov/claude-reflect)):
+  captures repeated session corrections as candidate rules or KB ingest
+  proposals (never bypassing human promotion).
+- **`documentation-and-adrs`** ([`addyosmani/agent-skills`](https://github.com/addyosmani/agent-skills)):
+  Diátaxis documentation structure and ADR patterns complementing
+  `docs/kb/` pages.
+- **`markitdown`** ([`microsoft/markitdown`](https://github.com/microsoft/markitdown)):
+  converts binary architecture PDFs, Office docs, or decks into clean
+  Markdown before proposing KB ingest items.
+
+**Fallback:** use `tools/kb.py` (`index`, `lint`, `drift`, `harvest`)
+alone on a bare install.
+
 ## Credit
 
 The outside-check age, auto-memory and human corrections as harvest

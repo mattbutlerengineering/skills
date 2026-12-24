@@ -158,3 +158,15 @@ storyboard exists when a happy path did, and the report ends in the
 tool's verdict. This skill never writes a placeholder video, never edits
 an existing storyboard, and never commits — the invoker (Ship, or the
 person who asked) commits what it wrote.
+
+## Optional companion tools
+
+`launch-demo` works fully on a bare install — nothing below is required.
+When already installed:
+
+- **Playwright MCP** ([`microsoft/playwright-mcp`](https://github.com/microsoft/playwright-mcp)):
+  dry-run and verify live browser flows, selectors, and accessibility
+  snapshots before committing Playwright statements to `storyboard.json`.
+
+**Fallback:** run `tools/launch_demo.py` alone (copy-only when a browser
+or recorder is unavailable).
