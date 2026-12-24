@@ -95,6 +95,25 @@ without editing files.
 
    A check that could not run is reported as not run, never as clean.
 
+## Optional companion tools
+
+`doctor` works fully on a bare install — nothing below is required. When
+already installed, these optional read-only scanners provide deeper
+instruction and skill-safety checks beyond `tools/doctor.py`:
+
+- **`agentlint`** ([`mauhpr/agentlint`](https://github.com/mauhpr/agentlint)):
+  MIT static linter for `CLAUDE.md`, `AGENTS.md`, and `SKILL.md`
+  structure (`goal:quality`).
+- **`ratchet`** ([`itsthecsguy/ratchet`](https://github.com/itsthecsguy/ratchet)):
+  MIT (`MEASURED`) `ratchet lint` check catching broken links, stale
+  paths, and malformed rule blocks in guidance files (`goal:quality`).
+- **`SkillSpector`** ([`NVIDIA/SkillSpector`](https://github.com/NVIDIA/SkillSpector)):
+  Apache-2.0 (`MEASURED`) scanner for third-party `SKILL.md` folders
+  checking prompt-injection and supply-chain payloads (`goal:quality`).
+
+**Fallback:** run `tools/doctor.py` alone; never install or mutate the
+repo during a health check.
+
 ## Rules
 
 - Read-only, without exception. Print the command; never run the one that

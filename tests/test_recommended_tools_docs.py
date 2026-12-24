@@ -1,16 +1,38 @@
-"""Pin docs/recommended-tools.md and delivery-stage companion-tool notes."""
+"""Pin docs/recommended-tools.md, catalog parity, and companion-tool notes."""
 
+import re
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 GUIDE = ROOT / "docs/recommended-tools.md"
+AUTOMATE_CATALOG = ROOT / "skills/automate/references/recommended-tools.md"
 SETUP = ROOT / "docs/setup.md"
 README = ROOT / "README.md"
 OPERATE = ROOT / "skills/operate/SKILL.md"
 SHIP = ROOT / "skills/ship/SKILL.md"
 HARNESS_NEEDS = ROOT / "skills/implement-queue/references/harness-needs.md"
 IQ_SKILL = ROOT / "skills/implement-queue/SKILL.md"
+
+_ROW_TOOL_RE = re.compile(r"^\|\s*\[`([^`]+)`\]\([^)]+\)")
+_METRIC_RE = re.compile(r"goal:(?:speed|quality|autonomy)")
+
+
+def _recommended_tools_and_rows(path):
+    text = path.read_text(encoding="utf-8")
+    rec_part, sep, _excl_part = text.partition("## Deliberately excluded")
+    if not sep:
+        raise AssertionError(f"{path} missing '## Deliberately excluded' section")
+    tools = []
+    rows = []
+    for line in rec_part.splitlines():
+        m = _ROW_TOOL_RE.match(line)
+        if not m:
+            continue
+        tools.append(m.group(1))
+        cells = [c.strip() for c in re.split(r"(?<!\\)\|", line.strip().strip("|"))]
+        rows.append((m.group(1), cells))
+    return tools, rows
 
 
 class RecommendedToolsDocsTest(unittest.TestCase):
@@ -45,6 +67,41 @@ class RecommendedToolsDocsTest(unittest.TestCase):
             self.assertIn(tool, rec_part)
         self.assertNotIn("beads", rec_part)
         self.assertIn("beads", excl_part)
+
+    def test_catalog_parity_and_adr0135_schema(self):
+        guide_tools, guide_rows = _recommended_tools_and_rows(GUIDE)
+        auto_tools, _auto_rows = _recommended_tools_and_rows(AUTOMATE_CATALOG)
+        self.assertEqual(
+            set(guide_tools),
+            set(auto_tools),
+            f"catalog drift: only_in_guide={sorted(set(guide_tools) - set(auto_tools))}, "
+            f"only_in_automate={sorted(set(auto_tools) - set(guide_tools))}",
+        )
+        for name, cells in guide_rows:
+            self.assertGreaterEqual(len(cells), 5, f"{name}: expected 5 columns")
+            self.assertTrue(cells[1], f"{name}: empty 'Why we add it' cell")
+            self.assertRegex(
+                cells[2],
+                _METRIC_RE,
+                f"{name}: 'Concrete benefit' cell missing ADR-0135 goal:* metric",
+            )
+
+    def test_remaining_actionable_skills_and_budgets(self):
+        expected = {
+            "skills/decompose/SKILL.md": ("colbymchenry/codegraph", "redhat-et/ripwire"),
+            "skills/doctor/SKILL.md": ("mauhpr/agentlint", "itsthecsguy/ratchet", "NVIDIA/SkillSpector"),
+            "skills/ux-patterns/SKILL.md": ("GoogleChrome/modern-web-guidance", "telemetry", "nextlevelbuilder/ui-ux-pro-max-skill"),
+            "skills/ux-writing/SKILL.md": ("microsoft/playwright-mcp", "microsoft/playwright-cli"),
+        }
+        for rel, markers in expected.items():
+            path = ROOT / rel
+            text = path.read_text(encoding="utf-8")
+            norm = " ".join(text.split())
+            self.assertIn("## Optional companion tools", text, rel)
+            self.assertIn("bare install", norm.lower(), rel)
+            self.assertLessEqual(path.stat().st_size, 20_000, rel)
+            for marker in markers:
+                self.assertIn(marker, norm, f"{rel} missing {marker!r}")
 
     def test_delivery_skills_and_iq_size_budget(self):
         for path, markers in (

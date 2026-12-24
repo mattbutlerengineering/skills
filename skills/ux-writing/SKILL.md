@@ -145,6 +145,21 @@ What changed and why, in the reader's terms; what was left as
   backlog seed or a maintenance run via `capture`; this skill never
   writes the backlog itself.
 
+## Optional companion tools
+
+`ux-writing` works fully on a bare install — nothing below is required.
+When already installed, these optional browser tools let Step 6 inspect
+real rendered copy across states and viewports:
+
+- **Playwright MCP** ([`microsoft/playwright-mcp`](https://github.com/microsoft/playwright-mcp))
+  or **`playwright-cli`** ([`microsoft/playwright-cli`](https://github.com/microsoft/playwright-cli)):
+  verify real rendered error, empty, loading, and disabled states at
+  narrow widths and 200% zoom instead of guessing from templates
+  (`goal:quality`).
+
+**Fallback:** inspect source catalogues directly and state on the
+report's first line that the surface was not rendered.
+
 ## Rules
 
 - The project's written voice and terms win, then the user's direction,
