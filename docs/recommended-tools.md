@@ -88,6 +88,16 @@ secrets), and **its cost and bare-install fallback**.
 | [`SkillSpector`](https://github.com/NVIDIA/SkillSpector) (Apache-2.0, `MEASURED`) | Third-party `SKILL.md` files execute as trusted instructions | Scans external skills for prompt-injection and supply-chain payloads before install (`goal:quality`) | `git clone https://github.com/NVIDIA/SkillSpector` (no PyPI package) | Manual clone + heuristic false positives on security examples; fallback: manual read before install |
 | [`last30days`](https://github.com/mvanhorn/last30days-skill) (MIT, `MEASURED`) | Fast-moving harness features go stale within months | Engagement-weighted 30-day research feeds `automate` Step 2 (`goal:quality`) | `npx skills add mvanhorn/last30days-skill -g` | Network-bound & credit-consuming; popularity never replaces repo friction; fallback: skip |
 
+### Knowledge Base, Memory & Architecture Visuals
+
+| Tool | Why we add it | Concrete benefit (ADR-0135) | Install / CLIs | Cost, caveat & fallback |
+| --- | --- | --- | --- | --- |
+| [`claude-mem`](https://github.com/thedotmack/claude-mem) (`MEASURED`) | Sessions repeatedly rediscover the same repo quirks and gotchas | Persistent timeline & semantic recall feeding `knowledge-base` Step 2a (`goal:speed`, `goal:quality`) | Claude Code plugin (`claude-mem@thedotmack`) | Local store + Claude scope; `docs/kb/` stays authoritative with human promotion; fallback: `tools/kb.py` |
+| [`claude-reflect`](https://github.com/BayramAnnakov/claude-reflect) (`MEASURED`) | Repeated user corrections vanish when a session ends | Turns recurring corrections into reviewable rule/KB proposals (`goal:quality`) | Claude Code plugin (`claude-reflect@claude-reflect-marketplace`) | Claude Code only; human review before commit; fallback: `tools/kb.py harvest` |
+| [`documentation-and-adrs`](https://github.com/addyosmani/agent-skills) (MIT, `MEASURED`) | Docs drift into uncategorized prose without ADR rationale | Diátaxis structure & ADR patterns complementing `docs/kb/` (`goal:quality`) | `npx skills add addyosmani/agent-skills@documentation-and-adrs -g` | Small router namespace cost; fallback: existing repo templates |
+| [`archify`](https://github.com/tt-a1i/archify) (Apache-2.0, `RUN`) | Diagrams drawn from memory miss real dependencies and import cycles | 29/29 doctor, 9/9 arch & seq, 6/6 XSS escaped; catches import cycles (`goal:quality`, `goal:speed`) | Portable skill / CLI across all 6 CLIs | Static limits on dynamic dispatch; fallback: source inspection + `tools/svg_check.py` |
+| [`graphify`](https://github.com/Graphify-Labs/graphify) (`MEASURED`) | Tightly coupled module clusters hide during `deepen` and diagramming | Structural knowledge-graph views reveal coupling clusters fast (`goal:speed`, `goal:quality`) | Portable CLI / skill | Maintenance overhead on churning trees; fallback: standard repo search |
+
 ## Deliberately excluded (and why)
 
 | Tool / group | Why we do NOT recommend adding it |

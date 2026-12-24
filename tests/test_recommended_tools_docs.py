@@ -27,7 +27,7 @@ class RecommendedToolsDocsTest(unittest.TestCase):
         self.assertIn("## Deliberately excluded", text)
         rec_part, sep, excl_part = text.partition("## Deliberately excluded")
         self.assertTrue(sep)
-        for tool in ("context7", "codegraph", "ripwire", "playwright", "deepsec", "ccusage", "claude-code-action", "claude-squad"):
+        for tool in ("context7", "codegraph", "ripwire", "playwright", "deepsec", "ccusage", "claude-code-action", "claude-squad", "claude-mem", "claude-reflect", "documentation-and-adrs", "archify", "graphify"):
             self.assertIn(tool, rec_part)
         self.assertNotIn("beads", rec_part)
         self.assertIn("beads", excl_part)
