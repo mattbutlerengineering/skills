@@ -117,6 +117,27 @@ cheap-executor handoff and the five-mode shape (`improve`, `improve quick`,
 align with `audit`'s playbook (`../audit/references/playbook.md`), joined
 by this repo's `inert` and `unpinned` categories.
 
+## Optional companion tools
+
+`improve` works fully on a bare install — nothing below is required. When
+already installed, these optional tools cut lookup churn and speed up
+scoped lead discovery:
+
+- **`codegraph`** ([`colbymchenry/codegraph`](https://github.com/colbymchenry/codegraph))
+  or CLI-first **`ripwire`** ([`redhat-et/ripwire`](https://github.com/redhat-et/ripwire)):
+  gather exact file paths, callers, and symbol context cheaply when
+  authoring self-contained `plans/*.md`.
+- **`deepsec`** ([`vercel-labs/deepsec`](https://github.com/vercel-labs/deepsec)):
+  accelerate `improve security` lead discovery (still reproduce every
+  lead before writing a plan).
+- **`serena`** ([`oraios/serena`](https://github.com/oraios/serena)):
+  LSP-safe symbol renames during explicit `improve execute <plan>`
+  worktree runs. Scope per-project and keep `execute_shell_command`
+  disabled where the harness already provides shell access.
+
+**Fallback:** rely on `automate_scan.py`, `adr_status.py`, and standard
+repository search and editing tools.
+
 ## Rules
 
 - **Strict mode separation:** `improve`, `improve quick`,
