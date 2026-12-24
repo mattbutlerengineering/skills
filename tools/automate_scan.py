@@ -636,6 +636,17 @@ COMPANION_CLI_BINS = (
     ("roundtable", "roundtable"),
     ("herdr-app", "herdr-app"),
     ("hindsight", "hindsight"),
+    ("orca", "orca"),
+    ("codexbar", "codexbar"),
+    ("docling", "docling"),
+    ("crit", "crit"),
+    ("open-code-review", "ocr"),
+    ("strix", "strix"),
+    ("code-on-incus", "coi"),
+    ("agent-desktop", "agent-desktop"),
+    ("herdr", "herdr"),
+    ("t3code", "t3"),
+    ("xerj", "xerj"),
 )
 COMPANION_MCP_KEYS = (
     ("context7", ("context7",)),
@@ -646,6 +657,8 @@ COMPANION_MCP_KEYS = (
     ("codegraph", ("codegraph",)),
     ("agentmemory", ("agentmemory",)),
     ("hindsight", ("hindsight",)),
+    ("xerj", ("xerj",)),
+    ("agent-desktop", ("agent-desktop", "agent_desktop")),
 )
 COMPANION_SKILL_SLUGS = (
     "resolving-merge-conflicts",
@@ -664,6 +677,8 @@ COMPANION_SKILL_SLUGS = (
     "ponytail",
     "elephant-goldfish-model",
     "gstack",
+    "emilkowalski-skills",
+    "docling",
 )
 _COMPANION_SKILL_DIRS = (
     ".claude/skills",
