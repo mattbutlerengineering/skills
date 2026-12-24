@@ -1568,10 +1568,31 @@ def check_harness_portability(root):
     return problems
 
 
+def check_skill_safety(root):
+    """Scan every SKILL.md and reference markdown file for prompt-injection
+    and piped remote-script install hazards (protocol.skill_safety_problems)."""
+    problems = []
+    for slug in list(ALL_SKILLS) + extra_skills(root):
+        skill_md = protocol.skill_path(root, slug)
+        candidates = []
+        if skill_md.is_file():
+            candidates.append((skill_md, f"skills/{slug}/SKILL.md"))
+        refs_dir = root / "skills" / slug / "references"
+        if refs_dir.is_dir():
+            for ref in sorted(refs_dir.rglob("*.md")):
+                if ref.is_file():
+                    rel = ref.relative_to(root).as_posix()
+                    candidates.append((ref, rel))
+        for path, label in candidates:
+            text = path.read_text(encoding="utf-8")
+            problems.extend(protocol.skill_safety_problems(path, text, label))
+    return problems
+
+
 CHECKERS = (check_manifest, check_plugin_skills,
             check_pi_package, check_grok_marketplace,
             check_antigravity_plugin, check_codex_plugin, check_skills,
-            check_description_budget, check_skill_size,
+            check_description_budget, check_skill_size, check_skill_safety,
             check_harness_portability,
             check_skill_authors, check_skill_recitals, check_skill_assets,
             check_unused_skill_assets, check_templates,

@@ -97,6 +97,13 @@ def _check_plugin(plugin_root, problems):
         sfile, label = _skill_file_for(plugin_root, slug)
         for p in protocol.skill_file_frontmatter_problems(sfile, slug, label):
             problems.append(f"DOCTOR [tier 0]: {p} — reinstall the idea-to-prod plugin")
+        if sfile.is_file():
+            text, read_prob = cli.read_file(sfile, label, str)
+            if not read_prob and text is not None:
+                for p in protocol.skill_safety_problems(sfile, text, label):
+                    problems.append(
+                        f"DOCTOR [tier 0]: {p} — inspect and remove unsafe payload"
+                    )
     return version
 
 
