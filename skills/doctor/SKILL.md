@@ -20,9 +20,10 @@ output verbatim:
 
     python3 <this skill's directory>/../../tools/doctor.py [repo root]
 
-Pass `--all-runs` to inspect completed runs too. The tool runs all four
-Tier 0 checks below deterministically; stop and report any nonzero exit
-or problem line without editing files.
+Pass `--all-runs` to inspect completed runs too, or `--json` for
+machine-readable output. The tool runs all four Tier 0 checks below
+deterministically; stop and report any nonzero exit or problem line
+without editing files.
 
 ### Tier 0 — plugin side (any repo)
 
@@ -30,17 +31,22 @@ or problem line without editing files.
    confirm the pipeline set is there: `next`, the stages (`idea`, `prd`,
    `ux-design`, `architect`, `decompose`, `implement`, `verify`, `review`,
    `ship`, `operate`), the maintenance entry `capture`, and the utility
-   skills.
+   skills. `doctor.py` resolves both native plugin checkouts and standalone
+   `npx` (`idea-to-prod-runtime`) sibling skill layouts regardless of the
+   parent folder name.
 
-2. **The protocol is readable.** Read the pipeline protocol from the
-   installed plugin (`docs/pipeline-protocol.md` two levels above this
-   skill's base directory). Read the installed plugin's version too, from
-   `.claude-plugin/plugin.json` two levels above this skill's base
+2. **The protocol and manifests are readable.** Read the pipeline protocol
+   from the installed plugin (`docs/pipeline-protocol.md` two levels above
+   this skill's base directory). Read the installed plugin's version too,
+   from `.claude-plugin/plugin.json` two levels above this skill's base
    directory, and name it in the report above the summary
-   (`plugin: idea-to-prod <version>`). Plugin caches (Claude Code,
-   Antigravity, Codex) refresh only when that version moves, so a stale
-   cache looks exactly like a current one until something names the
-   number.
+   (`plugin: idea-to-prod <version>`). Where sibling harness manifests are
+   present (`.antigravity-plugin/plugin.json`, `.codex-plugin/plugin.json`,
+   `package.json` `pi.skills`), `doctor.py` also checks version lockstep,
+   Antigravity's forbidden `experimental` key, and `pi.skills` paths.
+   Plugin caches (Claude Code, Antigravity, Codex) refresh only when that
+   version moves, so a stale cache looks exactly like a current one until
+   something names the number.
 
 3. **Any run artifacts parse.** Walk the candidate run directories (`docs/`
    plus every `docs/features/*/` and `docs/fixes/*/`). Skip every run the
@@ -55,7 +61,8 @@ or problem line without editing files.
    and a `ux-reason:` whenever `ux: not-applicable`. Report which run you
    would orient to and what its next stage would be, so the user can check
    the answer against what they expect. If `docs/backlog.md` exists, check
-   every line against the seed grammar.
+   every line against the seed grammar. If opt-in `docs/spec/` exists,
+   `doctor.py` validates living product specs via `spec_lint.py`.
 
    A repo with no artifacts at all is not a problem — it is a greenfield
    repo, and Idea is the honest answer.

@@ -249,15 +249,15 @@ def _repeated_keys(text):
     return repeated
 
 
-def skill_frontmatter_problems(root, slug):
-    """Problem strings for one skill's SKILL.md frontmatter — the single
-    error contract behind lint's skill checker and the trigger-eval
+def skill_file_frontmatter_problems(path, slug, label=None):
+    """Problem strings for one SKILL.md file at PATH — the single error
+    contract behind lint's skill checker, doctor, and the trigger-eval
     loader (ADR-0052): the file exists, has a frontmatter block, its
     name matches the slug, and its description is present, within Pi's
     limit, and one bare YAML scalar (so a strict loader reads what the
     plain split read). [] when conformant."""
-    path = skill_path(root, slug)
-    label = f"skills/{slug}/SKILL.md"
+    path = Path(path)
+    label = label or f"skills/{slug}/SKILL.md"
     if not path.is_file():
         return [f"missing {label}"]
     try:
@@ -292,6 +292,12 @@ def skill_frontmatter_problems(root, slug):
            and len(description) > SKILL_DESCRIPTION_LIMIT else [])
         + _bare_scalar_problems(label, description)
     )
+
+
+def skill_frontmatter_problems(root, slug):
+    """Problem strings for skills/<slug>/SKILL.md under plugin ROOT."""
+    return skill_file_frontmatter_problems(
+        skill_path(root, slug), slug, f"skills/{slug}/SKILL.md")
 
 
 def _ux_skipped(run_dir):

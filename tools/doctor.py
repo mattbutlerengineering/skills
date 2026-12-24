@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""doctor: read-only Tier 0 health check for plugin install, artifacts, backlog, and worktree hooks.
+"""doctor: read-only Tier 0 health check for plugin install, artifacts, specs, backlog, and worktree hooks.
 
-Reuses protocol.py, knowledge_plane.py, reap_worktrees.py, and cli.py.
+Reuses protocol.py, knowledge_plane.py, reap_worktrees.py, spec_lint.py, and cli.py.
 Never writes a file, commits, or opens an issue. Stdlib only, portable.
 """
 import json
@@ -13,21 +13,61 @@ import knowledge_plane as kp
 import pipeline
 import protocol
 import reap_worktrees
+import spec_lint
 
 LABEL = "doctor"
-USAGE = "doctor: usage: python3 tools/doctor.py [repo-root] [--plugin-root DIR] [--all-runs]"
+USAGE = "doctor: usage: python3 tools/doctor.py [repo-root] [--plugin-root DIR] [--all-runs] [--json]"
 
 
-def _skill_root_for(plugin_root, slug):
-    """Find skills/<slug>/SKILL.md under plugin checkout or npx runtime sibling."""
-    direct = plugin_root / "skills" / slug / "SKILL.md"
+def _skill_file_for(plugin_root, slug):
+    """Return (skill_md_path, label) for native plugin checkout or npx runtime sibling."""
+    direct = protocol.skill_path(plugin_root, slug)
     if direct.is_file():
-        return plugin_root
+        return direct, f"skills/{slug}/SKILL.md"
     if plugin_root.name == "idea-to-prod-runtime":
-        sibling_root = plugin_root.parent.parent
-        if (sibling_root / "skills" / slug / "SKILL.md").is_file():
-            return sibling_root
-    return plugin_root
+        sibling = plugin_root.parent / slug / "SKILL.md"
+        return sibling, f"{slug}/SKILL.md"
+    return direct, f"skills/{slug}/SKILL.md"
+
+
+def _check_sibling_manifests(plugin_root, version, problems):
+    """Check optional multi-harness manifests present beside .claude-plugin/plugin.json."""
+    for rel in (".antigravity-plugin/plugin.json", ".codex-plugin/plugin.json"):
+        path = plugin_root / rel
+        if not path.is_file():
+            continue
+        data, prob = cli.read_file(path, rel, dict)
+        if prob or data is None:
+            problems.append(f"DOCTOR [tier 0]: cannot parse {rel}: {prob} — reinstall or sync plugin manifests")
+            continue
+        other = data.get("version")
+        if version != "unknown" and other is not None and str(other) != version:
+            problems.append(
+                f"DOCTOR [tier 0]: {rel} version {other!r} disagrees with "
+                f".claude-plugin/plugin.json {version!r} — reinstall or sync plugin manifests"
+            )
+        if rel == ".antigravity-plugin/plugin.json" and "experimental" in data:
+            problems.append(
+                f"DOCTOR [tier 0]: {rel} contains forbidden 'experimental' key — remove it for Antigravity"
+            )
+
+    pkg = plugin_root / "package.json"
+    if pkg.is_file():
+        data, prob = cli.read_file(pkg, "package.json", dict)
+        if prob or data is None:
+            problems.append(f"DOCTOR [tier 0]: cannot parse package.json: {prob} — fix package.json")
+            return
+        pi = data.get("pi")
+        if isinstance(pi, dict) and "skills" in pi:
+            skills = pi["skills"]
+            if not isinstance(skills, list) or not all(isinstance(s, str) for s in skills):
+                problems.append("DOCTOR [tier 0]: package.json pi.skills must be a list of directory paths — fix package.json")
+                return
+            for entry in skills:
+                if not (plugin_root / entry).exists():
+                    problems.append(
+                        f"DOCTOR [tier 0]: package.json pi.skills entry '{entry}' does not exist — fix package.json"
+                    )
 
 
 def _check_plugin(plugin_root, problems):
@@ -52,14 +92,10 @@ def _check_plugin(plugin_root, problems):
         problems.append(
             f"DOCTOR [tier 0]: missing {manifest} — reinstall the idea-to-prod plugin"
         )
+    _check_sibling_manifests(plugin_root, version, problems)
     for slug in protocol.ALL_SKILLS:
-        sroot = _skill_root_for(plugin_root, slug)
-        if sroot == plugin_root:
-            probs = protocol.skill_frontmatter_problems(plugin_root, slug)
-        else:
-            # npx runtime layout: skills sit beside idea-to-prod-runtime
-            probs = protocol.skill_frontmatter_problems(sroot, slug)
-        for p in probs:
+        sfile, label = _skill_file_for(plugin_root, slug)
+        for p in protocol.skill_file_frontmatter_problems(sfile, slug, label):
             problems.append(f"DOCTOR [tier 0]: {p} — reinstall the idea-to-prod plugin")
     return version
 
@@ -151,11 +187,16 @@ def _check_backlog(repo_root, problems):
         problems.append(f"DOCTOR [tier 0]: {p} — match '- <seed text> (from: <run-ref>)'")
 
 
+def _check_specs(repo_root, problems):
+    for p in spec_lint.check_specs(repo_root):
+        problems.append(f"DOCTOR [tier 0]: {p} — fix docs/spec/ per ADR-0146")
+
+
 def _check_worktree_hooks(repo_root, problems, git=None):
     """Flag linked worktrees whose core.hooksPath is absolute and outside the worktree."""
     git = git or cli.runner("git")
     try:
-        wt_out = git(["-C", str(repo_root), "worktree", "list", "--porcelain"]).stdout
+        wt_out = git(["-C", str(repo_root), "worktree", "list", "--porcelain", "-z"]).stdout
     except cli.CLI_FAILURES:
         return  # not a git repo or no worktree support
     worktrees = reap_worktrees.parse_worktrees(wt_out)
@@ -196,33 +237,52 @@ def run_check(repo_root, plugin_root=None, all_runs=False, git=None):
     if skipped:
         info_lines.append(f"skipped {skipped} complete run(s) (pass --all-runs to check them)")
     _check_backlog(repo_root, problems)
+    _check_specs(repo_root, problems)
     _check_worktree_hooks(repo_root, problems, git=git)
     return version, info_lines, problems
 
 
+def _parse_args(argv):
+    plugin_root = None
+    all_runs = False
+    as_json = False
+    positional = []
+    i = 0
+    while i < len(argv):
+        arg = argv[i]
+        if arg == "--all-runs":
+            all_runs = True
+        elif arg == "--json":
+            as_json = True
+        elif arg == "--plugin-root":
+            if plugin_root is not None or i + 1 >= len(argv):
+                return None
+            plugin_root = argv[i + 1]
+            i += 1
+        elif arg.startswith("-"):
+            return None
+        else:
+            positional.append(arg)
+        i += 1
+    if len(positional) > 1:
+        return None
+    return (positional[0] if positional else ".", plugin_root, all_runs, as_json)
+
+
 def main(argv):
-    """`python3 tools/doctor.py [repo-root] [--plugin-root DIR] [--all-runs]` — Tier 0 health check."""
+    """`python3 tools/doctor.py [repo-root] [--plugin-root DIR] [--all-runs] [--json]` — Tier 0 health check."""
     if argv and argv[0] in ("-h", "--help"):
         print(USAGE)
         return 0
-    args = list(argv)
-    plugin_root = None
-    all_runs = False
-    if "--all-runs" in args:
-        all_runs = True
-        args.remove("--all-runs")
-    if "--plugin-root" in args:
-        i = args.index("--plugin-root")
-        if i + 1 >= len(args):
-            print(USAGE)
-            return 2
-        plugin_root = args[i + 1]
-        del args[i:i + 2]
-    if any(a.startswith("-") for a in args) or len(args) > 1:
+    parsed = _parse_args(argv)
+    if parsed is None:
         print(USAGE)
         return 2
-    repo_root = args[0] if args else "."
+    repo_root, plugin_root, all_runs, as_json = parsed
     version, info_lines, problems = run_check(repo_root, plugin_root=plugin_root, all_runs=all_runs)
+    if as_json:
+        print(json.dumps({"version": version, "info": info_lines, "problems": problems}, indent=2))
+        return 1 if problems else 0
     for line in info_lines:
         print(line)
     for p in problems:
