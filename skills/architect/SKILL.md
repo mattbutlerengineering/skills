@@ -109,6 +109,16 @@ whole-file context reads:
   and `egm-drift-report` to catch design defects before coding starts.
   Install as a complete plugin (skill-only install breaks `agents/` and
   `resources/` lookups); requires a host with fresh-context subagents.
+- **`docling`** ([`docling-project/docling`](https://github.com/docling-project/docling), MIT, `REVIEW`):
+  Tier-2 complex PDF/OCR/table extraction where `markitdown` loses layout
+  fidelity (heavy ML/torch/HF model footprint).
+- **`crit`** ([`tomasz-tomczyk/crit`](https://github.com/tomasz-tomczyk/crit), MIT, `REVIEW`):
+  Tier-2 Go CLI + browser human-review workbench for plans and diffs
+  across `git`/`jj`/`sl`.
+- **`xerj`** ([`xerj-org/xerj`](https://github.com/xerj-org/xerj), Apache-2.0 engine, `REVIEW`):
+  Tier-2 single-binary Rust local multi-format search & MCP server (set
+  `XERJ_DISABLE_FEEDBACK=true`; release-only Query-1/1.5 model crates are
+  proprietary).
 
 **Fallback:** read source files and official documentation directly;
 never block when an optional tool is absent.

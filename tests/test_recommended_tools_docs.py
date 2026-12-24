@@ -63,10 +63,33 @@ class RecommendedToolsDocsTest(unittest.TestCase):
             "ponytail", "agentskills",
             "hindsight", "agentmemory", "TokenEconomizer", "agent-browser",
             "claude-hud", "roundtable", "tokencost", "herdr-app",
+            "orca", "CodexBar", "docling", "emilkowalski/skills", "crit",
+            "open-code-review", "strix", "code-on-incus", "agent-desktop",
+            "herdr", "t3code", "xerj",
         ):
             self.assertIn(tool, rec_part)
         self.assertNotIn("beads", rec_part)
         self.assertIn("beads", excl_part)
+
+    def test_exclusions_parity(self):
+        def _excluded_tokens(path):
+            _rec, sep, excl = path.read_text(encoding="utf-8").partition("## Deliberately excluded")
+            self.assertTrue(sep, path)
+            return set(re.findall(r"^\|[^\n]*", excl, re.MULTILINE))
+
+        # Compare exact backticked tool names in the first column of each exclusion row
+        def _excl_names(path):
+            _rec, sep, excl = path.read_text(encoding="utf-8").partition("## Deliberately excluded")
+            self.assertTrue(sep, path)
+            names = set()
+            for line in excl.splitlines():
+                if not line.startswith("| `"):
+                    continue
+                first_col = line.strip().strip("|").split("|", 1)[0]
+                names.update(re.findall(r"`([^`]+)`", first_col))
+            return names
+
+        self.assertEqual(_excl_names(GUIDE), _excl_names(AUTOMATE_CATALOG))
 
     def test_catalog_parity_and_adr0135_schema(self):
         guide_tools, guide_rows = _recommended_tools_and_rows(GUIDE)

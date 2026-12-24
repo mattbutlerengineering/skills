@@ -94,6 +94,10 @@ mechanical verification:
   Apache-2.0 (`RUN`) terse shell CLI (~40 commands) over a persistent
   Chrome daemon. **Caveat (measured):** ~5.07 s per pointer action; skip
   `chat` without `AI_GATEWAY_API_KEY`; pick one browser tool.
+- **`agent-desktop`** ([`vercel-labs/agent-desktop`](https://github.com/vercel-labs/agent-desktop), Apache-2.0, `REVIEW`):
+  Tier-2 pure accessibility-tree (AX/UIA/AT-SPI) native desktop GUI
+  automation (zero telemetry, secret-redacted traces; use `--stdin` for
+  secrets and avoid unauthenticated `--cdp` on shared hosts).
 
 ## Rules
 

@@ -107,6 +107,9 @@ in real rendered behavior:
 - **`web-quality-skills`** ([`addyosmani/web-quality-skills`](https://github.com/addyosmani/web-quality-skills)):
   reference checklists for web accessibility, performance, and Core Web
   Vitals constraints when defining UI flows.
+- **`emilkowalski/skills`** ([`emilkowalski/skills`](https://github.com/emilkowalski/skills), MIT, `REVIEW`):
+  Tier-2 motion, gesture, and mobile-native interaction guidance (23
+  pure-Markdown skills; install selectively).
 
 **Fallback:** ground `Code facts` directly from source files and note
 any unrendered screens explicitly.

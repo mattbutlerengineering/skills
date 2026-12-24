@@ -116,6 +116,10 @@ large refactors safer:
   MIT (`RUN`) zero-dependency Python 3.10+ stdlib plugin adding
   `envfacts` micro-skills, tool pruning, and per-turn failure-loop nudges
   (state in `~/.tokeneconomizer`, `0o700`; hooks fail open).
+- **`xerj`** ([`xerj-org/xerj`](https://github.com/xerj-org/xerj), Apache-2.0 engine, `REVIEW`):
+  Tier-2 single-binary Rust local multi-format search & MCP server (set
+  `XERJ_DISABLE_FEEDBACK=true`; release-only Query-1/1.5 model crates are
+  proprietary).
 
 **Fallback:** use standard repository search and editor tools.
 

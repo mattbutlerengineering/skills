@@ -3,7 +3,9 @@
 Every skill in `idea-to-prod` works on a bare install — **no third-party
 tool, MCP server, or extra plugin is required.** This page lists optional,
 Tier-1 verified companion tools (evaluated in
-`mattbutlerengineering/ai-tooling` with `MEASURED` or `RUN` evidence) that
+`mattbutlerengineering/ai-tooling` with `MEASURED` or `RUN` evidence) —
+plus a clearly labeled Tier-2 section of source-audited (`REVIEW`)
+candidates pending hands-on runs — that
 pair cleanly with specific stages when you want faster loops, stronger
 mechanical evidence, or lower token spend.
 
@@ -78,7 +80,8 @@ secrets), and **its cost and bare-install fallback**.
 
 | Tool | Why we add it | Concrete benefit (ADR-0135) | Install / CLIs | Cost, caveat & fallback |
 | --- | --- | --- | --- | --- |
-| [`claude-squad`](https://github.com/smtg-ai/claude-squad) (MIT, `RUN`) | Supervising concurrent worktree agents across raw terminals drops state | TUI managing parallel isolated agent sessions (`goal:autonomy`) | `go install github.com/smtg-ai/claude-squad@latest` | Requires Go + interactive TTY; fallback: standard harness subagents/worktrees |
+| [`claude-squad`](https://github.com/smtg-ai/claude-squad) (AGPL-3.0-only, `RUN`) | Supervising concurrent worktree agents across raw terminals drops state | TUI managing parallel isolated agent sessions (`goal:autonomy`) | `go install github.com/smtg-ai/claude-squad@latest` | Requires Go + interactive TTY; fallback: standard harness subagents/worktrees |
+| [`orca`](https://github.com/stablyai/orca) (MIT, `RUN`) | Teams want an MIT-licensed all-in-one parallel-agent ADE or scriptable headless orchestrator (`orca serve`/`orcad`) across 30+ CLIs (`claude`, `codex`, `agy`, `opencode`, `omp`) | Parallel git-worktree fan-out and scriptable headless orchestration (`goal:autonomy`, `goal:speed`) | Desktop app / `orca serve` headless runtime | Electron surface, default-on PostHog telemetry on new installs, default-on agent hooks, and pairing server binding `0.0.0.0` — disable telemetry/hooks if used; fallback: `claude-squad` or `implement-queue` native worktrees |
 | [`github-mcp-server`](https://github.com/github/github-mcp-server) (MIT, `MEASURED`) | Restricted environments without `gh` CLI diverge across ad-hoc API scripts | Official typed GitHub MCP for repos, issues, PRs, and Actions (`goal:autonomy`) | Remote/local MCP (`GITHUB_TOKEN` env var; never inline) | Schema tokens + auth surface — prefer `gh` CLI when already installed; fallback: `gh` CLI |
 
 ### Skill Safety & Research
@@ -161,6 +164,26 @@ secrets), and **its cost and bare-install fallback**.
 | [`tokencost`](https://github.com/AgentOps-AI/tokencost) (MIT, `RUN`) | Custom Python LLM pipelines need pre-flight prompt cost estimation before making API calls | Offline token/cost estimation across 400+ models from bundled pricing tables (verified exact to the cent on OpenAI models) (`goal:speed`) | `pip install tokencost` (Python library) | Library only (cannot observe CLI sessions — use `abtop`/`ccusage`); Claude token counting calls Anthropic's remote beta API and requires an API key; fallback: `ccusage` / `codeburn` |
 | [`herdr-app`](https://github.com/herdrdev/herdr-app) (Apache-2.0, `RUN`) | Teams supervising multi-harness sessions (`claude`, `codex`, `agy`, `opencode`, `omp`) who want a cross-platform native desktop GUI instead of `tmux`/`claude-squad` | Cross-platform GPUI desktop client (macOS/Linux/Windows+WSL) on `herdr-core` with agent-agnostic status tracking (`goal:autonomy`, `goal:speed`) | Native app + `herdr-core` (`hc`) across harnesses | Set `"telemetry": false` in config; built-in `changes` mod is a read-only diff preview; fallback: `claude-squad` or standard worktrees |
 
+### Reviewed Candidates — Tier 2 (`REVIEW`, pending hands-on run)
+
+These candidates passed source-grounded Safety Gate audits in
+`mattbutlerengineering/ai-tooling` (`Evidence: REVIEW`) and fill distinct
+gaps, but have not yet been run hands-on to graduate to Tier 1.
+
+| Tool | Why we add it | Concrete benefit (ADR-0135) | Install / CLIs | Cost, caveat & fallback |
+| --- | --- | --- | --- | --- |
+| [`CodexBar`](https://github.com/steipete/CodexBar) (MIT, `REVIEW`) | Live remote quota windows and reset countdowns are invisible to local-log tools (`ccusage`, `abtop`) | Tracks quota windows, reset countdowns, and balances across 120 AI providers (`goal:speed`) | macOS menu bar / Linux Qt app / `codexbar` CLI | Zero telemetry, **significant credential/Keychain/cookie surface by design**; fallback: `ccusage`/`abtop` |
+| [`docling`](https://github.com/docling-project/docling) (MIT, `REVIEW`) | `markitdown` loses layout fidelity on dense multi-column PDFs, tables, and formulas | Structured PDF/OCR extraction into `DoclingDocument` JSON/Markdown (`goal:quality`) | `git clone https://github.com/docling-project/docling` | Heavy ML/torch/HF model footprint; fallback: `markitdown` |
+| [`emilkowalski/skills`](https://github.com/emilkowalski/skills) (MIT, `REVIEW`) | Web motion, gesture physics, and Apple/React Native animation audits fall outside general CSS checks | 23 pure-Markdown skills + 2 cheatsheets (Safety Gate PASS) (`goal:quality`) | `npx skills add emilkowalski/skills` (select non-overlapping skills) | Selectively install to avoid router bloat; fallback: `polish` alone |
+| [`crit`](https://github.com/tomasz-tomczyk/crit) (MIT, `REVIEW`) | Reviewing multi-file plans, diffs, and HTML inline in terminals is slow | Standalone Go CLI + browser human-review workbench across `git`/`jj`/`sl` and all 6 CLIs (`goal:quality`, `goal:speed`) | Standalone Go CLI | Browser UI + local server; fallback: `gh pr diff` / terminal review |
+| [`open-code-review`](https://github.com/alibaba/open-code-review) (Apache-2.0, `REVIEW`) | `code-review` and `pr-review-toolkit` are Claude Code-only | Multi-harness Go CLI code-review runner (`ocr`) across `claude`/`codex`/`agy`/`opencode` (`goal:quality`) | Go CLI (`ocr`) across harnesses | Review-level evidence; fallback: `review` seven passes |
+| [`strix`](https://github.com/usestrix/strix) (Apache-2.0, `REVIEW`) | Offensive pentest tooling like `shannon` carries `AGPL-3.0` licensing | Permissive Apache-2.0 active AI pentesting CLI for isolated/disposable staging targets (`goal:quality`) | Python 3.12+ CLI (`strix-agent`) | **Isolated staging only** — never run against production; fallback: `deepsec`/`ghostsecurity/skills` |
+| [`code-on-incus`](https://github.com/coipond/coi) (MIT, `REVIEW`) | Autonomous Linux loops need stronger full-VM isolation than process hooks | Go 1.26 Linux Incus full-VM system containers + opt-in active defense (pause/auto-kill), zero telemetry (`goal:autonomy`, `goal:quality`) | Go CLI (`coi`, Linux Incus) | Linux/Incus prerequisite; fallback: `sandcastle` or harness sandbox |
+| [`agent-desktop`](https://github.com/vercel-labs/agent-desktop) (Apache-2.0, `REVIEW`) | Browser MCPs cannot automate native macOS/Linux/Windows desktop apps | Pure accessibility-tree (AX/UIA/AT-SPI) GUI automation with zero telemetry and secret-redacted traces (`goal:quality`) | Rust binary / CLI | Use `--stdin` for secrets; avoid unauthenticated `--cdp` on shared hosts; fallback: `NOT RUN` |
+| [`herdr`](https://github.com/herdrdev/herdr) (Apache-2.0, `REVIEW`) | Teams want a lightweight Electron-free, `tmux`-free terminal multiplexer with worktrees | Single-binary Rust multiplexer with built-in Git worktrees and 22 agent screen-detection manifests (`goal:autonomy`, `goal:speed`) | Native Rust binary | Review-level evidence; fallback: `claude-squad` or `git worktree` |
+| [`t3code`](https://github.com/pingdotgg/t3code) (MIT source, `REVIEW`) | Local TUIs cannot monitor or drive running agents from web or mobile | Multi-surface control plane (desktop/web/iOS/Android + headless `t3` server) with DPoP-scoped auth (`goal:autonomy`) | Desktop/web/mobile + `t3` server | Default-on `minimal` telemetry, Electron/cloud relay surface, brand trademark policy; fallback: `claude-squad` |
+| [`xerj`](https://github.com/xerj-org/xerj) (Apache-2.0 engine, `REVIEW`) | Large multi-format repos (code, docs, logs, PDFs, SQLite) need unified local hybrid search | Single-binary Rust search engine & MCP server with explicit egress discipline (`goal:speed`) | Native Rust binary / MCP | Set `XERJ_DISABLE_FEEDBACK=true`; release-only Query-1/1.5 model crates are proprietary; fallback: `ripwire`/`codegraph` |
+
 ## Deliberately excluded (and why)
 
 | Tool / group | Why we do NOT recommend adding it |
@@ -185,3 +208,7 @@ secrets), and **its cost and bare-install fallback**.
 | `FreeHand` | Standalone experimental coding-agent harness rather than a companion tool for `idea-to-prod` skills. |
 | `herdr-over9k` | Niche layout/mod bundle tied to `herdr` 1.x with platform-specific caveats (Linux `/proc` gaps on macOS, silent Superwhisper auto-hook). |
 | `awesome-claude-code` | `CC-BY-NC-ND-4.0` license; pointer list only, not an installable companion tool. |
+| `lightpanda` | `AGPL-3.0` license, default-on telemetry, and text-only layout. |
+| `deepseek-harness`, `earendil-works/pi` | Standalone coding-agent harnesses rather than companion tools for `idea-to-prod` skills. |
+| `paperclip` | Heavy general AI-company control plane — excessive bloat for dev-only loops. |
+| `awesome-design-md` | Visual moodboard only; 50/124 sheets declare `getdesign.md` license and 14/99 primary buttons fail WCAG AA. |

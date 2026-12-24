@@ -199,6 +199,9 @@ faster before you reproduce them:
   MIT (`MEASURED`) read-only prompt-ready digest with default secret
   exclusion and `hub→ingest` URL trick for inspecting upstream repos.
   Overlaps `repomix` — pick one serializer, not both.
+- **`strix`** ([`usestrix/strix`](https://github.com/usestrix/strix), Apache-2.0, `REVIEW`):
+  Tier-2 permissive active AI pentesting CLI for **isolated/disposable
+  staging targets only** (never run against production).
 
 **Fallback:** run read-only repo search and shipped deterministic scanners
 (`automate_scan.py`, `adr_status.py`, `md_claims.py`). Reproduce every

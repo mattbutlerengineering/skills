@@ -165,6 +165,12 @@ pass:
 - **`brooks-lint`** ([`hyhmrright/brooks-lint`](https://github.com/hyhmrright/brooks-lint)):
   MIT maintainability and design-decay reviewer complementing the **Design**
   pass (never replaces correctness or security review).
+- **`crit`** ([`tomasz-tomczyk/crit`](https://github.com/tomasz-tomczyk/crit), MIT, `REVIEW`):
+  Tier-2 standalone Go CLI + browser human-review workbench for plans,
+  diffs (`git`/`jj`/`sl`), and HTML across all 6 CLIs.
+- **`open-code-review`** ([`alibaba/open-code-review`](https://github.com/alibaba/open-code-review), Apache-2.0, `REVIEW`):
+  Tier-2 multi-harness Go CLI code-review runner (`ocr`) across
+  `claude`/`codex`/`agy`/`opencode`.
 
 **Fallback:** complete the Security pass manually from the diff. Record
 scanner findings as observed evidence only when the tool actually ran.

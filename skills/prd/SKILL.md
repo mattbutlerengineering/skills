@@ -103,6 +103,9 @@ requirements drafting:
   for non-trivial PRDs before architecture begins. Install as a complete
   plugin (skill-only install breaks `agents/` and `resources/` lookups);
   requires a host with fresh-context subagents.
+- **`docling`** ([`docling-project/docling`](https://github.com/docling-project/docling), MIT, `REVIEW`):
+  Tier-2 structured PDF/OCR/table extraction when `markitdown` loses
+  layout fidelity (heavy ML/torch/HF model footprint).
 
 **Fallback:** draft directly from `idea.md` and the user's answers.
 

@@ -125,6 +125,16 @@ interactive visibility or async CI triage alongside unattended runs:
   Apache-2.0 (`RUN`) cross-platform GPUI desktop client on `herdr-core`
   (`hc`) for multi-harness supervision (set `"telemetry": false`;
   built-in `changes` mod is a read-only diff preview).
+- **`orca`** ([`stablyai/orca`](https://github.com/stablyai/orca)):
+  MIT (`RUN`) all-in-one parallel-agent ADE and scriptable headless
+  orchestrator (`orca serve`/`orcad`) across 30+ CLIs. Electron surface,
+  default-on PostHog telemetry and agent hooks on new installs, pairing
+  server binding `0.0.0.0` — disable telemetry/hooks if used.
+- **`herdr`** ([`herdrdev/herdr`](https://github.com/herdrdev/herdr), Apache-2.0, `REVIEW`)
+  and **`t3code`** ([`pingdotgg/t3code`](https://github.com/pingdotgg/t3code), MIT source, `REVIEW`):
+  Tier-2 source-audited alternatives (`herdr`: single-binary Rust
+  multiplexer without Electron/`tmux`; `t3code`: remote desktop/web/mobile
+  control plane with DPoP-scoped auth, default-on `minimal` telemetry).
 
 **Fallback:** rely on `implement-queue`'s built-in subagent/worktree
 dispatch and standard PR checks.
