@@ -1568,9 +1568,41 @@ def check_harness_portability(root):
     return problems
 
 
+UNICODE_SAFETY_GLOBS = (
+    "skills/**/*.md",
+    "output-styles/**/*.md",
+    "docs/pipeline-protocol.md",
+    "CLAUDE.md",
+    "AGENTS.md",
+    "tools/*.py",
+)
+
+
+def check_unicode_safety(root):
+    """Scan instruction markdown docs, skills, and tools/*.py Python sources
+    for raw Trojan-Source bidi/zero-width/tag/mid-file-BOM codepoints
+    (protocol.unicode_safety_problems)."""
+    problems = []
+    seen = set()
+    for pattern in UNICODE_SAFETY_GLOBS:
+        for path in sorted(root.glob(pattern)):
+            if not path.is_file():
+                continue
+            resolved = path.resolve()
+            if resolved in seen:
+                continue
+            seen.add(resolved)
+            rel = path.relative_to(root).as_posix()
+            text, problem = read_file(path, rel, str)
+            if problem or text is None:
+                continue
+            problems.extend(protocol.unicode_safety_problems(path, text, rel))
+    return problems
+
+
 def check_skill_safety(root):
-    """Scan every SKILL.md and reference markdown file for prompt-injection
-    and piped remote-script install hazards (protocol.skill_safety_problems)."""
+    """Scan every SKILL.md and reference markdown file for piped
+    remote-script install hazards (protocol.piped_install_problems)."""
     problems = []
     for slug in list(ALL_SKILLS) + extra_skills(root):
         skill_md = protocol.skill_path(root, slug)
@@ -1585,14 +1617,15 @@ def check_skill_safety(root):
                     candidates.append((ref, rel))
         for path, label in candidates:
             text = path.read_text(encoding="utf-8")
-            problems.extend(protocol.skill_safety_problems(path, text, label))
+            problems.extend(protocol.piped_install_problems(path, text, label))
     return problems
 
 
 CHECKERS = (check_manifest, check_plugin_skills,
             check_pi_package, check_grok_marketplace,
             check_antigravity_plugin, check_codex_plugin, check_skills,
-            check_description_budget, check_skill_size, check_skill_safety,
+            check_description_budget, check_skill_size,
+            check_unicode_safety, check_skill_safety,
             check_harness_portability,
             check_skill_authors, check_skill_recitals, check_skill_assets,
             check_unused_skill_assets, check_templates,
