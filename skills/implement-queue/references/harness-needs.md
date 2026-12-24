@@ -111,6 +111,16 @@ interactive visibility or async CI triage alongside unattended runs:
 - **`claude-code-action`** ([`anthropics/claude-code-action`](https://github.com/anthropics/claude-code-action)):
   optional GitHub Actions workflow for async `@claude` PR review and
   follow-up triage on queue-opened pull requests.
+- **`worktrunk`** ([`max-sixty/worktrunk`](https://github.com/max-sixty/worktrunk)):
+  dual MIT/Apache-2.0 Git worktree lifecycle CLI (3/3 clean on
+  worktree-lifecycle fixture at half the commands of raw `git`, with a
+  dirty-worktree guard) for manual inspection or cleanup beside
+  `implement-queue`.
+- **`cc-safety-net`** ([`kenryu42/cc-safety-net`](https://github.com/kenryu42/cc-safety-net)):
+  MIT PreToolUse destructive-command guard (24/32 blocked, 0/24 false
+  positives, ~65 ms/call) for unattended worker worktrees.
+- **`sandcastle`** ([`mattpocock/sandcastle`](https://github.com/mattpocock/sandcastle)):
+  MIT OS-level sandbox wrapper (`RUN`) for unattended AFK loops.
 
 **Fallback:** rely on `implement-queue`'s built-in subagent/worktree
 dispatch and standard PR checks.

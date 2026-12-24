@@ -169,6 +169,29 @@ table says when `implement-queue` fits instead.
    and operate remains available on demand once there is feedback to
    capture.
 
+## Optional companion tools
+
+`autorun` works fully on a bare install — nothing below is required. When
+already installed, these optional guardrails harden unattended multi-stage
+runs:
+
+- **`cc-safety-net`** ([`kenryu42/cc-safety-net`](https://github.com/kenryu42/cc-safety-net)):
+  MIT PreToolUse destructive-command guard (24/32 destructive commands
+  blocked, 0/24 false positives, ~65 ms/call) preventing unattended
+  force-pushes, hard resets, or recursive deletes.
+- **`gstack`** ([`garrytan/gstack`](https://github.com/garrytan/gstack)):
+  optional `/careful` destructive-command guard (26/32 blocked; caveat:
+  2/24 false positives on commit-message flag variants) and `/freeze`
+  directory-edit scoping (11/11 verified) to keep unattended edits inside
+  target paths.
+- **`sandcastle`** ([`mattpocock/sandcastle`](https://github.com/mattpocock/sandcastle), MIT, `RUN`)
+  or **`nono`** ([`nolabs-ai/nono`](https://github.com/nolabs-ai/nono), Apache-2.0, `REVIEW`):
+  OS/kernel-level sandboxing for unattended AFK loops when stronger
+  process and network isolation than harness permissions is needed.
+
+**Fallback:** enforce `autorun`'s built-in prepare-and-stop boundary and
+the harness's own permission rules.
+
 ## Rules
 
 - One subagent per stage, always fresh — state lives in the artifacts,
