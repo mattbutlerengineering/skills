@@ -79,6 +79,28 @@ trade-off exists. Technical design only: no UX (upstream), no scheduling
    branch — the protocol's "Commit at the stage boundary" section owns the
    rule and the commit subject.
 
+## Optional companion tools
+
+`architect` works fully on a bare install — nothing below is required.
+When already installed, these optional tools reduce stale assumptions and
+whole-file context reads:
+
+- **`context7`** ([`upstash/context7`](https://github.com/upstash/context7)):
+  query live, version-specific library and framework docs via MCP during
+  Steps 3 and 5 instead of designing against stale training-data APIs.
+- **`codegraph`** ([`colbymchenry/codegraph`](https://github.com/colbymchenry/codegraph))
+  or CLI-first **`ripwire`** ([`redhat-et/ripwire`](https://github.com/redhat-et/ripwire)):
+  map component boundaries, call graphs, and prior art without dumping
+  whole files into context (`ripwire` is zero-dep C++23 with 96–99.9%
+  measured byte reduction and explicit `counts_floor`/`unproven` honesty
+  flags).
+- **`markitdown`** ([`microsoft/markitdown`](https://github.com/microsoft/markitdown)):
+  convert binary PDF, Office, image, or HTML specs into clean Markdown so
+  design inputs are readable directly.
+
+**Fallback:** read source files and official documentation directly;
+never block when an optional tool is absent.
+
 ## Rules
 
 - Every requirement in the PRD must be traceable to some component in the
