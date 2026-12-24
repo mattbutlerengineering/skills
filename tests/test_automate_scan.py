@@ -393,6 +393,34 @@ command = "$MCP_BIN"
                 automate_scan.main([str(root)])
             self.assertIn("skills=[archify, ponytail, ui-ux-pro-max]", buf.getvalue())
 
+    def test_companion_tools_wave5_detection_and_counts(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            write(root / ".mcp.json", json.dumps({
+                "mcpServers": {
+                    "xerj-search": {"command": "python3"},
+                    "agent_desktop": {"command": "python3"},
+                }
+            }))
+            write(root / ".claude/skills/emilkowalski-skills/SKILL.md", "---\nname: emilkowalski-skills\ndescription: d\n---\n")
+            write(root / ".agents/skills/docling/SKILL.md", "---\nname: docling\ndescription: d\n---\n")
+            bins = {"orca", "codexbar", "docling", "crit", "ocr", "strix", "coi", "agent-desktop", "herdr", "t3", "xerj", "python3"}
+            model, problems = automate_scan.scan(
+                root,
+                which=lambda name: f"/usr/bin/{name}" if name in bins else None,
+            )
+            self.assertEqual(problems, [])
+            ct = model["companion_tools"]
+            self.assertEqual(
+                ct["installed_cli"],
+                ["agent-desktop", "code-on-incus", "codexbar", "crit", "docling", "herdr", "open-code-review", "orca", "strix", "t3code", "xerj"],
+            )
+            self.assertEqual(ct["configured_mcp"], ["agent-desktop", "xerj"])
+            self.assertEqual(ct["installed_skills"], ["docling", "emilkowalski-skills"])
+            self.assertEqual(ct["checked_cli_count"], len(automate_scan.COMPANION_CLI_BINS))
+            self.assertEqual(ct["checked_mcp_count"], len(automate_scan.COMPANION_MCP_KEYS))
+            self.assertEqual(ct["checked_skill_count"], len(automate_scan.COMPANION_SKILL_SLUGS))
+
     def test_companion_tools_tolerates_malformed_configs_and_prints_line(self):
         import io
         from contextlib import redirect_stdout
