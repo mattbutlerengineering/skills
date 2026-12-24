@@ -26,6 +26,21 @@ REQUIRED_TOOLS = (
     "documentation-and-adrs",
     "archify",
     "graphify",
+    "cc-safety-net",
+    "gstack",
+    "worktrunk",
+    "sandcastle",
+    "code-review",
+    "pr-review-toolkit",
+    "brooks-lint",
+    "tdd-guard",
+    "chrome-devtools-mcp",
+    "playwright-cli",
+    "promptfoo",
+    "agentlint",
+    "codeburn",
+    "repomix",
+    "i-have-adhd",
 )
 EXCLUDED_ONLY = ("beads",)
 SECRET_PATTERNS = (
