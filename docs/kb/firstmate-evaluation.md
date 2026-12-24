@@ -1,7 +1,7 @@
 ---
 summary: Evaluation of kunchenguid/firstmate (ed7ea46): declined runtime/watcher/teardown imports; harness quirks overlap #2532, rest lack ADR-0135 evidence here.
 sources: skills/implement-queue/references/harness-needs.md, skills/implement-queue/references/loop-and-cleanup.md, skills/implement-queue/references/worker-finish.md, skills/implement-queue/references/worker-brief.md, tools/reap_worktrees.py, docs/adr/0135-project-goal-and-prioritization.md
-verified: 3690a837
+verified: 6637b04e
 related: software-factory-repos-survey, skills-repos-survey-2026-12-12
 checked-against: GitHub API reads of kunchenguid/firstmate at ed7ea46a36af068badcd1c2adbcd268f3e75cd55 (2026-12-23); read not run, not cloned
 checked: 2026-12-23
