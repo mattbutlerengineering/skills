@@ -21,6 +21,11 @@ REQUIRED_TOOLS = (
     "SkillSpector",
     "ccusage",
     "claude-code-action",
+    "claude-mem",
+    "claude-reflect",
+    "documentation-and-adrs",
+    "archify",
+    "graphify",
 )
 EXCLUDED_ONLY = ("beads",)
 SECRET_PATTERNS = (
