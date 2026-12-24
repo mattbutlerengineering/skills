@@ -29,7 +29,7 @@ TEMPLATED_STAGES = [s for s in STAGES + MAINTENANCE_STAGES
 UTILITY_SKILLS = ["animated-diagram", "assembly-line", "audit",
                   "automate", "autorun",
                   "deepen", "doctor",
-                  "house-voice", "implement-queue", "knowledge-base",
+                  "house-voice", "implement-queue", "improve", "knowledge-base",
                   "launch-demo", "lean", "pipeline-board",
                   "polish", "prisma-migrations", "ux-patterns",
                   "ux-writing", "writing-skills"]

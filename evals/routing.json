@@ -1270,6 +1270,53 @@
       "expected": "writing-skills",
       "query": "Rewrite the trigger description and body of this SKILL.md so it routes accurately and stays portable across harnesses.",
       "notes": "adjacency: writing-skills vs ux-writing — editing SKILL.md instructions/frontmatter, not product UI copy"
+    },
+    {
+      "id": "improve-direct-1",
+      "kind": "direct",
+      "expected": "improve",
+      "query": "Run improve quick and emit self-contained plans/*.md for the highest-impact fixes we can hand to a cheaper executor."
+    },
+    {
+      "id": "improve-situational-1",
+      "kind": "situational",
+      "expected": "improve",
+      "query": "Turn this performance request into a self-contained plans/01-*.md file with exact TDD steps and verification commands so a smaller model can execute it in an isolated worktree."
+    },
+    {
+      "id": "improve-vs-audit-1",
+      "kind": "near-miss",
+      "expected": "improve",
+      "query": "Don't just report findings — run improve security and produce self-contained plans/*.md ready for cheap-executor handoff.",
+      "notes": "adjacency: improve vs audit — emitting self-contained execution plans, not read-only findings and routing only"
+    },
+    {
+      "id": "improve-vs-deepen-1",
+      "kind": "near-miss",
+      "expected": "improve",
+      "query": "Run improve debt to write self-contained plans/*.md refactoring the worst hotspot modules for executor handoff.",
+      "notes": "adjacency: improve vs deepen — producing self-contained plans/*.md across categories, not interactive module interface redesign"
+    },
+    {
+      "id": "improve-vs-decompose-1",
+      "kind": "near-miss",
+      "expected": "improve",
+      "query": "Use improve plan to turn this standalone defect request into a single self-contained plans/*.md file with exact steps and verification.",
+      "notes": "adjacency: improve vs decompose — standalone self-contained plan file, not breaking down a run's architecture.md into breakdown.md"
+    },
+    {
+      "id": "improve-vs-autorun-1",
+      "kind": "near-miss",
+      "expected": "improve",
+      "query": "Run improve execute plans/01-fix-timeout.md inside an isolated worktree and verify it without touching main.",
+      "notes": "adjacency: improve vs autorun — executing one explicit plans/*.md file in an isolated worktree, not running idea-to-ship stages end to end"
+    },
+    {
+      "id": "improve-vs-implement-queue-1",
+      "kind": "near-miss",
+      "expected": "improve",
+      "query": "Run improve execute on this single local plans/02-add-retry.md file in an isolated worktree.",
+      "notes": "adjacency: improve vs implement-queue — running one local plans/*.md file, not draining a GitHub issue backlog unattended"
     }
   ]
 }

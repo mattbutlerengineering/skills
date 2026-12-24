@@ -1,6 +1,6 @@
 # Harness support matrix
 
-All 30 skills ship from one shared `skills/<name>/SKILL.md` source of truth
+All 31 skills ship from one shared `skills/<name>/SKILL.md` source of truth
 ([ADR-0008](adr/0008-self-contained-skills.md)). Packaging, discovery
 manifests, and harness-specific caveats live at the edge rather than in
 duplicated skill bodies.
@@ -22,7 +22,7 @@ Code**, **Codex**, **Antigravity (`agy`)**, **OpenCode**, and **oh-my-pi
 
 ## Cross-harness lint invariants
 
-`python3 tools/lint.py` enforces these invariants across all 30 skills from a
+`python3 tools/lint.py` enforces these invariants across all 31 skills from a
 single shared source tree:
 
 - **Manifest lockstep** (`check_antigravity_plugin`, `check_codex_plugin`,
