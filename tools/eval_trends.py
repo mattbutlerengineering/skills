@@ -16,7 +16,9 @@ improved.
 """
 import datetime
 import hashlib
+import json
 import math
+import random
 import re
 import sys
 from collections import defaultdict
@@ -28,7 +30,8 @@ from eval_schema import HARNESSES, parse_results_stem
 LABEL = "eval-trends"
 SURFACES = ("trigger", "charter", "output", "plugin", "decompose-signals")
 NOTE = "docs/research/eval-quality-metrics-2026-10-21.md"
-USAGE = "python3 tools/eval_trends.py [<repo-root>]"
+USAGE = ("python3 tools/eval_trends.py [<repo-root>] | "
+         "--compare <A> <B> [--bootstrap-iters N] [--seed S] [--json]")
 HEADER = (f"{LABEL}: descriptive only; a REFUSED line means the records "
           "cannot support a trend claim, not that nothing changed")
 NOT_COMPUTED = (f"{LABEL}: not computed from any record: judge drift, "
@@ -597,14 +600,212 @@ def _usage(why):
     return 2
 
 
+def _mcnemar_exact_p(b, c):
+    """Exact two-sided McNemar p-value over discordant counts (b, c)."""
+    n = b + c
+    if n == 0:
+        return 1.0
+    k_max = min(b, c)
+    tail = sum(math.comb(n, k) for k in range(0, k_max + 1)) / (2 ** n)
+    return min(1.0, 2.0 * tail)
+
+
+def _paired_bootstrap_ci(pairs, iters=2000, seed=42):
+    """Seeded paired bootstrap 95% CI for pass-rate delta (B - A)."""
+    n = len(pairs)
+    if n == 0 or iters <= 0:
+        return (0.0, 0.0)
+    rng = random.Random(seed)
+    deltas = []
+    for _ in range(iters):
+        diff = 0
+        for _ in range(n):
+            a_ok, b_ok = pairs[rng.randrange(n)]
+            diff += (1 if b_ok else 0) - (1 if a_ok else 0)
+        deltas.append(diff / n)
+    deltas.sort()
+    lo_idx = max(0, int(0.025 * (iters - 1)))
+    hi_idx = min(iters - 1, int(0.975 * (iters - 1)))
+    return (round(deltas[lo_idx], 6), round(deltas[hi_idx], 6))
+
+
+def _approx_mde(n, p_base, z_alpha=Z, z_beta=0.8416):
+    """Approximate minimum detectable effect at alpha=0.05 (two-sided),
+    power=0.80: (z_alpha + z_beta) * sqrt(2 * p_var / n). Uses p_var=0.25 at
+    0.0/1.0 boundaries so MDE is never misleadingly zero."""
+    if n <= 0:
+        return None
+    p_var = 0.25 if p_base <= 0.0 or p_base >= 1.0 else p_base * (1.0 - p_base)
+    return round(min(1.0, (z_alpha + z_beta) * math.sqrt(2.0 * p_var / n)), 6)
+
+
+def _extract_case_outcomes(path):
+    """Return ({case_key: bool}, problem_or_None) from one JSON eval record."""
+    p = Path(path)
+    if p.is_symlink():
+        return None, f"{LABEL}: {p} is a symlink; not read"
+    if not p.is_file():
+        return None, f"{LABEL}: {p} is not a regular file; not read"
+    try:
+        size = p.stat().st_size
+    except OSError as err:
+        return None, f"{LABEL}: cannot stat {p}: {err}"
+    if size > MAX_RECORD_BYTES:
+        return None, f"{LABEL}: {p} is {size} bytes, above the {MAX_RECORD_BYTES}-byte bound; not read"
+    data, prob = read_file(p, str(p), dict)
+    if prob or data is None:
+        return None, f"{LABEL}: {prob or f'cannot read {p}'}"
+    outcomes = {}
+    if isinstance(data.get("results"), list):
+        for entry in data["results"]:
+            if not isinstance(entry, dict) or "id" not in entry:
+                continue
+            key = f"{entry['id']}|{entry.get('role', '')}|{entry.get('expected', '')}"
+            if isinstance(entry.get("pass"), bool):
+                outcomes[key] = entry["pass"]
+            elif "verdict" in entry:
+                outcomes[key] = entry["verdict"] == "sensitive"
+    elif isinstance(data.get("expectations"), list):
+        for entry in data["expectations"]:
+            if isinstance(entry, dict) and "text" in entry and isinstance(entry.get("passed"), bool):
+                outcomes[str(entry["text"])] = entry["passed"]
+    else:
+        for list_key in ("cases", "records"):
+            items = data.get(list_key)
+            if isinstance(items, list):
+                for entry in items:
+                    if not isinstance(entry, dict) or "id" not in entry:
+                        continue
+                    val = entry.get("pass") if isinstance(entry.get("pass"), bool) else entry.get("passed")
+                    if isinstance(val, bool):
+                        outcomes[str(entry["id"])] = val
+                break
+    if not outcomes:
+        return None, f"{LABEL}: {p} holds no comparable boolean case outcomes"
+    return outcomes, None
+
+
+def compare_runs(path_a, path_b, bootstrap_iters=2000, seed=42):
+    """Compare two eval records on shared cases with exact McNemar p-value,
+    seeded paired bootstrap 95% CI, and approximate MDE (alpha=0.05, power=0.80)."""
+    out_a, err_a = _extract_case_outcomes(path_a)
+    if err_a:
+        return None, [err_a]
+    out_b, err_b = _extract_case_outcomes(path_b)
+    if err_b:
+        return None, [err_b]
+    keys_a, keys_b = set(out_a), set(out_b)
+    shared = sorted(keys_a & keys_b)
+    if not shared:
+        return None, [f"{LABEL}: no shared cases between {path_a} and {path_b}"]
+    pairs = [(out_a[k], out_b[k]) for k in shared]
+    n = len(pairs)
+    pass_a = sum(1 for a, _ in pairs if a)
+    pass_b = sum(1 for _, b in pairs if b)
+    disc_b = sum(1 for a, b in pairs if (not a and b))
+    disc_c = sum(1 for a, b in pairs if (a and not b))
+    rate_a = pass_a / n
+    rate_b = pass_b / n
+    delta = rate_b - rate_a
+    mcnemar_p = _mcnemar_exact_p(disc_b, disc_c)
+    ci_lo, ci_hi = _paired_bootstrap_ci(pairs, iters=bootstrap_iters, seed=seed)
+    mde_80 = _approx_mde(n, rate_a)
+    return {
+        "file_a": str(path_a),
+        "file_b": str(path_b),
+        "shared_cases": n,
+        "only_in_a": len(keys_a - keys_b),
+        "only_in_b": len(keys_b - keys_a),
+        "pass_a": pass_a,
+        "pass_b": pass_b,
+        "rate_a": round(rate_a, 6),
+        "rate_b": round(rate_b, 6),
+        "delta": round(delta, 6),
+        "discordant_b": disc_b,
+        "discordant_c": disc_c,
+        "mcnemar_p": round(mcnemar_p, 6),
+        "bootstrap_iters": bootstrap_iters,
+        "bootstrap_seed": seed,
+        "bootstrap_ci_95": [ci_lo, ci_hi],
+        "mde_80": mde_80,
+        "underpowered": (abs(delta) < mde_80) if mde_80 is not None else True,
+    }, []
+
+
+def _parse_compare_args(argv):
+    """Parse `--compare <A> <B> [--bootstrap-iters N] [--seed S] [--json]`."""
+    as_json = False
+    iters = 2000
+    seed = 42
+    paths = []
+    i = 0
+    while i < len(argv):
+        arg = argv[i]
+        if arg == "--compare":
+            if i + 2 >= len(argv):
+                return None
+            paths.extend((argv[i + 1], argv[i + 2]))
+            i += 3
+        elif arg == "--json":
+            as_json = True
+            i += 1
+        elif arg == "--bootstrap-iters":
+            if i + 1 >= len(argv):
+                return None
+            try:
+                iters = int(argv[i + 1])
+            except ValueError:
+                return None
+            if iters <= 0:
+                return None
+            i += 2
+        elif arg == "--seed":
+            if i + 1 >= len(argv):
+                return None
+            try:
+                seed = int(argv[i + 1])
+            except ValueError:
+                return None
+            i += 2
+        else:
+            return None
+    if len(paths) != 2:
+        return None
+    return (paths[0], paths[1], iters, seed, as_json)
+
+
+def _print_compare(m):
+    lo, hi = m["bootstrap_ci_95"]
+    power_note = "UNDERPOWERED" if m["underpowered"] else "powered"
+    print(f"{LABEL}: compare {m['file_a']} vs {m['file_b']} ({m['shared_cases']} shared cases)")
+    print(f"{LABEL}: pass_a={m['pass_a']}/{m['shared_cases']} ({m['rate_a']:.4f}) "
+          f"pass_b={m['pass_b']}/{m['shared_cases']} ({m['rate_b']:.4f}) "
+          f"delta={m['delta']:+.4f}")
+    print(f"{LABEL}: discordant b={m['discordant_b']} c={m['discordant_c']} "
+          f"mcnemar_p={m['mcnemar_p']:.6f}")
+    print(f"{LABEL}: paired bootstrap 95% CI ({m['bootstrap_iters']} iters, seed={m['bootstrap_seed']}): "
+          f"[{lo:+.4f}, {hi:+.4f}]")
+    print(f"{LABEL}: approx MDE (alpha=0.05, power=0.80)={m['mde_80']:.4f} ({power_note})")
+
+
 def main(argv):
-    """`python3 tools/eval_trends.py [<repo-root>]` — print the trend view of the
-    records under the repo root (default: the repo root above tools/). Exit 0
-    when no record is malformed (a refusal is data, and a root with no
-    records says so in one line), 1 with problems, 2 on a usage error."""
+    """`python3 tools/eval_trends.py [<repo-root>] | --compare <A> <B> [...]` — print trend view or paired comparison."""
     if argv in (["-h"], ["--help"]):
         print(f"usage: {USAGE}")
         return 0
+    if "--compare" in argv:
+        parsed = _parse_compare_args(argv)
+        if parsed is None:
+            return _usage(f"{' '.join(argv)!r} — invalid --compare arguments")
+        path_a, path_b, iters, seed, as_json = parsed
+        model, problems = compare_runs(path_a, path_b, bootstrap_iters=iters, seed=seed)
+        if model is None:
+            return report(LABEL, problems)
+        if as_json:
+            print(json.dumps(model, indent=2))
+            return 0
+        _print_compare(model)
+        return report(LABEL, problems)
     if len(argv) > 1 or any(a.startswith("-") for a in argv):
         return _usage(f"{' '.join(argv)!r} — unknown argument")
     root = Path(argv[0]) if argv else Path(__file__).resolve().parent.parent
