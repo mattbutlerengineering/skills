@@ -108,6 +108,10 @@ large refactors safer:
   **Caveat (observed):** relies on model judgement rather than a
   deterministic rule and blocked a compliant edit twice in evaluation —
   adopt only if you accept occasional false blocks.
+- **`ts-morph`** ([`dsherret/ts-morph`](https://github.com/dsherret/ts-morph)):
+  MIT (`RUN`) TypeScript Compiler API wrapper for deterministic AST
+  codemods and batch TS/JS refactors (pairs with `serena` for interactive
+  LSP edits).
 
 **Fallback:** use standard repository search and editor tools.
 

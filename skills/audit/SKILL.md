@@ -195,6 +195,10 @@ faster before you reproduce them:
 - **`skylos`** ([`duriantaco/skylos`](https://github.com/duriantaco/skylos)):
   Apache-2.0 (`RUN`) read-only Python dead-code/unused-symbol scanner
   complementing `knip` (TS/JS) for the `debt` category.
+- **`gitingest`** ([`coderamp-labs/gitingest`](https://github.com/coderamp-labs/gitingest)):
+  MIT (`MEASURED`) read-only prompt-ready digest with default secret
+  exclusion and `hub→ingest` URL trick for inspecting upstream repos.
+  Overlaps `repomix` — pick one serializer, not both.
 
 **Fallback:** run read-only repo search and shipped deterministic scanners
 (`automate_scan.py`, `adr_status.py`, `md_claims.py`). Reproduce every

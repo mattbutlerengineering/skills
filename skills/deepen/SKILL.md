@@ -185,6 +185,9 @@ call sites across large codebases:
 - **`graphify`** ([`Graphify-Labs/graphify`](https://github.com/Graphify-Labs/graphify)):
   structural knowledge-graph view for spotting tightly coupled clusters
   before proposing deeper interfaces.
+- **`ts-morph`** ([`dsherret/ts-morph`](https://github.com/dsherret/ts-morph)):
+  MIT (`RUN`) TypeScript Compiler API wrapper for deterministic TS/JS
+  AST analysis and follow-up codemods after agreeing on deeper seams.
 
 **Fallback:** enumerate call sites directly via standard repository
 search.

@@ -49,6 +49,12 @@ REQUIRED_TOOLS = (
     "hallmark",
     "ui-ux-pro-max",
     "gepa",
+    "elephant-goldfish-model",
+    "ratchet",
+    "gitingest",
+    "ts-morph",
+    "ponytail",
+    "agentskills",
 )
 EXCLUDED_ONLY = ("beads",)
 SECRET_PATTERNS = (

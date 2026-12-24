@@ -37,6 +37,8 @@ class RecommendedToolsDocsTest(unittest.TestCase):
             "codeburn", "repomix", "i-have-adhd",
             "fastmcp", "ghostsecurity/skills", "cloudflare/security-audit-skill",
             "skylos", "modern-web-guidance", "hallmark", "ui-ux-pro-max", "gepa",
+            "elephant-goldfish-model", "ratchet", "gitingest", "ts-morph",
+            "ponytail", "agentskills",
         ):
             self.assertIn(tool, rec_part)
         self.assertNotIn("beads", rec_part)
