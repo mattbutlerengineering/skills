@@ -6,6 +6,13 @@ instead of plain `ready` issues. Its source is the queue profile's
 overrides the profile for that run. Everything not named here runs as
 SKILL.md says. This page replaced the `work-queue` skill (ADR-0127).
 
+> **Note (ADR-0145):** The stamped work-order factory subsystem
+> (`tools/work_queue.py`, `tools/budget_guard.py`, `tools/factory/`) was
+> retired from this repo and is **not shipped by this plugin**. Commands
+> below referencing `work_queue.py` or `budget_guard.py` are external
+> consumer-repo hooks supplied by repos that keep their own work-order
+> tooling.
+
 The queue is **opt-in by construction**. A work order is eligible only
 when both planes agree (ADR-0032): its breakdown row is unchecked with
 every `blocked by:` edge satisfied, *and* its mirrored issue carries
@@ -77,7 +84,7 @@ way.
 
 ## Plan the batch, never by hand
 
-    python3 tools/work_queue.py plan          # or tools/factory/work_queue.py
+    python3 <consumer-repo>/tools/work_queue.py plan   # external consumer-repo hook; not shipped by this plugin (ADR-0145)
 
 This replaces Phase 1's issue list, priority sort and `max_workers`. The
 planner owns every selection rule: eligibility across both planes, the
@@ -205,7 +212,7 @@ overlap rather than pretending the batch was disjoint.
 
 Then record that spend, once per work order:
 
-    python3 tools/budget_guard.py record <WO-####> <run-id> <model> <tokens> <cost>   # or tools/factory/budget_guard.py
+    python3 <consumer-repo>/tools/budget_guard.py record <WO-####> <run-id> <model> <tokens> <cost>   # external consumer-repo hook; not shipped by this plugin (ADR-0145)
 
 The numbers come from the harness's own report of that worker's usage.
 Never estimate them, never round them to something plausible, and never
