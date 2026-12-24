@@ -693,13 +693,16 @@ def check_backlog(text):
     return problems
 
 
-_INVISIBLE_CONTROL_RE = re.compile(r"[\u202a-\u202e\u2066-\u2069\u200b-\u200d]")
+_INVISIBLE_CONTROL_RE = re.compile(
+    r"[\u202a-\u202e\u2066-\u2069\u200b-\u200d\U000e0000-\U000e007f]"
+)
 _PIPED_INSTALL_RE = re.compile(r"\b(?:curl|wget)\b[^\n|]*\|\s*(?:ba|z)?sh\b")
 
 
-def skill_safety_problems(path, text, label=None):
-    """Problem strings for prompt-injection and piped-install safety hazards
-    in one skill or reference markdown file. Pure stdlib. [] when clean."""
+def unicode_safety_problems(path, text, label=None):
+    """Problem strings for raw Trojan-Source bidi, zero-width, Unicode tag
+    (U+E0000-U+E007F), and mid-file BOM codepoints. Escaped literals such
+    as '\\u202e' in source text are ASCII and do not match. Pure stdlib."""
     label = label or str(path)
     problems = []
     invisible = sorted(set(_INVISIBLE_CONTROL_RE.findall(text)))
@@ -709,6 +712,14 @@ def skill_safety_problems(path, text, label=None):
             f"{label} contains invisible/bidi control character(s) ({codes})")
     if "\ufeff" in text[1:]:
         problems.append(f"{label} contains mid-file BOM character (U+FEFF)")
+    return problems
+
+
+def piped_install_problems(path, text, label=None):
+    """Problem strings for piped remote-script execution commands
+    (curl/wget ... | sh/bash/zsh). Pure stdlib. [] when clean."""
+    label = label or str(path)
+    problems = []
     for lineno, line in enumerate(text.splitlines(), 1):
         match = _PIPED_INSTALL_RE.search(line)
         if match:
@@ -716,3 +727,12 @@ def skill_safety_problems(path, text, label=None):
                 f"{label} line {lineno} contains piped remote-script command "
                 f"({match.group(0).strip()})")
     return problems
+
+
+def skill_safety_problems(path, text, label=None):
+    """Problem strings for prompt-injection and piped-install safety hazards
+    in one skill or reference markdown file. Pure stdlib. [] when clean."""
+    return (
+        unicode_safety_problems(path, text, label)
+        + piped_install_problems(path, text, label)
+    )

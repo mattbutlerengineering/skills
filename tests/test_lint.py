@@ -2605,5 +2605,32 @@ class TestHarnessPortability(CheckerTreeTest):
         self.assertEqual(lint.check_harness_portability(self.root), [])
 
 
+class TestUnicodeSafetyToolsPy(unittest.TestCase):
+    def test_real_repo_passes_unicode_safety(self):
+        self.assertEqual(lint.check_unicode_safety(ROOT), [])
+
+    def test_flags_raw_bidi_and_tag_chars_in_tools_py_but_allows_escapes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            tools_dir = root / "tools"
+            tools_dir.mkdir(parents=True)
+            (tools_dir / "escaped.py").write_text(
+                'PATTERN = "\\u202e\\u2066\\U000e0041"\n',
+                encoding="utf-8",
+            )
+            self.assertEqual(lint.check_unicode_safety(root), [])
+
+            (tools_dir / "bad.py").write_text(
+                "x = 'ok \u202e \u2066 \U000e0041'\n",
+                encoding="utf-8",
+            )
+            probs = lint.check_unicode_safety(root)
+            self.assertEqual(len(probs), 1, probs)
+            self.assertIn("tools/bad.py", probs[0])
+            self.assertIn("U+202E", probs[0])
+            self.assertIn("U+2066", probs[0])
+            self.assertIn("U+E0041", probs[0])
+
+
 if __name__ == "__main__":
     unittest.main()

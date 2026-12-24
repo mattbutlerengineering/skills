@@ -63,9 +63,12 @@ class SkillSafetyScanTest(unittest.TestCase):
             (ref_dir / "extra.md").write_text("Bad \u2066 isolate\n", encoding="utf-8")
 
             lint_probs = lint.check_skill_safety(root)
-            self.assertEqual(len(lint_probs), 2)
+            self.assertEqual(len(lint_probs), 1)
             self.assertTrue(any("piped remote-script" in p for p in lint_probs))
-            self.assertTrue(any("U+2066" in p for p in lint_probs))
+
+            uni_probs = lint.check_unicode_safety(root)
+            self.assertEqual(len(uni_probs), 1)
+            self.assertTrue(any("U+2066" in p for p in uni_probs))
 
             doc_probs = []
             doctor._check_plugin(root, doc_probs)
