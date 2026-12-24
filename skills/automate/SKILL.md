@@ -42,7 +42,10 @@ instruction-file drift):
 Select the target CLI(s) from the user's prompt or from `automate_scan.py`'s
 detected `configured` and `installed` lists across all six supported
 harnesses (`claude`, `codex`, `agy`, `opencode`, `omp`, `grok`). Pass
-`--cli <name>` when the request names one CLI.
+`--cli <name>` when the request names one CLI. `automate_scan.py` also
+reports `companion_tools` (`installed_cli` on `PATH` and `configured_mcp`
+across all CLI configs) so Step 6's **Already there** section can list
+active companion tools mechanically and never re-recommend them.
 
 Its first step comes first here too —
 state the **absolute repo root** and `git rev-parse --short HEAD` in the
