@@ -87,6 +87,25 @@ document — the code is the artifact, and progress is the checkboxes.
    protocol's "Commit at the stage boundary" section owns the rule and the
    commit subject.
 
+## Optional companion tools
+
+`implement` works fully on a bare install — nothing below is required.
+When already installed, these optional tools cut lookup churn and make
+large refactors safer:
+
+- **`context7`** ([`upstash/context7`](https://github.com/upstash/context7)):
+  verify exact API signatures and breaking changes before writing code.
+- **`codegraph`** ([`colbymchenry/codegraph`](https://github.com/colbymchenry/codegraph))
+  or CLI-first **`ripwire`** ([`redhat-et/ripwire`](https://github.com/redhat-et/ripwire)):
+  locate symbol definitions and callers cheaply without reading entire
+  modules into context.
+- **`serena`** ([`oraios/serena`](https://github.com/oraios/serena)):
+  LSP-accurate symbol navigation and cross-file renames for heavy
+  refactors. Scope per-project and keep `execute_shell_command` disabled
+  where the harness already provides shell access.
+
+**Fallback:** use standard repository search and editor tools.
+
 ## Rules
 
 - Surgical scope: touch only what the current item requires. Adjacent smells

@@ -158,6 +158,27 @@ one.
   shape, and `deepen` asks it properly. A hunt across every defect
   category is `audit`.
 
+## Optional companion tools
+
+`lean` works fully on a bare install — nothing below is required. When
+already installed, these optional scanners accelerate large whole-tree
+sweeps:
+
+- **`knip`** ([`webpro-nl/knip`](https://github.com/webpro-nl/knip),
+  TypeScript/JS repos only): surfaces candidate unused files and
+  dependencies during a sweep. **Caveat (measured):** a zero-config run
+  flagged hook commands in `.claude/settings.json` and dynamic
+  `safeRequire` helpers as unused files (56% of flagged files were false
+  positives) and exited nonzero on workflow YAML aliases — configure custom
+  entry points (`scripts/`, hook paths, dynamic loads) and still
+  enumerate references before proposing any deletion; never use it as a
+  blind CI gate.
+- **`jscpd`** ([`kucherenko/jscpd`](https://github.com/kucherenko/jscpd)):
+  multi-language copy-paste duplication scanner to spot repeated blocks
+  worth collapsing during a broad sweep.
+
+**Fallback:** trace references directly with standard repository search.
+
 ## Rules
 
 - Lean about the solution, never about the reading. No rung is chosen
