@@ -170,6 +170,7 @@ table's Moment column.
 | `deepen` | Reshaping what's built | Finds shallow modules whose interfaces cost nearly as much to learn as their implementations, confirms each at its real call sites, and designs the deeper interface with you. |
 | `lean` | Reshaping what's built | Argues for less: climbs a fixed ladder (does this need to exist, is it already in the repo, the standard library, the platform) before building, or hands back a numbered cut-list for a diff or tree, each deletion backed by a reference search; never cuts trust-boundary validation, data-loss handling, security or accessibility. |
 | `polish` | Reshaping what's built | Takes a built interface from working to considered: establishes who it is for and what the design system already decided, applies one named move, and judges the rendered result rather than the code; it starts where `ux-design` stops. |
+| `improve` | Reshaping what's built | Turns codebase audits (all 11 categories, reusing `audit`'s recon and playbook) or a targeted request into self-contained `plans/*.md` for cheap-executor handoff across five modes (`improve`, `improve quick`, `improve <category>`, `improve plan`, and explicit worktree-isolated `improve execute <plan>`). |
 | `ux-writing` | Reshaping what's built | Audits and rewrites the words in an interface as a set: inventories the strings in the code, grades them against a UX-writing rubric and the project's voice and terms, and applies only the rewrites you approve; changes wording, never facts. |
 | `ux-patterns` | Reshaping what's built | Derives how the product behaves — confirm or undo, loading, errors, empty states, validation, focus — from the code into a project file, `docs/ux-patterns.md`, asking only the judgement calls, then audits screens against it for consistency. |
 | `autorun` | Driving a run | Drives a whole run end to end from a one-time brief, one fresh subagent per stage, logging an assumption wherever the brief runs out. |
@@ -214,7 +215,7 @@ This repo's own assembly line is live at
 rebuilt from main on every push by
 [`.github/workflows/pages.yml`](.github/workflows/pages.yml).
 
-`lean`, `polish`, `review`, `ux-writing`, `ux-patterns`, `house-voice` and `writing-skills` restate,
+`lean`, `polish`, `review`, `ux-writing`, `ux-patterns`, `house-voice`, `writing-skills` and `improve` restate,
 in this pipeline's terms, ideas from open-source work —
 [Ponytail](https://github.com/DietrichGebert/ponytail),
 [Impeccable](https://github.com/pbakaus/impeccable),
@@ -224,8 +225,8 @@ in this pipeline's terms, ideas from open-source work —
 [caveman](https://github.com/JuliusBrussee/caveman),
 [stop-slop](https://github.com/hardikpandya/stop-slop),
 [mattpocock/skills](https://github.com/mattpocock/skills),
-[superpowers](https://github.com/obra/superpowers) and
-[anthropics/skills](https://github.com/anthropics/skills)
+[superpowers](https://github.com/obra/superpowers),
+[anthropics/skills](https://github.com/anthropics/skills) and shadcn's `improve` skill (MIT)
 — and each skill says what it borrowed. `review` borrowed jakubkrehel/skills'
 removed-side reading of a diff and BMAD-METHOD's verification-gap lens
 (both MIT, restated).
