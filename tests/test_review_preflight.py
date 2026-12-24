@@ -259,6 +259,48 @@ class TestReviewPreflight(cli_contract.ReportContract,
             for secret in (fake_aws, fake_ghp, fake_key):
                 self.assertNotIn(secret, out)
 
+    def test_secret_detection_openai_google_stripe_jwt_no_echo(self):
+        fake_openai = "sk-proj-" + "A1b2c3d4e5" * 3
+        fake_google = "AIza" + "0123456789abcde" * 2 + "fghij"
+        fake_stripe_sk = "sk_live_" + "a1B2c3D4e5" * 2 + "f6g7"
+        fake_stripe_rk = "rk_live_" + "z9Y8x7W6v5" * 2 + "u4t3"
+        fake_jwt = ("eyJ" + "hbGciOiJIUzI1NiJ9"
+                    + ".eyJ" + "zdWIiOiIxMjM0NTY3ODkwIn0"
+                    + "." + "SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            init_repo(root)
+            write(root / "README.md", "base\n")
+            git(root, "add", ".")
+            git(root, "commit", "-m", "base")
+
+            write(root / "src/openai.py", f'KEY = "{fake_openai}"\n')
+            write(root / "src/google.py", f'KEY = "{fake_google}"\n')
+            write(root / "src/stripe_sk.py", f'KEY = "{fake_stripe_sk}"\n')
+            write(root / "src/stripe_rk.py", f'KEY = "{fake_stripe_rk}"\n')
+            write(root / "src/auth.py", f'TOKEN = "{fake_jwt}"\n')
+            write(root / "src/clean.py", 'PLACEHOLDER = "sk-proj-short"\nKEY = os.environ["OPENAI_API_KEY"]\n')
+
+            code, out = cli_contract.capture(rp.main, ["main", "HEAD", "--root", str(root), "--json"])
+            self.assertEqual(code, 1, out)
+            problems = json.loads(out)["problems"]
+            joined = "\n".join(problems)
+            for path, label in (
+                ("src/openai.py", "OpenAI project API key"),
+                ("src/google.py", "Google API key"),
+                ("src/stripe_sk.py", "Stripe live secret key"),
+                ("src/stripe_rk.py", "Stripe live secret key"),
+                ("src/auth.py", "JWT bearer token"),
+            ):
+                self.assertIn(f"potential secret added in {path}: {label}", joined)
+            self.assertNotIn("src/clean.py", joined)
+
+            code_h, out_h = cli_contract.capture(rp.main, ["main", "HEAD", "--root", str(root)])
+            self.assertEqual(code_h, 1, out_h)
+            for secret in (fake_openai, fake_google, fake_stripe_sk, fake_stripe_rk, fake_jwt):
+                self.assertNotIn(secret, out)
+                self.assertNotIn(secret, out_h)
+
     def test_spec_lint_runs_when_docs_spec_touched(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
