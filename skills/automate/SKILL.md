@@ -131,6 +131,14 @@ committing a candidate to a category: if the target CLI lacks that
 primitive, switch to the documented fallback (usually a CI/`Makefile` drift
 detector or a portable skill).
 
+When located repo friction points to an external companion tool (an MCP
+server, plugin, skill, or CLI checker), consult
+[`references/recommended-tools.md`](references/recommended-tools.md) first
+for Tier-1 verified picks, concrete benefits, costs, and deliberately
+excluded tools rather than inventing candidates from memory. Never
+recommend an entry from that catalog unless Step 2 found concrete friction
+in this repo.
+
 Cap the output: **two per category** on a bare invocation, expanding to five
 when the ask names one category. A list of thirty recommendations is a
 reading assignment, not advice.
