@@ -73,3 +73,35 @@ the head of every enqueued PR, then unsticks the ones that fell behind
      and observed status.
 
 Release every lock you took when the train ends, on any exit.
+
+## Direct-merge fallback and remote branch deletion
+
+Moved from [SKILL.md](../SKILL.md) to keep `SKILL.md` safely below the
+20,000-byte compaction ceiling.
+
+- **Head pin:** In every `merge-command`, `<sha>` is the gated head
+  ([gate step 1](gate.md)), never a head read at merge time. A refusal
+  because the PR's head moved sends the PR back through the gate; never
+  retry at the new head.
+- **Direct-merge fallback (no `--auto`).** On repos without GitHub
+  auto-merge or Merge Queue, or whenever a PR is already in `CLEAN`
+  mergeable state, GitHub rejects `--auto` (e.g. "Pull request is in
+  clean status" or auto-merge not enabled on the repository). When a PR
+  has already passed [gate step 1](gate.md) (CI green at `<sha>`,
+  including every `required_check` if set) and step 5 (reviewer pass or
+  fast-path), and `gh pr merge <N> --repo <owner>/<repo> --auto --squash
+  --match-head-commit <sha>` fails specifically for that reason while all
+  checks are green at `<sha>`, retry **once** without `--auto`:
+  `gh pr merge <N> --repo <owner>/<repo> --squash --match-head-commit <sha>`,
+  preserving `--squash --match-head-commit <sha>` and following the same
+  post-merge branch delete rule below. Never apply this fallback to:
+  - a head-mismatch refusal (moved head — send back through the gate, never retry);
+  - a permission or runtime/auto-mode classifier refusal (fail closed with no retry on any route; see [Merge policy](../SKILL.md#merge-policy));
+  - red, pending, or unproven CI (never merge directly without green CI at the gated `<sha>`).
+- **Remote branch delete.** The default `merge-command` carries no
+  `--delete-branch`: run from a worktree, `gh` fails deleting the local
+  branch that worktree holds (#2319). Delete the remote branch only once
+  `gh pr view <N> --repo <owner>/<repo> --json state` reports `MERGED`,
+  with `gh api -X DELETE repos/<owner>/<repo>/git/refs/heads/<branch>`;
+  while the PR is not yet `MERGED`, leave the branch and repeat when it
+  is.
