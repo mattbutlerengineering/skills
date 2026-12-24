@@ -626,6 +626,16 @@ COMPANION_CLI_BINS = (
     ("nono", "nono"),
     ("playwright-cli", "playwright-cli"),
     ("knip", "knip"),
+    ("skylos", "skylos"),
+    ("hallmark", "hallmark"),
+    ("gepa", "gepa"),
+    ("fastmcp", "fastmcp"),
+    ("ratchet", "ratchet"),
+    ("gitingest", "gitingest"),
+    ("agent-browser", "agent-browser"),
+    ("roundtable", "roundtable"),
+    ("herdr-app", "herdr-app"),
+    ("hindsight", "hindsight"),
 )
 COMPANION_MCP_KEYS = (
     ("context7", ("context7",)),
@@ -633,6 +643,33 @@ COMPANION_MCP_KEYS = (
     ("serena", ("serena",)),
     ("chrome-devtools-mcp", ("chrome-devtools", "chrome_devtools")),
     ("github-mcp-server", ("github",)),
+    ("codegraph", ("codegraph",)),
+    ("agentmemory", ("agentmemory",)),
+    ("hindsight", ("hindsight",)),
+)
+COMPANION_SKILL_SLUGS = (
+    "resolving-merge-conflicts",
+    "documentation-and-adrs",
+    "web-quality-skills",
+    "last30days-skill",
+    "archify",
+    "graphify",
+    "brooks-lint",
+    "i-have-adhd",
+    "ghostsecurity",
+    "security-audit-skill",
+    "modern-web-guidance",
+    "hallmark",
+    "ui-ux-pro-max",
+    "ponytail",
+    "elephant-goldfish-model",
+    "gstack",
+)
+_COMPANION_SKILL_DIRS = (
+    ".claude/skills",
+    ".agents/skills",
+    ".codex/skills",
+    ".opencode/skills",
 )
 
 
@@ -671,7 +708,23 @@ def _detect_companion_tools(root, which):
         name for name, tokens in COMPANION_MCP_KEYS
         if any(tok in key.lower() for key in mcp_keys for tok in tokens)
     })
-    return {"installed_cli": installed_cli, "configured_mcp": configured_mcp}
+    known_skills = set(COMPANION_SKILL_SLUGS)
+    found_skills = set()
+    for rel_dir in _COMPANION_SKILL_DIRS:
+        skills_dir = root / rel_dir
+        if not skills_dir.is_dir():
+            continue
+        for entry in skills_dir.iterdir():
+            if entry.is_dir() and entry.name in known_skills:
+                found_skills.add(entry.name)
+    return {
+        "installed_cli": installed_cli,
+        "configured_mcp": configured_mcp,
+        "installed_skills": sorted(found_skills),
+        "checked_cli_count": len(COMPANION_CLI_BINS),
+        "checked_mcp_count": len(COMPANION_MCP_KEYS),
+        "checked_skill_count": len(COMPANION_SKILL_SLUGS),
+    }
 
 
 def scan(root, git=None, which=shutil.which, target_cli="all"):
@@ -774,8 +827,9 @@ def main(argv):
           f"plugins={len(s['plugins'])} mcp={len(s['mcp_configs'])} "
           f"workflows={len(s['workflows'])} retros={len(s['retros'])}")
     ct = model["companion_tools"]
+    skills_part = f" skills=[{', '.join(ct['installed_skills'])}]" if ct["installed_skills"] else ""
     print(f"{LABEL}: companion_tools installed=[{', '.join(ct['installed_cli'])}] "
-          f"mcp=[{', '.join(ct['configured_mcp'])}]")
+          f"mcp=[{', '.join(ct['configured_mcp'])}]{skills_part}")
     if r["top_churn"]:
         print(f"{LABEL}: top churn: " + ", ".join(f"{c['path']} ({c['commits']})" for c in r["top_churn"][:5]))
     return cli.report(LABEL, problems)
