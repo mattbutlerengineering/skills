@@ -20,6 +20,7 @@ that stopped being testable where it lives now.
                                         --selftest` is `gates.py
                                         --selftest`)
   python3 tools/factory.py help               the verb index
+  python3 tools/factory.py schema <verb>      JSON Schema Draft-2020-12 descriptor
 
 Verbs whose main() takes no arguments (lint) refuse extras
 rather than dropping them silently.
@@ -27,6 +28,7 @@ rather than dropping them silently.
 is why this file is not called that.
 """
 import importlib
+import json
 import re
 import sys
 
@@ -108,6 +110,83 @@ def summary(doc, names):
     return line[:1].upper() + line[1:]
 
 
+_FLAG = re.compile(r"(?<![A-Za-z0-9-])(--[A-Za-z0-9][A-Za-z0-9-]*|-[A-Za-z])(?=$|[\s=,\[\]|)])")
+_SUBCMD_PIPE = re.compile(r"\b([a-z][a-z0-9-]*(?:\|[a-z][a-z0-9-]*)+)\b")
+_POSITIONAL = re.compile(r"(?:<[A-Za-z0-9_./|-]+>|\[[A-Za-z0-9_./|-]+\])")
+
+
+def _extract_usage(verb, module, style):
+    if style == "bare":
+        return f"python3 tools/factory.py {verb} (takes no arguments)"
+    usage = getattr(module, "USAGE", None)
+    if isinstance(usage, str) and usage.strip():
+        return usage.strip().splitlines()[0].strip()
+    for text in (getattr(module.main, "__doc__", None), module.__doc__):
+        for raw in (text or "").splitlines():
+            line = raw.strip().strip("`")
+            if line.lower().startswith(("usage:", "python3 tools/")):
+                return line
+    return f"python3 tools/factory.py {verb} [args...]"
+
+
+def schema(verb):
+    """Derive a JSON Schema Draft-2020-12 descriptor for `verb` directly
+    from its module's existing metadata without duplicating USAGE owners."""
+    module_name, style = VERBS[verb]
+    module = importlib.import_module(module_name)
+    usage = _extract_usage(verb, module, style)
+    if style == "bare":
+        flags = []
+        subcommands = []
+        positionals = []
+    else:
+        source_text = "\n".join(
+            part for part in (usage, getattr(module.main, "__doc__", None) or "")
+            if part
+        )
+        flags = sorted({m.group(1) for m in _FLAG.finditer(source_text)})
+        subcommands = []
+        seen_sub = set()
+        for match in _SUBCMD_PIPE.finditer(usage):
+            for tok in match.group(1).split("|"):
+                if tok not in seen_sub:
+                    seen_sub.add(tok)
+                    subcommands.append(tok)
+        positionals = []
+        seen_pos = set()
+        for match in _POSITIONAL.finditer(usage):
+            tok = match.group(0)
+            if tok not in seen_pos and not tok.startswith("[-"):
+                seen_pos.add(tok)
+                positionals.append(tok)
+    subcmd_prop = (
+        {"type": "string", "enum": subcommands}
+        if subcommands
+        else {"type": "string"}
+    )
+    return {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": f"factory.py {verb}",
+        "type": "object",
+        "description": summary(module.__doc__, (verb, module_name, f"{module_name}.py")),
+        "properties": {
+            "subcommand": subcmd_prop,
+            "args": {"type": "array", "items": {"type": "string"}, "examples": positionals},
+            "flags": {"type": "array", "items": {"type": "string", "enum": flags}} if flags else {"type": "array", "items": {"type": "string"}},
+        },
+        "x-verb": verb,
+        "x-module": module_name,
+        "x-style": style,
+        "x-usage": usage,
+        "x-json-output": "--json" in flags,
+        "x-exit-codes": {
+            "0": "clean / success",
+            "1": "findings / check failed",
+            "2": "usage or input error",
+        },
+    }
+
+
 def index():
     """The verb index, each line the module's own docstring summary
     (summary()) — read from the module at print time, never restated
@@ -119,7 +198,8 @@ def index():
         line = summary(doc, (verb, module_name, f"{module_name}.py"))
         lines.append(f"  {verb:<{width}}  {line}".rstrip())
     lines += ["", "python3 tools/factory.py <verb> [args...] — args pass"
-              " through verbatim"]
+              " through verbatim",
+              "python3 tools/factory.py schema <verb> — JSON Schema descriptor"]
     return "\n".join(lines)
 
 
@@ -130,6 +210,20 @@ def main(argv):
     verb, rest = argv[0], argv[1:]
     if verb in ("help", "--help", "-h"):
         print(index())
+        return 0
+    if verb == "schema":
+        if rest in (["-h"], ["--help"]):
+            print("usage: python3 tools/factory.py schema <verb>")
+            return 0
+        if len(rest) != 1:
+            print("usage: python3 tools/factory.py schema <verb>")
+            return 2
+        target = rest[0]
+        if target not in VERBS:
+            print(f"factory: unknown verb {target!r} — `python3 tools/factory.py"
+                  " help` lists what exists")
+            return 2
+        print(json.dumps(schema(target), indent=2))
         return 0
     if verb not in VERBS:
         print(f"factory: unknown verb {verb!r} — `python3 tools/factory.py"
