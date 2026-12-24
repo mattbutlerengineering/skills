@@ -382,6 +382,9 @@ def check_skills(root):
 # not a skill runs (#2411). A repo budget, far under protocol's Pi limit,
 # which stays the loader's hard contract so older trees still load.
 DESCRIPTION_BUDGET = 300
+# Aggregate startup payload ceiling across all skill descriptions loaded
+# on every session turn (#2567).
+DESCRIPTION_TOTAL_BYTE_BUDGET = 8000
 # Post-compaction re-attachment clips long SKILL.md files past ~20,000
 # bytes (docs/kb/skills-repos-survey-2026-12-12.md): keep every skill's
 # Rules section safely inside that ceiling by moving detail to references/.
@@ -389,18 +392,25 @@ SKILL_BODY_BUDGET = 20000
 
 
 def check_description_budget(root):
-    """Each SKILL.md description fits DESCRIPTION_BUDGET. A missing file
+    """Each SKILL.md description fits DESCRIPTION_BUDGET and the aggregate
+    UTF-8 byte total fits DESCRIPTION_TOTAL_BYTE_BUDGET. A missing file
     or frontmatter block is check_skills' finding, not repeated here."""
     problems = []
+    total_bytes = 0
     for slug in list(ALL_SKILLS) + extra_skills(root):
         path = protocol.skill_path(root, slug)
         fields = protocol.read_frontmatter(path) if path.is_file() else None
         description = (fields or {}).get("description")
-        if (isinstance(description, str)
-                and len(description) > DESCRIPTION_BUDGET):
-            problems.append(
-                f"skills/{slug}/SKILL.md description is {len(description)} "
-                f"chars, over the {DESCRIPTION_BUDGET}-char budget")
+        if isinstance(description, str):
+            total_bytes += len(description.encode("utf-8"))
+            if len(description) > DESCRIPTION_BUDGET:
+                problems.append(
+                    f"skills/{slug}/SKILL.md description is {len(description)} "
+                    f"chars, over the {DESCRIPTION_BUDGET}-char budget")
+    if total_bytes > DESCRIPTION_TOTAL_BYTE_BUDGET:
+        problems.append(
+            f"total skill descriptions are {total_bytes} UTF-8 bytes, "
+            f"over the {DESCRIPTION_TOTAL_BYTE_BUDGET}-byte aggregate budget")
     return problems
 
 
