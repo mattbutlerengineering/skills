@@ -152,6 +152,9 @@ measured token and cost data during Step 5:
 - **`abtop`** ([`graykode/abtop`](https://github.com/graykode/abtop)):
   live terminal TUI for watching and comparing token burn across active
   sessions.
+- **`codeburn`** ([`getagentseal/codeburn`](https://github.com/getagentseal/codeburn)):
+  MIT retrospective cross-tool AI-spend analysis when a run spans multiple
+  coding harnesses (treat dollar figures as estimates).
 
 **Fallback:** omit token spend or record it as unobserved.
 

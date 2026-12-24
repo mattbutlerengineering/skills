@@ -103,6 +103,11 @@ large refactors safer:
   LSP-accurate symbol navigation and cross-file renames for heavy
   refactors. Scope per-project and keep `execute_shell_command` disabled
   where the harness already provides shell access.
+- **`tdd-guard`** ([`nizos/tdd-guard`](https://github.com/nizos/tdd-guard)):
+  MIT PreToolUse hook enforcing red-green-refactor TDD mechanically.
+  **Caveat (observed):** relies on model judgement rather than a
+  deterministic rule and blocked a compliant edit twice in evaluation —
+  adopt only if you accept occasional false blocks.
 
 **Fallback:** use standard repository search and editor tools.
 
