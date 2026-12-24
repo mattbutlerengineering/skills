@@ -186,6 +186,15 @@ faster before you reproduce them:
   in evaluation) for the `security` category.
 - **`jscpd`** ([`kucherenko/jscpd`](https://github.com/kucherenko/jscpd)):
   read-only copy-paste duplication scan for the `debt` category.
+- **`ghostsecurity/skills`** ([`ghostsecurity/skills`](https://github.com/ghostsecurity/skills)):
+  Apache-2.0 (`MEASURED`, Claude Code) structured 102-vector SAST +
+  verifier audit over an existing codebase.
+- **`cloudflare/security-audit-skill`** ([`cloudflare/security-audit-skill`](https://github.com/cloudflare/security-audit-skill)):
+  MIT (`RUN`) deep whole-repo pre-release security audit; run inside an
+  OS-enforced sandbox.
+- **`skylos`** ([`duriantaco/skylos`](https://github.com/duriantaco/skylos)):
+  Apache-2.0 (`RUN`) read-only Python dead-code/unused-symbol scanner
+  complementing `knip` (TS/JS) for the `debt` category.
 
 **Fallback:** run read-only repo search and shipped deterministic scanners
 (`automate_scan.py`, `adr_status.py`, `md_claims.py`). Reproduce every

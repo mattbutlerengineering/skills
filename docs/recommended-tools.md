@@ -124,6 +124,19 @@ secrets), and **its cost and bare-install fallback**.
 | [`repomix`](https://github.com/yamadashy/repomix) (MIT, `RUN`) | External defect handoffs dump irrelevant repo files | Packs minimal repro slice with token counts (`goal:speed`, `goal:quality`) | `npx repomix` | Respect `.gitignore` to avoid secrets |
 | [`i-have-adhd`](https://github.com/ayghri/i-have-adhd) (MIT, `MEASURED`) | Non-Claude CLIs lack Claude output styles for brevity | Live `codex exec` A/B: **−50.0% output tokens, −43.6% latency**, verdict L26→L1 (`goal:speed`) | Portable skill / rules | Optional beside `house-voice` & `voice_grade.py` |
 
+### Specialized Domain, Security, UI & Optimization (Wave 3)
+
+| Tool | Why we add it | Concrete benefit (ADR-0135) | Install / CLIs | Cost, caveat & fallback |
+| --- | --- | --- | --- | --- |
+| [`fastmcp`](https://github.com/PrefectHQ/fastmcp) (Apache-2.0, `RUN`) | Custom Python MCP servers add boilerplate | High-level Pythonic MCP framework (`ADOPT \| RUN`) (`goal:speed`, `goal:quality`) | `pip install fastmcp` | Consumer Python MCP repos only |
+| [`ghostsecurity/skills`](https://github.com/ghostsecurity/skills) (Apache-2.0, `MEASURED`) | Deep auth/injection bugs escape basic regex | 102-vector SAST + verifier audit (`goal:quality`) | Claude Code skill | Claude Code only; reproduce leads |
+| [`cloudflare/security-audit-skill`](https://github.com/cloudflare/security-audit-skill) (MIT, `RUN`) | Security-sensitive repos need pre-release sweeps | Deep whole-repo security audit (`goal:quality`) | Portable skill | Run inside an OS-enforced sandbox |
+| [`skylos`](https://github.com/duriantaco/skylos) (Apache-2.0, `RUN`) | Python repos hide dead code & unused symbols | Read-only Python scanner beside `knip` (`goal:speed`) | CLI across all 6 CLIs | Verify dynamic refs before deleting |
+| [`modern-web-guidance`](https://github.com/GoogleChrome/modern-web-guidance) (Apache-2.0, `MEASURED`) | Web/extension UIs use obsolete platform APIs | Offline `guides/` Markdown reference (`goal:quality`) | Offline `guides/` or telemetry opt-out | Opt out of npm CLI default telemetry |
+| [`hallmark`](https://github.com/Nutlope/hallmark) (MIT, `MEASURED`) | Full redesigns drop existing marketing content | `--before`/`--kept` preservation (`goal:quality`) | Portable skill / CLI | Greenfield marketing/editorial pages |
+| [`ui-ux-pro-max`](https://github.com/nextlevelbuilder/ui-ux-pro-max-skill) (MIT, `MEASURED`) | Native mobile/desktop UIs fall outside web CSS | SwiftUI, React Native, Flutter, Compose, WPF, WinUI, Avalonia guidance (`goal:quality`) | Portable skill | Skip on backend-only repos |
+| [`gepa`](https://github.com/gepa-ai/gepa) (MIT, `RUN`) | Hand-tuning descriptions plateaus quickly | Offline evolutionary optimizer for scorable prompts/skills (`goal:quality`, `goal:speed`) | `pip install gepa` | Requires objective offline eval + API spend |
+
 ## Deliberately excluded (and why)
 
 | Tool / group | Why we do NOT recommend adding it |

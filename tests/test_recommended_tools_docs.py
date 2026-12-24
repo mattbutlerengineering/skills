@@ -35,6 +35,8 @@ class RecommendedToolsDocsTest(unittest.TestCase):
             "code-review", "pr-review-toolkit", "brooks-lint", "tdd-guard",
             "chrome-devtools-mcp", "playwright-cli", "promptfoo", "agentlint",
             "codeburn", "repomix", "i-have-adhd",
+            "fastmcp", "ghostsecurity/skills", "cloudflare/security-audit-skill",
+            "skylos", "modern-web-guidance", "hallmark", "ui-ux-pro-max", "gepa",
         ):
             self.assertIn(tool, rec_part)
         self.assertNotIn("beads", rec_part)

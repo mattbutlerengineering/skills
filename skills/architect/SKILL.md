@@ -97,6 +97,9 @@ whole-file context reads:
 - **`markitdown`** ([`microsoft/markitdown`](https://github.com/microsoft/markitdown)):
   convert binary PDF, Office, image, or HTML specs into clean Markdown so
   design inputs are readable directly.
+- **`fastmcp`** ([`PrefectHQ/fastmcp`](https://github.com/PrefectHQ/fastmcp)):
+  Apache-2.0 (`ADOPT | RUN`) Python MCP server framework when the design
+  includes building a custom MCP server.
 
 **Fallback:** read source files and official documentation directly;
 never block when an optional tool is absent.

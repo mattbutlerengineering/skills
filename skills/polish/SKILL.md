@@ -178,6 +178,17 @@ into measured evidence:
 - **`web-quality-skills`** ([`addyosmani/web-quality-skills`](https://github.com/addyosmani/web-quality-skills)):
   on web/UI repos, pairs for Core Web Vitals, performance, SEO, and
   extended accessibility audits beyond the baseline floor.
+- **`modern-web-guidance`** ([`GoogleChrome/modern-web-guidance`](https://github.com/GoogleChrome/modern-web-guidance)):
+  Apache-2.0 (`MEASURED`) offline `guides/` Markdown reference for modern
+  frontend web and Chrome extension UIs (read local Markdown offline or
+  opt out of the npm CLI's default telemetry).
+- **`hallmark`** ([`Nutlope/hallmark`](https://github.com/Nutlope/hallmark)):
+  MIT (`MEASURED`) for greenfield marketing/editorial web pages or full
+  redesigns needing `--before`/`--kept` preservation.
+- **`ui-ux-pro-max`** ([`nextlevelbuilder/ui-ux-pro-max-skill`](https://github.com/nextlevelbuilder/ui-ux-pro-max-skill)):
+  MIT (`MEASURED`) cross-platform design-system guidance for native
+  mobile (`SwiftUI`, `React Native`, `Flutter`, `Jetpack Compose`) and
+  desktop (`WPF`, `WinUI`, `Avalonia`) surfaces.
 
 **Fallback:** run `tools/ui_audit.py --mode polish` and state on the
 report's first line that the surface was not rendered.
