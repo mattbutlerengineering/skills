@@ -128,6 +128,24 @@ cost; the questions still open.
   `audit`. Later work becomes a backlog seed or a maintenance run via
   `capture`; this skill never writes the backlog itself.
 
+## Optional companion tools
+
+`ux-patterns` works fully on a bare install — nothing below is required.
+When already installed, these optional references add platform-specific
+interaction conventions:
+
+- **`modern-web-guidance`** ([`GoogleChrome/modern-web-guidance`](https://github.com/GoogleChrome/modern-web-guidance)):
+  Apache-2.0 (`MEASURED`) offline `guides/` Markdown reference for modern
+  web platform behavior (read local Markdown offline or opt out of the
+  npm CLI's default telemetry) (`goal:quality`).
+- **`ui-ux-pro-max`** ([`nextlevelbuilder/ui-ux-pro-max-skill`](https://github.com/nextlevelbuilder/ui-ux-pro-max-skill)):
+  MIT (`MEASURED`) cross-platform interaction conventions for native
+  mobile (`SwiftUI`, `React Native`, `Flutter`, `Jetpack Compose`) and
+  desktop (`WPF`, `WinUI`, `Avalonia`) surfaces (`goal:quality`).
+
+**Fallback:** derive patterns strictly from the target repo's own code
+and `docs/ux-patterns.md`.
+
 ## Rules
 
 - Derive from the code first. Ask only what the code cannot answer, one

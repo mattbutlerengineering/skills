@@ -100,6 +100,21 @@ architecture contains the answers; the user reviews the cut lines.
    branch — the protocol's "Commit at the stage boundary" section owns the
    rule and the commit subject.
 
+## Optional companion tools
+
+`decompose` works fully on a bare install — nothing below is required.
+When already installed, these optional tools help slice vertical work
+items accurately without whole-file reads:
+
+- **`codegraph`** ([`colbymchenry/codegraph`](https://github.com/colbymchenry/codegraph))
+  or CLI-first **`ripwire`** ([`redhat-et/ripwire`](https://github.com/redhat-et/ripwire)):
+  map module boundaries, dependencies, and fan-in so item scopes and
+  `Blocked by:` edges reflect real call paths (`goal:speed`,
+  `goal:quality`).
+
+**Fallback:** inspect repository files and architecture contracts
+directly with standard search tools.
+
 ## Rules
 
 - If decomposition exposes a design gap (a component with unclear
