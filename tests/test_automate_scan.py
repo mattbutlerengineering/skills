@@ -348,8 +348,50 @@ command = "$MCP_BIN"
                 {
                     "installed_cli": ["deepsec", "ripwire", "worktrunk"],
                     "configured_mcp": ["chrome-devtools-mcp", "context7", "playwright", "serena"],
+                    "installed_skills": [],
+                    "checked_cli_count": len(automate_scan.COMPANION_CLI_BINS),
+                    "checked_mcp_count": len(automate_scan.COMPANION_MCP_KEYS),
+                    "checked_skill_count": len(automate_scan.COMPANION_SKILL_SLUGS),
                 },
             )
+
+    def test_companion_tools_wave3_wave4_and_skills_coverage(self):
+        import io
+        from contextlib import redirect_stdout
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            write(root / ".mcp.json", json.dumps({
+                "mcpServers": {
+                    "codegraph-local": {"command": "python3"},
+                    "agentmemory": {"url": "http://localhost:3111"},
+                }
+            }))
+            write(root / ".codex/config.toml", '[mcp_servers.hindsight]\ncommand = "python3"\n')
+            write(root / ".claude/skills/ponytail/SKILL.md", "---\nname: ponytail\ndescription: d\n---\n")
+            write(root / ".agents/skills/archify/SKILL.md", "---\nname: archify\ndescription: d\n---\n")
+            write(root / ".codex/skills/ratchet-unrelated/SKILL.md", "---\nname: other\ndescription: d\n---\n")
+            write(root / ".opencode/skills/ui-ux-pro-max/SKILL.md", "---\nname: ui-ux-pro-max\ndescription: d\n---\n")
+            bins = {"skylos", "hallmark", "gepa", "fastmcp", "ratchet", "gitingest", "agent-browser", "roundtable", "herdr-app", "hindsight", "python3"}
+            model, problems = automate_scan.scan(
+                root,
+                which=lambda name: f"/usr/bin/{name}" if name in bins else None,
+            )
+            self.assertEqual(problems, [])
+            ct = model["companion_tools"]
+            self.assertEqual(
+                ct["installed_cli"],
+                ["agent-browser", "fastmcp", "gepa", "gitingest", "hallmark", "herdr-app", "hindsight", "ratchet", "roundtable", "skylos"],
+            )
+            self.assertEqual(ct["configured_mcp"], ["agentmemory", "codegraph", "hindsight"])
+            self.assertEqual(ct["installed_skills"], ["archify", "ponytail", "ui-ux-pro-max"])
+            self.assertEqual(ct["checked_cli_count"], len(automate_scan.COMPANION_CLI_BINS))
+            self.assertEqual(ct["checked_mcp_count"], len(automate_scan.COMPANION_MCP_KEYS))
+            self.assertEqual(ct["checked_skill_count"], len(automate_scan.COMPANION_SKILL_SLUGS))
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                automate_scan.main([str(root)])
+            self.assertIn("skills=[archify, ponytail, ui-ux-pro-max]", buf.getvalue())
 
     def test_companion_tools_tolerates_malformed_configs_and_prints_line(self):
         import io
@@ -363,13 +405,21 @@ command = "$MCP_BIN"
             model, _problems = automate_scan.scan(root, which=lambda _name: None)
             self.assertEqual(
                 model["companion_tools"],
-                {"installed_cli": [], "configured_mcp": []},
+                {
+                    "installed_cli": [],
+                    "configured_mcp": [],
+                    "installed_skills": [],
+                    "checked_cli_count": len(automate_scan.COMPANION_CLI_BINS),
+                    "checked_mcp_count": len(automate_scan.COMPANION_MCP_KEYS),
+                    "checked_skill_count": len(automate_scan.COMPANION_SKILL_SLUGS),
+                },
             )
             buf = io.StringIO()
             with redirect_stdout(buf):
                 automate_scan.main([str(root)])
             self.assertIn("automate-scan: companion_tools installed=[", buf.getvalue())
             self.assertIn("] mcp=[]", buf.getvalue())
+            self.assertNotIn("skills=[", buf.getvalue())
 
 
 if __name__ == "__main__":
