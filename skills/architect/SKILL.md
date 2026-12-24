@@ -70,6 +70,10 @@ trade-off exists. Technical design only: no UX (upstream), no scheduling
    - **Zero-design-choice readiness**: confirm the draft leaves no
      unmade design choice that would force an implementer to invent a
      schema, API signature, or error-handling policy.
+   - **Cold-reader pre-implementation check**: verify every PRD success
+     criterion maps to a component or contract, challenge implicit
+     assumptions from a fresh-reader perspective, and flag any
+     PRD↔Architecture drift before saving.
    Then save as `architecture.md` in the run directory with
    protocol frontmatter. If UX Design was skipped, echo it:
    `ux: skipped — <ux-reason from prd.md>`. Validate with

@@ -258,10 +258,21 @@ def gate(run_dir, stage):
     for s, st in states:
         if s == stage:
             break
+        art = _run_artifact_name(rdir, s) or s
         if st not in ("done", "skipped"):
-            art = _run_artifact_name(rdir, s) or s
             missing.append({"stage": s, "artifact": art, "state": st})
             problems.append(f"{LABEL}: missing predecessor {s} ({art}) for {stage}")
+        elif s in ("prd", "architect"):
+            art_path = rdir / art
+            if art_path.is_file():
+                text, read_prob = cli.read_file(art_path, art, str)
+                if not read_prob and text is not None:
+                    clar = _NEEDS_CLAR.findall(_strip_code(text))
+                    if clar:
+                        problems.append(
+                            f"{LABEL}: predecessor {s} ({art}) has {len(clar)} unresolved "
+                            "[NEEDS CLARIFICATION] marker(s)"
+                        )
     return {"run_dir": str(rdir), "stage": stage, "ok": not problems, "missing": missing}, problems
 
 

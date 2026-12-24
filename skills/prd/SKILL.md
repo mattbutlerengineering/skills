@@ -70,7 +70,11 @@ lives in the user's head, not in the codebase.
      with no measure) and turn them into checkable criteria.
    - Markers left after the pass mean the PRD is not ready for approval:
      resolve every `[NEEDS CLARIFICATION: ...]` marker before handing off
-     to UX Design or Architect. Run
+     to UX Design or Architect.
+   - **Fresh-eyes testability & assumption check**: verify each success
+     criterion names a concrete check, confirm `## Out of scope` rules out
+     the closest tempting addition, and confirm zero unresolved
+     `[NEEDS CLARIFICATION]` markers remain. Run
      `python3 <this skill's directory>/../../tools/pipeline.py check-artifact <run-dir>/prd.md`
      to verify frontmatter (`ux:`, `ux-reason:`), zero remaining markers,
      and actor consistency. The same pass works ad hoc on
