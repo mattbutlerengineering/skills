@@ -7,6 +7,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
 import cli_contract  # noqa: E402
 import git_repo  # noqa: E402
 import review_preflight as rp  # noqa: E402
@@ -21,7 +22,36 @@ def git(root, *args):
     subprocess.run(["git", "-C", str(root), *args], check=True, capture_output=True)
 
 
-class TestReviewPreflight(unittest.TestCase):
+def init_repo(root):
+    git_repo.init(root, "-b", "main")
+    git(root, "config", "user.email", "t@t")
+    git(root, "config", "user.name", "t")
+
+
+class TestReviewPreflight(cli_contract.ReportContract,
+                          cli_contract.CliContract,
+                          unittest.TestCase):
+    summary_line = "review-preflight: 0 problem(s)"
+    usage_fragment = "review-preflight: usage:"
+    bad_argv = ("main", "--bogus")
+
+    def clean_cli(self):
+        self._clean_tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._clean_tmp.cleanup)
+        root = Path(self._clean_tmp.name)
+        init_repo(root)
+        write(root / "docs/notes.md", "base\n")
+        git(root, "add", ".")
+        git(root, "commit", "-m", "base")
+        git(root, "checkout", "-b", "feat")
+        write(root / "docs/notes.md", "base\nupdated\n")
+        git(root, "add", ".")
+        git(root, "commit", "-m", "doc update")
+        return cli_contract.capture(rp.main, ["main", "HEAD", "--root", str(root)])
+
+    def run_cli(self, argv):
+        return cli_contract.capture(rp.main, argv)
+
     def test_classify_domains(self):
         dom = rp.classify_domains([
             "src/stripe/checkout.ts",
@@ -41,9 +71,7 @@ class TestReviewPreflight(unittest.TestCase):
     def test_detects_adr_rewrite_skip_test_ui_and_sql_hazards(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            git_repo.init(root, "-b", "main")
-            git(root, "config", "user.email", "t@t")
-            git(root, "config", "user.name", "t")
+            init_repo(root)
             write(root / "docs/adr/0001-keep.md", "# Title\n\n## Decision\n\nKeep A.\n")
             write(root / "src/view.tsx", '<img alt="logo" aria-label="go"/>\n')
             write(root / "docs/standards.json", json.dumps([
@@ -71,10 +99,196 @@ class TestReviewPreflight(unittest.TestCase):
             self.assertIn("ADD COLUMN NOT NULL without DEFAULT", joined)
             self.assertEqual(len(data["standards"]), 1)
 
+    def test_includes_staged_unstaged_and_untracked_changes_unless_committed_only(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            init_repo(root)
+            write(root / "docs/readme.md", "base\n")
+            write(root / "src/app.tsx", "<button>ok</button>\n")
+            git(root, "add", ".")
+            git(root, "commit", "-m", "base")
+            git(root, "checkout", "-b", "feat")
+            write(root / "docs/readme.md", "base\ncommitted doc\n")
+            git(root, "add", ".")
+            git(root, "commit", "-m", "doc")
+
+            # Staged UI anti-pattern, unstaged SQL hazard, untracked skipped test
+            write(root / "src/app.tsx", '<button style="outline: none">ok</button>\n')
+            git(root, "add", "src/app.tsx")
+            write(root / "migrations/001.sql", "DROP TABLE accounts;\n")
+            git(root, "add", "-N", "migrations/001.sql")
+            write(root / "tests/test_new.py", "@pytest.mark.skip(reason='todo')\ndef test_it(): pass\n")
+
+            code, out = cli_contract.capture(rp.main, ["main", "HEAD", "--root", str(root), "--json"])
+            self.assertEqual(code, 1, out)
+            data = json.loads(out)
+            self.assertIn("Interface", data["domains"])
+            self.assertIn("Migrations", data["domains"])
+            joined = "\n".join(data["problems"])
+            self.assertIn("interface anti-pattern added", joined)
+            self.assertIn("DROP TABLE", joined)
+            self.assertIn("broken-verification gap", joined)
+
+            # With --committed-only, only the doc commit is inspected
+            code2, out2 = cli_contract.capture(
+                rp.main, ["main", "HEAD", "--root", str(root), "--committed-only", "--json"]
+            )
+            self.assertEqual(code2, 0, out2)
+            data2 = json.loads(out2)
+            self.assertEqual(data2["problems"], [])
+            self.assertEqual(data2["domains"], {})
+
+    def test_untracked_ui_and_sql_hazards_detected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            init_repo(root)
+            write(root / "README.md", "base\n")
+            git(root, "add", ".")
+            git(root, "commit", "-m", "base")
+            write(root / "src/page.tsx", '<a tabindex="5">go</a>\n')
+            write(root / "migrations/009.sql", "TRUNCATE sessions;\n")
+
+            code, out = cli_contract.capture(rp.main, ["main", "HEAD", "--root", str(root), "--json"])
+            self.assertEqual(code, 1, out)
+            joined = "\n".join(json.loads(out)["problems"])
+            self.assertIn("interface anti-pattern added", joined)
+            self.assertIn("TRUNCATE", joined)
+
+    def test_uncommitted_stale_verification_gap(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            init_repo(root)
+            write(root / "src/app.py", "def run(): return 1\n")
+            write(root / "docs/features/demo/verification.md", "# Verified\n")
+            git(root, "add", ".")
+            git(root, "commit", "-m", "verified")
+            run_dir = root / "docs/features/demo"
+
+            # Doc-only edit after verification.md is clean
+            write(root / "docs/notes.md", "notes\n")
+            code, out = cli_contract.capture(
+                rp.main, ["main", "HEAD", "--root", str(root), "--run-dir", str(run_dir), "--json"]
+            )
+            self.assertEqual(code, 0, out)
+
+            # Uncommitted non-doc edit triggers stale-verification gap
+            write(root / "src/app.py", "def run(): return 2\n")
+            code, out = cli_contract.capture(
+                rp.main, ["main", "HEAD", "--root", str(root), "--run-dir", str(run_dir), "--json"]
+            )
+            self.assertEqual(code, 1, out)
+            self.assertIn("stale-verification gap", "\n".join(json.loads(out)["problems"]))
+
+            # --committed-only ignores uncommitted edit
+            code, out = cli_contract.capture(
+                rp.main,
+                ["main", "HEAD", "--root", str(root), "--run-dir", str(run_dir), "--committed-only", "--json"],
+            )
+            self.assertEqual(code, 0, out)
+
+    def test_adr_decision_insertion_immediately_after_heading_and_uncommitted(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            init_repo(root)
+            write(
+                root / "docs/adr/0002-sample.md",
+                "# Sample\n\n## Context\n\nCtx.\n\n## Decision\n\nOriginal.\n\n## Consequences\n\nDone.\n",
+            )
+            git(root, "add", ".")
+            git(root, "commit", "-m", "base")
+
+            # Editing Context and Consequences only must NOT false-positive
+            write(
+                root / "docs/adr/0002-sample.md",
+                "# Sample\n\n## Context\n\nCtx updated.\n\n## Decision\n\nOriginal.\n\n## Consequences\n\nDone updated.\n",
+            )
+            code, out = cli_contract.capture(rp.main, ["main", "HEAD", "--root", str(root), "--json"])
+            self.assertEqual(code, 0, out)
+
+            # Inserting directly after "## Decision" MUST be caught (even uncommitted)
+            write(
+                root / "docs/adr/0002-sample.md",
+                "# Sample\n\n## Context\n\nCtx.\n\n## Decision\nAdded line.\n\nOriginal.\n\n## Consequences\n\nDone.\n",
+            )
+            code, out = cli_contract.capture(rp.main, ["main", "HEAD", "--root", str(root), "--json"])
+            self.assertEqual(code, 1, out)
+            self.assertIn("modifies existing ## Decision", "\n".join(json.loads(out)["problems"]))
+
+    def test_cross_language_skip_detection_and_non_test_files_ignored(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            init_repo(root)
+            write(root / "README.md", "base\n")
+            git(root, "add", ".")
+            git(root, "commit", "-m", "base")
+
+            write(root / "tests/test_py.py", "@pytest.mark.xfail\n@unittest.expectedFailure\ndef test_a(): pass\n")
+            write(root / "pkg/foo_test.go", 'func TestX(t *testing.T) { t.Skipf("later") }\n')
+            write(root / "src/bar_test.rs", "#[ignore]\nfn it_works() {}\n")
+            write(root / "web/a.spec.ts", "describe.skip('s', () => {});\ntest.fixme('f', () => {});\n")
+            # Non-test file should not trigger broken-verification gap
+            write(root / "src/helper.py", "# pytest.skip('example in comment')\n")
+
+            code, out = cli_contract.capture(rp.main, ["main", "HEAD", "--root", str(root), "--json"])
+            self.assertEqual(code, 1, out)
+            joined = "\n".join(json.loads(out)["problems"])
+            for path in ("tests/test_py.py", "pkg/foo_test.go", "src/bar_test.rs", "web/a.spec.ts"):
+                self.assertIn(path, joined)
+            self.assertNotIn("src/helper.py", joined)
+
+    def test_secret_detection_never_echoes_secret_value(self):
+        fake_aws = "AKIA" + "IOSFODNN7EXAMPLE"
+        fake_ghp = "ghp_" + "a1b2c3d4e5f6" * 3
+        fake_key = "-----BEGIN " + "OPENSSH PRIVATE KEY-----"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            init_repo(root)
+            write(root / "README.md", "base\n")
+            git(root, "add", ".")
+            git(root, "commit", "-m", "base")
+
+            write(root / "src/config.py", f'AWS = "{fake_aws}"\nGH = "{fake_ghp}"\nOK = os.environ["GITHUB_TOKEN"]\n')
+            write(root / "keys/id.txt", f"{fake_key}\n")
+
+            code, out = cli_contract.capture(rp.main, ["main", "HEAD", "--root", str(root), "--json"])
+            self.assertEqual(code, 1, out)
+            joined = "\n".join(json.loads(out)["problems"])
+            self.assertIn("potential secret added", joined)
+            self.assertIn("src/config.py", joined)
+            self.assertIn("keys/id.txt", joined)
+            for secret in (fake_aws, fake_ghp, fake_key):
+                self.assertNotIn(secret, out)
+
+    def test_spec_lint_runs_when_docs_spec_touched(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            init_repo(root)
+            write(root / "README.md", "base\n")
+            git(root, "add", ".")
+            git(root, "commit", "-m", "base")
+
+            write(root / "docs/spec/app/demo.md", "# Demo\n\n## Requirements\n\n- REQ-001: unlinked\n")
+            code, out = cli_contract.capture(rp.main, ["main", "HEAD", "--root", str(root), "--json"])
+            self.assertEqual(code, 1, out)
+            joined = "\n".join(json.loads(out)["problems"])
+            self.assertIn("spec-lint:", joined)
+
+            write(
+                root / "docs/spec/app/demo.md",
+                "# Demo\n\n## Current shipped behavior\n\nWorks.\n\n"
+                "## Invariants\n\nSafe.\n\n"
+                "## Requirements\n\n- REQ-001: covered by `tests/test_demo.py`.\n",
+            )
+            code, out = cli_contract.capture(rp.main, ["main", "HEAD", "--root", str(root), "--json"])
+            self.assertEqual(code, 0, out)
+
     def test_usage_error(self):
-        code, out = cli_contract.capture(rp.main, [])
-        self.assertEqual(code, 2)
-        self.assertIn("review-preflight: usage:", out)
+        for argv in ([], ["--unknown"], ["main", "--bogus"], ["main", "--root"],
+                     ["main", "--root", ".", "--root", "."], ["main", "--run-dir"]):
+            with self.subTest(argv=argv):
+                code, out = cli_contract.capture(rp.main, argv)
+                self.assertEqual(code, 2, out)
+                self.assertIn("review-preflight: usage:", out)
 
 
 if __name__ == "__main__":
