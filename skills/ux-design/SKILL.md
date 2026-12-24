@@ -94,6 +94,23 @@ Interview-driven: taste and intent live with the user.
    branch — the protocol's "Commit at the stage boundary" section owns the
    rule and the commit subject.
 
+## Optional companion tools
+
+`ux-design` works fully on a bare install — nothing below is required.
+When already installed, these optional tools ground flows and constraints
+in real rendered behavior:
+
+- **Playwright MCP** ([`microsoft/playwright-mcp`](https://github.com/microsoft/playwright-mcp)):
+  inspects existing live screens, flows, and accessibility trees via text
+  snapshots (cheaper per-action than screenshots) to ground `Code facts`
+  in actual rendered behavior.
+- **`web-quality-skills`** ([`addyosmani/web-quality-skills`](https://github.com/addyosmani/web-quality-skills)):
+  reference checklists for web accessibility, performance, and Core Web
+  Vitals constraints when defining UI flows.
+
+**Fallback:** ground `Code facts` directly from source files and note
+any unrendered screens explicitly.
+
 ## Rules
 
 - Flows before screens; screens before pixels. No visual styling decisions
