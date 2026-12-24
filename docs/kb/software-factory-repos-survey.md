@@ -1,7 +1,7 @@
 ---
 summary: Five factory repos read 2026-12-12 (ralph, spec-kit, OpenSpec, BMAD, agent-orchestrator): one seeded (BMAD verification-gap review lens), rest declined with reasons; read before re-surveying.
 sources: docs/research/spec-driven-sdlc.md, docs/research/autonomous-agent-harnesses.md, docs/backlog.md, tools/lint.py, tools/reviewer_verdict.py
-verified: 192bf07
+verified: 3690a837
 related: cross-pr-merge-hazards
 checked-against: shallow clones of each repo's default branch at the shas below, read not run; not later commits, not each repo's docs sites, issues or release notes
 checked: 2026-12-12
