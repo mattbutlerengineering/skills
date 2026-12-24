@@ -82,6 +82,21 @@ lives in the user's head, not in the codebase.
    run's branch — the protocol's "Commit at the stage boundary" section
    owns the rule and the commit subject.
 
+## Optional companion tools
+
+`prd` works fully on a bare install — nothing below is required. When
+already installed, these optional tools bring external inputs cleanly into
+requirements drafting:
+
+- **`markitdown`** ([`microsoft/markitdown`](https://github.com/microsoft/markitdown)):
+  converts binary product briefs, PDFs, Office docs, or screenshots into
+  clean Markdown before drafting requirements and success criteria.
+- **`last30days`** ([`mvanhorn/last30days-skill`](https://github.com/mvanhorn/last30days-skill)):
+  checks recent ecosystem and user discussions when scoping unfamiliar
+  domains or verifying external constraints.
+
+**Fallback:** draft directly from `idea.md` and the user's answers.
+
 ## Rules
 
 - Requirements, not design: no architecture, no data models, no technology

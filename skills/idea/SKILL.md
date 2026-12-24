@@ -150,6 +150,23 @@ the user's head at this stage, so this skill interviews — it does not draft.
    — the protocol's "Commit at the stage boundary" section owns the rule
    and the commit subject.
 
+## Optional companion tools
+
+`idea` works fully on a bare install — nothing below is required. When
+already installed, these optional tools strengthen discovery without
+re-authoring the user's idea:
+
+- **`last30days`** ([`mvanhorn/last30days-skill`](https://github.com/mvanhorn/last30days-skill)):
+  engagement-weighted 30-day community and ecosystem research to
+  corroborate or challenge problem assumptions (silence still goes in as
+  silence, never as a finding).
+- **`markitdown`** ([`microsoft/markitdown`](https://github.com/microsoft/markitdown)):
+  converts binary customer notes, PDF briefs, decks, images, or audio into
+  clean Markdown so discovery inputs can be read directly.
+
+**Fallback:** interview directly and read plain-text or repository inputs;
+never block when an optional tool is absent.
+
 ## Rules
 
 - Capture the user's words, sharpened — don't replace their idea with yours.
