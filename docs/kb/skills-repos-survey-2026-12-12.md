@@ -1,7 +1,7 @@
 ---
-summary: Survey of Pocock's skills, superpowers, spec-kit, anthropics/skills (2026-12-12): only lesson kept is a SKILL.md size guard, since implement-queue's Rules section sits past byte 20,000.
+summary: Survey of Pocock's skills, superpowers, spec-kit, anthropics/skills (2026-12-12): lesson kept — SKILL.md 20 KB guard now enforced (implement-queue trimmed to 15.6 KB in #2571).
 sources: docs/adr/0135-project-goal-and-prioritization.md, skills/implement-queue/SKILL.md, tools/lint.py#check_skill_size
-verified: a1799edf450d543e00043d34db64fc857ddf0783
+verified: 3690a837
 related: verification-survey-2026-12
 checked-against: the GitHub API commit and release-note text of four repos on 2026-12-12; not reproduced locally, and no repo's scripts were run
 checked: 2026-12-12
@@ -82,13 +82,14 @@ anthropics/skills: Office-skill and claude-api refreshes; no workflow change.
 ## Lessons kept (non-inferable)
 
 1. **Late sections of a long SKILL.md may vanish after compaction.**
-   `skills/implement-queue/SKILL.md` is 20,662 bytes and its `## Rules`
-   section starts after byte 20,000 (`head -c 20000` ends inside the
-   label-creation text just before it). Whether Claude Code truncates at
-   20,000 characters is superpowers' claim, not reproduced here; the byte
-   count and position are measured. `tools/lint.py` has no size check.
+   Originally `skills/implement-queue/SKILL.md` sat at 20,662 bytes with its
+   `## Rules` section past byte 20,000, and `tools/lint.py` had no size
+   check. **Resolved:** `skills/implement-queue/SKILL.md` was trimmed to
+   15,586 bytes (`#2571`), and `tools/lint.py#check_skill_size` (plus the
+   `--budgets` headroom report from `#2583`) now enforces the 20,000-byte
+   compaction ceiling across all skills.
    Metric: escape rate (a queue run that loses its Rules after compaction
-   is a quality escape). Filed as a seed, see `docs/backlog.md`.
+   is a quality escape).
 
 ## Lessons declined, with reason
 
