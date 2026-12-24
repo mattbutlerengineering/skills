@@ -63,6 +63,18 @@ REQUIRED_TOOLS = (
     "roundtable",
     "tokencost",
     "herdr-app",
+    "orca",
+    "CodexBar",
+    "docling",
+    "emilkowalski/skills",
+    "crit",
+    "open-code-review",
+    "strix",
+    "code-on-incus",
+    "agent-desktop",
+    "herdr",
+    "t3code",
+    "xerj",
 )
 EXCLUDED_ONLY = (
     "beads",
@@ -75,6 +87,11 @@ EXCLUDED_ONLY = (
     "FreeHand",
     "herdr-over9k",
     "awesome-claude-code",
+    "lightpanda",
+    "deepseek-harness",
+    "earendil-works/pi",
+    "paperclip",
+    "awesome-design-md",
 )
 SECRET_PATTERNS = (
     re.compile(r"sk-[A-Za-z0-9]{20,}"),

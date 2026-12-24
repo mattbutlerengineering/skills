@@ -189,6 +189,9 @@ into measured evidence:
   MIT (`MEASURED`) cross-platform design-system guidance for native
   mobile (`SwiftUI`, `React Native`, `Flutter`, `Jetpack Compose`) and
   desktop (`WPF`, `WinUI`, `Avalonia`) surfaces.
+- **`emilkowalski/skills`** ([`emilkowalski/skills`](https://github.com/emilkowalski/skills), MIT, `REVIEW`):
+  Tier-2 collection of 23 pure-Markdown motion, gesture, and Apple/React
+  Native animation-audit skills (Safety Gate PASS; install selectively).
 
 **Fallback:** run `tools/ui_audit.py --mode polish` and state on the
 report's first line that the surface was not rendered.

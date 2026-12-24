@@ -166,6 +166,10 @@ measured token and cost data during Step 5:
   MIT (`RUN`) Python library for offline pre-flight cost estimates across
   400+ models (library only; Claude token counting calls Anthropic's
   remote beta API and requires an API key).
+- **`CodexBar`** ([`steipete/CodexBar`](https://github.com/steipete/CodexBar)):
+  MIT (`REVIEW`, Tier 2) live remote quota-window and reset-countdown
+  tracker across 120 AI providers (zero telemetry; **significant
+  credential/Keychain/cookie surface by design**).
 
 **Fallback:** omit token spend or record it as unobserved.
 

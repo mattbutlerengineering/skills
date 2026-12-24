@@ -197,6 +197,9 @@ runs:
   MIT (`RUN`) zero-dependency Python 3.10+ stdlib plugin for `envfacts`,
   tool pruning, and per-turn failure-loop intervention nudges during
   repeated unattended sessions (state in `~/.tokeneconomizer`, `0o700`).
+- **`code-on-incus`** ([`coipond/coi`](https://github.com/coipond/coi), MIT, `REVIEW`):
+  Tier-2 Go 1.26 Linux Incus full-VM system containers + opt-in active
+  defense (pause/auto-kill), zero telemetry.
 
 **Fallback:** enforce `autorun`'s built-in prepare-and-stop boundary and
 the harness's own permission rules.
