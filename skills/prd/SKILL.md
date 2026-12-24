@@ -94,6 +94,11 @@ requirements drafting:
 - **`last30days`** ([`mvanhorn/last30days-skill`](https://github.com/mvanhorn/last30days-skill)):
   checks recent ecosystem and user discussions when scoping unfamiliar
   domains or verifying external constraints.
+- **`elephant-goldfish-model`** ([`google/elephant-goldfish-model`](https://github.com/google/elephant-goldfish-model)):
+  Apache-2.0 (`MEASURED`) 5-stage fresh-context "Goldfish" spec review
+  for non-trivial PRDs before architecture begins. Install as a complete
+  plugin (skill-only install breaks `agents/` and `resources/` lookups);
+  requires a host with fresh-context subagents.
 
 **Fallback:** draft directly from `idea.md` and the user's answers.
 

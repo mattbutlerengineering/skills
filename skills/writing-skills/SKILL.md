@@ -153,6 +153,13 @@ required. When already installed:
   MIT (`RUN`) offline evolutionary optimizer for objectively scorable text
   artifacts (skill descriptions, MCP tool descriptions, prompts) when
   tuning against a mechanical eval suite.
+- **`ratchet`** ([`itsthecsguy/ratchet`](https://github.com/itsthecsguy/ratchet)):
+  MIT (`MEASURED`) static linter and `PreToolUse` hook compiler turning
+  prose `CLAUDE.md`/`AGENTS.md`/`SKILL.md` rules into deterministic
+  checks (complements lint-only `agentlint`).
+- **`agentskills`** ([`agentskills/agentskills`](https://github.com/agentskills/agentskills)):
+  Apache-2.0 (`ADOPT` reference) canonical open `SKILL.md` specification
+  (`agentskills.io`) to keep frontmatter and directory layout portable.
 
 **Fallback:** rely on `tools/lint.py`, `tools/trigger_eval.py --offline`,
 `tools/kb.py drift`, and manual review.

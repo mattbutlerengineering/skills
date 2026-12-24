@@ -176,6 +176,11 @@ sweeps:
 - **`jscpd`** ([`kucherenko/jscpd`](https://github.com/kucherenko/jscpd)):
   multi-language copy-paste duplication scanner to spot repeated blocks
   worth collapsing during a broad sweep.
+- **`ponytail`** ([`DietrichGebert/ponytail`](https://github.com/DietrichGebert/ponytail)):
+  MIT (`MEASURED`) preventive minimalism ruleset curbing speculative
+  abstractions before code is written (measured across 30 hidden-test
+  runs). Its `SessionStart` hook carries per-session context tax — adopt
+  only when over-engineering is an observed habit.
 
 **Fallback:** trace references directly with standard repository search.
 

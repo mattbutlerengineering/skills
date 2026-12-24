@@ -124,6 +124,10 @@ concrete reproduction evidence:
 - **`repomix`** ([`yamadashy/repomix`](https://github.com/yamadashy/repomix)):
   MIT repository packer with token counts for assembling a minimal
   reproduction slice when handing off a defect to an external reviewer.
+- **`gitingest`** ([`coderamp-labs/gitingest`](https://github.com/coderamp-labs/gitingest)):
+  MIT (`MEASURED`) prompt-ready repo digest with default secret exclusion
+  and `hub→ingest` URL trick for public repos. Overlaps `repomix` — pick
+  one serializer, not both (quiet its logger in scripts).
 
 **Fallback:** reproduce directly from source, logs, and local test
 commands.

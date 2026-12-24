@@ -188,6 +188,11 @@ runs:
   or **`nono`** ([`nolabs-ai/nono`](https://github.com/nolabs-ai/nono), Apache-2.0, `REVIEW`):
   OS/kernel-level sandboxing for unattended AFK loops when stronger
   process and network isolation than harness permissions is needed.
+- **`ratchet`** ([`itsthecsguy/ratchet`](https://github.com/itsthecsguy/ratchet)):
+  MIT (`MEASURED`) zero-LLM/zero-network Rust `PreToolUse` hook compiler
+  turning prose `CLAUDE.md`/`AGENTS.md`/`SKILL.md` rules into enforced
+  checks with `fix:` replacements (3/3 lint defects, 0 FP; 14/14 hook
+  deny/allow). Complements `cc-safety-net`.
 
 **Fallback:** enforce `autorun`'s built-in prepare-and-stop boundary and
 the harness's own permission rules.

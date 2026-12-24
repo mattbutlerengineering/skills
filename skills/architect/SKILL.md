@@ -100,6 +100,11 @@ whole-file context reads:
 - **`fastmcp`** ([`PrefectHQ/fastmcp`](https://github.com/PrefectHQ/fastmcp)):
   Apache-2.0 (`ADOPT | RUN`) Python MCP server framework when the design
   includes building a custom MCP server.
+- **`elephant-goldfish-model`** ([`google/elephant-goldfish-model`](https://github.com/google/elephant-goldfish-model)):
+  Apache-2.0 (`MEASURED`) 5-stage fresh-context "Goldfish" spec review
+  and `egm-drift-report` to catch design defects before coding starts.
+  Install as a complete plugin (skill-only install breaks `agents/` and
+  `resources/` lookups); requires a host with fresh-context subagents.
 
 **Fallback:** read source files and official documentation directly;
 never block when an optional tool is absent.
