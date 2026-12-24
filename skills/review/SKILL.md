@@ -32,10 +32,14 @@ reviewers).
    run's commits plus its staged, unstaged and untracked changes, excluding
    unrelated work. If the base is unclear or the diff unexpectedly empty,
    resolve that before grading. Record the base and scope in `review.md`.
-   Run the deterministic pre-pass first (domain pass selection, ADR
-   Decision immutability, `docs/standards.json` filtering, skipped/stale
-   test detection, `lean:` marker validation, and Interface/Migrations diff
-   scans):
+   Run the deterministic pre-pass first (covers commits plus staged,
+   unstaged, and untracked changes when head is `HEAD`; pass
+   `--committed-only` for `base...head` only — domain pass selection, ADR
+   `## Decision` immutability, `docs/standards.json` filtering,
+   cross-language skipped tests and uncommitted stale-verification gaps,
+   high-confidence secret-literal detection without echoing values,
+   `docs/spec/` validation via `spec_lint.py`, `lean:` marker validation,
+   and Interface/Migrations diff scans):
 
        python3 <this skill's directory>/../../tools/review_preflight.py <base> HEAD --run-dir <run-dir>
        python3 <this skill's directory>/../../tools/pipeline.py criteria <run-dir>
