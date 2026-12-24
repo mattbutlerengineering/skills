@@ -691,3 +691,28 @@ def check_backlog(text):
             for _, ref in _backlog_refs(match)
             if not _BACKLOG_RUN_REF.fullmatch(ref))
     return problems
+
+
+_INVISIBLE_CONTROL_RE = re.compile(r"[\u202a-\u202e\u2066-\u2069\u200b-\u200d]")
+_PIPED_INSTALL_RE = re.compile(r"\b(?:curl|wget)\b[^\n|]*\|\s*(?:ba|z)?sh\b")
+
+
+def skill_safety_problems(path, text, label=None):
+    """Problem strings for prompt-injection and piped-install safety hazards
+    in one skill or reference markdown file. Pure stdlib. [] when clean."""
+    label = label or str(path)
+    problems = []
+    invisible = sorted(set(_INVISIBLE_CONTROL_RE.findall(text)))
+    if invisible:
+        codes = ", ".join(f"U+{ord(ch):04X}" for ch in invisible)
+        problems.append(
+            f"{label} contains invisible/bidi control character(s) ({codes})")
+    if "\ufeff" in text[1:]:
+        problems.append(f"{label} contains mid-file BOM character (U+FEFF)")
+    for lineno, line in enumerate(text.splitlines(), 1):
+        match = _PIPED_INSTALL_RE.search(line)
+        if match:
+            problems.append(
+                f"{label} line {lineno} contains piped remote-script command "
+                f"({match.group(0).strip()})")
+    return problems
