@@ -133,6 +133,19 @@ verbatim:
   `skill-creator`: three-layer progressive disclosure, explain-the-why
   over brittle bans, and eval-driven iteration.
 
+## Optional companion tools
+
+`writing-skills` works fully on a bare install — nothing below is
+required. When already installed:
+
+- **`SkillSpector`** ([`NVIDIA/SkillSpector`](https://github.com/NVIDIA/SkillSpector)):
+  Apache-2.0 scanner for checking authored or adapted `SKILL.md` folders
+  for accidental prompt-injection patterns and supply-chain payloads
+  during validation.
+
+**Fallback:** rely on `tools/lint.py`, `tools/trigger_eval.py --offline`,
+`tools/kb.py drift`, and manual review.
+
 ## Rules
 
 - Do not write a skill description as a step-by-step workflow summary;

@@ -190,3 +190,20 @@ the `.svg` target (its root `<svg>` carries no id).
 Done when: for the `.svg` target the check exits 0; it renders standalone
 (and embedded, for svg), loops clean, pauses (html), respects reduced
 motion, and (for mermaid input) the fidelity walkthrough passes.
+
+## Optional companion tools
+
+`animated-diagram` works fully on a bare install — nothing below is
+required. When already installed, these optional tools extract real
+architecture before you animate it:
+
+- **`archify`** ([`tt-a1i/archify`](https://github.com/tt-a1i/archify)):
+  Apache-2.0 diagram/check toolkit (29/29 doctor, 9/9 arch & sequence,
+  6/6 XSS escaped, detects import cycles) for pulling accurate architecture
+  and sequence structure from codebases.
+- **`graphify`** ([`Graphify-Labs/graphify`](https://github.com/Graphify-Labs/graphify)):
+  structural knowledge-graph views for tracing real module relationships
+  instead of animating from memory.
+
+**Fallback:** trace modules directly from source files and validate SVG
+output with `tools/svg_check.py`.
