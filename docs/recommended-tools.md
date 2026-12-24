@@ -98,6 +98,32 @@ secrets), and **its cost and bare-install fallback**.
 | [`archify`](https://github.com/tt-a1i/archify) (Apache-2.0, `RUN`) | Diagrams drawn from memory miss real dependencies and import cycles | 29/29 doctor, 9/9 arch & seq, 6/6 XSS escaped; catches import cycles (`goal:quality`, `goal:speed`) | Portable skill / CLI across all 6 CLIs | Static limits on dynamic dispatch; fallback: source inspection + `tools/svg_check.py` |
 | [`graphify`](https://github.com/Graphify-Labs/graphify) (`MEASURED`) | Tightly coupled module clusters hide during `deepen` and diagramming | Structural knowledge-graph views reveal coupling clusters fast (`goal:speed`, `goal:quality`) | Portable CLI / skill | Maintenance overhead on churning trees; fallback: standard repo search |
 
+### Safety, Guardrails & Worktree Isolation
+
+| Tool | Why we add it | Concrete benefit (ADR-0135) | Install / CLIs | Cost, caveat & fallback |
+| --- | --- | --- | --- | --- |
+| [`cc-safety-net`](https://github.com/kenryu42/cc-safety-net) (MIT, `MEASURED`) | Unattended runs risk destructive git/shell commands | PreToolUse guard blocking 24/32 destructive commands, 0/24 FP, ~65 ms/call (`goal:quality`, `goal:autonomy`) | Claude Code hook / CLI | ~65 ms/call latency; fallback: harness permission rules |
+| [`gstack`](https://github.com/garrytan/gstack) (MIT, `MEASURED`) | Autonomous edits drift past target directories | `/careful` (26/32 blocked) + `/freeze` directory scoping (11/11 verified) (`goal:quality`, `goal:autonomy`) | Hook / skill | 2/24 false positives on commit-message flag variants; fallback: `autorun` stop rules |
+| [`worktrunk`](https://github.com/max-sixty/worktrunk) (MIT OR Apache-2.0, `MEASURED`) | Raw git worktree commands are verbose and risk dirty removal | 3/3 clean lifecycle fixture at half the commands + dirty guard (`goal:speed`, `goal:autonomy`) | Rust CLI (`wt`) across all 6 CLIs | Binary install; fallback: `git worktree` |
+| [`sandcastle`](https://github.com/mattpocock/sandcastle) (MIT, `RUN`) | AFK loops need OS-level blast-radius containment | Sandboxed wrapper for unattended loops (`goal:autonomy`, `goal:quality`) | CLI across supported hosts | Sandbox setup overhead; fallback: harness sandbox |
+| [`nono`](https://github.com/nolabs-ai/nono) (Apache-2.0, `REVIEW`) | Kernel-level isolation without daemon sprawl | Single-binary kernel sandbox with L7 proxy and rollback (`goal:autonomy`, `goal:quality`) | Native binary | Review-level evidence; kernel support required |
+
+### Review, Browser, TDD, Eval, Spend & Brevity (Wave 2)
+
+| Tool | Why we add it | Concrete benefit (ADR-0135) | Install / CLIs | Cost, caveat & fallback |
+| --- | --- | --- | --- | --- |
+| [`code-review`](https://github.com/anthropics/claude-plugins-official/tree/main/plugins/code-review) (Apache-2.0, `MEASURED`) | Single-pass review misses defects on large diffs | 4-agent parallel PR review with confidence scoring (`goal:quality`) | Claude Code plugin (`code-review@claude-plugins-official`) | Claude Code only + tokens; fallback: `review` seven passes |
+| [`pr-review-toolkit`](https://github.com/anthropics/claude-plugins-official/tree/main/plugins/pr-review-toolkit) (Apache-2.0, `MEASURED`) | Silent failures and type-design flaws evade quick reads | 6 dimension-specific review lenses (`goal:quality`) | Claude Code plugin (`pr-review-toolkit@claude-plugins-official`) | Claude Code only + tokens; fallback: `review` seven passes |
+| [`brooks-lint`](https://github.com/hyhmrright/brooks-lint) (MIT, `MEASURED`) | Design decay slips past bug- and security-only reviews | Maintainability/design-decay reviewer beside Design pass (`goal:quality`) | Portable skill / CLI | Complements, never replaces, correctness/security review |
+| [`tdd-guard`](https://github.com/nizos/tdd-guard) (MIT, `RUN`) | Agents sometimes write implementation before failing tests | PreToolUse hook enforcing red-green-refactor (`goal:quality`) | `npm install -g tdd-guard` | **Caveat (observed):** model judgement blocked compliant edits twice in evaluation |
+| [`chrome-devtools-mcp`](https://github.com/ChromeDevTools/chrome-devtools-mcp) (Apache-2.0, `MEASURED`) | Web perf, LCP/CLS, console, and network defects need live traces | DevTools MCP for CWV, Lighthouse, and `capture` repros (`goal:quality`) | MCP across `claude`, `codex`, `agy`, `opencode` | Browser + schema cost; fallback: `NOT RUN` |
+| [`playwright-cli`](https://github.com/microsoft/playwright-cli) (Apache-2.0, `MEASURED`) | Eager MCP schema loading inflates context cost | Plain-shell browser checks without MCP schemas (`goal:speed`, `goal:quality`) | CLI across all 6 CLIs | Less ergonomic for long sessions; fallback: Playwright MCP or `NOT RUN` |
+| [`promptfoo`](https://github.com/promptfoo/promptfoo) (MIT, `RUN`) | Structural lint cannot catch behavioral prompt regressions | Declarative CI-gated assertions on prompt/skill outputs (`goal:quality`) | `npx promptfoo` | Eval half only; red-team half requires vendor endpoints |
+| [`agentlint`](https://github.com/mauhpr/agentlint) (MIT, `RUN`) | Instruction files drift into broken structure | Static linter for `CLAUDE.md`, `AGENTS.md`, `SKILL.md` (`goal:quality`) | CLI across all 6 CLIs | Complements `tools/lint.py` |
+| [`codeburn`](https://github.com/getagentseal/codeburn) (MIT, `MEASURED`) | Multi-harness runs lack unified spend tracking | Retrospective cross-tool AI-spend breakdown (`goal:speed`) | CLI across local logs | Treat dollar figures as estimates |
+| [`repomix`](https://github.com/yamadashy/repomix) (MIT, `RUN`) | External defect handoffs dump irrelevant repo files | Packs minimal repro slice with token counts (`goal:speed`, `goal:quality`) | `npx repomix` | Respect `.gitignore` to avoid secrets |
+| [`i-have-adhd`](https://github.com/ayghri/i-have-adhd) (MIT, `MEASURED`) | Non-Claude CLIs lack Claude output styles for brevity | Live `codex exec` A/B: **−50.0% output tokens, −43.6% latency**, verdict L26→L1 (`goal:speed`) | Portable skill / rules | Optional beside `house-voice` & `voice_grade.py` |
+
 ## Deliberately excluded (and why)
 
 | Tool / group | Why we do NOT recommend adding it |
