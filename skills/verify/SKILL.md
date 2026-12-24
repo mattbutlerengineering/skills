@@ -67,6 +67,23 @@ verdict.
    "Commit at the stage boundary" section owns the rule and the commit
    subject.
 
+## Optional companion tools
+
+`verify` works fully on a bare install — nothing below is required. When
+already installed in the environment, these optional tools strengthen
+mechanical verification:
+
+- **Playwright MCP** ([`microsoft/playwright-mcp`](https://github.com/microsoft/playwright-mcp)):
+  drives a real browser via text accessibility snapshots (cheaper
+  per-action than screenshots) to capture live DOM, keyboard, focus, and
+  `axe` evidence on `ux: required` runs. **Fallback:** record browser
+  checks as `NOT RUN` with the reason.
+- **StrykerJS** ([`stryker-mutator/stryker-js`](https://github.com/stryker-mutator/stryker-js)):
+  mutation testing for JS/TS suites on critical logic to prove tests fail
+  when behavior mutates (catches vacuous tests behind high line coverage).
+  **Fallback:** rely on the existing test suite and note that mutation
+  testing was not run.
+
 ## Rules
 
 - Test external behavior against the criteria — never implementation

@@ -138,6 +138,27 @@ reviewers).
     branch — the protocol's "Commit at the stage boundary" section owns
     the rule and the commit subject.
 
+## Optional companion tools
+
+`review` works fully on a bare install — nothing below is required. When
+already installed, these optional scanners accelerate the **Security**
+pass:
+
+- **`security-guidance`** ([`anthropics/claude-plugins-official`](https://github.com/anthropics/claude-plugins-official)):
+  first-party Claude Code plugin combining regex, LLM diff review, and
+  commit-time cross-file checks to catch unsafe patterns before review.
+- **`deepsec`** ([`vercel-labs/deepsec`](https://github.com/vercel-labs/deepsec)):
+  Apache-2.0 multi-harness static scanner (198 security matchers; 5/5 TP,
+  0/4 FP in evaluation) that surfaces injection, auth, secret, and XSS
+  patterns across repositories without plugin lock-in.
+- **`SkillSpector`** ([`NVIDIA/SkillSpector`](https://github.com/NVIDIA/SkillSpector)):
+  Apache-2.0 scanner for diffs that add or modify third-party `SKILL.md`
+  files or prompt assets, checking for prompt-injection and supply-chain
+  payloads.
+
+**Fallback:** complete the Security pass manually from the diff. Record
+scanner findings as observed evidence only when the tool actually ran.
+
 ## Rules
 
 - Findings target external behavior and maintainability — not style
