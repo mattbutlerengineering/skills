@@ -115,7 +115,11 @@ edited by hand
 ([ADR-0120](docs/adr/0120-skills-cli-installs-from-a-generated-branch.md)).
 
 Every skill works on a bare install of any of these harnesses — no
-third-party tools, MCP servers, or other plugins required.
+third-party tools, MCP servers, or other plugins required. For optional,
+Tier-1 verified companion tools that add live docs, browser checks,
+security scanning, and spend tracking — with the reason and measured
+benefit of each — see
+[`docs/recommended-tools.md`](docs/recommended-tools.md).
 
 ## Usage
 

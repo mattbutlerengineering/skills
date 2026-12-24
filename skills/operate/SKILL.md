@@ -140,6 +140,21 @@ artifact is no run to it. These tools still read a compacted run:
   measures every working-tree `breakdown.md`, complete runs included,
   so a run whose breakdown was deleted drops out of its sample
 
+## Optional companion tools
+
+`operate` works fully on a bare install — nothing below is required. When
+already installed, these optional tools replace spend estimates with
+measured token and cost data during Step 5:
+
+- **`ccusage`** ([`ccusage/ccusage`](https://github.com/ccusage/ccusage)):
+  parses local coding-agent session logs into daily, session, and model
+  token/cost reports so `retro.md` cites real spend beside lead time.
+- **`abtop`** ([`graykode/abtop`](https://github.com/graykode/abtop)):
+  live terminal TUI for watching and comparing token burn across active
+  sessions.
+
+**Fallback:** omit token spend or record it as unobserved.
+
 ## Rules
 
 - Outcomes over activity: "we shipped it" is not an outcome; "it gets used
