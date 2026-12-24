@@ -587,5 +587,85 @@ class TestUnreadableLocations(TempRoot):
         self.assertGreaterEqual(eval_trends.MAX_RECORD_BYTES, 50 * 70641)
 
 
+class CompareRunsTest(unittest.TestCase):
+    def _write_trigger(self, path, passes):
+        import json
+        results = [
+            {"id": i, "expected": "idea", "query": f"q{i}", "pass": ok}
+            for i, ok in enumerate(passes)
+        ]
+        path.write_text(json.dumps({"results": results}), encoding="utf-8")
+
+    def test_mcnemar_exact_p_values(self):
+        self.assertEqual(eval_trends._mcnemar_exact_p(0, 0), 1.0)
+        self.assertAlmostEqual(eval_trends._mcnemar_exact_p(10, 0), 2 / 1024, places=6)
+        self.assertEqual(eval_trends._mcnemar_exact_p(5, 5), 1.0)
+
+    def test_compare_runs_bootstrap_deterministic_and_mde_monotonic(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            a = Path(tmp) / "a.json"
+            b = Path(tmp) / "b.json"
+            # 40 cases: A=20/40, B=36/40 (b=16, c=0; delta=0.40 > mde_80~0.313)
+            passes_a = [True] * 20 + [False] * 20
+            passes_b = [True] * 36 + [False] * 4
+            self._write_trigger(a, passes_a)
+            self._write_trigger(b, passes_b)
+
+            m1, p1 = eval_trends.compare_runs(a, b, bootstrap_iters=1000, seed=7)
+            m2, p2 = eval_trends.compare_runs(a, b, bootstrap_iters=1000, seed=7)
+            self.assertEqual((p1, p2), ([], []))
+            self.assertEqual(m1, m2)
+            self.assertEqual(m1["shared_cases"], 40)
+            self.assertEqual((m1["discordant_b"], m1["discordant_c"]), (16, 0))
+            lo, hi = m1["bootstrap_ci_95"]
+            self.assertLessEqual(lo, m1["delta"])
+            self.assertLessEqual(m1["delta"], hi)
+            self.assertAlmostEqual(m1["mcnemar_p"], 2 / (2 ** 16), places=6)
+
+            # MDE shrinks as sample size grows
+            self.assertGreater(
+                eval_trends._approx_mde(20, 0.5),
+                eval_trends._approx_mde(200, 0.5),
+            )
+            self.assertFalse(m1["underpowered"])
+
+    def test_compare_runs_underpowered_and_cli_json(self):
+        import io
+        import json
+        from contextlib import redirect_stdout
+
+        with tempfile.TemporaryDirectory() as tmp:
+            a = Path(tmp) / "a.json"
+            b = Path(tmp) / "b.json"
+            self._write_trigger(a, [True] * 5 + [False] * 5)
+            self._write_trigger(b, [True] * 6 + [False] * 4)
+
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                rc = eval_trends.main(["--compare", str(a), str(b), "--bootstrap-iters", "500", "--json"])
+            self.assertEqual(rc, 0, buf.getvalue())
+            data = json.loads(buf.getvalue())
+            self.assertTrue(data["underpowered"])
+            self.assertEqual(data["bootstrap_iters"], 500)
+
+            buf_txt = io.StringIO()
+            with redirect_stdout(buf_txt):
+                rc_txt = eval_trends.main(["--compare", str(a), str(b), "--bootstrap-iters", "500"])
+            self.assertEqual(rc_txt, 0)
+            self.assertIn("UNDERPOWERED", buf_txt.getvalue())
+            self.assertIn("paired bootstrap 95% CI", buf_txt.getvalue())
+
+    def test_compare_runs_no_shared_cases_returns_problem(self):
+        import json
+        with tempfile.TemporaryDirectory() as tmp:
+            a = Path(tmp) / "a.json"
+            b = Path(tmp) / "b.json"
+            a.write_text(json.dumps({"results": [{"id": "x1", "pass": True}]}), encoding="utf-8")
+            b.write_text(json.dumps({"results": [{"id": "y1", "pass": True}]}), encoding="utf-8")
+            model, probs = eval_trends.compare_runs(a, b)
+            self.assertIsNone(model)
+            self.assertIn("no shared cases", probs[0])
+
+
 if __name__ == "__main__":
     unittest.main()
