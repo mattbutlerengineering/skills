@@ -1,6 +1,6 @@
 ---
 name: deepen
-description: Use for the shape of existing code — "improve the architecture", shallow or tightly coupled modules, hard to test or navigate, refactoring opportunities. Proposes, never refactors. Not architect (a run's design) or audit (defect sweep).
+description: Use for the shape of existing code — improve architecture, how services fit together, design going wrong, shallow or coupled modules, refactoring. Proposes, never refactors. Not architect (a run's design) or audit (defect sweep).
 metadata:
   author: Matt Butler
 ---

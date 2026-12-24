@@ -1,6 +1,6 @@
 ---
 name: idea
-description: Use when the user has a raw idea, a "what if", or a problem hunch with no artifacts yet — the start of a product or feature run. Interviews the user and produces an idea brief (idea.md).
+description: Use for a raw hunch, "what if", or missing capability ("no way to...") with no artifacts yet — kicks off a new product or feature run and writes idea.md. Not prd (requirements and scope) or capture (bug or defect).
 metadata:
   author: Matt Butler
 ---

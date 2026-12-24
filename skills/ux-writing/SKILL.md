@@ -1,6 +1,6 @@
 ---
 name: ux-writing
-description: Use to audit, write or rewrite product UI copy — error messages, buttons, empty states, terminology, voice and tone, translation readiness. Not polish (one screen's look), ux-design (flows), ux-patterns (behaviour) or review (code).
+description: Use to audit, write or rewrite product UI copy — make dialog text and wording consistent across errors, buttons, empty states, terminology, voice, tone, translation. Not polish (screen look), ux-design (flows), ux-patterns (behaviour) or review.
 metadata:
   author: Matt Butler
 ---

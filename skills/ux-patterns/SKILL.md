@@ -1,6 +1,6 @@
 ---
 name: ux-patterns
-description: Use to define or check one project-wide rule for UI behaviour — confirm vs undo, loading, errors, empty states, form validation. Not polish (one screen's look), ux-writing (wording), ux-design (a run's screens) or audit (code defects).
+description: Use for one project-wide UI behaviour rule — confirmations, undo, toasts, keyboard focus, loading, errors, empty states, form validation, conventions doc. Not polish (screen look), ux-writing (wording), ux-design (one run) or audit.
 metadata:
   author: Matt Butler
 ---
