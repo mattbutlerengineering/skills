@@ -32,7 +32,7 @@ UTILITY_SKILLS = ["animated-diagram", "assembly-line", "audit",
                   "house-voice", "implement-queue", "knowledge-base",
                   "launch-demo", "lean", "pipeline-board",
                   "polish", "prisma-migrations", "ux-patterns",
-                  "ux-writing"]
+                  "ux-writing", "writing-skills"]
 ALL_SKILLS = ["next"] + STAGES + MAINTENANCE_STAGES + UTILITY_SKILLS
 
 # (stage, artifact) rows in pipeline order; implement and the UX

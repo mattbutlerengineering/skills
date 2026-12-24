@@ -166,6 +166,7 @@ table's Moment column.
 | `audit` | Before a run exists | Finds what to improve when no defect is named: read-only, every finding reproduced before it is reported, each routed to a backlog seed or a run. Its claims scope checks whether the docs are still true — the shipped md_claims.py settles links, paths and commands by lookup, then a judgement pass that also runs headless from CI. |
 | `automate` | Before a run exists | Recommends the hooks, subagents, skills and MCP servers a repo is missing, each priced and tied to a friction it removes; never scaffolds them. |
 | `knowledge-base` | Before a run exists | Keeps the project facts an agent cannot get from the code (invariants, gotchas, the why with its ADR) in `docs/kb/`, indexed inline in CLAUDE.md, AGENTS.md or GEMINI.md by the shipped kb.py tool; ingest proposes itemised edits for a human to promote, and lint flags pages whose cited code changed since they were verified. |
+| `writing-skills` | Before a run exists | Guides authoring, pruning, and testing cross-harness `SKILL.md` files: overlap and trigger checks, RED-GREEN-REFACTOR skill TDD, progressive disclosure under the 20 KB body budget, bare YAML descriptions, and deterministic validation across Claude Code, Codex, Antigravity, OpenCode, omp, and Grok. |
 | `deepen` | Reshaping what's built | Finds shallow modules whose interfaces cost nearly as much to learn as their implementations, confirms each at its real call sites, and designs the deeper interface with you. |
 | `lean` | Reshaping what's built | Argues for less: climbs a fixed ladder (does this need to exist, is it already in the repo, the standard library, the platform) before building, or hands back a numbered cut-list for a diff or tree, each deletion backed by a reference search; never cuts trust-boundary validation, data-loss handling, security or accessibility. |
 | `polish` | Reshaping what's built | Takes a built interface from working to considered: establishes who it is for and what the design system already decided, applies one named move, and judges the rendered result rather than the code; it starts where `ux-design` stops. |
@@ -213,15 +214,18 @@ This repo's own assembly line is live at
 rebuilt from main on every push by
 [`.github/workflows/pages.yml`](.github/workflows/pages.yml).
 
-`lean`, `polish`, `review`, `ux-writing`, `ux-patterns` and `house-voice` restate,
+`lean`, `polish`, `review`, `ux-writing`, `ux-patterns`, `house-voice` and `writing-skills` restate,
 in this pipeline's terms, ideas from open-source work —
 [Ponytail](https://github.com/DietrichGebert/ponytail),
 [Impeccable](https://github.com/pbakaus/impeccable),
 [jakubkrehel/skills](https://github.com/jakubkrehel/skills),
 [ux-writing-skill](https://github.com/content-designer/ux-writing-skill),
 [web-interface-guidelines](https://github.com/vercel-labs/web-interface-guidelines),
-[caveman](https://github.com/JuliusBrussee/caveman) and
-[stop-slop](https://github.com/hardikpandya/stop-slop)
+[caveman](https://github.com/JuliusBrussee/caveman),
+[stop-slop](https://github.com/hardikpandya/stop-slop),
+[mattpocock/skills](https://github.com/mattpocock/skills),
+[superpowers](https://github.com/obra/superpowers) and
+[anthropics/skills](https://github.com/anthropics/skills)
 — and each skill says what it borrowed. `review` borrowed jakubkrehel/skills'
 removed-side reading of a diff and BMAD-METHOD's verification-gap lens
 (both MIT, restated).

@@ -1223,6 +1223,53 @@
       "expected": "automate",
       "query": "We only have AGENTS.md and a Codex config right now \u2014 act as an automation recommender and tell us what plugins, subagents, or hooks are worth adding.",
       "notes": "adjacency: automate vs doctor \u2014 recommending new multi-CLI automation, not diagnosing whether an existing install is wired up"
+    },
+    {
+      "id": "writing-skills-direct-1",
+      "kind": "direct",
+      "expected": "writing-skills",
+      "query": "Help me author and test a new SKILL.md that works across Claude Code, Codex, Antigravity, OpenCode, omp, and Grok."
+    },
+    {
+      "id": "writing-skills-situational-1",
+      "kind": "situational",
+      "expected": "writing-skills",
+      "query": "Our agent SKILL.md is bloated past 20 KB and its trigger description keeps colliding with neighbors — help me prune it and test it with skill TDD."
+    },
+    {
+      "id": "writing-skills-vs-automate-1",
+      "kind": "near-miss",
+      "expected": "writing-skills",
+      "query": "I already decided we need a new SKILL.md for release triage — guide me through writing its frontmatter, progressive disclosure references, and portability checks.",
+      "notes": "adjacency: writing-skills vs automate — authoring a decided SKILL.md, not deciding what repo automation to add"
+    },
+    {
+      "id": "writing-skills-vs-audit-1",
+      "kind": "near-miss",
+      "expected": "writing-skills",
+      "query": "Review and test this agent SKILL.md's trigger description and progressive disclosure structure before we add it to the plugin.",
+      "notes": "adjacency: writing-skills vs audit — authoring/testing a SKILL.md, not sweeping repo code for defects"
+    },
+    {
+      "id": "writing-skills-vs-lean-1",
+      "kind": "near-miss",
+      "expected": "writing-skills",
+      "query": "Prune the filler and redundant sections out of this SKILL.md so it fits cleanly under the compaction budget across harnesses.",
+      "notes": "adjacency: writing-skills vs lean — pruning an agent SKILL.md prompt asset, not cutting production code"
+    },
+    {
+      "id": "writing-skills-vs-knowledge-base-1",
+      "kind": "near-miss",
+      "expected": "writing-skills",
+      "query": "Turn this repeated workflow into a reusable SKILL.md with trigger descriptions and TDD baseline scenarios.",
+      "notes": "adjacency: writing-skills vs knowledge-base — authoring a reusable SKILL.md, not storing project notes in docs/kb/"
+    },
+    {
+      "id": "writing-skills-vs-ux-writing-1",
+      "kind": "near-miss",
+      "expected": "writing-skills",
+      "query": "Rewrite the trigger description and body of this SKILL.md so it routes accurately and stays portable across harnesses.",
+      "notes": "adjacency: writing-skills vs ux-writing — editing SKILL.md instructions/frontmatter, not product UI copy"
     }
   ]
 }
