@@ -42,6 +42,7 @@ from knowledge_plane import fenced, local_link_targets, repo_path, resolve_link
 LABEL = "md-claims"
 USAGE = "usage: python3 tools/md_claims.py check|extract [root] [path ...]"
 IGNORE = "<!-- md-claims: ignore -->"
+# one-owner: kb.TARGETS (ADR-0061) — independent standalone shipped tool with no shared seam
 AGENT_FILES = ("CLAUDE.md", "AGENTS.md", "GEMINI.md")
 SNAPSHOT = re.compile(r"^\d{4}-\d{2}-\d{2}-")
 SKIP_DIRS = {".git", "node_modules", "__pycache__", ".venv", "venv"}

@@ -60,6 +60,7 @@ FEEDBACK_STAGES = {"verify", "review", "ship", "operate"}
 # the end of the window of any ADR it supersedes.
 ADR_DATE = re.compile(r"^-\s*Date:\s*(\d{4}-\d{2}-\d{2})\b")
 # The --since argument's shape (YYYY-MM-DD).
+# one-owner: goal_metrics.DATE (ADR-0061) — independent tool; sharing a one-line date regex adds unnecessary coupling
 DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
 
 

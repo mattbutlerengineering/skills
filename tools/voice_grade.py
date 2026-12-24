@@ -67,6 +67,7 @@ _TOKEN = re.compile(r"\w+|[^\w\s]")
 _FENCE = re.compile(r"^[ \t]*(`{3,}|~{3,})(.*)$")
 # lean: a single-backtick span only; a double-backtick span holding a
 # backtick is graded as prose. Upgrade if a fixture ever needs one.
+# one-owner: decompose_grade._CODE_SPAN (ADR-0061) — independent single-purpose offline grader with no shared seam
 _INLINE = re.compile(r"`[^`\n]*`")
 
 
