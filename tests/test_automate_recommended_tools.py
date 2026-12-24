@@ -41,6 +41,14 @@ REQUIRED_TOOLS = (
     "codeburn",
     "repomix",
     "i-have-adhd",
+    "fastmcp",
+    "ghostsecurity/skills",
+    "cloudflare/security-audit-skill",
+    "skylos",
+    "modern-web-guidance",
+    "hallmark",
+    "ui-ux-pro-max",
+    "gepa",
 )
 EXCLUDED_ONLY = ("beads",)
 SECRET_PATTERNS = (

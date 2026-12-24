@@ -81,6 +81,19 @@ config snippet for a target CLI, and never embed secret values.
 | [`repomix`](https://github.com/yamadashy/repomix) (MIT, `RUN`) | CLI | Handing off a bug slice to external reviewers bloats context | Packs minimal reproduction slice with token counts | Cleaner defect handoff in `capture` (`goal:speed`, `goal:quality`) | `npx repomix` | Beware packing secrets — respect `.gitignore` |
 | [`i-have-adhd`](https://github.com/ayghri/i-have-adhd) (MIT, `MEASURED`) | Skill | Users outside Claude output styles want terse, verdict-first replies | Cross-harness structured brevity profile | Live `codex exec` A/B: **−50.0% output tokens, −43.6% latency**, verdict L26→L1 (`goal:speed`) | Portable skill / rules | Optional alongside `house-voice` & `voice_grade.py` |
 
+## Specialized domain, security, UI, and optimization (Wave 3)
+
+| Tool | Category | Friction trigger | Why add it | Benefit (evidence & ADR-0135 metric) | Target CLIs / install | Cost & failure mode |
+| --- | --- | --- | --- | --- | --- | --- |
+| [`fastmcp`](https://github.com/PrefectHQ/fastmcp) (Apache-2.0, `RUN`) | Framework | Designs include building a custom Python MCP server from scratch | High-level Pythonic MCP server framework (`ADOPT \| RUN`) | Faster, cleaner MCP servers with typed tool schemas (`goal:speed`, `goal:quality`) | `pip install fastmcp` | Adds dependency only in consumer Python MCP repos |
+| [`ghostsecurity/skills`](https://github.com/ghostsecurity/skills) (Apache-2.0, `MEASURED`) | Skill | Existing repos need structured multi-vector SAST beyond basic regex | 102-vector SAST + verifier audit | Finds deep auth/injection paths (`goal:quality`) | Claude Code skill | Claude Code scope; still reproduce findings |
+| [`cloudflare/security-audit-skill`](https://github.com/cloudflare/security-audit-skill) (MIT, `RUN`) | Skill | Security-sensitive services need pre-release whole-repo audit | Deep whole-repo security audit skill | Thorough pre-release coverage (`goal:quality`) | Portable skill | Run inside an OS-enforced sandbox |
+| [`skylos`](https://github.com/duriantaco/skylos) (Apache-2.0, `RUN`) | Drift detector (CLI) | Large Python repos accumulate dead code/unused symbols | Read-only Python dead-code scanner complementing `knip` (TS/JS) | Faster `audit` `debt` sweeps (`goal:speed`) | CLI across all 6 CLIs | Verify dynamic imports/entry points before deleting |
+| [`modern-web-guidance`](https://github.com/GoogleChrome/modern-web-guidance) (Apache-2.0, `MEASURED`) | Reference / CLI | Frontend web or Chrome extension UIs lag modern platform APIs | Offline `guides/` Markdown reference | Fewer obsolete web patterns (`goal:quality`) | Read local `guides/` offline or opt out of npm CLI telemetry | Default telemetry in npm CLI unless opted out |
+| [`hallmark`](https://github.com/Nutlope/hallmark) (MIT, `MEASURED`) | Skill / CLI | Greenfield marketing/editorial pages or redesigns lose existing content | Page design + `--before`/`--kept` preservation | Preserves required content across redesigns (`goal:quality`) | Portable skill / CLI | Niche to marketing/editorial pages |
+| [`ui-ux-pro-max`](https://github.com/nextlevelbuilder/ui-ux-pro-max-skill) (MIT, `MEASURED`) | Skill | Native mobile or desktop apps lack web-oriented polish guidance | Design-system guidance across SwiftUI, React Native, Flutter, Compose, WPF, WinUI, Avalonia | Cross-platform UI coverage (`goal:quality`) | Portable skill | Router namespace cost on backend-only repos |
+| [`gepa`](https://github.com/gepa-ai/gepa) (MIT, `RUN`) | Framework | Prompt/skill descriptions need systematic tuning against an eval suite | Offline evolutionary optimizer for objectively scorable text artifacts | Data-driven prompt/description optimization (`goal:quality`, `goal:speed`) | `pip install gepa` | Needs an objective offline evaluator; LLM API cost |
+
 ## Deliberately excluded (do not recommend)
 
 Do not recommend these tools in `automate` reports without new evidence

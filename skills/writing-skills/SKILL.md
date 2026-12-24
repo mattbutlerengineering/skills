@@ -149,6 +149,10 @@ required. When already installed:
 - **`agentlint`** ([`mauhpr/agentlint`](https://github.com/mauhpr/agentlint)):
   MIT static linter for agent instruction files (`CLAUDE.md`, `AGENTS.md`,
   `SKILL.md`) catching structural issues early.
+- **`gepa`** ([`gepa-ai/gepa`](https://github.com/gepa-ai/gepa)):
+  MIT (`RUN`) offline evolutionary optimizer for objectively scorable text
+  artifacts (skill descriptions, MCP tool descriptions, prompts) when
+  tuning against a mechanical eval suite.
 
 **Fallback:** rely on `tools/lint.py`, `tools/trigger_eval.py --offline`,
 `tools/kb.py drift`, and manual review.
