@@ -77,6 +77,20 @@ _MIGRATION_BAD = (
 _ADD_NOT_NULL = re.compile(r"\bADD\s+COLUMN\b.*\bNOT\s+NULL\b(?!.*\bDEFAULT\b)", re.IGNORECASE)
 _DELETE_NO_WHERE = re.compile(r"\bDELETE\s+FROM\b(?!.*\bWHERE\b)", re.IGNORECASE)
 _HUNK_HEADER = re.compile(r"^@@\s+-(\d+)(?:,(\d+))?\s+\+(\d+)(?:,(\d+))?\s+@@")
+_SOURCE_SKIP_EXTS = (".md", ".rst", ".txt", ".json", ".yaml", ".yml", ".toml", ".lock")
+_CODE_EXEC_EXTS = (".py", ".js", ".ts", ".jsx", ".tsx")
+_SECURITY_HAZARDS = (
+    (re.compile(r"\bsubprocess\.[^(]+\([^)]*shell\s*=\s*True\b"), "subprocess shell=True"),
+    (re.compile(r"\bpickle\.loads\s*\("), "pickle.loads deserialization"),
+    (re.compile(r"\byaml\.load\s*\((?![^)]*(?:SafeLoader|CSafeLoader|Loader\s*=))"), "unsafe yaml.load without SafeLoader"),
+    (re.compile(r"\bdangerouslySetInnerHTML\b"), "dangerouslySetInnerHTML"),
+    (re.compile(r"\bverify\s*=\s*False\b"), "TLS verification disabled (verify=False)"),
+)
+_EVAL_EXEC_RE = re.compile(r"(?<![.\w])(?:eval|exec)\s*\(")
+_SILENT_EXCEPT_PASS_RE = re.compile(r"^\s*except(?:\s+Exception)?\s*:\s*pass\b")
+_BARE_EXCEPT_RE = re.compile(r"^\s*except\s*:\s*(?:#.*)?$")
+_PASS_ONLY_RE = re.compile(r"^\s*pass\s*(?:#.*)?$")
+_EMPTY_JS_CATCH_RE = re.compile(r"\bcatch\s*(?:\([^)]*\))?\s*\{\s*\}")
 
 
 def classify_domains(paths):
@@ -290,6 +304,17 @@ def run(base, head="HEAD", root=".", run_dir=None, committed_only=False, git=Non
     ui_set = set(domains.get("Interface", ()))
     mig_set = set(domains.get("Migrations", ()))
     seen_secrets = set()
+    security_hazards = []
+    seen_sec_leads = set()
+    silent_failures = []
+    seen_silent_leads = set()
+    pending_bare_except = None
+
+    def _add_lead(target, seen, fpath, kind, snippet):
+        key = (fpath, kind)
+        if key not in seen:
+            seen.add(key)
+            target.append({"file": fpath, "kind": kind, "snippet": snippet[:80]})
 
     for fpath, text in _iter_added_lines(root, full_diff, untracked):
         if fpath and _TEST_FILE.search(fpath) and _SKIP_TEST.search(text):
@@ -303,6 +328,33 @@ def run(base, head="HEAD", root=".", run_dir=None, committed_only=False, git=Non
                 if pat.search(text) and (fpath, kind) not in seen_secrets:
                     seen_secrets.add((fpath, kind))
                     problems.append(f"{LABEL}: potential secret added in {fpath}: {kind} (remove and rotate)")
+            low_path = fpath.lower()
+            is_lead_source = (
+                not _TEST_FILE.search(fpath)
+                and not low_path.endswith(_SOURCE_SKIP_EXTS)
+            )
+            if is_lead_source:
+                stripped = text.strip()
+                if pending_bare_except is not None and pending_bare_except[0] == fpath:
+                    if _PASS_ONLY_RE.match(text):
+                        _add_lead(silent_failures, seen_silent_leads, fpath, "bare except: pass", pending_bare_except[1])
+                    else:
+                        _add_lead(silent_failures, seen_silent_leads, fpath, "bare except:", pending_bare_except[1])
+                    pending_bare_except = None
+                elif pending_bare_except is not None:
+                    _add_lead(silent_failures, seen_silent_leads, pending_bare_except[0], "bare except:", pending_bare_except[1])
+                    pending_bare_except = None
+                for pat, kind in _SECURITY_HAZARDS:
+                    if pat.search(text):
+                        _add_lead(security_hazards, seen_sec_leads, fpath, kind, stripped)
+                if low_path.endswith(_CODE_EXEC_EXTS) and _EVAL_EXEC_RE.search(text):
+                    _add_lead(security_hazards, seen_sec_leads, fpath, "dynamic eval/exec call", stripped)
+                if _SILENT_EXCEPT_PASS_RE.match(text):
+                    _add_lead(silent_failures, seen_silent_leads, fpath, "except: pass", stripped)
+                elif _BARE_EXCEPT_RE.match(text):
+                    pending_bare_except = (fpath, stripped)
+                elif _EMPTY_JS_CATCH_RE.search(text):
+                    _add_lead(silent_failures, seen_silent_leads, fpath, "empty catch block", stripped)
         if fpath in ui_set and _INTERFACE_ADDED_BAD.search(text):
             problems.append(f"{LABEL}: interface anti-pattern added in {fpath}: {text.strip()[:80]}")
         if fpath in mig_set:
@@ -313,6 +365,8 @@ def run(base, head="HEAD", root=".", run_dir=None, committed_only=False, git=Non
                 problems.append(f"{LABEL}: migration hazard in {fpath}: ADD COLUMN NOT NULL without DEFAULT")
             if _DELETE_NO_WHERE.search(text):
                 problems.append(f"{LABEL}: migration hazard in {fpath}: DELETE FROM without WHERE")
+    if pending_bare_except is not None:
+        _add_lead(silent_failures, seen_silent_leads, pending_bare_except[0], "bare except:", pending_bare_except[1])
 
     if ui_set:
         diff_target = merge_base if include_worktree else f"{base}...{head}"
@@ -335,6 +389,8 @@ def run(base, head="HEAD", root=".", run_dir=None, committed_only=False, git=Non
         "changed_files": len(paths),
         "domains": domains,
         "standards": standards,
+        "security_hazards": security_hazards,
+        "silent_failures": silent_failures,
         "problems": problems,
     }
     return model, problems, (1 if problems else 0)
@@ -402,6 +458,14 @@ def main(argv):
         print(f"{LABEL}: active standards: {len(model['standards'])}")
         for s in model["standards"]:
             print(f"  [{s['status']}] {s['id']}: {s['statement']}")
+    if model["security_hazards"]:
+        print(f"{LABEL}: security leads ({len(model['security_hazards'])}):")
+        for item in model["security_hazards"]:
+            print(f"  {item['file']}: {item['kind']} — {item['snippet']}")
+    if model["silent_failures"]:
+        print(f"{LABEL}: silent-failure leads ({len(model['silent_failures'])}):")
+        for item in model["silent_failures"]:
+            print(f"  {item['file']}: {item['kind']} — {item['snippet']}")
     return cli.report(LABEL, problems)
 
 

@@ -39,6 +39,7 @@ reviewers).
    cross-language skipped tests and uncommitted stale-verification gaps,
    high-confidence secret-literal detection without echoing values,
    `docs/spec/` validation via `spec_lint.py`, `lean:` marker validation,
+   security-hazard and silent-failure leads,
    and Interface/Migrations diff scans):
 
        python3 <this skill's directory>/../../tools/review_preflight.py <base> HEAD --run-dir <run-dir>

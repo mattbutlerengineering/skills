@@ -282,6 +282,63 @@ class TestReviewPreflight(cli_contract.ReportContract,
             code, out = cli_contract.capture(rp.main, ["main", "HEAD", "--root", str(root), "--json"])
             self.assertEqual(code, 0, out)
 
+    def test_security_and_silent_failure_leads_skip_tests_and_docs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            init_repo(root)
+            write(root / "README.md", "base\n")
+            git(root, "add", ".")
+            git(root, "commit", "-m", "base")
+
+            write(
+                root / "src/worker.py",
+                "import pickle, subprocess, yaml\n"
+                "subprocess.run(cmd, shell=True)\n"
+                "pickle.loads(raw)\n"
+                "yaml.load(text)\n"
+                "eval(expr)\n"
+                "try:\n"
+                "    do_work()\n"
+                "except Exception: pass\n",
+            )
+            write(
+                root / "src/view.tsx",
+                "const x = <div dangerouslySetInnerHTML={{__html: s}} />;\n"
+                "try { f(); } catch (err) {}\n",
+            )
+            write(
+                root / "src/bare.py",
+                "try:\n"
+                "    g()\n"
+                "except:\n"
+                "    pass\n",
+            )
+            # Test and markdown files must NOT emit leads
+            write(root / "tests/test_worker.py", "eval('1')\nexcept Exception: pass\n")
+            write(root / "docs/notes.md", "subprocess.run(cmd, shell=True)\ncatch (e) {}\n")
+
+            code, out = cli_contract.capture(rp.main, ["main", "HEAD", "--root", str(root), "--json"])
+            self.assertEqual(code, 0, out)
+            data = json.loads(out)
+            sec_kinds = {(i["file"], i["kind"]) for i in data["security_hazards"]}
+            self.assertIn(("src/worker.py", "subprocess shell=True"), sec_kinds)
+            self.assertIn(("src/worker.py", "pickle.loads deserialization"), sec_kinds)
+            self.assertIn(("src/worker.py", "unsafe yaml.load without SafeLoader"), sec_kinds)
+            self.assertIn(("src/worker.py", "dynamic eval/exec call"), sec_kinds)
+            self.assertIn(("src/view.tsx", "dangerouslySetInnerHTML"), sec_kinds)
+            self.assertFalse(any(f.startswith(("tests/", "docs/")) for f, _ in sec_kinds))
+
+            sil_kinds = {(i["file"], i["kind"]) for i in data["silent_failures"]}
+            self.assertIn(("src/worker.py", "except: pass"), sil_kinds)
+            self.assertIn(("src/view.tsx", "empty catch block"), sil_kinds)
+            self.assertIn(("src/bare.py", "bare except: pass"), sil_kinds)
+            self.assertFalse(any(f.startswith(("tests/", "docs/")) for f, _ in sil_kinds))
+
+            code_h, out_h = cli_contract.capture(rp.main, ["main", "HEAD", "--root", str(root)])
+            self.assertEqual(code_h, 0, out_h)
+            self.assertIn("review-preflight: security leads (5):", out_h)
+            self.assertIn("review-preflight: silent-failure leads (3):", out_h)
+
     def test_usage_error(self):
         for argv in ([], ["--unknown"], ["main", "--bogus"], ["main", "--root"],
                      ["main", "--root", ".", "--root", "."], ["main", "--run-dir"]):
