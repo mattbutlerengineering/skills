@@ -66,15 +66,14 @@ trade-off exists. Technical design only: no UX (upstream), no scheduling
 
 8. **Write the artifact.** Walk the closing checklist in
    [`references/canon.md`](references/canon.md), then run these checks:
-   - **Cold-reader pre-implementation check**: dispatch a fresh-context
-     subagent with [`references/review-brief.md`](references/review-brief.md)
-     (no subagents: reread the files and do it yourself). Fix what it finds,
-     including any PRD↔Architecture drift.
    - **Paraphrase First**: restate "what this proposes" and "how the existing
      system works" in 2–5 sentences; fix any gap.
    - **Zero-design-choice readiness**: confirm the draft leaves no unmade
      design choice that would force an implementer to invent a schema, API
      signature, or error-handling policy.
+   - **Cold-reader pre-implementation check**: every PRD success criterion
+     has an `Acceptance criteria` row; challenge implicit assumptions and
+     flag any PRD↔Architecture drift.
    Then save as `architecture.md` in the run directory with
    protocol frontmatter. If UX Design was skipped, echo it:
    `ux: skipped — <ux-reason from prd.md>`. Validate with

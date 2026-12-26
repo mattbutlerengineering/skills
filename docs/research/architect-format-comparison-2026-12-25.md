@@ -102,3 +102,9 @@ together, shuffled, by `claude-opus-5-6`.
 
 **Conclusion:** none of the format or process changes measurably improved
 design quality. `v2` halves prose at equal total length and defect rate.
+
+## Decision
+
+The Owner kept the format as a readability and traceability change and removed
+the review step. The format without that step has not been run as such; the
+closest measured arm is the first new format, which had none.

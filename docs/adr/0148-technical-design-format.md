@@ -1,6 +1,6 @@
 # A technical design is decisions, contracts, cited facts and checks
 
-- Status: provisional
+- Status: accepted
 - Date: 2026-12-25
 
 ## Context
@@ -49,8 +49,9 @@ double-coding, and only 24% are firm design-caused calls.
 
 The budget is a judgement; no source found tests design length directly.
 
-A fresh-context reviewer checks each draft (`references/review-brief.md`);
-contract questions come from past findings (`references/contract-questions.md`).
+Contract questions come from past findings
+(`references/contract-questions.md`). A fresh-context review step was tried and
+removed: no clear gain for about 45% more cost.
 
 Removed after measurement: a `Constraints` section, a check that every
 component is named by a criterion or decision, diagrams, and copied criterion
@@ -66,9 +67,9 @@ section and unrequested work 22 before, 25 after.
 
 ## Consequences
 
-- Measured on 6 past runs: no reliable gain in design quality (-0.72 defects
-  per design, p = 0.24); prose halved, total length unchanged, the review step
-  added about 45% to cost:
+- Accepted as a change of format, not a quality gain. On 6 past runs, design
+  defects did not reliably differ (-0.72 per design, p = 0.24); prose halved
+  and total length was unchanged:
   `docs/research/architect-format-comparison-2026-12-25.md`.
 
 - Existing designs and PRDs are not rewritten; checks run on save.
