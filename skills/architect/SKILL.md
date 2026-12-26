@@ -78,6 +78,10 @@ trade-off exists. Technical design only: no UX (upstream), no scheduling
    protocol frontmatter. If UX Design was skipped, echo it:
    `ux: skipped — <ux-reason from prd.md>`. Validate with
    `python3 <this skill's directory>/../../tools/pipeline.py check-artifact <run-dir>/architecture.md`.
+   Then, if the repo has `apps/marketing/src/content/designs/README.md` or
+   the owner asked for this design to be published, follow
+   [`references/readable-design.md`](references/readable-design.md) — on
+   every save, revisions included.
 
 9. **Hand off.** Next stage is Decompose. Commit the artifact on the run's
    branch — the protocol's "Commit at the stage boundary" section owns the
