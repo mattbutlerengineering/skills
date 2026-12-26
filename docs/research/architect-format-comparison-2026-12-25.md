@@ -1,0 +1,48 @@
+# Old vs new `architect` format: no quality gain (2026-12-25)
+
+Question (ADR-0148's merge gate): does the new format specify more of the
+behaviour that past reviews found missing, without more prose?
+
+## Method
+
+- Cases: `decompose-lessons`, `reviewer-blind-cutoff`,
+  `gate-timeline-timestamp-trust`, `pr-body-preflight`.
+- Input: the repo at the parent of each design's commit, plus the run's
+  upstream brief, re-initialised without history.
+- Arms: `architect` from `origin/main` (old) and from PR #2604 (new), 3 runs
+  per case, headless, `claude-sonnet-5-6`, Claude Code 2.1.358, identical prompt.
+- Key: 10 serious contract gaps from those runs' `review.md`, written before
+  any run. Scored 0/1/2 by `claude-opus-5-6` and `claude-sonnet-5-6`, files
+  named by random id.
+
+## Result
+
+| | Old | New |
+|---|---|---|
+| Score, Opus grader | 48/60 | 48/60 |
+| Score, Sonnet grader | 52/60 | 51/60 |
+| Median prose words (no tables, code) | 1,620 | 538 |
+| Median total words | 2,045 | 2,518 |
+| Designs over 1,500 prose words | 9/12 | 0/12 |
+| Median turns | 32 | 37.5 |
+| Run cost, 12 designs | $8.55 | $8.33 |
+
+- Graders agreed exactly on 53/60 items.
+- The briefs alone score 3/20 (Opus), so inputs did not supply the answers.
+- Both arms scored low on the same two items: measuring coverage from real
+  command shapes, and validating the lessons file.
+
+Mean words in the new format's largest sections: Interfaces & contracts 684,
+Acceptance criteria 501, Existing system 290, Decisions 232.
+
+## Limits
+
+- Four cases, three runs: shows direction, not significance.
+- The old skill already scores 80-87%, leaving little room to detect a gain.
+  These gaps mostly do not recur with the current skill and model.
+- Graders can tell the formats apart, so blinding is partial.
+- The Sonnet grader swapped quotes between two files that had identical scores.
+- The inputs' PRDs number no `AC-n` criteria, so AC matching was not exercised.
+- `check-artifact` passing (new 12/12, old 0/12) is not evidence: only the new
+  arm was told its rules.
+- Not measured: false claims, unrequested scope, or defects at implementation.

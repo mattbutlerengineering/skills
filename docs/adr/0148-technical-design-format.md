@@ -1,6 +1,6 @@
 # A technical design is decisions, contracts, cited facts and checks
 
-- Status: accepted
+- Status: proposed
 - Date: 2026-12-25
 
 ## Context
@@ -64,6 +64,10 @@ evidence is about agent behaviour generally, not design documents.
 - Guidance only: nothing would report an overrun.
 
 ## Consequences
+
+- A comparison on four past runs found no gain in specified behaviour
+  (48/60 both, Opus grader) and 23% more total words:
+  `docs/research/architect-format-comparison-2026-12-25.md`. Not ready to accept.
 
 - Existing designs and PRDs are not rewritten; checks run on save.
 - Metric (ADR-0135): escape rate and lead time. After 10 runs compare design
