@@ -33,15 +33,14 @@ double-coding, and only 24% are firm design-caused calls.
 ## Decision
 
 1. One file, `architecture.md`, plus ADRs that pass ADR-0082's test.
-2. Required sections: Approach, Existing system, Constraints, Components
-   (each with a `Files:` line and named by a criterion or decision),
-   Decisions & alternatives, Assumptions, Acceptance criteria. A file claim
-   cites `path:line` and quotes it.
+2. Required sections: Approach, Existing system, Components (each with a
+   `Files:` line), Decisions & alternatives, Assumptions, Acceptance
+   criteria. A file claim cites `path:line` and quotes it.
 3. Every interface has a condition table answering empty, malformed and
    boundary input, repeated or concurrent runs, partial failure and
    untrusted data.
 4. A PRD numbers its success criteria `AC-n` as WHEN/THEN. The design copies
-   each, with the component and the check. The PRD is the source.
+   ID, with the component and the check, without copying its text.
 5. A 1,500-word budget on prose, overridable with `over-budget: <reason>`.
    Tables and code blocks are not counted, so contracts are never cut.
 6. `pipeline.py check-artifact` enforces the shape of 2 to 5, and that each
@@ -50,11 +49,13 @@ double-coding, and only 24% are firm design-caused calls.
 
 The budget is a judgement; no source found tests design length directly.
 
-The quote, component, Assumptions and Constraints rules answer how agents
-commonly fail: false premises, unrequested scope, silent guesses and ignored
-constraints (arXiv 2605.29442: constraint violation 38%, underspecified
-instruction 15% of causes, over 20,574 chat sessions; arXiv 2607.09510). That
-evidence is about agent behaviour generally, not design documents.
+A fresh-context reviewer checks each draft (`references/review-brief.md`);
+contract questions come from past findings (`references/contract-questions.md`).
+
+Removed after measurement: a `Constraints` section, a check that every
+component is named by a criterion or decision, diagrams, and copied criterion
+text. Over 12 designs each, ignored constraints were 17 with and without the
+section and unrequested work 22 before, 25 after.
 
 ## Alternatives that lost
 

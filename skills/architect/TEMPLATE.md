@@ -8,7 +8,8 @@ date: YYYY-MM-DD
 
 # Architecture: <title>
 
-<!-- Every line is a decision, a contract, a cited fact or a check.
+<!-- Every line is a decision, a contract, a cited fact or a check. Say each
+     thing once; never restate the brief.
      Ambiguity mid-draft? Mark it inline at the exact clause:
      `[NEEDS CLARIFICATION: <question>]`. -->
 
@@ -25,14 +26,6 @@ date: YYYY-MM-DD
 |---|---|---|---|
 | <caller, test pin, schema or limit this change touches> | <`path:line`, or command and result> | <text on that line> | <component> |
 
-## Constraints
-
-<!-- Every limit and exclusion the user, PRD, brief or standards state. Or: none -->
-
-| Constraint | Source | Met by |
-|---|---|---|
-| <limit or exclusion, in their words> | <document or person> | <how the design respects it> |
-
 ## Components
 
 ### <Component name>
@@ -48,9 +41,7 @@ date: YYYY-MM-DD
 
 ## Interfaces & contracts
 
-<!-- Omit when unchanged. Each interface answers, where it can happen: empty
-     input; malformed input; boundary value; run twice; two at once; timeout
-     or partial failure; untrusted data reaching a shell, path or credential. -->
+<!-- Omit when unchanged. Answer `references/contract-questions.md` for each. -->
 
 ### <Interface name>
 
@@ -81,16 +72,14 @@ date: YYYY-MM-DD
 
 ## Acceptance criteria
 
-<!-- Every component is named by a row here or by a decision; else cut it.
-     One row per PRD `AC-n`, text copied exactly; a change goes to the PRD
-     first. Maintenance run: one row per expected behaviour in `defect.md`. -->
+<!-- One row per PRD `AC-n`; do not copy its text. Maintenance run: one row per
+     expected behaviour in `defect.md`. -->
 
-| ID | WHEN / THEN | Component | Check |
-|---|---|---|---|
-| <AC-n> | <copied from the PRD> | <name> | <test or command, and expected result> |
+| ID | Component | Check |
+|---|---|---|
+| <AC-n> | <name> | <test or command, and expected result> |
 
 <!-- Add only when the trigger holds, else leave out:
-## Flow                — one Mermaid sequence diagram; a flow crosses 3+ components or a process.
 ## Rollout & rollback  — persisted data, a public contract or a deployed service changes.
 ## Behaviour changes   — one rule replaces another: input, old result, new result.
 -->

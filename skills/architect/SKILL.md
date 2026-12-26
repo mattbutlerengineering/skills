@@ -45,11 +45,9 @@ trade-off exists. Technical design only: no UX (upstream), no scheduling
    - A claim about existing code carries `path:line` plus the quoted line, or
      a command and its result. Read the line; never cite from memory.
    - A gap filled without an answer or evidence goes under `Assumptions`.
-   - List the stated limits under `Constraints`. Cut any component no
-     criterion or decision needs.
-   - Contracts are exact signatures and values, not function bodies. Each
-     answers empty, malformed and boundary input, a second or concurrent
-     run, partial failure, and untrusted data reaching a shell or credential.
+   - Design only what a success criterion needs.
+   - Contracts are exact signatures and values, not function bodies; answer
+     [`references/contract-questions.md`](references/contract-questions.md).
    - At most 1,500 words of prose (tables and code blocks are free). Cut before adding an
      `over-budget:` reason.
 
@@ -67,16 +65,16 @@ trade-off exists. Technical design only: no UX (upstream), no scheduling
    A decision that fails any leg keeps only its one-line record.
 
 8. **Write the artifact.** Walk the closing checklist in
-   [`references/canon.md`](references/canon.md), then check the draft:
-   - **Paraphrase First**: as a fresh reader (ideally a zero-context
-     subagent), restate "what this proposes" (Approach) and "how the
-     existing system works" (Existing system) in 2–5 sentences; fix any gap.
-   - **Zero-design-choice readiness**: confirm the draft leaves no
-     unmade design choice that would force an implementer to invent a
-     schema, API signature, or error-handling policy.
-   - **Cold-reader pre-implementation check**: every PRD success criterion
-     has an `Acceptance criteria` row; challenge implicit assumptions and flag any
-     PRD↔Architecture drift.
+   [`references/canon.md`](references/canon.md), then run these checks:
+   - **Cold-reader pre-implementation check**: dispatch a fresh-context
+     subagent with [`references/review-brief.md`](references/review-brief.md)
+     (no subagents: reread the files and do it yourself). Fix what it finds,
+     including any PRD↔Architecture drift.
+   - **Paraphrase First**: restate "what this proposes" and "how the existing
+     system works" in 2–5 sentences; fix any gap.
+   - **Zero-design-choice readiness**: confirm the draft leaves no unmade
+     design choice that would force an implementer to invent a schema, API
+     signature, or error-handling policy.
    Then save as `architecture.md` in the run directory with
    protocol frontmatter. If UX Design was skipped, echo it:
    `ux: skipped — <ux-reason from prd.md>`. Validate with

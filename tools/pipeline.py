@@ -699,10 +699,10 @@ def _check_autorun_brief(path, rel, fm, text, problems):
             problems.append(f"{LABEL}: {rel}: operate: must be 'skip', 'wait: <N days>', or 'minimum-signal: <what>' (got {op_val!r})")
 
 
-_ARCH_SECTIONS = ("Approach", "Existing system", "Constraints", "Components",
+_ARCH_SECTIONS = ("Approach", "Existing system", "Components",
                   "Decisions & alternatives", "Assumptions", "Acceptance criteria")
 # Sections that are either a fully filled table or the single word "none".
-_FILLED_TABLES = {"Constraints": 3, "Assumptions": 2}
+_FILLED_TABLES = {"Assumptions": 2}
 _LINE_CITATION = re.compile(r":(\d+)(?:-(\d+))?$")
 _MIN_QUOTE = 8
 _ARCH_WORD_BUDGET = 1500
@@ -861,19 +861,6 @@ def _names(text, component):
     return bool(re.search(rf"(?<!\w){re.escape(plain)}(?!\w)", text.replace("`", "").lower()))
 
 
-def _check_components_are_needed(rel, components, acceptance, decisions, problems):
-    """Scope nobody asked for: a component no criterion or decision names."""
-    rows = _table_rows(acceptance)
-    header = [c.lower() for c in rows[0]] if rows else []
-    at = header.index("component") if "component" in header else None
-    named = [row[at] for row in rows[1:] if at is not None and at < len(row)]
-    blob = " ".join(named + [decisions])
-    for block in re.split(r"^###[ \t]+", components, flags=re.MULTILINE)[1:]:
-        name = block.partition("\n")[0].strip()
-        if not _names(blob, name):
-            problems.append(f"{LABEL}: {rel}: component {name!r} is named by no acceptance criterion or decision")
-
-
 def _check_interface_tables(rel, section, problems):
     for block in re.split(r"^###[ \t]+", section, flags=re.MULTILINE)[1:]:
         name, _, body = block.partition("\n")
@@ -913,9 +900,9 @@ def _check_design_criteria(path, rel, section, components, problems):
         return
     rows = _table_rows(section)
     header = [c.lower() for c in rows[0]] if rows else []
-    columns = ("id", "when / then", "component", "check")
+    columns = ("id", "component", "check")
     if any(c not in header for c in columns):
-        problems.append(f"{LABEL}: {rel}: Acceptance criteria table needs ID, WHEN / THEN, Component and Check columns")
+        problems.append(f"{LABEL}: {rel}: Acceptance criteria table needs ID, Component and Check columns")
         return
     at = [header.index(c) for c in columns]
     found = {}
@@ -929,17 +916,13 @@ def _check_design_criteria(path, rel, section, components, problems):
             problems.append(f"{LABEL}: {rel}: {cid} is not in {source.name}")
         elif cid in found:
             problems.append(f"{LABEL}: {rel}: {cid} has more than one row")
-        elif cells[2] and not any(_names(cells[2], name) for name in declared):
+        elif cells[1] and not any(_names(cells[1], name) for name in declared):
             problems.append(f"{LABEL}: {rel}: {cid} names no component of this design")
         found[cid] = cells[1:]
-    for cid, body in wanted:
+    for cid, _ in wanted:
         if cid not in found:
             problems.append(f"{LABEL}: {rel}: {cid} has no row in '## Acceptance criteria'")
-            continue
-        quoted, component, check = found[cid]
-        if " ".join(quoted.replace("\\|", "|").split()) != " ".join(body.split()):
-            problems.append(f"{LABEL}: {rel}: {cid} text differs from {source.name}")
-        if not component or not check:
+        elif not all(found[cid]):
             problems.append(f"{LABEL}: {rel}: {cid} has an empty Component or Check")
 
 
@@ -985,10 +968,6 @@ def _check_architecture(path, rel, fm, text, problems):
     for name, width in _FILLED_TABLES.items():
         if sections[name] is not None:
             _check_filled_table(rel, name, width, sections[name], problems)
-    if None not in (sections["Components"], sections["Acceptance criteria"]):
-        _check_components_are_needed(
-            rel, sections["Components"], sections["Acceptance criteria"],
-            sections["Decisions & alternatives"] or "", problems)
     _check_interface_tables(rel, _section_text(body, "Interfaces & contracts") or "", problems)
     words = sum(1 for line in body.splitlines() if not line.lstrip().startswith("|")
                 for token in line.split() if any(ch.isalnum() for ch in token))

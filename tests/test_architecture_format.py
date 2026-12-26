@@ -19,7 +19,6 @@ SECTIONS = {
         "| Fact | Evidence | Quote | Constrains |\n|---|---|---|---|\n"
         "| The parser has one caller | `tools/a.py:10` | `parse(sys.argv)` | Parser |"
     ),
-    "Constraints": "none",
     "Components": "### Parser\n\n- Owns: flag parsing\n- Files: modify `tools/a.py`",
     "Decisions & alternatives": (
         "| Decision | Rejected | Deciding evidence | ADR |\n|---|---|---|---|\n"
@@ -27,8 +26,8 @@ SECTIONS = {
     ),
     "Assumptions": "none",
     "Acceptance criteria": (
-        "| ID | WHEN / THEN | Component | Check |\n|---|---|---|---|\n"
-        "| AC-1 | WHEN a user passes the flag THEN it parses | Parser | `python3 -m unittest tests.test_a` |"
+        "| ID | Component | Check |\n|---|---|---|\n"
+        "| AC-1 | Parser | `python3 -m unittest tests.test_a` |"
     ),
 }
 
@@ -206,14 +205,9 @@ class TestDesignCoversCriteria(unittest.TestCase):
         self.assertEqual(code, 1, out)
         self.assertIn("AC-2 has no row in '## Acceptance criteria'", out)
 
-    def test_drifted_text_is_reported(self):
-        code, out = self.check(document(extra="ux: skipped — CLI\n"), AC1 + " quickly")
-        self.assertEqual(code, 1, out)
-        self.assertIn("AC-1 text differs from prd.md", out)
-
     def test_empty_component_or_check_is_reported(self):
-        table = ("| ID | WHEN / THEN | Component | Check |\n|---|---|---|---|\n"
-                 "| AC-1 | WHEN a user passes the flag THEN it parses | Parser |  |")
+        table = ("| ID | Component | Check |\n|---|---|---|\n"
+                 "| AC-1 | Parser |  |")
         code, out = self.check(document(extra="ux: skipped — CLI\n", Acceptance_criteria=table), AC1)
         self.assertEqual(code, 1, out)
         self.assertIn("AC-1 has an empty Component or Check", out)
@@ -288,24 +282,9 @@ class TestGapsAiDesignsLeave(unittest.TestCase):
         code, out = self.check_in_repo("`grep -c run tools/a.py` prints 1", "")
         self.assertEqual(code, 0, out)
 
-    def test_component_no_criterion_or_decision_names_is_reported(self):
-        extra = SECTIONS["Components"] + "\n\n### Cache\n\n- Owns: memo\n- Files: create `tools/c.py`"
-        self.assert_problem(
-            document(Components=extra),
-            "component 'Cache' is named by no acceptance criterion or decision")
-
-    def test_component_named_by_a_decision_passes(self):
-        extra = SECTIONS["Components"] + "\n\n### Cache\n\n- Owns: memo\n- Files: create `tools/c.py`"
-        decisions = SECTIONS["Decisions & alternatives"] + "\n| Cache | recompute | 2 s per call | none |"
-        self.assert_passes(document(Components=extra, Decisions_and_alternatives=decisions))
-
-    def test_assumptions_and_constraints_need_rows_or_none(self):
-        headers = {
-            "Assumptions": "| Assumption | If false |\n|---|---|\n",
-            "Constraints": "| Constraint | Source | Met by |\n|---|---|---|\n",
-        }
-        rows = {"Assumptions": ("| One user | add a lock |", "| One user |  |"),
-                "Constraints": ("| stdlib only | CLAUDE.md | argparse |", "| stdlib only |  | argparse |")}
+    def test_assumptions_need_rows_or_none(self):
+        headers = {"Assumptions": "| Assumption | If false |\n|---|---|\n"}
+        rows = {"Assumptions": ("| One user | add a lock |", "| One user |  |")}
         for name, header in headers.items():
             good, bad = rows[name]
             with self.subTest(name=name):
@@ -389,8 +368,8 @@ class TestReviewFindings(unittest.TestCase):
     def test_honest_variants_pass(self):
         for overrides in (
             {"Existing_system": "None: new repository."},
-            {"Constraints": "- none"},
-            {"Constraints": "None — no stated limits."},
+            {"Assumptions": "- none"},
+            {"Assumptions": "None — nothing was guessed."},
             {"Components": "### Parser\n\n- Owns: parsing\n- **Files:** modify `a.py`"},
             {"Components": "### Parser\n\n- Owns: parsing\n- Files:\n  - modify `a.py`"},
             {"Components": "### `Parser`\n\n- Owns: parsing\n- Files: modify `a.py`"},
@@ -405,8 +384,8 @@ class TestReviewFindings(unittest.TestCase):
                             files={"a.js": line + "\n"})
 
     def test_acceptance_table_rejects_what_the_prd_does_not_have(self):
-        head = "| ID | WHEN / THEN | Component | Check |\n|---|---|---|---|\n"
-        good = "| AC-1 | WHEN a user passes the flag THEN it parses | Parser | `t` |\n"
+        head = "| ID | Component | Check |\n|---|---|---|\n"
+        good = "| AC-1 | Parser | `t` |\n"
         cases = {
             "AC-9 is not in prd.md": good + good.replace("AC-1", "AC-9"),
             "AC-1 has more than one row": good + good,
