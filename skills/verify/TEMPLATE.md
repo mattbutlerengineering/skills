@@ -19,7 +19,7 @@ fail-closed roll-up; claim kinds in the plugin's CONTEXT.md). A zero count
      named blockers from polish step 5 as criteria below — with quoted
      evidence (e.g. axe violations + incomplete) or a labelled NOT RUN. -->
 
-### <Criterion (from prd.md or breakdown.md)>
+### <AC-n and criterion (from prd.md), or an Accept line from breakdown.md>
 
 - Check: <what was run/done>
 - Evidence:

@@ -426,5 +426,44 @@ class TestReviewFindings(unittest.TestCase):
             self.assertIn("THEN it parses", model["success_criteria"][0])
 
 
+class TestCriteriaAreTraced(unittest.TestCase):
+    TWO = AC1 + "\n- [ ] **AC-10** WHEN nothing THEN an error"
+
+    def check(self, name, stage, body, items=None):
+        with tempfile.TemporaryDirectory() as tmp:
+            if items is not None:
+                (Path(tmp) / "prd.md").write_text(PRD.format(items=items), encoding="utf-8")
+            path = Path(tmp) / name
+            path.write_text(f"---\nstage: {stage}\nrun: feature:demo\ndate: 2026-12-25\n---\n\n{body}\n",
+                            encoding="utf-8")
+            return cli_contract.capture(pipeline.main, ["check-artifact", str(path)])
+
+    def breakdown(self, accept):
+        return f"## Milestone 1\n\n- [ ] **Flag** — parse it\n  - Accept: {accept}\n  - Blocked by: —"
+
+    def test_breakdown_must_name_every_criterion_on_an_accept_line(self):
+        code, out = self.check("breakdown.md", "decompose",
+                               self.breakdown("AC-10 errors") + "\n\nAC-1 is later.", self.TWO)
+        self.assertEqual(code, 1, out)
+        self.assertIn("AC-1 is on no Accept line", out)
+        self.assertNotIn("AC-10 is on", out)
+
+    def test_breakdown_naming_both_passes(self):
+        code, out = self.check("breakdown.md", "decompose",
+                               self.breakdown("AC-1 and AC-10 hold"), self.TWO)
+        self.assertEqual(code, 0, out)
+
+    def test_verification_must_name_every_criterion(self):
+        body = "## Summary\n\nAll green.\n\n## Criteria & evidence\n\n### AC-10\n\n- Result: PASS\n<!-- AC-1 -->"
+        code, out = self.check("verification.md", "verify", body, self.TWO)
+        self.assertEqual(code, 1, out)
+        self.assertIn("AC-1 has no evidence", out)
+        self.assertNotIn("AC-10 has", out)
+
+    def test_runs_without_numbered_criteria_are_not_traced(self):
+        code, out = self.check("breakdown.md", "decompose", self.breakdown("it works"))
+        self.assertEqual(code, 0, out)
+
+
 if __name__ == "__main__":
     unittest.main()

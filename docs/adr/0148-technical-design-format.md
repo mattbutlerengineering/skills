@@ -44,7 +44,8 @@ double-coding, and only 24% are firm design-caused calls.
    each, with the component and the check. The PRD is the source.
 5. A 1,500-word budget on prose, overridable with `over-budget: <reason>`.
    Tables and code blocks are not counted, so contracts are never cut.
-6. `pipeline.py check-artifact` enforces the shape of 2 to 5.
+6. `pipeline.py check-artifact` enforces the shape of 2 to 5, and that each
+   `AC-n` is on a breakdown `Accept:` line and in `verification.md`.
 7. Implement edits a contract it departs from, in the same commit.
 
 The budget is a judgement; no source found tests design length directly.

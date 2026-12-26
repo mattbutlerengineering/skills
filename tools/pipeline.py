@@ -881,6 +881,24 @@ def _check_interface_tables(rel, section, problems):
             problems.append(f"{LABEL}: {rel}: interface {name.strip()!r} has no condition table")
 
 
+def _criterion_ids(path):
+    """The AC-n IDs of the sibling prd.md, in order; empty when it numbers none."""
+    prd = path.parent / "prd.md"
+    if not prd.is_file():
+        return []
+    text, problem = cli.read_file(prd, prd.name, str)
+    if problem or text is None:
+        return []
+    return [m.group(1) for m in map(_CRITERION_ID.match, _criteria_items(text)) if m]
+
+
+def _check_traced(path, rel, text, gap, problems):
+    """Report each PRD criterion TEXT never names; GAP says what that means."""
+    for cid in _criterion_ids(path):
+        if not re.search(rf"\b{cid}\b", text):
+            problems.append(f"{LABEL}: {rel}: {cid} {gap}")
+
+
 def _check_design_criteria(path, rel, section, components, problems):
     """Every AC-n of the sibling prd.md (or defect.md) has a faithful, filled row."""
     source = next((s for s in (path.parent / "prd.md", path.parent / "defect.md") if s.is_file()), None)
@@ -1021,6 +1039,11 @@ def check_artifact(path):
         _check_architecture(p, rel, fm, text, problems)
     elif name == "verification.md":
         _check_verification(rel, text, problems)
+        _check_traced(p, rel, _COMMENT.sub("", text), "has no evidence", problems)
+    elif name == "breakdown.md":
+        accepts = " ".join(decompose_grade.accept_text(row["block"]) or ""
+                           for row in kp.breakdown_rows(text.splitlines()))
+        _check_traced(p, rel, accepts, "is on no Accept line", problems)
     elif name == "review.md":
         _check_review(rel, fm, text, problems)
     elif name == "release.md":
