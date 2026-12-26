@@ -46,3 +46,31 @@ Acceptance criteria 501, Existing system 290, Decisions 232.
 - `check-artifact` passing (new 12/12, old 0/12) is not evidence: only the new
   arm was told its rules.
 - Not measured: false claims, unrequested scope, or defects at implementation.
+
+## Defect audit of the same 24 designs
+
+`claude-opus-5-6` audited each case's six designs against the pre-design
+repository, files named by random id.
+
+| Count over 12 designs | Old | New |
+|---|---|---|
+| False claims (of claims checked) | 9 (of 162) | 8 (of 181) |
+| Unrequested work | 22 | 25 |
+| Silent guesses | 30 | 36 |
+| Ignored constraints | 17 | 17 |
+| Self-contradictions | 13 | 14 |
+| Missing for an implementer | 46 | 44 |
+| Deletable words | 2,533 | 6,840 |
+
+One auditor, no second grader; counts are its judgement.
+
+## Changes made from it (not yet measured)
+
+- Removed: `Constraints` section, component tracing, diagrams, copied
+  criterion text.
+- Added: a fresh-context review step, and contract questions grouped from
+  143 past contract findings.
+
+The revised skill has not been run. Test it on these four cases and on two
+not used to derive the changes (`size-band-calibration`,
+`decompose-outcome-signals`).
