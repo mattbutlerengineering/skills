@@ -82,8 +82,8 @@ date: YYYY-MM-DD
 ## Acceptance criteria
 
 <!-- Every component is named by a row here or by a decision; else cut it.
-     One row per PRD `AC-n` (`defect.md` in a maintenance run), text copied
-     exactly. A change goes to the PRD first. -->
+     One row per PRD `AC-n`, text copied exactly; a change goes to the PRD
+     first. Maintenance run: one row per expected behaviour in `defect.md`. -->
 
 | ID | WHEN / THEN | Component | Check |
 |---|---|---|---|

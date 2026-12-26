@@ -318,5 +318,113 @@ class TestGapsAiDesignsLeave(unittest.TestCase):
             document(Assumptions="<!-- none -->"), "Assumptions needs a table or 'none'")
 
 
+class TestReviewFindings(unittest.TestCase):
+    """False passes and false failures found by adversarial review of the checker."""
+
+    def run_check(self, design=None, prd=None, files=None):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "repo"
+            (root / ".git").mkdir(parents=True)
+            (Path(tmp) / "outside.py").write_text("secret_value = 1\n", encoding="utf-8")
+            cited = {"tools/a.py": "\n" * 9 + "parse(sys.argv)\n"}
+            for name, text in {**cited, **(files or {})}.items():
+                (root / name).parent.mkdir(parents=True, exist_ok=True)
+                (root / name).write_text(text, encoding="utf-8")
+            target = None
+            if prd is not None:
+                target = root / "prd.md"
+                target.write_text(PRD.format(items=prd), encoding="utf-8")
+            if design is not None:
+                target = root / "architecture.md"
+                target.write_text(design, encoding="utf-8")
+            return cli_contract.capture(pipeline.main, ["check-artifact", str(target)])
+
+    def passes(self, **kwargs):
+        code, out = self.run_check(**kwargs)
+        self.assertEqual(code, 0, out)
+
+    def fails(self, fragment, **kwargs):
+        code, out = self.run_check(**kwargs)
+        self.assertEqual(code, 1, out)
+        self.assertIn(fragment, out)
+
+    def test_prd_without_criteria_is_reported(self):
+        for items in ("The flag parses.", "<!-- - [ ] old -->"):
+            with self.subTest(items=items):
+                self.fails("no AC-n success criteria", prd=items)
+
+    def test_prd_variants_pass(self):
+        for items in (
+            "- [ ] **AC-1** When a user asks Then it answers",
+            "- [ ] **AC-1:** WHEN a user asks THEN it answers",
+            "- [ ] **AC-1** WHEN a user asks\nTHEN it answers",
+            "<!-- - [ ] an old bullet -->\n" + AC1,
+        ):
+            with self.subTest(items=items):
+                self.passes(prd=items)
+
+    def test_nested_detail_is_not_part_of_the_criterion(self):
+        self.passes(design=document(extra="ux: skipped — CLI\n"), prd=None,
+                    files={"prd.md": PRD.format(items=AC1 + "\n  - detail: c")})
+
+    def test_unrecognised_citations_are_still_checked(self):
+        for token in ("app/[id]/page.tsx:999", "src/App.vue:999", "Makefile:999", "/etc/hosts:1"):
+            with self.subTest(token=token):
+                self.fails("does not resolve", design=document(
+                    Existing_system=existing(f"`{token}`")))
+
+    def test_cited_file_must_stay_inside_the_repo(self):
+        self.fails("does not resolve", design=document(
+            Existing_system=existing("`src/../../outside.py:1`", "`secret_value = 1`")),
+            files={"src/a.py": "x\n"})
+
+    def test_directory_named_like_a_file_is_reported_not_raised(self):
+        self.fails("does not resolve", design=document(Existing_system=existing("`src/d.py:1`")),
+                   files={"src/d.py/x": "x\n"})
+
+    def test_new_repository_must_be_the_whole_section(self):
+        self.fails("does not resolve", design=document(
+            Existing_system="This is not `none: new repository`.\n\n" + existing("`nope.py:1`")))
+
+    def test_honest_variants_pass(self):
+        for overrides in (
+            {"Existing_system": "None: new repository."},
+            {"Constraints": "- none"},
+            {"Constraints": "None — no stated limits."},
+            {"Components": "### Parser\n\n- Owns: parsing\n- **Files:** modify `a.py`"},
+            {"Components": "### Parser\n\n- Owns: parsing\n- Files:\n  - modify `a.py`"},
+            {"Components": "### `Parser`\n\n- Owns: parsing\n- Files: modify `a.py`"},
+        ):
+            with self.subTest(overrides=overrides):
+                self.passes(design=document(**overrides))
+
+    def test_quote_keeps_its_own_backticks_and_comments(self):
+        for line in ("x = `ls`", "y = 1  <!-- note here -->"):
+            with self.subTest(line=line):
+                self.passes(design=document(Existing_system=existing("`a.js:1`", line)),
+                            files={"a.js": line + "\n"})
+
+    def test_acceptance_table_rejects_what_the_prd_does_not_have(self):
+        head = "| ID | WHEN / THEN | Component | Check |\n|---|---|---|---|\n"
+        good = "| AC-1 | WHEN a user passes the flag THEN it parses | Parser | `t` |\n"
+        cases = {
+            "AC-9 is not in prd.md": good + good.replace("AC-1", "AC-9"),
+            "AC-1 has more than one row": good + good,
+            "AC-1 names no component of this design": good.replace("| Parser |", "| Ghost |"),
+        }
+        for fragment, rows in cases.items():
+            with self.subTest(fragment=fragment):
+                self.fails(fragment, design=document(
+                    extra="ux: skipped — CLI\n", Acceptance_criteria=head + rows),
+                    files={"prd.md": PRD.format(items=AC1)})
+
+    def test_criteria_verb_keeps_wrapped_lines(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "prd.md").write_text(
+                PRD.format(items=AC1.replace("THEN it", "THEN\n  it")), encoding="utf-8")
+            model, _ = pipeline.criteria(tmp)
+            self.assertIn("THEN it parses", model["success_criteria"][0])
+
+
 if __name__ == "__main__":
     unittest.main()
