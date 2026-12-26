@@ -1,0 +1,279 @@
+---
+name: implement-queue
+description: Use to drain a backlog of ready GitHub issues with nobody present — "work the queue", a scheduled routine; parallel worktrees, reviewed PRs. Not autorun (one run) or implement (one item).
+metadata:
+  author: Matt Butler
+---
+
+# Implement Queue
+
+Drain a repo's `ready` issues: parallel implementation, serial merging.
+This skill is the loop; the repo's **queue profile** supplies every
+fact about that repo. It is the unattended one of the three skills that
+drive work; the README's "Driving a run: which one" table says when
+`autorun` fits instead.
+
+```
+Phase 0: Pre-flight   main green? open PRs first
+Phase 1: Claim        a batch of independent ready issues
+Phase 2: Implement    one worktree worker per issue, then CI + review gate
+Phase 3: Merge train  unstick and land gated PRs, one zone at a time
+Phase 4: Loop or stop reap, persist, report
+```
+
+## The queue profile
+
+Read `.claude/implement-queue.md` in the target repo before anything
+else. It is the Owner's written configuration: YAML frontmatter for the
+policy, and one `## <hook>` section per hook below. If the file is
+missing, run with the defaults and say so in the report; never invent a
+hook's command.
+
+Frontmatter keys (all optional):
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `source` | `issues` | `issues`: plain `ready` issues. `work-orders`: factory work orders, per [references/work-orders.md](references/work-orders.md). An invocation that asks for work orders overrides it for that run. |
+| `merge` | `off` | `off`: stop at reviewed, green PRs. `auto`: enqueue them for merge (see Merge policy). |
+| `max_workers` | `3` | Workers in flight at once. |
+| `required_check` | none | A check name or a list of names; every one must be present and green. |
+| `hold_labels` | `[needs-review]` | A PR or issue carrying one is never merged by this skill. |
+| `priority` | `[security, ci-fix, feature, audit]` | Label order for claiming; oldest first within a tier. |
+| `gate_paths` | `[docs/adr/**, docs/design/**, **/prd.md, **/architecture.md]` | A PR changing a match, old path of a rename included, always needs a human merge (ADR-0036). |
+
+Hooks (each a `## <name>` section with the exact command or rule):
+
+| Hook | Default when absent |
+| --- | --- |
+| `preflight` | the gate's own green on the head SHA of `origin/main`, read from its check runs (Phase 0, step 2) |
+| `transition` | `gh issue edit` swapping the state labels in the Labels table |
+| `compose` | take candidates in priority order, skipping any that would change a file an issue already taken, or an open PR in the gate or the train, changes (Phase 1) |
+| `promote` | none: no issue is promoted to `ready` ([lifecycle.md](references/lifecycle.md#the-promote-hook)) |
+| `base-freshness` | `git fetch origin` and confirm this checkout shares history with `origin/main` |
+| `worker` | a general worker agent given the Worker brief below |
+| `model` | the worker's default model |
+| `ci-status` | `gh pr checks <N>` plus the presence check below |
+| `fast-path` | none: every PR is reviewed (with no `verdict` hook, every PR off the fast path is held unreviewed, [gate step 4](references/gate.md)) |
+| `verdict` | none: a missing hook is an `error` verdict, never a pass (fail closed) |
+| `reviewers` | one universal reviewer using [the reviewer contract](references/reviewer-contract.md); no specialists |
+| `merge-command` | `gh pr merge <N> --repo <owner>/<repo> --auto --squash --match-head-commit <sha>` (with the direct-merge fallback below when `--auto` is rejected on a `CLEAN` PR or a repo without auto-merge), then the branch delete below |
+| `update-branch` | `gh pr update-branch <N>` |
+| `changed-files` | `gh api repos/{owner}/{repo}/pulls/<N>/files --paginate`: every `filename` plus every `previous_filename`; the number of file entries (a rename is one) must equal `gh api repos/{owner}/{repo}/pulls/<N> --jq .changed_files`, else fail closed |
+| `lock` | none: one session at a time is the only lock |
+| `reap` | none: report worker worktrees left behind |
+| `telemetry` | none |
+
+In every `merge-command`, `<sha>` is the gated head ([gate step 1](references/gate.md)), never a head read at merge time. For the single `--auto`-rejected direct-merge fallback (green `CLEAN` PR or repo without auto-merge, never on head mismatch, refusal, or unproven CI) and post-merge remote branch delete (`gh api -X DELETE repos/<owner>/<repo>/git/refs/heads/<branch>` once `gh pr view <N> --json state` reports `MERGED`), see [merge-train.md](references/merge-train.md#direct-merge-fallback-and-remote-branch-deletion).
+
+**Cloud sessions.** Each hook's REST and MCP twin:
+[cloud-sessions.md](references/cloud-sessions.md).
+
+A hook can tighten a default rule; it can never loosen a rule in this
+file's Rules section.
+
+## Phase 0: Pre-flight
+
+1. Check the profile via `python3 <this skill's directory>/../idea-to-prod-runtime/tools/queue_helper.py check-profile` against the tables above and [references/profile-migration.md](references/profile-migration.md). Report missing hooks with their consequence and unknown keys/sections as ignored; gaps never stop the run or loosen Rules.
+2. Run the `preflight` hook (default judges `origin/main`'s head SHA by the gate's check runs; see [preflight.md](references/preflight.md#step-2-the-default-preflight-read)).
+3. List open PRs (`gh pr list --state open --limit 1000 --json number,title,headRefOid,labels,body`; cloud REST twin in [cloud-sessions.md](references/cloud-sessions.md), fail closed if truncated). Unfinished PRs come before new issues ("Open pull requests first" in `../idea-to-prod-runtime/docs/pipeline-protocol.md`): green → Phase 2 gate, pending → wait, failed of this queue → fix or `agent-failed` (claim nothing new while open). Ownership, exclusions, and settled green PRs: [preflight.md](references/preflight.md#step-3-failed-pr-causes-and-settled-green-prs).
+
+4. Look for another queue session, and report it before claiming:
+   [preflight.md](references/preflight.md#step-4-another-queue-session).
+5. Count the backlog's leaks (stale `has-pr`, no state label,
+   `agent-failed`, stale `in-progress`), and apply the closed-unmerged
+   rule to each `has-pr` issue whose PRs all closed unmerged:
+   [lifecycle.md](references/lifecycle.md#phase-0-step-5-count-the-leaks).
+6. Confirm a worker-dispatch mechanism exists before claiming anything:
+   [preflight.md](references/preflight.md#step-6-worker-dispatch-capability)
+   and [harness-needs.md](references/harness-needs.md#no-dispatch-mechanism-at-all).
+
+## Phase 1: Claim a batch
+
+Under `source: work-orders`, the planner and the `wo:*` claim in
+[references/work-orders.md](references/work-orders.md) replace this
+phase.
+
+    gh issue list --label ready --state open --limit 1000 --json number,title,body,labels
+
+In a cloud session (see [Cloud sessions](references/cloud-sessions.md) above):
+`gh api 'repos/{owner}/{repo}/issues?labels=ready&state=open&per_page=100' --paginate`,
+dropping every entry that carries a `pull_request` key — the REST
+issues endpoint lists pull requests too.
+
+Sort by the profile's `priority`, oldest first within a tier; a security
+issue always gets a slot. Drop any issue that:
+
+- names an open dependency (`Depends on: #N` with `#N` open);
+- carries `in-progress`, `stealable`, or a `hold_labels` label;
+- carries a `wo:*` label: a factory work order belongs to
+  `source: work-orders`, so the two sources never race for one issue;
+- would change a file touched by another issue in this batch or an open PR closing an `in-progress`/`has-pr` issue (use the `compose` hook when set; open PR files come from `changed-files`, failing closed as all files). Dropped issues keep `ready` and are reported with the blocking path.
+
+Fewer than `max_workers` left → run the `promote` hook, if any, once:
+[lifecycle.md](references/lifecycle.md#the-promote-hook).
+
+Take at most `max_workers`, and claim each with
+[the claim step](references/claim.md), the one claim every driver of
+`ready` issues in the repo runs (ADR-0130). Dispatch no worker for an
+issue until that file says the claim holds; an issue it skips is not
+claimed by this session and is reported.
+
+## Phase 2: Implement, then gate
+
+**Before dispatching**, run the `base-freshness` hook. Worktrees are cut
+from this checkout's object store, so a stale or unrelated base is
+inherited by every worker. Fail closed: an undeterminable base is never
+usable.
+
+Dispatch one worker per issue, **all in one message**, each with its own
+worktree (`isolation: "worktree"`) and the model the `model` hook
+resolves. Dispatch is never held by the merge-train lock: capacity
+(`max_workers`) is the only limit on starting work.
+The [wall-clock bound](references/worker-finish.md#wall-clock-bound) runs from dispatch.
+
+**Harness needs.** The fallbacks for a harness without the Agent
+tool's features: [harness-needs.md](references/harness-needs.md).
+
+### Worker brief
+
+Under `source: work-orders`, use the work-order brief in
+[references/work-orders.md](references/work-orders.md) instead.
+
+Every worker prompt carries the items in [worker-brief.md](references/worker-brief.md).
+
+When a worker finishes, or the
+[reconcile](references/worker-finish.md#reconcile-before-phase-4)
+finds its PR closed unmerged, label its issue with the `transition`
+hook:
+
+| Outcome | State |
+| --- | --- |
+| PR open, gates green | `has-pr` |
+| Partial work (draft PR) | `needs-review` |
+| Investigated: no repo change can fix it, evidence posted | `needs-review` |
+| Already resolved on `main`, no change needed, evidence posted | closed ([lifecycle.md](references/lifecycle.md#already-resolved)) |
+| No usable change | `agent-failed` |
+| Second failure on the same issue | `stealable` |
+| PR closed unmerged, the issue's first ([rule](references/lifecycle.md#a-pr-closed-unmerged)) | `ready` |
+| PR closed unmerged, the issue's second or later | `needs-review` |
+
+Then run the `telemetry` hook, if any, with the worker's real usage and
+its [peak context and compaction count](references/worker-finish.md#telemetry).
+Leave cost empty when the usage carries none; never estimate it.
+
+[Missing usage, the wall-clock bound and reconcile](references/worker-finish.md).
+
+### The gate, per PR
+
+This is the last check before a merge. Run it for each worker PR as soon
+as its head is recorded (step 1), without waiting for its CI; it can
+overlap with workers still running.
+
+Steps 1 Head and CI, 2 Holds, 3 Fast path, 4 Review, 5 Verdict:
+[gate.md](references/gate.md).
+
+## Merge policy
+
+Under `merge: off` (the default) a PR that passes the gate is left for
+the human merge, ADR-0033's gate 3, with no label change (`has-pr`
+stays), and the report lists it as
+**reviewed, green, awaiting merge**. This skill merges nothing.
+
+Under `source: work-orders` the merge is always off, whatever `merge:`
+says: a work order's merge is the human's (ADR-0033 gate 3).
+
+Under `merge: auto` (ADR-0087) the profile is the Owner's standing
+consent, and a PR that passes every gate step is enqueued (or merged
+directly via the `merge-command` fallback when `--auto` is rejected on a
+`CLEAN` PR or a repo without auto-merge) with the `merge-command` hook.
+The consent never covers a PR that:
+
+- lacks a pass from a reviewer distinct from its author, unless it took
+  the fast path ([step 3](references/gate.md)): the `fast-path` hook's low-risk
+  classification is the Owner's written review for it (ADR-0088);
+- lacks any `required_check` name present and green;
+- has a head other than the gated head: a pass covers only the head
+  the gate recorded, so the PR is merged, or left enqueued, only at
+  that head;
+- carries a `hold_labels` label.
+- changes a file `gate_paths` matches, judged on the `changed-files`
+  hook's list (below).
+
+**The changed-file list and merge-denial parking.** A rename counts as
+**both** old and new paths, the entry count must match `changed_files`, and
+any gap fails closed. Capability gaps (`GitHub GraphQL not available from
+Claude Code sessions`), the single `--auto` direct-merge fallback, refusal
+rules, and `<!-- merge-denied: <head-sha> -->` parking: see
+[gate.md](references/gate.md#the-changed-file-list) and
+[merge-train.md](references/merge-train.md#direct-merge-fallback-and-remote-branch-deletion).
+
+## Phase 3: Merge train
+
+Its steps and lock release: [merge-train.md](references/merge-train.md).
+
+## Phase 4: Loop or stop
+
+[Reconcile](references/worker-finish.md#reconcile-before-phase-4) first.
+
+- Run the `reap` hook. A worker that committed keeps its worktree, so
+  nothing else reclaims it; a reaper must refuse any worktree with an
+  open PR or a live process, and needs positive evidence of a merge
+  (stale `update-branch`ed and closed-unmerged PR worktrees:
+  [loop-and-cleanup.md](references/loop-and-cleanup.md#reaping-stale-and-closed-pr-worktrees)).
+- Remove empty worktrees this session's dispatch cut:
+  [loop-and-cleanup.md](references/loop-and-cleanup.md#empty-worktrees).
+- Persist the telemetry the session appended:
+  [loop-and-cleanup.md](references/loop-and-cleanup.md#telemetry-persistence).
+- No ready issue and every open PR of this queue parked on merge
+  denial → nothing can move: stop and report the parked count, before
+  any worker or gate spends a model run.
+- More ready issues and budget left → Phase 0. Three consecutive failures
+  (workers or train) → release locks, stop and report. The evidence
+  outcome (a worker's issue left `needs-review` with its evidence
+  posted) and the already-resolved outcome are not failures: they leave
+  the count unchanged. Report each with its evidence.
+- Report issues claimed, PRs opened/merged/awaiting merge ([counting](references/loop-and-cleanup.md#counting-queue-driven-prs)), failures, and Phase 0 step 5's four leak counts ([lifecycle.md](references/lifecycle.md#phase-0-step-5-count-the-leaks)). Under `merge: auto` without `verdict`, state merges took the fast path unreviewed. Under `source: work-orders`, add planner deferrals, spend records, and released orders ([work-orders.md](references/work-orders.md)).
+
+Recurring use: `/loop 30m` with this skill.
+An iteration in flight:
+[loop-and-cleanup.md](references/loop-and-cleanup.md#recurring-use).
+
+## Labels
+
+| Label | Meaning |
+| --- | --- |
+| `ready` | Available to claim |
+| `in-progress` | A worker has it |
+| `has-pr` | PR open: in the gate or the train, or reviewed and awaiting the human merge |
+| `needs-review` | Partial work, a repeat flag, or evidence that no repo change can fix it; a human looks next |
+| `agent-failed` | No usable change this time |
+| `stealable` | Failed twice; needs a different approach |
+
+Ensure these labels exist before Phase 1 (`gh label list --limit 1000 --json name`; create missing ones with `gh label create <name>`, else claim nothing and report missing labels).
+
+## Rules
+
+- One queue session per repo at a time.
+- One issue per PR, one PR per worker, one worktree per worker.
+- Never force-push `main`; never skip CI or commit hooks.
+- Absence of failures is not green. Absence of a review is not a pass.
+- A gate input that cannot be proven current fails closed: more review,
+  never less.
+- Merge only under `merge: auto` and only through the gate. Without it,
+  stop at the PR.
+- A review covers one head. A push after it voids the review, whichever
+  way the verdict pointed.
+- The one exception is the commit the `update-branch` hook itself makes
+  in the merge train, adopted only on the conditions of [Phase 3 step 3](references/merge-train.md).
+- Discovery (audits, error triage, dependency alerts) feeds the queue;
+  this skill only drains it.
+
+## Installed by the skills CLI
+
+This copy came from this repo's `npx` branch. The plugin root these
+steps name is the sibling folder `../idea-to-prod-runtime/`, which holds the
+pipeline protocol, `CONTEXT.md`, and every tool under `tools/`. Where a
+step runs a tool from the plugin root, run
+`python3 <this skill's directory>/../idea-to-prod-runtime/tools/<tool>.py`. Two
+plugin features are absent: the `/idea-to-prod:<skill>` names (use
+`/<skill>`) and the house-voice output style.

@@ -1,0 +1,1373 @@
+#!/usr/bin/env python3
+"""pipeline: executable CLI over the pipeline protocol's orientation, gates, and checks.
+
+Thin caller over protocol.py, knowledge_plane.py, decompose_grade.py,
+reap_worktrees.py, and cli.py. Never writes files except `backlog append`
+and `backlog claim`. Stdlib only, portable across any target repo.
+"""
+import datetime
+import json
+import re
+import sys
+from pathlib import Path
+
+import cli
+import decompose_grade
+import knowledge_plane as kp
+import protocol
+import reap_worktrees
+
+LABEL = "pipeline"
+USAGE = """pipeline: usage:
+  python3 tools/pipeline.py orient [root] [--run <dir>] [--awaiting-retro] [--json]
+  python3 tools/pipeline.py gate <run-dir> <stage> [--json]
+  python3 tools/pipeline.py boundary <run-dir> <stage> [--json]
+  python3 tools/pipeline.py backlog list [root] [--json]
+  python3 tools/pipeline.py backlog check [root]
+  python3 tools/pipeline.py backlog append [root] --from <run-ref> [--dedupe] <text>
+  python3 tools/pipeline.py backlog claim [root] --line <N> --by <run-ref>
+  python3 tools/pipeline.py in-flight [root] [--base <ref>] [--json]
+  python3 tools/pipeline.py next-item <run-dir> [--json]
+  python3 tools/pipeline.py check-artifact <path> [--json]
+  python3 tools/pipeline.py criteria <run-dir> [--json]
+  python3 tools/pipeline.py assumptions <run-dir> [--json]
+  python3 tools/pipeline.py compact-plan <run-dir> [--json]"""
+
+_NEEDS_CLAR = re.compile(r"\[NEEDS CLARIFICATION[^\]]*\]", re.IGNORECASE)
+_SLOT = re.compile(r"<[A-Za-z][A-Za-z0-9 _/:.,|()-]*>")
+_CODE_SPAN = decompose_grade._CODE_SPAN
+_AS_A_ACTOR = re.compile(r"\bAs\s+(?:an?|the)\s+([^,\n.;:]+)", re.IGNORECASE)
+_RESULT_LINE = re.compile(r"\bResult:\s*(PASS|FAIL|NOT RUN)\b", re.IGNORECASE)
+_SIGNAL_STRENGTH = re.compile(r"\bSignal strength:\s*(strong|moderate|weak|unobserved)\b", re.IGNORECASE)
+_DOOR_LINE = re.compile(r"\bDoor:\s*(one-way|two-way)\b", re.IGNORECASE)
+_STOP_AFTER_LINE = re.compile(r"^\s*stop-after:\s*([a-z-]+)\s*$", re.MULTILINE | re.IGNORECASE)
+_OPERATE_LINE = re.compile(r"^\s*operate:\s*(.*)$", re.MULTILINE | re.IGNORECASE)
+_BACKLOG_HEADER = (
+    "Seed inbox — advisory only, never orientation state; grammar and read"
+    " moments in `docs/pipeline-protocol.md` (\"Seed backlog (optional)\","
+    " ADR-0029).\n\n"
+)
+_REVIEW_LENSES = (
+    "spec-conformance",
+    "correctness",
+    "verification-gaps",
+    "design",
+    "complexity",
+    "security",
+    "adr-compliance",
+)
+_STAGE_FILE = dict(protocol.STAGE_ARTIFACTS)
+_MAINT_FILE = dict(protocol.MAINTENANCE_STAGE_ARTIFACTS)
+_FILE_STAGE = {v: k for k, v in protocol.STAGE_ARTIFACTS if k != "implement"}
+_FILE_STAGE["defect.md"] = "capture"
+_FILE_STAGE["autorun-brief.md"] = "autorun"
+_BULLET = re.compile(r"^\s*[-*+]\s+(.*)$")
+_LIST_ITEM = re.compile(r"^\s*(?:[-*+]|\d+\.)\s+(.*)$")
+
+
+def _find_repo_root(path):
+    """Walk upward from PATH to find the directory containing docs/."""
+    p = Path(path).resolve()
+    cur = p if p.is_dir() else p.parent
+    for candidate in (cur, *cur.parents):
+        if (candidate / "docs").is_dir():
+            return candidate
+    return cur
+
+
+def _strip_code(text):
+    """Text outside fenced code blocks and inline code spans."""
+    out = []
+    for _, line in kp.unfenced(text.splitlines()):
+        out.append(_CODE_SPAN.sub(" ", line))
+    return "\n".join(out)
+
+
+def _section_text(text, heading_prefix):
+    """Lines under the first `## <heading_prefix>...` up to the next `## `."""
+    lines = text.splitlines()
+    target = heading_prefix.lower()
+    in_sec = False
+    collected = []
+    for line in lines:
+        if line.startswith("## "):
+            if in_sec:
+                break
+            if line[3:].strip().lower().startswith(target):
+                in_sec = True
+            continue
+        if in_sec:
+            collected.append(line)
+    return "\n".join(collected) if in_sec else None
+
+
+def _run_artifact_name(run_dir, stage):
+    if stage == "implement":
+        return protocol.breakdown_path(run_dir).name
+    if protocol.is_maintenance_run(run_dir):
+        return _MAINT_FILE.get(stage)
+    return _STAGE_FILE.get(stage)
+
+
+def _orient_one(root, run_dir):
+    run_dir = Path(run_dir).resolve()
+    root = Path(root).resolve()
+    ref = protocol.run_ref(root, run_dir)
+    kind = "product" if ref == "product" else ref.split(":", 1)[0]
+    nxt = protocol.next_stage(run_dir)
+    states = [{"stage": s, "state": st} for s, st in protocol.stage_states(run_dir)]
+    bpath = protocol.breakdown_path(run_dir)
+    done, total = protocol.checkbox_progress(bpath)
+    release = run_dir / "release.md"
+    release_info = None
+    if release.is_file():
+        fm = protocol.read_frontmatter(release) or {}
+        release_info = {
+            "outcome": fm.get("outcome"),
+            "pending_merge": fm.get("pending-merge"),
+        }
+    return {
+        "ref": ref,
+        "kind": kind,
+        "dir": run_dir.relative_to(root).as_posix() if run_dir != root else ".",
+        "next_stage": nxt,
+        "complete": nxt == "complete",
+        "retro_pending": protocol.retro_pending(run_dir),
+        "compacted": protocol._compacted(run_dir) and not (run_dir / "retro.md").is_file(),
+        "stages": states,
+        "progress": {"done": done, "total": total, "file": bpath.name} if total else None,
+        "release": release_info,
+    }
+
+
+def _unclaimed_backlog(root):
+    path = Path(root) / "docs" / "backlog.md"
+    if not path.is_file():
+        return []
+    text, problem = cli.read_file(path, "docs/backlog.md", str)
+    if problem or not text:
+        return []
+    return [e for e in protocol.parse_backlog(text) if e["claimed"] is None]
+
+
+def orient(root, run_arg=None, awaiting_retro=False):
+    """(model, problems) for orient."""
+    root = Path(root).resolve()
+    if run_arg is not None:
+        rdir = Path(run_arg)
+        if not rdir.is_absolute():
+            rdir = (root / rdir).resolve()
+        if not rdir.is_dir():
+            return None, [f"{LABEL}: run directory {run_arg} does not exist"]
+        repo_root = _find_repo_root(rdir)
+        entry = _orient_one(repo_root, rdir)
+        awaiting = [entry] if (entry["complete"] and entry["retro_pending"]) else []
+        model = {
+            "repo": repo_root.name,
+            "runs": [entry],
+            "complete_skipped": 0,
+            "awaiting_retro_count": len(awaiting),
+            "unclaimed_seeds": [],
+        }
+        if awaiting_retro:
+            model["awaiting_retro"] = awaiting
+        if entry["complete"]:
+            model["unclaimed_seeds"] = _unclaimed_backlog(repo_root)
+        return model, []
+    if not (root / "docs").is_dir():
+        return None, [f"{LABEL}: {root} has no docs/ tree"]
+    active = []
+    awaiting = []
+    complete_count = 0
+    problems = []
+    for rdir in kp.run_dirs(root):
+        has_artifact = any((rdir / name).is_file() for name in protocol.RUN_ARTIFACTS)
+        is_compacted = protocol._compacted(rdir)
+        if not has_artifact and not is_compacted:
+            continue
+        try:
+            entry = _orient_one(root, rdir)
+        except (OSError, UnicodeDecodeError, ValueError) as err:
+            problems.append(f"{LABEL}: {rdir.relative_to(root).as_posix()}: {err}")
+            continue
+        if entry["complete"]:
+            complete_count += 1
+            if entry["retro_pending"]:
+                awaiting.append(entry)
+        else:
+            active.append(entry)
+    model = {
+        "repo": root.name,
+        "runs": active,
+        "complete_skipped": complete_count,
+        "awaiting_retro_count": len(awaiting),
+        "unclaimed_seeds": _unclaimed_backlog(root) if not active else [],
+    }
+    if awaiting_retro:
+        model["awaiting_retro"] = awaiting
+    return model, problems
+
+
+def _print_orient(model):
+    runs = model["runs"]
+    if not runs:
+        retro_note = ""
+        count = model.get("awaiting_retro_count", 0)
+        if count:
+            retro_note = f", {count} awaiting retro"
+        print(f"{LABEL}: no active run(s) ({model['complete_skipped']} complete{retro_note}) — next stage is idea")
+    for r in runs:
+        prog = ""
+        if r["progress"]:
+            prog = f" [{r['progress']['done']}/{r['progress']['total']} in {r['progress']['file']}]"
+        rel = ""
+        if r["release"] and r["release"].get("outcome") == "prepared":
+            pm = r["release"].get("pending_merge") or "(no URL)"
+            rel = f" (prepared, pending-merge: {pm})"
+        print(f"{LABEL}: {r['ref']} ({r['dir']}) -> {r['next_stage']}{prog}{rel}")
+    for r in model.get("awaiting_retro", []):
+        print(f"{LABEL}: awaiting-retro: {r['ref']} ({r['dir']})")
+    seeds = model["unclaimed_seeds"]
+    if seeds:
+        print(f"{LABEL}: {len(seeds)} unclaimed backlog seed(s):")
+        for s in seeds[:10]:
+            print(f"  L{s['line']}: {s['text']} (from: {s['origin']})")
+
+
+def gate(run_dir, stage):
+    """(model, problems): soft-gate predecessor check for STAGE in RUN_DIR."""
+    rdir = Path(run_dir).resolve()
+    if not rdir.is_dir():
+        return None, [f"{LABEL}: run directory {run_dir} does not exist"]
+    states = protocol.stage_states(rdir)
+    names = [s for s, _ in states]
+    if stage not in names:
+        return None, [f"{LABEL}: stage {stage!r} is not on this run's ladder ({', '.join(names)})"]
+    problems = []
+    if stage == "ux-design" and protocol._ux_skipped(rdir):
+        problems.append(f"{LABEL}: ux-design is skipped (ux: not-applicable) — route to architect")
+        return {"run_dir": str(rdir), "stage": stage, "ok": False, "missing": []}, problems
+    if stage == "operate":
+        release = rdir / "release.md"
+        if release.is_file():
+            fm = protocol.read_frontmatter(release) or {}
+            if fm.get("outcome") == "prepared":
+                pm = fm.get("pending-merge") or "(missing pending-merge)"
+                problems.append(f"{LABEL}: release.md is prepared (pending-merge: {pm}) — resolve before operate")
+    missing = []
+    for s, st in states:
+        if s == stage:
+            break
+        art = _run_artifact_name(rdir, s) or s
+        if st not in ("done", "skipped"):
+            missing.append({"stage": s, "artifact": art, "state": st})
+            problems.append(f"{LABEL}: missing predecessor {s} ({art}) for {stage}")
+        elif s in ("prd", "architect"):
+            art_path = rdir / art
+            if art_path.is_file():
+                text, read_prob = cli.read_file(art_path, art, str)
+                if not read_prob and text is not None:
+                    clar = _NEEDS_CLAR.findall(_strip_code(text))
+                    if clar:
+                        problems.append(
+                            f"{LABEL}: predecessor {s} ({art}) has {len(clar)} unresolved "
+                            "[NEEDS CLARIFICATION] marker(s)"
+                        )
+    return {"run_dir": str(rdir), "stage": stage, "ok": not problems, "missing": missing}, problems
+
+
+def _git_clean_artifact(repo_root, rel_artifact, git=None):
+    """(ok, problems) using the protocol's exact tracked + porcelain check."""
+    git = git or cli.runner("git")
+    try:
+        git(["-C", str(repo_root), "ls-files", "--error-unmatch", "--", rel_artifact])
+    except cli.CLI_FAILURES:
+        return False, [f"{LABEL}: {rel_artifact} is not tracked in git (commit at the stage boundary)"]
+    try:
+        status = git(["-C", str(repo_root), "status", "--porcelain",
+                      "--untracked-files=all", "--ignored", "--", rel_artifact]).stdout.strip()
+    except cli.CLI_FAILURES as err:
+        return False, [f"{LABEL}: git status failed for {rel_artifact}: {cli.detail(err)}"]
+    if status:
+        return False, [f"{LABEL}: {rel_artifact} has uncommitted changes ({status})"]
+    return True, []
+
+
+def boundary(run_dir, stage, git=None):
+    """(model, problems): stage-boundary completion + git commit verification."""
+    rdir = Path(run_dir).resolve()
+    if not rdir.is_dir():
+        return None, [f"{LABEL}: run directory {run_dir} does not exist"]
+    repo_root = _find_repo_root(rdir)
+    art = _run_artifact_name(rdir, stage)
+    if art is None:
+        return None, [f"{LABEL}: stage {stage!r} is not on this run's ladder"]
+    art_path = rdir / art
+    rel_art = art_path.relative_to(repo_root).as_posix()
+    states = dict(protocol.stage_states(rdir))
+    st = states.get(stage)
+    problems = []
+    status_word = st
+    if not art_path.is_file():
+        problems.append(f"{LABEL}: {rel_art} does not exist")
+        return {"stage": stage, "artifact": rel_art, "status": "missing", "ok": False}, problems
+    if stage == "ship":
+        fm = protocol.read_frontmatter(art_path) or {}
+        if fm.get("outcome") == "prepared":
+            if not fm.get("pending-merge"):
+                problems.append(f"{LABEL}: {rel_art} has outcome: prepared without pending-merge:")
+            else:
+                status_word = "prepared"
+        elif st not in ("done", "skipped"):
+            problems.append(f"{LABEL}: {rel_art} is not complete (state: {st})")
+    elif st not in ("done", "skipped"):
+        problems.append(f"{LABEL}: {rel_art} is not complete (state: {st})")
+    ok_git, git_probs = _git_clean_artifact(repo_root, rel_art, git=git)
+    if not ok_git:
+        problems.extend(git_probs)
+    return {
+        "stage": stage,
+        "artifact": rel_art,
+        "status": status_word,
+        "ok": not problems,
+    }, problems
+
+
+def _backlog_list(root):
+    seeds = _unclaimed_backlog(root)
+    return {"seeds": seeds}, []
+
+
+def _backlog_check(root):
+    path = Path(root) / "docs" / "backlog.md"
+    if not path.is_file():
+        return []
+    text, problem = cli.read_file(path, "docs/backlog.md", str)
+    if problem:
+        return [f"{LABEL}: {problem}"]
+    return [f"{LABEL}: {p}" for p in protocol.check_backlog(text)]
+
+
+def _backlog_append(root, origin, text, dedupe=False):
+    root = Path(root)
+    if not protocol._BACKLOG_RUN_REF.fullmatch(origin):
+        return [f"{LABEL}: invalid --from run-ref {origin!r}"]
+    clean = " ".join(text.split())
+    if not clean:
+        return [f"{LABEL}: seed text is empty"]
+    if "(" in clean or ")" in clean:
+        return [f"{LABEL}: seed text must not contain parentheses"]
+    if kp.PRD_TOKEN.search(clean) or kp.ADR_TOKEN.search(clean) or kp.WO_TOKEN.search(clean):
+        return [f"{LABEL}: seed text must not contain typed IDs (PRD/ADR/WO-####)"]
+    entry = f"- {clean} (from: {origin})"
+    check_probs = protocol.check_backlog(entry)
+    if check_probs:
+        return [f"{LABEL}: {p}" for p in check_probs]
+    path = root / "docs" / "backlog.md"
+    if path.is_file():
+        existing, problem = cli.read_file(path, "docs/backlog.md", str)
+        if problem:
+            return [f"{LABEL}: {problem}"]
+    else:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        existing = _BACKLOG_HEADER
+    if dedupe:
+        for e in protocol.parse_backlog(existing):
+            if e["origin"] == origin and e["text"] == clean:
+                return []
+    sep = "" if (not existing or existing.endswith("\n")) else "\n"
+    updated = existing + sep + entry + "\n"
+    probs = protocol.check_backlog(updated)
+    if probs:
+        return [f"{LABEL}: refused malformed write: {p}" for p in probs]
+    path.write_text(updated, encoding="utf-8")
+    return []
+
+
+def _backlog_claim(root, line_no, by_ref):
+    root = Path(root)
+    if not protocol._BACKLOG_RUN_REF.fullmatch(by_ref):
+        return [f"{LABEL}: invalid --by run-ref {by_ref!r}"]
+    path = root / "docs" / "backlog.md"
+    if not path.is_file():
+        return [f"{LABEL}: missing docs/backlog.md"]
+    text, problem = cli.read_file(path, "docs/backlog.md", str)
+    if problem:
+        return [f"{LABEL}: {problem}"]
+    entries = {e["line"]: e for e in protocol.parse_backlog(text)}
+    entry = entries.get(line_no)
+    if entry is None:
+        return [f"{LABEL}: line {line_no} is not a valid backlog entry"]
+    if entry["claimed"] is not None:
+        return [f"{LABEL}: line {line_no} is already claimed by {entry['claimed']}"]
+    lines = text.splitlines(keepends=True)
+    raw = lines[line_no - 1]
+    eol = "\n" if raw.endswith("\n") else ""
+    lines[line_no - 1] = raw.rstrip("\r\n") + f" (claimed: {by_ref}){eol}"
+    updated = "".join(lines)
+    probs = protocol.check_backlog(updated)
+    if probs:
+        return [f"{LABEL}: refused malformed claim: {p}" for p in probs]
+    path.write_text(updated, encoding="utf-8")
+    return []
+
+
+def in_flight(root, base=None, git=None, gh=None):
+    """Check unmerged branches, linked worktrees, and open PRs for run artifacts."""
+    root = Path(root).resolve()
+    git = git or cli.runner("git")
+    gh = gh or cli.runner("gh")
+    result = {
+        "base": None,
+        "branches": [],
+        "worktrees": [],
+        "prs": [],
+        "prs_status": "not-run",
+        "branches_status": "ok",
+        "status": "nothing-matched",
+    }
+    if base is None:
+        for candidate in ("origin/main", "main"):
+            try:
+                git(["-C", str(root), "rev-parse", "--verify", candidate])
+                base = candidate
+                break
+            except cli.CLI_FAILURES:
+                continue
+    result["base"] = base
+    if base is None:
+        result["branches_status"] = "unavailable: no base ref found (origin/main or main)"
+    else:
+        try:
+            br_out = git(["-C", str(root), "branch", "-a", "--no-merged", base,
+                          "--format=%(refname:short)"]).stdout
+            for br in (b.strip() for b in br_out.splitlines() if b.strip()):
+                if br == "HEAD" or br.endswith("/HEAD"):
+                    continue
+                try:
+                    diff = git(["-C", str(root), "diff", "--name-only",
+                                f"{base}...{br}", "--", "docs/features", "docs/fixes"]).stdout
+                    paths = [p.strip() for p in diff.splitlines() if p.strip()]
+                    if paths:
+                        result["branches"].append({"branch": br, "paths": paths})
+                except cli.CLI_FAILURES:
+                    continue
+        except cli.CLI_FAILURES as err:
+            result["branches_status"] = f"unavailable: {cli.detail(err)}"
+    try:
+        wt_out = git(["-C", str(root), "worktree", "list", "--porcelain"]).stdout
+        for wt in reap_worktrees.parse_worktrees(wt_out):
+            wt_path = Path(wt["path"])
+            if wt_path.resolve() == root:
+                continue
+            found = []
+            for sub in ("docs/features", "docs/fixes"):
+                sub_dir = wt_path / sub
+                if sub_dir.is_dir():
+                    for child in sorted(sub_dir.iterdir()):
+                        if child.is_dir():
+                            found.append(f"{sub}/{child.name}")
+            if found:
+                result["worktrees"].append({
+                    "path": str(wt_path),
+                    "branch": wt.get("branch"),
+                    "runs": found,
+                })
+    except cli.CLI_FAILURES:
+        pass
+    try:
+        pr_out = gh(["pr", "list", "--state", "open", "--json",
+                     "number,title,headRefName,url"]).stdout
+        parsed = json.loads(pr_out or "[]")
+        result["prs"] = parsed if isinstance(parsed, list) else []
+        result["prs_status"] = "ok"
+    except (*cli.CLI_FAILURES, ValueError) as err:
+        result["prs_status"] = f"unavailable: {err}"
+    has_matches = bool(result["branches"] or result["worktrees"] or result["prs"])
+    incomplete = (result["branches_status"] != "ok" or result["prs_status"] != "ok")
+    if has_matches:
+        result["status"] = "matches-found"
+    elif incomplete:
+        result["status"] = "check-incomplete"
+    else:
+        result["status"] = "nothing-matched"
+    return result
+
+
+def next_item(run_dir):
+    """(model, problems): checked/total and ready unblocked work items."""
+    rdir = Path(run_dir).resolve()
+    bpath = protocol.breakdown_path(rdir)
+    if not bpath.is_file():
+        return None, [f"{LABEL}: missing {bpath.name} in {run_dir}"]
+    text, problem = cli.read_file(bpath, bpath.name, str)
+    if problem:
+        return None, [f"{LABEL}: {problem}"]
+    lines = text.splitlines()
+    rows = kp.breakdown_rows(lines)
+    items = []
+    done_keys = set()
+    all_keys = {}
+    for row in rows:
+        head = row["block"].splitlines()[0]
+        title = kp.row_title(head) or head.strip()
+        label = decompose_grade._label({"block": row["block"]})
+        wo = kp.row_work_order(head)
+        is_done = kp.row_done(head)
+        tracker = kp.row_tracker_issue(head)
+        entry = {
+            "line": row["lineno"],
+            "title": title,
+            "label": label or title,
+            "wo": wo,
+            "done": is_done,
+            "tracker": f"#{tracker}" if tracker else None,
+            "blockers": decompose_grade.blockers(row["block"]),
+        }
+        items.append(entry)
+        key_wo = wo.lower() if wo else None
+        key_title = title.lower()
+        all_keys[key_title] = is_done
+        if label:
+            all_keys[label.lower()] = is_done
+        if key_wo:
+            all_keys[key_wo] = is_done
+        if is_done:
+            done_keys.add(key_title)
+            if key_wo:
+                done_keys.add(key_wo)
+    ready = []
+    for item in items:
+        if item["done"]:
+            continue
+        unmet = []
+        for b in item["blockers"]:
+            bl = b.replace("`", "").strip().lower()
+            matched_done = any(
+                (bl == k or bl.startswith(k) or k.startswith(bl)) and v
+                for k, v in all_keys.items()
+            )
+            if not matched_done:
+                unmet.append(b)
+        if not unmet:
+            ready.append(item)
+        item["unmet_blockers"] = unmet
+    done_count, total_count = protocol.checkbox_progress(bpath)
+    return {
+        "file": bpath.name,
+        "done": done_count,
+        "total": total_count,
+        "complete": total_count > 0 and done_count == total_count,
+        "ready": ready,
+        "open": [i for i in items if not i["done"]],
+    }, []
+
+
+def _check_verification(rel, text, problems):
+    body = _strip_code(text)
+    results = [m.group(1).upper() for m in _RESULT_LINE.finditer(body)]
+    not_run = results.count("NOT RUN")
+    fails = results.count("FAIL")
+    not_ver_sec = _section_text(body, "Not verified") or ""
+    extra_not_ver = sum(1 for ln in not_ver_sec.splitlines()
+                        if _BULLET.match(ln) and ln.strip().lower() not in ("- none", "- none."))
+    summary = _section_text(body, "Summary")
+    if summary is None:
+        problems.append(f"{LABEL}: {rel}: missing '## Summary' section")
+        return
+    sum_low = summary.lower()
+    if (not_run > 0 or extra_not_ver > 0):
+        if "0 not run" in sum_low:
+            problems.append(f"{LABEL}: {rel}: ## Summary claims '0 NOT RUN' but {not_run} Result: NOT RUN and {extra_not_ver} Not verified item(s) exist")
+        if "not run" not in sum_low and "not verified" not in sum_low and "unknown" not in sum_low:
+            problems.append(f"{LABEL}: {rel}: ## Summary must disclose NOT RUN / unverified items ({not_run} NOT RUN, {extra_not_ver} Not verified)")
+    if fails > 0 and "fail" not in sum_low:
+        problems.append(f"{LABEL}: {rel}: ## Summary does not disclose {fails} Result: FAIL item(s)")
+
+
+def _check_prd(rel, fm, text, problems):
+    ux = fm.get("ux")
+    if ux not in ("required", "not-applicable"):
+        problems.append(f"{LABEL}: {rel}: frontmatter ux: must be 'required' or 'not-applicable' (got {ux!r})")
+    if ux == "not-applicable" and not fm.get("ux-reason"):
+        problems.append(f"{LABEL}: {rel}: ux: not-applicable requires ux-reason:")
+    body = _strip_code(text)
+    clar = _NEEDS_CLAR.findall(body)
+    if clar:
+        problems.append(f"{LABEL}: {rel}: {len(clar)} unresolved [NEEDS CLARIFICATION] marker(s)")
+    _check_criteria_format(rel, text, problems)
+    actors_sec = _section_text(body, "Actors")
+    stories_sec = _section_text(body, "User stories")
+    if actors_sec is not None and stories_sec is not None:
+        actors_low = actors_sec.lower()
+        for m in _AS_A_ACTOR.finditer(stories_sec):
+            actor = m.group(1).strip().lower()
+            first_word = actor.split()[0] if actor else ""
+            if actor and actor not in actors_low and first_word not in actors_low:
+                problems.append(f"{LABEL}: {rel}: user story actor {m.group(1).strip()!r} not listed in ## Actors")
+
+
+def _check_defect(rel, fm, text, problems):
+    re_entry = fm.get("re-entry")
+    if re_entry not in ("implement", "architect"):
+        problems.append(f"{LABEL}: {rel}: frontmatter re-entry: must be 'implement' or 'architect' (got {re_entry!r})")
+        return
+    work_sec = _section_text(text, "Work items")
+    _, total = protocol.checkbox_progress(Path(rel)) if False else (0, 0)
+    unfenced_lines = [ln for _, ln in kp.unfenced(text.splitlines())]
+    boxes = sum(1 for ln in unfenced_lines if protocol._CHECKBOX.match(ln + "\n"))
+    if re_entry == "implement" and boxes == 0:
+        problems.append(f"{LABEL}: {rel}: re-entry: implement requires at least one unfenced checkbox")
+    if re_entry == "architect" and work_sec is not None:
+        sec_boxes = sum(1 for _, ln in kp.unfenced(work_sec.splitlines())
+                        if protocol._CHECKBOX.match(ln + "\n"))
+        if sec_boxes > 0:
+            problems.append(f"{LABEL}: {rel}: re-entry: architect must not keep inline checkboxes in ## Work items")
+
+
+def _check_review(rel, fm, text, problems):
+    raw_lenses = fm.get("lenses-ran", "")
+    lenses_str = str(raw_lenses).lower()
+    if not raw_lenses:
+        problems.append(f"{LABEL}: {rel}: frontmatter missing lenses-ran:")
+    else:
+        for lens in _REVIEW_LENSES:
+            if lens not in lenses_str:
+                problems.append(f"{LABEL}: {rel}: lenses-ran missing {lens!r}")
+    body = _strip_code(text)
+    if _section_text(body, "Verdict") is None:
+        problems.append(f"{LABEL}: {rel}: missing '## Verdict' section")
+    for line in body.splitlines():
+        if re.match(r"^###\s+Critical\b", line, re.IGNORECASE):
+            if not re.search(r"\b(fixed|resolved|addressed)\b", line, re.IGNORECASE):
+                problems.append(f"{LABEL}: {rel}: unresolved critical finding heading: {line.strip()}")
+
+
+def _check_release(rel, fm, text, problems):
+    outcome = fm.get("outcome")
+    if outcome is not None and outcome not in protocol.SHIP_OUTCOMES:
+        problems.append(f"{LABEL}: {rel}: invalid outcome: {outcome!r} (expected {', '.join(protocol.SHIP_OUTCOMES)})")
+    if outcome == "prepared" and not fm.get("pending-merge"):
+        problems.append(f"{LABEL}: {rel}: outcome: prepared requires pending-merge:")
+    body = _strip_code(text)
+    if not _DOOR_LINE.search(body):
+        problems.append(f"{LABEL}: {rel}: missing 'Door: one-way | two-way'")
+    if "blast radius:" not in body.lower():
+        problems.append(f"{LABEL}: {rel}: missing 'Blast radius:'")
+
+
+def _is_iso_date(val):
+    if not isinstance(val, str) or len(val) != 10:
+        return False
+    try:
+        datetime.date.fromisoformat(val)
+        return True
+    except ValueError:
+        return False
+
+
+def _check_retro(rel, fm, text, problems):
+    count = fm.get("users-observed")
+    if not protocol._retro_populated(Path(rel).parent):
+        problems.append(
+            f"{LABEL}: {rel}: retro.md population line incomplete or invalid"
+            " (need non-negative integer users-observed: and non-placeholder signal-source:)"
+        )
+    if count == "0":
+        body = _strip_code(text)
+        for m in _SIGNAL_STRENGTH.finditer(body):
+            if m.group(1).lower() != "unobserved":
+                problems.append(f"{LABEL}: {rel}: users-observed: 0 requires Signal strength: unobserved (got {m.group(1)!r})")
+
+
+def _check_autorun_brief(path, rel, fm, text, problems):
+    rdir = Path(path).parent
+    ladder = [s for s, _ in protocol.stage_states(rdir)]
+    stop_after = fm.get("stop-after") if fm else None
+    if not stop_after:
+        m = _STOP_AFTER_LINE.search(_strip_code(text))
+        stop_after = m.group(1).lower() if m else None
+    if stop_after and stop_after not in ladder:
+        problems.append(f"{LABEL}: {rel}: stop-after: {stop_after!r} is not on this run's ladder ({', '.join(ladder)})")
+    op_val = fm.get("operate") if fm else None
+    if op_val is None:
+        m = _OPERATE_LINE.search(_strip_code(text))
+        op_val = m.group(1).strip() if m else None
+    if isinstance(op_val, str) and op_val:
+        low = op_val.lower()
+        if not (low == "skip" or low.startswith(("wait:", "minimum-signal:", "wait ", "minimum "))):
+            problems.append(f"{LABEL}: {rel}: operate: must be 'skip', 'wait: <N days>', or 'minimum-signal: <what>' (got {op_val!r})")
+
+
+_ARCH_SECTIONS = ("Approach", "Existing system", "Components",
+                  "Decisions & alternatives", "Assumptions", "Acceptance criteria")
+# Sections that are either a fully filled table or the single word "none".
+_FILLED_TABLES = {"Assumptions": 2}
+_LINE_CITATION = re.compile(r":(\d+)(?:-(\d+))?$")
+_MIN_QUOTE = 8
+_ARCH_WORD_BUDGET = 1500
+_CELL_SEPARATOR = re.compile(r"(?<!\\)\|")
+_NEW_REPOSITORY = "none: new repository"
+_EVIDENCE_SPAN = re.compile(r"`([^`]+)`")
+_CRITERION_ID = re.compile(r"^\*\*(AC-\d+):?\*\*:?\s*(.*)$")
+_WHEN_THEN = re.compile(r"\bWHEN\b.+\bTHEN\b", re.IGNORECASE)
+_COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
+_CITED_TOKEN = re.compile(r"^(\S+?):\d+(?:-\d+)?$")
+
+
+def _criteria_items(text):
+    """`## Success criteria` list items, wrapped lines joined, checkbox dropped."""
+    items = []
+    section = _section_text(_COMMENT.sub("", text), "Success criteria") or ""
+    open_item = False
+    for _, line in kp.unfenced(section.splitlines()):
+        match = _LIST_ITEM.match(line)
+        if match and not line[:1].isspace():
+            items.append(re.sub(r"^\[[ xX]\]\s*", "", match.group(1)).strip())
+            open_item = True
+        elif open_item and line.strip() and not match and not line.startswith("#"):
+            items[-1] = f"{items[-1]} {line.strip()}"
+        else:
+            open_item = False
+    return items
+
+
+def _check_criteria_format(rel, text, problems):
+    seen = set()
+    items = _criteria_items(text)
+    if not items:
+        problems.append(f"{LABEL}: {rel}: no AC-n success criteria under '## Success criteria'")
+    for item in items:
+        match = _CRITERION_ID.match(item)
+        if not match:
+            problems.append(f"{LABEL}: {rel}: success criterion {item[:60]!r} has no AC-n ID")
+            continue
+        cid, body = match.groups()
+        if cid in seen:
+            problems.append(f"{LABEL}: {rel}: {cid} is used twice")
+        seen.add(cid)
+        if not _WHEN_THEN.search(body):
+            problems.append(f"{LABEL}: {rel}: {cid} is not written as WHEN ... THEN")
+
+
+def _table_rows(section):
+    """Cell lists of a markdown table's lines, header first, separator dropped."""
+    rows = []
+    for line in section.splitlines():
+        line = line.strip()
+        if not line.startswith("|") or not line.strip("|-: "):
+            continue
+        rows.append([c.strip() for c in _CELL_SEPARATOR.split(line.strip("|"))])
+    return rows
+
+
+def _repo_root(path):
+    for parent in path.resolve().parents:
+        if (parent / ".git").exists():
+            return parent
+    return None
+
+
+def _unwrap(cell):
+    """CELL without the code-span backticks around it; its own backticks stay."""
+    cell = cell.strip()
+    fence = len(cell) - len(cell.lstrip("`"))
+    if fence and cell.endswith("`" * fence) and len(cell) > 2 * fence:
+        return cell[fence:-fence]
+    return cell
+
+
+def _cited_file(token):
+    """The path TOKEN claims to cite (`path:line`, or a bare repo path), else None."""
+    match = _CITED_TOKEN.match(token)
+    if match and "://" not in token and ("/" in token or "." in match.group(1)
+                                          or match.group(1)[:1].isupper()):
+        return match.group(1)
+    return kp.repo_path(token)
+
+
+def _inside(root, target):
+    return target.resolve().is_relative_to(root.resolve())
+
+
+def _check_citation(root, rel, token, quote, problems):
+    """A cited repo path must exist; a cited file needs a line and that line's text."""
+    relative = _cited_file(token)
+    if relative is None:
+        return
+    unresolved = f"{LABEL}: {rel}: evidence {token!r} does not resolve from the repo root"
+    cited = _LINE_CITATION.search(token)
+    target = None if root is None else root / relative
+    if target is not None and not (target.exists() and _inside(root, target)):
+        problems.append(unresolved)
+        return
+    if relative.endswith("/"):
+        return
+    if not cited:
+        problems.append(f"{LABEL}: {rel}: evidence {token!r} needs a :line (use a command to claim only existence)")
+        return
+    wanted = " ".join(_unwrap(quote).replace("\\|", "|").split())
+    if not wanted:
+        problems.append(f"{LABEL}: {rel}: quote for {token!r} is empty")
+        return
+    if target is None:
+        return
+    text, problem = cli.read_file(target, relative, str) if target.is_file() else (None, None)
+    lines = [] if problem or text is None else text.splitlines()
+    first, last = int(cited.group(1)), int(cited.group(2) or cited.group(1))
+    if not 1 <= first <= last <= len(lines):
+        problems.append(unresolved)
+        return
+    actual = " ".join(" ".join(lines[first - 1:last]).split())
+    if wanted not in actual or (len(wanted) < _MIN_QUOTE and wanted != actual):
+        problems.append(f"{LABEL}: {rel}: quote for {token!r} is not on that line")
+
+
+def _check_evidence(path, rel, section, problems):
+    if section.strip().strip("`").rstrip(".").lower() == _NEW_REPOSITORY:
+        return
+    rows = _table_rows(section)
+    if len(rows) < 2:
+        problems.append(f"{LABEL}: {rel}: Existing system has no evidence table (or '{_NEW_REPOSITORY}')")
+        return
+    header = [c.lower() for c in rows[0]]
+    root = _repo_root(path)
+
+    def cell(row, name):
+        at = header.index(name) if name in header else len(row)
+        return row[at] if at < len(row) else ""
+
+    for row in rows[1:]:
+        tokens = _EVIDENCE_SPAN.findall(cell(row, "evidence"))
+        if not tokens:
+            problems.append(f"{LABEL}: {rel}: Existing system row {row[0]!r} has no evidence")
+        for token in tokens:
+            _check_citation(root, rel, token, cell(row, "quote"), problems)
+
+
+def _check_filled_table(rel, name, width, section, problems):
+    if re.fullmatch(r"(?:-\s*)?none\b(?:\s*[.—–:-][^\n|]*)?", section.strip(), re.IGNORECASE):
+        return
+    rows = _table_rows(section)
+    if len(rows) < 2:
+        problems.append(f"{LABEL}: {rel}: {name} needs a table or 'none'")
+    for row in rows[1:]:
+        if len(row) < width or not all(row[:width]):
+            problems.append(f"{LABEL}: {rel}: {name} row {row[0]!r} has an empty cell")
+
+
+def _names(text, component):
+    plain = component.replace("`", "").lower()
+    return bool(re.search(rf"(?<!\w){re.escape(plain)}(?!\w)", text.replace("`", "").lower()))
+
+
+def _check_interface_tables(rel, section, problems):
+    for block in re.split(r"^###[ \t]+", section, flags=re.MULTILINE)[1:]:
+        name, _, body = block.partition("\n")
+        if len(_table_rows(body)) < 2:
+            problems.append(f"{LABEL}: {rel}: interface {name.strip()!r} has no condition table")
+
+
+def _criterion_ids(path):
+    """The AC-n IDs of the sibling prd.md, in order; empty when it numbers none."""
+    prd = path.parent / "prd.md"
+    if not prd.is_file():
+        return []
+    text, problem = cli.read_file(prd, prd.name, str)
+    if problem or text is None:
+        return []
+    return [m.group(1) for m in map(_CRITERION_ID.match, _criteria_items(text)) if m]
+
+
+def _check_traced(path, rel, text, gap, problems):
+    """Report each PRD criterion TEXT never names; GAP says what that means."""
+    for cid in _criterion_ids(path):
+        if not re.search(rf"\b{cid}\b", text):
+            problems.append(f"{LABEL}: {rel}: {cid} {gap}")
+
+
+def _check_design_criteria(path, rel, section, components, problems):
+    """Every AC-n of the sibling prd.md (or defect.md) has a faithful, filled row."""
+    source = next((s for s in (path.parent / "prd.md", path.parent / "defect.md") if s.is_file()), None)
+    if source is None:
+        return
+    text, problem = cli.read_file(source, source.name, str)
+    if problem or text is None:
+        problems.append(f"{LABEL}: {problem or f'missing {source.name}'}")
+        return
+    wanted = [m.groups() for m in map(_CRITERION_ID.match, _criteria_items(text)) if m]
+    if not wanted:
+        return
+    rows = _table_rows(section)
+    header = [c.lower() for c in rows[0]] if rows else []
+    columns = ("id", "component", "check")
+    if any(c not in header for c in columns):
+        problems.append(f"{LABEL}: {rel}: Acceptance criteria table needs ID, Component and Check columns")
+        return
+    at = [header.index(c) for c in columns]
+    found = {}
+    known = {cid for cid, _ in wanted}
+    declared = [b.partition("\n")[0].strip()
+                for b in re.split(r"^###[ \t]+", components, flags=re.MULTILINE)[1:]]
+    for row in rows[1:]:
+        cells = [row[i] if i < len(row) else "" for i in at]
+        cid = cells[0].strip("*`: ")
+        if cid not in known:
+            problems.append(f"{LABEL}: {rel}: {cid} is not in {source.name}")
+        elif cid in found:
+            problems.append(f"{LABEL}: {rel}: {cid} has more than one row")
+        elif cells[1] and not any(_names(cells[1], name) for name in declared):
+            problems.append(f"{LABEL}: {rel}: {cid} names no component of this design")
+        found[cid] = cells[1:]
+    for cid, _ in wanted:
+        if cid not in found:
+            problems.append(f"{LABEL}: {rel}: {cid} has no row in '## Acceptance criteria'")
+        elif not all(found[cid]):
+            problems.append(f"{LABEL}: {rel}: {cid} has an empty Component or Check")
+
+
+def _check_component_files(rel, section, problems):
+    blocks = re.split(r"^###[ \t]+", section, flags=re.MULTILINE)[1:]
+    if not blocks:
+        problems.append(f"{LABEL}: {rel}: '## Components' names no '### <component>'")
+    for block in blocks:
+        name, _, body = block.partition("\n")
+        if not re.search(r"^\s*-\s*\**Files:\**[ \t]*(?:\S|\n\s+-\s*\S)", body, re.MULTILINE):
+            problems.append(f"{LABEL}: {rel}: component {name.strip()!r} has no 'Files:' line")
+
+
+def _check_architecture(path, rel, fm, text, problems):
+    clar = _NEEDS_CLAR.findall(_strip_code(text))
+    if clar:
+        problems.append(f"{LABEL}: {rel}: {len(clar)} unresolved [NEEDS CLARIFICATION] marker(s)")
+    sib_prd = path.parent / "prd.md"
+    if sib_prd.is_file() and (protocol.read_frontmatter(sib_prd) or {}).get("ux") == "not-applicable":
+        if not fm.get("ux"):
+            problems.append(f"{LABEL}: {rel}: sibling prd.md has ux: not-applicable — echo rationale in ux: frontmatter")
+    # Fenced blocks are dropped; code spans stay, since a cell may be only `path:line`.
+    lines = text.splitlines()
+    end = protocol.frontmatter_end(lines)
+    if end is not None:
+        lines = lines[end + 1:]
+    body = "\n".join(line for _, line in kp.unfenced(lines))
+    # Comments go, except inside table rows, where a quote may contain one.
+    body = re.sub(r"<!--.*?-->",
+                  lambda m: m.group(0) if body[body.rfind("\n", 0, m.start()) + 1:].startswith("|") else "",
+                  body, flags=re.DOTALL)
+    sections = {name: _section_text(body, name) for name in _ARCH_SECTIONS}
+    for name, section in sections.items():
+        if section is None:
+            problems.append(f"{LABEL}: {rel}: architecture.md missing '## {name}' section")
+    if sections["Existing system"] is not None:
+        _check_evidence(path, rel, sections["Existing system"], problems)
+    if sections["Components"] is not None:
+        _check_component_files(rel, sections["Components"], problems)
+    if sections["Acceptance criteria"] is not None:
+        _check_design_criteria(path, rel, sections["Acceptance criteria"],
+                               sections["Components"] or "", problems)
+    for name, width in _FILLED_TABLES.items():
+        if sections[name] is not None:
+            _check_filled_table(rel, name, width, sections[name], problems)
+    _check_interface_tables(rel, _section_text(body, "Interfaces & contracts") or "", problems)
+    words = sum(1 for line in body.splitlines() if not line.lstrip().startswith("|")
+                for token in line.split() if any(ch.isalnum() for ch in token))
+    if words > _ARCH_WORD_BUDGET and not fm.get("over-budget"):
+        problems.append(
+            f"{LABEL}: {rel}: {words} words is over the {_ARCH_WORD_BUDGET}-word budget — "
+            "cut it, or add over-budget: <reason> to the frontmatter")
+
+
+def check_artifact(path):
+    """(problems, exit_code) validating a single stage artifact or autorun-brief.md."""
+    p = Path(path)
+    rel = p.as_posix()
+    text, problem = cli.read_file(p, rel, str)
+    if problem:
+        return [f"{LABEL}: {problem}"], 2
+    if text is None:
+        return [f"{LABEL}: missing {rel}"], 2
+    name = p.name
+    problems = []
+    fm = protocol.parse_frontmatter(text)
+    if name == "autorun-brief.md":
+        _check_autorun_brief(p, rel, fm, text, problems)
+        return problems, (1 if problems else 0)
+    if fm is None:
+        return [f"{LABEL}: {rel}: missing frontmatter block"], 1
+    for key in protocol._repeated_keys(text):
+        problems.append(f"{LABEL}: {rel}: frontmatter repeats key {key!r}")
+    for key in ("stage", "run", "date"):
+        val = fm.get(key)
+        if not val:
+            problems.append(f"{LABEL}: {rel}: frontmatter missing {key}:")
+    if fm.get("date") and isinstance(fm["date"], str) and not _is_iso_date(fm["date"]):
+        problems.append(f"{LABEL}: {rel}: frontmatter date: must be YYYY-MM-DD (got {fm['date']!r})")
+    if name in _FILE_STAGE and fm.get("stage") and fm["stage"] != _FILE_STAGE[name]:
+        problems.append(f"{LABEL}: {rel}: frontmatter stage: is {fm['stage']!r}, expected {_FILE_STAGE[name]!r}")
+    if fm.get("run") and isinstance(fm["run"], str) and not protocol._BACKLOG_RUN_REF.fullmatch(fm["run"]):
+        problems.append(f"{LABEL}: {rel}: frontmatter run: {fm['run']!r} is not product | feature:<slug> | maintenance:<slug>")
+    body = _strip_code(text)
+    slots = _SLOT.findall(body)
+    if slots:
+        problems.append(f"{LABEL}: {rel}: {len(slots)} unfilled template placeholder(s) (first: {slots[0]})")
+    if name == "prd.md":
+        _check_prd(rel, fm, text, problems)
+    elif name == "defect.md":
+        _check_defect(rel, fm, text, problems)
+    elif name == "architecture.md":
+        _check_architecture(p, rel, fm, text, problems)
+    elif name == "verification.md":
+        _check_verification(rel, text, problems)
+        _check_traced(p, rel, _COMMENT.sub("", text), "has no evidence", problems)
+    elif name == "breakdown.md":
+        accepts = " ".join(decompose_grade.accept_text(row["block"]) or ""
+                           for row in kp.breakdown_rows(text.splitlines()))
+        _check_traced(p, rel, accepts, "is on no Accept line", problems)
+    elif name == "review.md":
+        _check_review(rel, fm, text, problems)
+    elif name == "release.md":
+        _check_release(rel, fm, text, problems)
+    elif name == "retro.md":
+        _check_retro(rel, fm, text, problems)
+    return problems, (1 if problems else 0)
+
+
+def criteria(run_dir):
+    """(model, problems): extract verification criteria from prd/defect + breakdown."""
+    rdir = Path(run_dir).resolve()
+    if not rdir.is_dir():
+        return None, [f"{LABEL}: run directory {run_dir} does not exist"]
+    prd_criteria = []
+    ux_required = False
+    prd = rdir / "prd.md"
+    defect = rdir / "defect.md"
+    if prd.is_file():
+        text, _ = cli.read_file(prd, "prd.md", str)
+        if text:
+            fm = protocol.parse_frontmatter(text) or {}
+            ux_required = fm.get("ux") == "required"
+            prd_criteria.extend(_criteria_items(text))
+    elif defect.is_file():
+        text, _ = cli.read_file(defect, "defect.md", str)
+        if text:
+            sec = _section_text(text, "Reproduction") or ""
+            for _, ln in kp.unfenced(sec.splitlines()):
+                m = _LIST_ITEM.match(ln)
+                if m:
+                    prd_criteria.append(m.group(1).strip())
+    accept_items = []
+    bpath = protocol.breakdown_path(rdir)
+    if bpath.is_file():
+        text, _ = cli.read_file(bpath, bpath.name, str)
+        if text:
+            for row in kp.breakdown_rows(text.splitlines()):
+                acc = decompose_grade.accept_text(row["block"])
+                if acc:
+                    head = row["block"].splitlines()[0]
+                    title = kp.row_title(head) or head.strip()
+                    accept_items.append({"item": title, "accept": acc})
+    return {
+        "run_dir": str(rdir),
+        "ux_required": ux_required,
+        "success_criteria": prd_criteria,
+        "accept_criteria": accept_items,
+    }, []
+
+
+def assumptions(run_dir):
+    """(model, problems): aggregate frontmatter assumptions + provisional ADRs."""
+    rdir = Path(run_dir).resolve()
+    if not rdir.is_dir():
+        return None, [f"{LABEL}: run directory {run_dir} does not exist"]
+    entries = []
+    for name in protocol.RUN_ARTIFACTS:
+        p = rdir / name
+        if not p.is_file():
+            continue
+        fm = protocol.read_frontmatter(p) or {}
+        val = fm.get("assumptions")
+        if val:
+            entries.append({"artifact": name, "assumptions": val})
+    repo_root = _find_repo_root(rdir)
+    records, _ = kp.adr_records(repo_root)
+    prov_adrs = [
+        {"id": f"ADR-{rec['number']}", "file": rec["path"].relative_to(repo_root).as_posix(),
+         "title": rec["title"]}
+        for rec in sorted(records, key=lambda r: int(r["number"]))
+        if rec["standing"] == "provisional"
+    ]
+    return {"run_dir": str(rdir), "assumptions": entries, "provisional_adrs": prov_adrs}, []
+
+
+def compact_plan(run_dir, git=None):
+    """(model, problems): plan compaction for a finished feature/fix run."""
+    rdir = Path(run_dir).resolve()
+    if not rdir.is_dir():
+        return None, [f"{LABEL}: run directory {run_dir} does not exist"]
+    repo_root = _find_repo_root(rdir)
+    rel_dir = rdir.relative_to(repo_root).as_posix()
+    if rel_dir == "docs":
+        return None, [f"{LABEL}: refusing to compact product run (docs/)"]
+    retro = rdir / "retro.md"
+    if not retro.is_file():
+        return None, [f"{LABEL}: {rel_dir}/retro.md does not exist — run must be complete before compacting"]
+    ok_git, git_probs = _git_clean_artifact(repo_root, f"{rel_dir}/retro.md", git=git)
+    if not ok_git:
+        return None, git_probs
+    keep = {protocol.COMPACTED_SUMMARY}
+    prd = rdir / "prd.md"
+    if prd.is_file() and (protocol.read_frontmatter(prd) or {}).get("id"):
+        keep.add("prd.md")
+    bd = rdir / "breakdown.md"
+    if bd.is_file():
+        text, _ = cli.read_file(bd, f"{rel_dir}/breakdown.md", str)
+        if text and any(kp.row_work_order(row["block"].splitlines()[0])
+                        for row in kp.breakdown_rows(text.splitlines())):
+            keep.add("breakdown.md")
+    present = sorted(p.name for p in rdir.iterdir() if p.is_file())
+    remove = [name for name in present if name not in keep]
+    inbound = []
+    for doc in sorted(repo_root.rglob("*.md")):
+        if rdir in doc.parents or doc.parent == rdir or ".git" in doc.parts:
+            continue
+        doc_rel = doc.relative_to(repo_root).as_posix()
+        text, prob = cli.read_file(doc, doc_rel, str)
+        if prob or not text:
+            continue
+        for target in kp.local_link_targets(text):
+            resolved = kp.resolve_link(repo_root, doc, target)
+            if resolved is not None and resolved.parent == rdir and resolved.name in remove:
+                inbound.append({"from": doc_rel, "target": target, "file": resolved.name})
+    return {
+        "run_dir": rel_dir,
+        "keep": sorted(keep),
+        "remove": remove,
+        "inbound_links": inbound,
+    }, []
+
+
+def _emit(model, as_json, printer):
+    if as_json:
+        print(json.dumps(model, indent=2))
+    else:
+        printer(model)
+
+
+def main(argv):
+    """`python3 tools/pipeline.py <subcommand> ...` — executable pipeline protocol helper."""
+    if not argv or argv[0] in ("-h", "--help"):
+        print(USAGE)
+        return 0 if argv else 2
+    cmd, rest = argv[0], list(argv[1:])
+    as_json = "--json" in rest
+    if as_json:
+        rest.remove("--json")
+
+    if cmd == "orient":
+        run_arg = None
+        awaiting_retro = "--awaiting-retro" in rest
+        if awaiting_retro:
+            rest.remove("--awaiting-retro")
+        if "--run" in rest:
+            idx = rest.index("--run")
+            if idx + 1 >= len(rest):
+                print(USAGE)
+                return 2
+            run_arg = rest[idx + 1]
+            del rest[idx:idx + 2]
+        if len(rest) > 1:
+            print(USAGE)
+            return 2
+        root = rest[0] if rest else "."
+        model, problems = orient(root, run_arg=run_arg, awaiting_retro=awaiting_retro)
+        if model is None:
+            return cli.report(LABEL, problems)
+        _emit(model, as_json, _print_orient)
+        if problems:
+            return cli.report(LABEL, problems)
+        return 0
+
+    if cmd == "gate":
+        if len(rest) != 2:
+            print(USAGE)
+            return 2
+        model, problems = gate(rest[0], rest[1])
+        if as_json and model is not None:
+            model["problems"] = problems
+            print(json.dumps(model, indent=2))
+            return 0 if not problems else 1
+        if not problems:
+            print(f"{LABEL}: gate ok for {rest[1]}")
+        return cli.report(LABEL, problems)
+
+    if cmd == "boundary":
+        if len(rest) != 2:
+            print(USAGE)
+            return 2
+        model, problems = boundary(rest[0], rest[1])
+        if as_json and model is not None:
+            model["problems"] = problems
+            print(json.dumps(model, indent=2))
+            return 0 if not problems else 1
+        if not problems and model:
+            print(f"{LABEL}: {rest[1]} {model['status']} ({model['artifact']})")
+        return cli.report(LABEL, problems)
+
+    if cmd == "backlog":
+        if not rest:
+            print(USAGE)
+            return 2
+        sub, args = rest[0], rest[1:]
+        if sub == "list":
+            root = args[0] if args else "."
+            model, _ = _backlog_list(root)
+            _emit(model, as_json, lambda m: [
+                print(f"L{s['line']}: {s['text']} (from: {s['origin']})")
+                for s in m["seeds"]
+            ] or print(f"{LABEL}: no unclaimed seeds"))
+            return 0
+        if sub == "check":
+            root = args[0] if args else "."
+            return cli.report(LABEL, _backlog_check(root))
+        if sub == "append":
+            origin, dedupe = None, False
+            if "--dedupe" in args:
+                dedupe = True
+                args.remove("--dedupe")
+            if "--from" in args:
+                i = args.index("--from")
+                if i + 1 >= len(args):
+                    print(USAGE)
+                    return 2
+                origin = args[i + 1]
+                del args[i:i + 2]
+            if not origin or len(args) not in (1, 2):
+                print(USAGE)
+                return 2
+            root, text = (".", args[0]) if len(args) == 1 else (args[0], args[1])
+            return cli.report(LABEL, _backlog_append(root, origin, text, dedupe=dedupe))
+        if sub == "claim":
+            line_no, by_ref = None, None
+            if "--line" in args:
+                i = args.index("--line")
+                if i + 1 >= len(args) or not args[i + 1].isdigit():
+                    print(USAGE)
+                    return 2
+                line_no = int(args[i + 1])
+                del args[i:i + 2]
+            if "--by" in args:
+                i = args.index("--by")
+                if i + 1 >= len(args):
+                    print(USAGE)
+                    return 2
+                by_ref = args[i + 1]
+                del args[i:i + 2]
+            if not line_no or not by_ref or len(args) > 1:
+                print(USAGE)
+                return 2
+            root = args[0] if args else "."
+            return cli.report(LABEL, _backlog_claim(root, line_no, by_ref))
+        print(USAGE)
+        return 2
+
+    if cmd == "in-flight":
+        base = None
+        if "--base" in rest:
+            i = rest.index("--base")
+            if i + 1 >= len(rest):
+                print(USAGE)
+                return 2
+            base = rest[i + 1]
+            del rest[i:i + 2]
+        if len(rest) > 1:
+            print(USAGE)
+            return 2
+        root = rest[0] if rest else "."
+        model = in_flight(root, base=base)
+        _emit(model, as_json, lambda m: (
+            print(f"{LABEL}: in-flight {m['status']} (branches: {len(m['branches'])} [{m['branches_status']}], "
+                  f"worktrees: {len(m['worktrees'])}, prs: {len(m['prs'])} [{m['prs_status']}])"),
+            [print(f"  branch {b['branch']}: {', '.join(b['paths'])}") for b in m["branches"]],
+            [print(f"  worktree {w['path']} ({w['branch']}): {', '.join(w['runs'])}") for w in m["worktrees"]],
+            [print(f"  pr #{p.get('number')}: {p.get('title')}") for p in m["prs"]],
+        ))
+        return 0 if model["status"] == "nothing-matched" else 1
+
+    if cmd == "next-item":
+        if len(rest) != 1:
+            print(USAGE)
+            return 2
+        model, problems = next_item(rest[0])
+        if problems:
+            return cli.report(LABEL, problems)
+        _emit(model, as_json, lambda m: (
+            print(f"{LABEL}: {m['file']}: {m['done']}/{m['total']} checked"
+                  + (" (complete)" if m["complete"] else "")),
+            [print(f"  READY L{i['line']}: {i['title']}"
+                   + (f" (tracker: {i['tracker']})" if i["tracker"] else ""))
+             for i in m["ready"]],
+        ))
+        return 0
+
+    if cmd == "check-artifact":
+        if len(rest) != 1:
+            print(USAGE)
+            return 2
+        problems, code = check_artifact(rest[0])
+        if as_json:
+            print(json.dumps({"path": rest[0], "ok": code == 0, "problems": problems}, indent=2))
+            return code
+        if code == 2:
+            for p in problems:
+                print(p)
+            return 2
+        return cli.report(LABEL, problems)
+
+    if cmd == "criteria":
+        if len(rest) != 1:
+            print(USAGE)
+            return 2
+        model, problems = criteria(rest[0])
+        if problems:
+            return cli.report(LABEL, problems)
+        _emit(model, as_json, lambda m: (
+            print(f"{LABEL}: ux_required={m['ux_required']}"),
+            [print(f"  success: {c}") for c in m["success_criteria"]],
+            [print(f"  accept [{a['item']}]: {a['accept']}") for a in m["accept_criteria"]],
+        ))
+        return 0
+
+    if cmd == "assumptions":
+        if len(rest) != 1:
+            print(USAGE)
+            return 2
+        model, problems = assumptions(rest[0])
+        if problems:
+            return cli.report(LABEL, problems)
+        _emit(model, as_json, lambda m: (
+            [print(f"  {a['artifact']}: {a['assumptions']}") for a in m["assumptions"]],
+            [print(f"  provisional {p['id']}: {p['title']} ({p['file']})") for p in m["provisional_adrs"]],
+        ))
+        return 0
+
+    if cmd == "compact-plan":
+        if len(rest) != 1:
+            print(USAGE)
+            return 2
+        model, problems = compact_plan(rest[0])
+        if problems:
+            return cli.report(LABEL, problems)
+        _emit(model, as_json, lambda m: (
+            print(f"{LABEL}: compact-plan {m['run_dir']}"),
+            print(f"  keep: {', '.join(m['keep'])}"),
+            print(f"  remove: {', '.join(m['remove'])}"),
+            [print(f"  inbound: {lnk['from']} -> {lnk['target']} ({lnk['file']})") for lnk in m["inbound_links"]],
+        ))
+        return 0
+
+    print(USAGE)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

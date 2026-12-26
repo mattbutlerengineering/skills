@@ -1,0 +1,854 @@
+#!/usr/bin/env python3
+"""automate-scan: read-only multi-CLI recon and automation inertness scanner.
+
+Reports git churn, instruction/hook/agent/skill/plugin/MCP/workflow surfaces
+across all 6 supported CLIs (claude, codex, agy, opencode, omp, grok),
+configured/installed CLI detection, inert agent files, broken subagent_type
+refs, missing hook/MCP binaries, malformed JSON/JSONC/TOML configs,
+Antigravity hooks.json/plugin.json traps, missing pi.skills paths, and
+Makefile/README target drift. Stdlib only, portable.
+"""
+import json
+import re
+import shlex
+import shutil
+import sys
+import tomllib
+from collections import Counter
+from pathlib import Path
+
+import cli
+import protocol
+
+LABEL = "automate-scan"
+SUPPORTED_CLIS = ("claude", "codex", "agy", "opencode", "omp", "grok")
+USAGE = f"{LABEL}: usage: python3 tools/automate_scan.py [root] [--cli <name|all>] [--json]"
+
+_BUILTIN_SUBAGENTS = {"explore", "plan", "general-purpose", "research", "self", "image-generator"}
+_SUBAGENT_RE = re.compile(r"""subagent_type["']?\s*[:=]\s*["']([A-Za-z0-9_:-]+)["']""")
+_MAKE_TARGET_DEF = re.compile(r"^([A-Za-z0-9_.-]+)\s*:(?!=)", re.MULTILINE)
+_MAKE_CALL = re.compile(r"\bmake\s+([A-Za-z0-9_.-]+)")
+_SHELL_BUILTINS = {"if", "then", "else", "fi", "for", "do", "done", "case", "esac",
+                   "echo", "printf", "test", "true", "false", "cd", "export", "set",
+                   "exit", "exec", "command", "sh", "bash", "zsh"}
+
+
+def _strip_jsonc_comments(text):
+    out = []
+    i = 0
+    n = len(text)
+    in_str = False
+    escape = False
+    while i < n:
+        ch = text[i]
+        nxt = text[i + 1] if i + 1 < n else ""
+        if in_str:
+            out.append(ch)
+            if escape:
+                escape = False
+            elif ch == "\\":
+                escape = True
+            elif ch == '"':
+                in_str = False
+            i += 1
+        elif ch == '"':
+            in_str = True
+            out.append(ch)
+            i += 1
+        elif ch == "/" and nxt == "/":
+            i += 2
+            while i < n and text[i] != "\n":
+                i += 1
+        elif ch == "/" and nxt == "*":
+            i += 2
+            while i + 1 < n and not (text[i] == "*" and text[i + 1] == "/"):
+                if text[i] == "\n":
+                    out.append("\n")
+                i += 1
+            if i + 1 >= n:
+                raise ValueError("unterminated block comment")
+            i += 2
+        else:
+            out.append(ch)
+            i += 1
+    return "".join(out)
+
+
+def _strip_jsonc_trailing_commas(text):
+    out = []
+    i = 0
+    n = len(text)
+    in_str = False
+    escape = False
+    while i < n:
+        ch = text[i]
+        if in_str:
+            out.append(ch)
+            if escape:
+                escape = False
+            elif ch == "\\":
+                escape = True
+            elif ch == '"':
+                in_str = False
+            i += 1
+        elif ch == '"':
+            in_str = True
+            out.append(ch)
+            i += 1
+        elif ch == ",":
+            j = i + 1
+            while j < n and text[j] in " \t\r\n":
+                j += 1
+            if j < n and text[j] in "}]":
+                i += 1
+                continue
+            out.append(ch)
+            i += 1
+        else:
+            out.append(ch)
+            i += 1
+    return "".join(out)
+
+
+def _parse_jsonc(text):
+    no_comments = _strip_jsonc_comments(text)
+    cleaned = _strip_jsonc_trailing_commas(no_comments)
+    return json.loads(cleaned)
+
+
+def _read_json(root, rel):
+    data, prob = cli.read_file(root / rel, rel, dict)
+    if prob:
+        return None, f"{LABEL}: {prob}"
+    return data, None
+
+
+def _read_jsonc(root, rel):
+    text, prob = cli.read_file(root / rel, rel, str)
+    if prob:
+        return None, f"{LABEL}: {prob}"
+    try:
+        data = _parse_jsonc(text)
+    except (ValueError, RecursionError) as err:
+        return None, f"{LABEL}: {rel} is not valid JSONC: {err}"
+    if not isinstance(data, dict):
+        return None, f"{LABEL}: {rel} must be a JSON object"
+    return data, None
+
+
+def _read_toml(root, rel):
+    text, prob = cli.read_file(root / rel, rel, str)
+    if prob:
+        return None, f"{LABEL}: {prob}"
+    try:
+        data = tomllib.loads(text)
+    except tomllib.TOMLDecodeError as err:
+        return None, f"{LABEL}: {rel} is not valid TOML: {err}"
+    return data, None
+
+
+def _peek_json_dict(path):
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else None
+    except (OSError, ValueError, UnicodeDecodeError):
+        return None
+
+
+def _glob_files(root, patterns):
+    items = []
+    for pat in patterns:
+        items.extend(
+            p.relative_to(root).as_posix()
+            for p in sorted(root.glob(pat))
+            if p.is_file()
+        )
+    return sorted(set(items))
+
+
+def _recon(root, git):
+    info = {"root": str(root.resolve()), "head": None, "top_churn": [], "unclaimed_seeds": 0}
+    try:
+        info["head"] = git(["-C", str(root), "rev-parse", "--short", "HEAD"]).stdout.strip()
+        log_out = git(["-C", str(root), "log", "-n", "50", "--name-only", "--pretty=format:"]).stdout
+        counter = Counter(ln.strip() for ln in log_out.splitlines() if ln.strip())
+        info["top_churn"] = [{"path": p, "commits": c} for p, c in counter.most_common(10)]
+    except cli.CLI_FAILURES:
+        pass
+    backlog = root / "docs" / "backlog.md"
+    if backlog.is_file():
+        text, prob = cli.read_file(backlog, "docs/backlog.md", str)
+        if not prob and text:
+            info["unclaimed_seeds"] = sum(
+                1 for e in protocol.parse_backlog(text) if e["claimed"] is None
+            )
+    return info
+
+
+def _surfaces(root):
+    found = {}
+    singles = (
+        "CLAUDE.md", "AGENTS.md", "GEMINI.md", "CONTEXT.md", "GLOSSARY.md",
+        ".mcp.json", "Makefile", ".agents/hooks.json", ".agents/mcp_config.json",
+        ".codex/config.toml", ".codex/hooks.json", "opencode.json", "opencode.jsonc",
+        ".claude-plugin/plugin.json", ".claude-plugin/marketplace.json",
+        ".antigravity-plugin/plugin.json", ".codex-plugin/plugin.json",
+        ".agents/plugins/marketplace.json",
+    )
+    found["files"] = [s for s in singles if (root / s).is_file()]
+    globs = (
+        ("rules", (".claude/rules/*.md", ".agents/rules/*.md")),
+        ("settings", (".claude/settings*.json",)),
+        ("agents", (".claude/agents/*.md", ".codex/agents/*", ".opencode/agents/*.md")),
+        ("workflows", (".github/workflows/*.yml", ".github/workflows/*.yaml")),
+        ("retros", ("docs/**/retro.md",)),
+        ("hook_configs", (".claude/settings*.json", ".agents/hooks.json",
+                          ".codex/hooks.json", ".codex/config.toml",
+                          ".opencode/plugins/*", ".pi/*", ".omp/*")),
+        ("skills", ("skills/*/SKILL.md", ".claude/skills/*/SKILL.md",
+                    ".agents/skills/*/SKILL.md", ".codex/skills/*/SKILL.md",
+                    ".opencode/skills/*/SKILL.md", ".pi/skills/*/SKILL.md",
+                    ".omp/skills/*/SKILL.md")),
+        ("plugins", (".claude-plugin/plugin.json", ".claude-plugin/marketplace.json",
+                     ".antigravity-plugin/plugin.json", ".codex-plugin/plugin.json",
+                     ".agents/plugins/marketplace.json", ".opencode/plugins/*")),
+    )
+    for key, patterns in globs:
+        found[key] = _glob_files(root, patterns)
+
+    mcp_configs = []
+    for rel in (".mcp.json", ".agents/mcp_config.json", ".codex/config.toml",
+                "opencode.json", "opencode.jsonc"):
+        if (root / rel).is_file():
+            mcp_configs.append(rel)
+    for rel in found["settings"]:
+        data = _peek_json_dict(root / rel)
+        if data is not None and "mcpServers" in data:
+            mcp_configs.append(rel)
+    found["mcp_configs"] = sorted(set(mcp_configs))
+
+    pkg = root / "package.json"
+    if pkg.is_file():
+        data = _peek_json_dict(pkg)
+        pi = data.get("pi") if data else None
+        if isinstance(pi, dict) and "skills" in pi:
+            found["plugins"] = sorted(set(found["plugins"] + ["package.json"]))
+    return found
+
+
+def _cli_surfaces(surfaces, files_set):
+    def pick(seq, prefixes):
+        return [x for x in seq if any(x == p or x.startswith(p) for p in prefixes)]
+
+    def existing(paths):
+        return [p for p in paths if p in files_set]
+
+    claude_s = {
+        "instructions": existing(["CLAUDE.md"]) + pick(surfaces["rules"], (".claude/rules/",)),
+        "hooks": list(surfaces["settings"]),
+        "agents": pick(surfaces["agents"], (".claude/agents/",)),
+        "skills": pick(surfaces["skills"], (".claude/skills/",)),
+        "plugins": existing([".claude-plugin/plugin.json", ".claude-plugin/marketplace.json"]),
+        "mcp": existing([".mcp.json"]) + [s for s in surfaces["settings"] if s in surfaces["mcp_configs"]],
+    }
+    codex_s = {
+        "instructions": existing(["AGENTS.md"]),
+        "hooks": existing([".codex/hooks.json", ".codex/config.toml"]),
+        "agents": pick(surfaces["agents"], (".codex/agents/",)),
+        "skills": pick(surfaces["skills"], (".codex/skills/",)),
+        "plugins": existing([".codex-plugin/plugin.json", ".agents/plugins/marketplace.json"]),
+        "mcp": existing([".codex/config.toml"]),
+    }
+    agy_s = {
+        "instructions": existing(["GEMINI.md"]) + pick(surfaces["rules"], (".agents/rules/",)),
+        "hooks": existing([".agents/hooks.json"]),
+        "agents": [],
+        "skills": pick(surfaces["skills"], (".agents/skills/",)),
+        "plugins": existing([".antigravity-plugin/plugin.json"]),
+        "mcp": existing([".agents/mcp_config.json"]),
+    }
+    opencode_s = {
+        "instructions": existing(["AGENTS.md"]),
+        "hooks": pick(surfaces["hook_configs"], (".opencode/plugins/",)),
+        "agents": pick(surfaces["agents"], (".opencode/agents/",)),
+        "skills": pick(surfaces["skills"], (".opencode/skills/",)),
+        "plugins": pick(surfaces["plugins"], (".opencode/plugins/",)),
+        "mcp": existing(["opencode.json", "opencode.jsonc"]),
+    }
+    omp_s = {
+        "instructions": existing(["AGENTS.md"]),
+        "hooks": pick(surfaces["hook_configs"], (".pi/", ".omp/")),
+        "agents": [],
+        "skills": pick(surfaces["skills"], (".pi/skills/", ".omp/skills/")),
+        "plugins": [p for p in surfaces["plugins"] if p == "package.json"],
+        "mcp": [],
+    }
+    grok_s = {
+        "instructions": existing(["AGENTS.md", "CLAUDE.md"]),
+        "hooks": [],
+        "agents": [],
+        "skills": [],
+        "plugins": existing([".claude-plugin/plugin.json", ".claude-plugin/marketplace.json"]),
+        "mcp": [],
+    }
+    # AGENTS.md/CLAUDE.md are shared instruction files; determine "configured"
+    # from CLI-specific surfaces for codex/opencode/omp/grok when appropriate.
+    all_map = {
+        "claude": claude_s,
+        "codex": codex_s,
+        "agy": agy_s,
+        "opencode": opencode_s,
+        "omp": omp_s,
+        "grok": grok_s,
+    }
+    return all_map
+
+
+def _detect_clis(surfaces, which, target_cli):
+    files_set = set(surfaces["files"])
+    per_cli = _cli_surfaces(surfaces, files_set)
+    selected = SUPPORTED_CLIS if target_cli == "all" else (target_cli,)
+    out = {}
+    for name in selected:
+        cs = per_cli[name]
+        if name in ("codex", "opencode", "omp"):
+            configured = any(bool(cs[k]) for k in ("hooks", "agents", "skills", "plugins", "mcp"))
+        elif name == "grok":
+            configured = bool(cs["plugins"])
+        else:
+            configured = any(bool(v) for v in cs.values())
+        out[name] = {
+            "installed": bool(which(name)),
+            "configured": configured,
+            "surfaces": cs,
+        }
+    return out
+
+
+def _extract_hook_commands(obj):
+    cmds = []
+    if isinstance(obj, dict):
+        if obj.get("type") == "command" and isinstance(obj.get("command"), str):
+            cmds.append(obj["command"])
+        for v in obj.values():
+            cmds.extend(_extract_hook_commands(v))
+    elif isinstance(obj, list):
+        for item in obj:
+            cmds.extend(_extract_hook_commands(item))
+    return cmds
+
+
+def _check_command(root, rel, cmd, which, problems, kind="hook"):
+    if isinstance(cmd, list):
+        tokens = [str(t) for t in cmd if str(t).strip()]
+    elif isinstance(cmd, str):
+        try:
+            tokens = shlex.split(cmd)
+        except ValueError:
+            return
+    else:
+        return
+    head = next((t for t in tokens if "=" not in t), None)
+    if not head or head in _SHELL_BUILTINS or head.startswith("$"):
+        return
+    if "/" in head:
+        candidate = Path(head) if Path(head).is_absolute() else (root / head)
+        if not candidate.exists():
+            problems.append(f"{LABEL}: {rel} {kind} command targets missing path '{head}'")
+    elif not which(head):
+        problems.append(f"{LABEL}: {rel} {kind} command binary '{head}' not found on PATH")
+
+
+def _check_mcp_servers(root, rel, servers, which, problems):
+    if not isinstance(servers, dict):
+        return
+    for name, cfg in servers.items():
+        if not isinstance(cfg, dict):
+            continue
+        cmd = cfg.get("command")
+        if not cmd:
+            continue
+        if isinstance(cmd, list):
+            _check_command(root, rel, cmd, which, problems, kind=f"MCP '{name}'")
+        elif isinstance(cmd, str):
+            args = cfg.get("args")
+            if isinstance(args, list) and " " not in cmd:
+                _check_command(root, rel, [cmd] + args, which, problems, kind=f"MCP '{name}'")
+            else:
+                _check_command(root, rel, cmd, which, problems, kind=f"MCP '{name}'")
+
+
+def _check_agents(root, agent_files, problems):
+    declared = set()
+    for rel in agent_files:
+        p = root / rel
+        fm = protocol.read_frontmatter(p)
+        if not fm or not fm.get("name"):
+            problems.append(f"{LABEL}: {rel} lacks frontmatter 'name:' (agent is inert in Claude Code)")
+        else:
+            declared.add(str(fm["name"]).strip().lower())
+    return declared
+
+
+def _check_subagent_refs(root, declared, problems):
+    if not declared:
+        return
+    for rel_dir in (".claude", ".agents"):
+        d = root / rel_dir
+        if not d.is_dir():
+            continue
+        for path in sorted(d.rglob("*.md")):
+            rel = path.relative_to(root).as_posix()
+            text, prob = cli.read_file(path, rel, str)
+            if prob or not text:
+                continue
+            for m in _SUBAGENT_RE.finditer(text):
+                name = m.group(1)
+                low = name.lower()
+                if low not in declared and low not in _BUILTIN_SUBAGENTS:
+                    problems.append(
+                        f"{LABEL}: {rel} references unknown subagent_type {name!r}"
+                    )
+
+
+def _check_claude(root, surfaces, which, add_problem):
+    claude_agents = [a for a in surfaces["agents"] if a.startswith(".claude/agents/")]
+    agent_probs = []
+    declared = _check_agents(root, claude_agents, agent_probs)
+    for p in agent_probs:
+        add_problem(p)
+    ref_probs = []
+    _check_subagent_refs(root, declared, ref_probs)
+    for p in ref_probs:
+        add_problem(p)
+
+    for rel in surfaces["settings"]:
+        data, prob = _read_json(root, rel)
+        if prob:
+            add_problem(prob)
+            continue
+        probs = []
+        for cmd in _extract_hook_commands(data):
+            _check_command(root, rel, cmd, which, probs, kind="hook")
+        if "mcpServers" in data:
+            _check_mcp_servers(root, rel, data["mcpServers"], which, probs)
+        for p in probs:
+            add_problem(p)
+
+    if (root / ".mcp.json").is_file():
+        data, prob = _read_json(root, ".mcp.json")
+        if prob:
+            add_problem(prob)
+        else:
+            servers = data["mcpServers"] if "mcpServers" in data else data
+            probs = []
+            _check_mcp_servers(root, ".mcp.json", servers, which, probs)
+            for p in probs:
+                add_problem(p)
+
+    for rel in (".claude-plugin/plugin.json", ".claude-plugin/marketplace.json"):
+        if (root / rel).is_file():
+            _data, prob = _read_json(root, rel)
+            if prob:
+                add_problem(prob)
+
+
+def _check_agy(root, which, add_problem):
+    hooks_rel = ".agents/hooks.json"
+    if (root / hooks_rel).is_file():
+        data, prob = _read_json(root, hooks_rel)
+        if prob:
+            add_problem(prob)
+        else:
+            for key, val in data.items():
+                if key == "version":
+                    add_problem(
+                        f"{LABEL}: {hooks_rel} has top-level key 'version' "
+                        "(Antigravity treats every top-level key as a hook spec; "
+                        "extra 'version' key disables the file)"
+                    )
+                elif key in ("$schema", "hooks") or not isinstance(val, (dict, list)):
+                    add_problem(
+                        f"{LABEL}: {hooks_rel} has invalid top-level key '{key}' "
+                        "(Antigravity treats every top-level key as a hook spec)"
+                    )
+                else:
+                    probs = []
+                    for cmd in _extract_hook_commands(val):
+                        _check_command(root, hooks_rel, cmd, which, probs, kind="hook")
+                    for p in probs:
+                        add_problem(p)
+
+    mcp_rel = ".agents/mcp_config.json"
+    if (root / mcp_rel).is_file():
+        data, prob = _read_json(root, mcp_rel)
+        if prob:
+            add_problem(prob)
+        else:
+            servers = data["mcpServers"] if "mcpServers" in data else data
+            probs = []
+            _check_mcp_servers(root, mcp_rel, servers, which, probs)
+            for p in probs:
+                add_problem(p)
+
+    plugin_rel = ".antigravity-plugin/plugin.json"
+    if (root / plugin_rel).is_file():
+        data, prob = _read_json(root, plugin_rel)
+        if prob:
+            add_problem(prob)
+        elif "experimental" in data:
+            add_problem(
+                f"{LABEL}: {plugin_rel} contains forbidden 'experimental' key"
+            )
+
+
+def _check_codex(root, surfaces, which, add_problem):
+    cfg_rel = ".codex/config.toml"
+    if (root / cfg_rel).is_file():
+        data, prob = _read_toml(root, cfg_rel)
+        if prob:
+            add_problem(prob)
+        else:
+            probs = []
+            if "mcp_servers" in data:
+                _check_mcp_servers(root, cfg_rel, data["mcp_servers"], which, probs)
+            if "hooks" in data:
+                for cmd in _extract_hook_commands(data["hooks"]):
+                    _check_command(root, cfg_rel, cmd, which, probs, kind="hook")
+            if "notify" in data and data["notify"]:
+                _check_command(root, cfg_rel, data["notify"], which, probs, kind="notify")
+            for p in probs:
+                add_problem(p)
+
+    hooks_rel = ".codex/hooks.json"
+    if (root / hooks_rel).is_file():
+        data, prob = _read_json(root, hooks_rel)
+        if prob:
+            add_problem(prob)
+        else:
+            probs = []
+            for cmd in _extract_hook_commands(data):
+                _check_command(root, hooks_rel, cmd, which, probs, kind="hook")
+            for p in probs:
+                add_problem(p)
+
+    for rel in surfaces["agents"]:
+        if rel.startswith(".codex/agents/") and rel.endswith(".toml"):
+            _data, prob = _read_toml(root, rel)
+            if prob:
+                add_problem(prob)
+
+    for rel in (".codex-plugin/plugin.json", ".agents/plugins/marketplace.json"):
+        if (root / rel).is_file():
+            _data, prob = _read_json(root, rel)
+            if prob:
+                add_problem(prob)
+
+
+def _check_opencode(root, surfaces, which, add_problem):
+    for rel, reader in (("opencode.json", _read_json), ("opencode.jsonc", _read_jsonc)):
+        if (root / rel).is_file():
+            data, prob = reader(root, rel)
+            if prob:
+                add_problem(prob)
+            elif "mcp" in data:
+                probs = []
+                _check_mcp_servers(root, rel, data["mcp"], which, probs)
+                for p in probs:
+                    add_problem(p)
+
+    for rel in surfaces["agents"]:
+        if rel.startswith(".opencode/agents/"):
+            _text, prob = cli.read_file(root / rel, rel, str)
+            if prob:
+                add_problem(f"{LABEL}: {prob}")
+
+
+def _check_omp(root, add_problem):
+    pkg = root / "package.json"
+    if not pkg.is_file():
+        return
+    data, prob = _read_json(root, "package.json")
+    if prob:
+        add_problem(prob)
+        return
+    pi = data.get("pi")
+    if not isinstance(pi, dict) or "skills" not in pi:
+        return
+    skills = pi["skills"]
+    if not isinstance(skills, list) or not all(isinstance(s, str) for s in skills):
+        add_problem(f"{LABEL}: package.json pi.skills must be a list of directory paths")
+        return
+    for entry in skills:
+        if not (root / entry).exists():
+            add_problem(f"{LABEL}: package.json pi.skills entry '{entry}' does not exist")
+
+
+def _check_grok(root, add_problem):
+    for rel in (".claude-plugin/plugin.json", ".claude-plugin/marketplace.json"):
+        if (root / rel).is_file():
+            _data, prob = _read_json(root, rel)
+            if prob:
+                add_problem(prob)
+
+
+def _check_makefile_readme(root, problems):
+    mk = root / "Makefile"
+    rm = root / "README.md"
+    if not (mk.is_file() and rm.is_file()):
+        return
+    mk_text, p1 = cli.read_file(mk, "Makefile", str)
+    rm_text, p2 = cli.read_file(rm, "README.md", str)
+    if p1 or p2 or not mk_text or not rm_text:
+        return
+    targets = {t for t in _MAKE_TARGET_DEF.findall(mk_text) if not t.startswith(".")}
+    for m in _MAKE_CALL.finditer(rm_text):
+        tgt = m.group(1)
+        if tgt not in targets and tgt not in ("-C", "-f", "-j"):
+            problems.append(f"{LABEL}: README.md names 'make {tgt}' which is not a target in Makefile")
+
+
+COMPANION_CLI_BINS = (
+    ("codegraph", "codegraph"),
+    ("ripwire", "ripwire"),
+    ("markitdown", "markitdown"),
+    ("deepsec", "deepsec"),
+    ("jscpd", "jscpd"),
+    ("ccusage", "ccusage"),
+    ("abtop", "abtop"),
+    ("codeburn", "codeburn"),
+    ("claude-squad", "claude-squad"),
+    ("worktrunk", "wt"),
+    ("stryker-js", "stryker"),
+    ("promptfoo", "promptfoo"),
+    ("repomix", "repomix"),
+    ("agentlint", "agentlint"),
+    ("nono", "nono"),
+    ("playwright-cli", "playwright-cli"),
+    ("knip", "knip"),
+    ("skylos", "skylos"),
+    ("hallmark", "hallmark"),
+    ("gepa", "gepa"),
+    ("fastmcp", "fastmcp"),
+    ("ratchet", "ratchet"),
+    ("gitingest", "gitingest"),
+    ("agent-browser", "agent-browser"),
+    ("roundtable", "roundtable"),
+    ("herdr-app", "herdr-app"),
+    ("hindsight", "hindsight"),
+    ("orca", "orca"),
+    ("codexbar", "codexbar"),
+    ("docling", "docling"),
+    ("crit", "crit"),
+    ("open-code-review", "ocr"),
+    ("strix", "strix"),
+    ("code-on-incus", "coi"),
+    ("agent-desktop", "agent-desktop"),
+    ("herdr", "herdr"),
+    ("t3code", "t3"),
+    ("xerj", "xerj"),
+)
+COMPANION_MCP_KEYS = (
+    ("context7", ("context7",)),
+    ("playwright", ("playwright",)),
+    ("serena", ("serena",)),
+    ("chrome-devtools-mcp", ("chrome-devtools", "chrome_devtools")),
+    ("github-mcp-server", ("github",)),
+    ("codegraph", ("codegraph",)),
+    ("agentmemory", ("agentmemory",)),
+    ("hindsight", ("hindsight",)),
+    ("xerj", ("xerj",)),
+    ("agent-desktop", ("agent-desktop", "agent_desktop")),
+)
+COMPANION_SKILL_SLUGS = (
+    "resolving-merge-conflicts",
+    "documentation-and-adrs",
+    "web-quality-skills",
+    "last30days-skill",
+    "archify",
+    "graphify",
+    "brooks-lint",
+    "i-have-adhd",
+    "ghostsecurity",
+    "security-audit-skill",
+    "modern-web-guidance",
+    "hallmark",
+    "ui-ux-pro-max",
+    "ponytail",
+    "elephant-goldfish-model",
+    "gstack",
+    "emilkowalski-skills",
+    "docling",
+)
+_COMPANION_SKILL_DIRS = (
+    ".claude/skills",
+    ".agents/skills",
+    ".codex/skills",
+    ".opencode/skills",
+)
+
+
+def _detect_companion_tools(root, which):
+    installed_cli = sorted({name for name, binary in COMPANION_CLI_BINS if which(binary)})
+    mcp_keys = set()
+    for rel in (".mcp.json", ".claude/settings.json", ".claude/settings.local.json", ".agents/mcp_config.json"):
+        path = root / rel
+        if not path.is_file():
+            continue
+        data = _peek_json_dict(path)
+        servers = data.get("mcpServers") if data else None
+        if isinstance(servers, dict):
+            mcp_keys.update(str(k) for k in servers)
+    codex_toml = root / ".codex/config.toml"
+    if codex_toml.is_file():
+        try:
+            data = tomllib.loads(codex_toml.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError):
+            data = None
+        servers = data.get("mcp_servers") if isinstance(data, dict) else None
+        if isinstance(servers, dict):
+            mcp_keys.update(str(k) for k in servers)
+    for rel in ("opencode.json", "opencode.jsonc"):
+        path = root / rel
+        if not path.is_file():
+            continue
+        try:
+            data = _parse_jsonc(path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, ValueError, RecursionError):
+            data = None
+        servers = data.get("mcp") if isinstance(data, dict) else None
+        if isinstance(servers, dict):
+            mcp_keys.update(str(k) for k in servers)
+    configured_mcp = sorted({
+        name for name, tokens in COMPANION_MCP_KEYS
+        if any(tok in key.lower() for key in mcp_keys for tok in tokens)
+    })
+    known_skills = set(COMPANION_SKILL_SLUGS)
+    found_skills = set()
+    for rel_dir in _COMPANION_SKILL_DIRS:
+        skills_dir = root / rel_dir
+        if not skills_dir.is_dir():
+            continue
+        for entry in skills_dir.iterdir():
+            if entry.is_dir() and entry.name in known_skills:
+                found_skills.add(entry.name)
+    return {
+        "installed_cli": installed_cli,
+        "configured_mcp": configured_mcp,
+        "installed_skills": sorted(found_skills),
+        "checked_cli_count": len(COMPANION_CLI_BINS),
+        "checked_mcp_count": len(COMPANION_MCP_KEYS),
+        "checked_skill_count": len(COMPANION_SKILL_SLUGS),
+    }
+
+
+def scan(root, git=None, which=shutil.which, target_cli="all"):
+    root = Path(root).resolve()
+    git = git or cli.runner("git")
+    recon = _recon(root, git)
+    surfaces = _surfaces(root)
+    clis = _detect_clis(surfaces, which, target_cli)
+    problems = []
+    seen = set()
+
+    def add_problem(msg):
+        if msg not in seen:
+            seen.add(msg)
+            problems.append(msg)
+
+    active = SUPPORTED_CLIS if target_cli == "all" else (target_cli,)
+    if "claude" in active:
+        _check_claude(root, surfaces, which, add_problem)
+    if "agy" in active:
+        _check_agy(root, which, add_problem)
+    if "codex" in active:
+        _check_codex(root, surfaces, which, add_problem)
+    if "opencode" in active:
+        _check_opencode(root, surfaces, which, add_problem)
+    if "omp" in active:
+        _check_omp(root, add_problem)
+    if "grok" in active:
+        _check_grok(root, add_problem)
+    if target_cli == "all":
+        _check_makefile_readme(root, problems)
+    companion_tools = _detect_companion_tools(root, which)
+    return {
+        "cli": target_cli,
+        "clis": clis,
+        "recon": recon,
+        "surfaces": surfaces,
+        "companion_tools": companion_tools,
+        "problems": problems,
+    }, problems
+
+
+def _parse_args(argv):
+    target_cli = None
+    as_json = False
+    positional = []
+    i = 0
+    while i < len(argv):
+        arg = argv[i]
+        if arg == "--json":
+            as_json = True
+        elif arg == "--cli":
+            if target_cli is not None or i + 1 >= len(argv):
+                return None
+            target_cli = argv[i + 1]
+            i += 1
+        elif arg.startswith("--cli="):
+            if target_cli is not None:
+                return None
+            target_cli = arg[len("--cli="):]
+        elif arg.startswith("-"):
+            return None
+        else:
+            positional.append(arg)
+        i += 1
+    if len(positional) > 1:
+        return None
+    if target_cli is None:
+        target_cli = "all"
+    elif target_cli != "all" and target_cli not in SUPPORTED_CLIS:
+        return None
+    return (Path(positional[0] if positional else "."), target_cli, as_json)
+
+
+def main(argv):
+    """`python3 tools/automate_scan.py [root] [--cli <name|all>] [--json]` — multi-CLI recon and inertness scanner."""
+    if argv and argv[0] in ("-h", "--help"):
+        print(USAGE)
+        return 0
+    parsed = _parse_args(argv)
+    if parsed is None:
+        print(USAGE)
+        return 2
+    root, target_cli, as_json = parsed
+    if not root.is_dir():
+        print(f"{LABEL}: {root} is not a directory")
+        return 2
+    model, problems = scan(root, target_cli=target_cli)
+    if as_json:
+        print(json.dumps(model, indent=2))
+        return 1 if problems else 0
+    r = model["recon"]
+    s = model["surfaces"]
+    configured = [k for k, v in model["clis"].items() if v["configured"]]
+    installed = [k for k, v in model["clis"].items() if v["installed"]]
+    print(f"{LABEL}: repo={r['root']} head={r['head'] or 'none'} unclaimed_seeds={r['unclaimed_seeds']}")
+    print(f"{LABEL}: cli={target_cli} configured=[{', '.join(configured)}] installed=[{', '.join(installed)}]")
+    print(f"{LABEL}: files={len(s['files'])} rules={len(s['rules'])} settings={len(s['settings'])} "
+          f"hooks={len(s['hook_configs'])} agents={len(s['agents'])} skills={len(s['skills'])} "
+          f"plugins={len(s['plugins'])} mcp={len(s['mcp_configs'])} "
+          f"workflows={len(s['workflows'])} retros={len(s['retros'])}")
+    ct = model["companion_tools"]
+    skills_part = f" skills=[{', '.join(ct['installed_skills'])}]" if ct["installed_skills"] else ""
+    print(f"{LABEL}: companion_tools installed=[{', '.join(ct['installed_cli'])}] "
+          f"mcp=[{', '.join(ct['configured_mcp'])}]{skills_part}")
+    if r["top_churn"]:
+        print(f"{LABEL}: top churn: " + ", ".join(f"{c['path']} ({c['commits']})" for c in r["top_churn"][:5]))
+    return cli.report(LABEL, problems)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
