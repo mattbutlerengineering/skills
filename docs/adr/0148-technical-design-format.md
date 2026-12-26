@@ -1,6 +1,6 @@
 # A technical design is decisions, contracts, cited facts and checks
 
-- Status: accepted
+- Status: amended by ADR-0149
 - Date: 2026-12-25
 
 ## Context
