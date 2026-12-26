@@ -124,6 +124,11 @@ they soon hold most of the markdown under `docs/` (#2058).
   for links and path citations into the run directory (detector I
   fails a knowledge-plane link to a missing path). Point each one at
   `summary.md`, or keep the file it names.
+- **Detach a readable design** whose `source:` names the run's
+  `architecture.md`: replace `source` and `source-sha256` with `origin:`,
+  following
+  `../architect/references/readable-design.md`, and
+  run the publishing README's check.
 - **Delete everything else** with `git rm` (git history keeps it).
   Commit on the run's branch with the subject
   `docs(<slug>): compact — <one line>`.
