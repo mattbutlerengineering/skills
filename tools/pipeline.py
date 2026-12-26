@@ -595,6 +595,7 @@ def _check_prd(rel, fm, text, problems):
     clar = _NEEDS_CLAR.findall(body)
     if clar:
         problems.append(f"{LABEL}: {rel}: {len(clar)} unresolved [NEEDS CLARIFICATION] marker(s)")
+    _check_criteria_format(rel, text, problems)
     actors_sec = _section_text(body, "Actors")
     stories_sec = _section_text(body, "User stories")
     if actors_sec is not None and stories_sec is not None:
@@ -698,6 +699,284 @@ def _check_autorun_brief(path, rel, fm, text, problems):
             problems.append(f"{LABEL}: {rel}: operate: must be 'skip', 'wait: <N days>', or 'minimum-signal: <what>' (got {op_val!r})")
 
 
+_ARCH_SECTIONS = ("Approach", "Existing system", "Components",
+                  "Decisions & alternatives", "Assumptions", "Acceptance criteria")
+# Sections that are either a fully filled table or the single word "none".
+_FILLED_TABLES = {"Assumptions": 2}
+_LINE_CITATION = re.compile(r":(\d+)(?:-(\d+))?$")
+_MIN_QUOTE = 8
+_ARCH_WORD_BUDGET = 1500
+_CELL_SEPARATOR = re.compile(r"(?<!\\)\|")
+_NEW_REPOSITORY = "none: new repository"
+_EVIDENCE_SPAN = re.compile(r"`([^`]+)`")
+_CRITERION_ID = re.compile(r"^\*\*(AC-\d+):?\*\*:?\s*(.*)$")
+_WHEN_THEN = re.compile(r"\bWHEN\b.+\bTHEN\b", re.IGNORECASE)
+_COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
+_CITED_TOKEN = re.compile(r"^(\S+?):\d+(?:-\d+)?$")
+
+
+def _criteria_items(text):
+    """`## Success criteria` list items, wrapped lines joined, checkbox dropped."""
+    items = []
+    section = _section_text(_COMMENT.sub("", text), "Success criteria") or ""
+    open_item = False
+    for _, line in kp.unfenced(section.splitlines()):
+        match = _LIST_ITEM.match(line)
+        if match and not line[:1].isspace():
+            items.append(re.sub(r"^\[[ xX]\]\s*", "", match.group(1)).strip())
+            open_item = True
+        elif open_item and line.strip() and not match and not line.startswith("#"):
+            items[-1] = f"{items[-1]} {line.strip()}"
+        else:
+            open_item = False
+    return items
+
+
+def _check_criteria_format(rel, text, problems):
+    seen = set()
+    items = _criteria_items(text)
+    if not items:
+        problems.append(f"{LABEL}: {rel}: no AC-n success criteria under '## Success criteria'")
+    for item in items:
+        match = _CRITERION_ID.match(item)
+        if not match:
+            problems.append(f"{LABEL}: {rel}: success criterion {item[:60]!r} has no AC-n ID")
+            continue
+        cid, body = match.groups()
+        if cid in seen:
+            problems.append(f"{LABEL}: {rel}: {cid} is used twice")
+        seen.add(cid)
+        if not _WHEN_THEN.search(body):
+            problems.append(f"{LABEL}: {rel}: {cid} is not written as WHEN ... THEN")
+
+
+def _table_rows(section):
+    """Cell lists of a markdown table's lines, header first, separator dropped."""
+    rows = []
+    for line in section.splitlines():
+        line = line.strip()
+        if not line.startswith("|") or not line.strip("|-: "):
+            continue
+        rows.append([c.strip() for c in _CELL_SEPARATOR.split(line.strip("|"))])
+    return rows
+
+
+def _repo_root(path):
+    for parent in path.resolve().parents:
+        if (parent / ".git").exists():
+            return parent
+    return None
+
+
+def _unwrap(cell):
+    """CELL without the code-span backticks around it; its own backticks stay."""
+    cell = cell.strip()
+    fence = len(cell) - len(cell.lstrip("`"))
+    if fence and cell.endswith("`" * fence) and len(cell) > 2 * fence:
+        return cell[fence:-fence]
+    return cell
+
+
+def _cited_file(token):
+    """The path TOKEN claims to cite (`path:line`, or a bare repo path), else None."""
+    match = _CITED_TOKEN.match(token)
+    if match and "://" not in token and ("/" in token or "." in match.group(1)
+                                          or match.group(1)[:1].isupper()):
+        return match.group(1)
+    return kp.repo_path(token)
+
+
+def _inside(root, target):
+    return target.resolve().is_relative_to(root.resolve())
+
+
+def _check_citation(root, rel, token, quote, problems):
+    """A cited repo path must exist; a cited file needs a line and that line's text."""
+    relative = _cited_file(token)
+    if relative is None:
+        return
+    unresolved = f"{LABEL}: {rel}: evidence {token!r} does not resolve from the repo root"
+    cited = _LINE_CITATION.search(token)
+    target = None if root is None else root / relative
+    if target is not None and not (target.exists() and _inside(root, target)):
+        problems.append(unresolved)
+        return
+    if relative.endswith("/"):
+        return
+    if not cited:
+        problems.append(f"{LABEL}: {rel}: evidence {token!r} needs a :line (use a command to claim only existence)")
+        return
+    wanted = " ".join(_unwrap(quote).replace("\\|", "|").split())
+    if not wanted:
+        problems.append(f"{LABEL}: {rel}: quote for {token!r} is empty")
+        return
+    if target is None:
+        return
+    text, problem = cli.read_file(target, relative, str) if target.is_file() else (None, None)
+    lines = [] if problem or text is None else text.splitlines()
+    first, last = int(cited.group(1)), int(cited.group(2) or cited.group(1))
+    if not 1 <= first <= last <= len(lines):
+        problems.append(unresolved)
+        return
+    actual = " ".join(" ".join(lines[first - 1:last]).split())
+    if wanted not in actual or (len(wanted) < _MIN_QUOTE and wanted != actual):
+        problems.append(f"{LABEL}: {rel}: quote for {token!r} is not on that line")
+
+
+def _check_evidence(path, rel, section, problems):
+    if section.strip().strip("`").rstrip(".").lower() == _NEW_REPOSITORY:
+        return
+    rows = _table_rows(section)
+    if len(rows) < 2:
+        problems.append(f"{LABEL}: {rel}: Existing system has no evidence table (or '{_NEW_REPOSITORY}')")
+        return
+    header = [c.lower() for c in rows[0]]
+    root = _repo_root(path)
+
+    def cell(row, name):
+        at = header.index(name) if name in header else len(row)
+        return row[at] if at < len(row) else ""
+
+    for row in rows[1:]:
+        tokens = _EVIDENCE_SPAN.findall(cell(row, "evidence"))
+        if not tokens:
+            problems.append(f"{LABEL}: {rel}: Existing system row {row[0]!r} has no evidence")
+        for token in tokens:
+            _check_citation(root, rel, token, cell(row, "quote"), problems)
+
+
+def _check_filled_table(rel, name, width, section, problems):
+    if re.fullmatch(r"(?:-\s*)?none\b(?:\s*[.—–:-][^\n|]*)?", section.strip(), re.IGNORECASE):
+        return
+    rows = _table_rows(section)
+    if len(rows) < 2:
+        problems.append(f"{LABEL}: {rel}: {name} needs a table or 'none'")
+    for row in rows[1:]:
+        if len(row) < width or not all(row[:width]):
+            problems.append(f"{LABEL}: {rel}: {name} row {row[0]!r} has an empty cell")
+
+
+def _names(text, component):
+    plain = component.replace("`", "").lower()
+    return bool(re.search(rf"(?<!\w){re.escape(plain)}(?!\w)", text.replace("`", "").lower()))
+
+
+def _check_interface_tables(rel, section, problems):
+    for block in re.split(r"^###[ \t]+", section, flags=re.MULTILINE)[1:]:
+        name, _, body = block.partition("\n")
+        if len(_table_rows(body)) < 2:
+            problems.append(f"{LABEL}: {rel}: interface {name.strip()!r} has no condition table")
+
+
+def _criterion_ids(path):
+    """The AC-n IDs of the sibling prd.md, in order; empty when it numbers none."""
+    prd = path.parent / "prd.md"
+    if not prd.is_file():
+        return []
+    text, problem = cli.read_file(prd, prd.name, str)
+    if problem or text is None:
+        return []
+    return [m.group(1) for m in map(_CRITERION_ID.match, _criteria_items(text)) if m]
+
+
+def _check_traced(path, rel, text, gap, problems):
+    """Report each PRD criterion TEXT never names; GAP says what that means."""
+    for cid in _criterion_ids(path):
+        if not re.search(rf"\b{cid}\b", text):
+            problems.append(f"{LABEL}: {rel}: {cid} {gap}")
+
+
+def _check_design_criteria(path, rel, section, components, problems):
+    """Every AC-n of the sibling prd.md (or defect.md) has a faithful, filled row."""
+    source = next((s for s in (path.parent / "prd.md", path.parent / "defect.md") if s.is_file()), None)
+    if source is None:
+        return
+    text, problem = cli.read_file(source, source.name, str)
+    if problem or text is None:
+        problems.append(f"{LABEL}: {problem or f'missing {source.name}'}")
+        return
+    wanted = [m.groups() for m in map(_CRITERION_ID.match, _criteria_items(text)) if m]
+    if not wanted:
+        return
+    rows = _table_rows(section)
+    header = [c.lower() for c in rows[0]] if rows else []
+    columns = ("id", "component", "check")
+    if any(c not in header for c in columns):
+        problems.append(f"{LABEL}: {rel}: Acceptance criteria table needs ID, Component and Check columns")
+        return
+    at = [header.index(c) for c in columns]
+    found = {}
+    known = {cid for cid, _ in wanted}
+    declared = [b.partition("\n")[0].strip()
+                for b in re.split(r"^###[ \t]+", components, flags=re.MULTILINE)[1:]]
+    for row in rows[1:]:
+        cells = [row[i] if i < len(row) else "" for i in at]
+        cid = cells[0].strip("*`: ")
+        if cid not in known:
+            problems.append(f"{LABEL}: {rel}: {cid} is not in {source.name}")
+        elif cid in found:
+            problems.append(f"{LABEL}: {rel}: {cid} has more than one row")
+        elif cells[1] and not any(_names(cells[1], name) for name in declared):
+            problems.append(f"{LABEL}: {rel}: {cid} names no component of this design")
+        found[cid] = cells[1:]
+    for cid, _ in wanted:
+        if cid not in found:
+            problems.append(f"{LABEL}: {rel}: {cid} has no row in '## Acceptance criteria'")
+        elif not all(found[cid]):
+            problems.append(f"{LABEL}: {rel}: {cid} has an empty Component or Check")
+
+
+def _check_component_files(rel, section, problems):
+    blocks = re.split(r"^###[ \t]+", section, flags=re.MULTILINE)[1:]
+    if not blocks:
+        problems.append(f"{LABEL}: {rel}: '## Components' names no '### <component>'")
+    for block in blocks:
+        name, _, body = block.partition("\n")
+        if not re.search(r"^\s*-\s*\**Files:\**[ \t]*(?:\S|\n\s+-\s*\S)", body, re.MULTILINE):
+            problems.append(f"{LABEL}: {rel}: component {name.strip()!r} has no 'Files:' line")
+
+
+def _check_architecture(path, rel, fm, text, problems):
+    clar = _NEEDS_CLAR.findall(_strip_code(text))
+    if clar:
+        problems.append(f"{LABEL}: {rel}: {len(clar)} unresolved [NEEDS CLARIFICATION] marker(s)")
+    sib_prd = path.parent / "prd.md"
+    if sib_prd.is_file() and (protocol.read_frontmatter(sib_prd) or {}).get("ux") == "not-applicable":
+        if not fm.get("ux"):
+            problems.append(f"{LABEL}: {rel}: sibling prd.md has ux: not-applicable — echo rationale in ux: frontmatter")
+    # Fenced blocks are dropped; code spans stay, since a cell may be only `path:line`.
+    lines = text.splitlines()
+    end = protocol.frontmatter_end(lines)
+    if end is not None:
+        lines = lines[end + 1:]
+    body = "\n".join(line for _, line in kp.unfenced(lines))
+    # Comments go, except inside table rows, where a quote may contain one.
+    body = re.sub(r"<!--.*?-->",
+                  lambda m: m.group(0) if body[body.rfind("\n", 0, m.start()) + 1:].startswith("|") else "",
+                  body, flags=re.DOTALL)
+    sections = {name: _section_text(body, name) for name in _ARCH_SECTIONS}
+    for name, section in sections.items():
+        if section is None:
+            problems.append(f"{LABEL}: {rel}: architecture.md missing '## {name}' section")
+    if sections["Existing system"] is not None:
+        _check_evidence(path, rel, sections["Existing system"], problems)
+    if sections["Components"] is not None:
+        _check_component_files(rel, sections["Components"], problems)
+    if sections["Acceptance criteria"] is not None:
+        _check_design_criteria(path, rel, sections["Acceptance criteria"],
+                               sections["Components"] or "", problems)
+    for name, width in _FILLED_TABLES.items():
+        if sections[name] is not None:
+            _check_filled_table(rel, name, width, sections[name], problems)
+    _check_interface_tables(rel, _section_text(body, "Interfaces & contracts") or "", problems)
+    words = sum(1 for line in body.splitlines() if not line.lstrip().startswith("|")
+                for token in line.split() if any(ch.isalnum() for ch in token))
+    if words > _ARCH_WORD_BUDGET and not fm.get("over-budget"):
+        problems.append(
+            f"{LABEL}: {rel}: {words} words is over the {_ARCH_WORD_BUDGET}-word budget — "
+            "cut it, or add over-budget: <reason> to the frontmatter")
+
+
 def check_artifact(path):
     """(problems, exit_code) validating a single stage artifact or autorun-brief.md."""
     p = Path(path)
@@ -736,15 +1015,14 @@ def check_artifact(path):
     elif name == "defect.md":
         _check_defect(rel, fm, text, problems)
     elif name == "architecture.md":
-        clar = _NEEDS_CLAR.findall(body)
-        if clar:
-            problems.append(f"{LABEL}: {rel}: {len(clar)} unresolved [NEEDS CLARIFICATION] marker(s)")
-        sib_prd = p.parent / "prd.md"
-        if sib_prd.is_file() and (protocol.read_frontmatter(sib_prd) or {}).get("ux") == "not-applicable":
-            if not fm.get("ux"):
-                problems.append(f"{LABEL}: {rel}: sibling prd.md has ux: not-applicable — echo rationale in ux: frontmatter")
+        _check_architecture(p, rel, fm, text, problems)
     elif name == "verification.md":
         _check_verification(rel, text, problems)
+        _check_traced(p, rel, _COMMENT.sub("", text), "has no evidence", problems)
+    elif name == "breakdown.md":
+        accepts = " ".join(decompose_grade.accept_text(row["block"]) or ""
+                           for row in kp.breakdown_rows(text.splitlines()))
+        _check_traced(p, rel, accepts, "is on no Accept line", problems)
     elif name == "review.md":
         _check_review(rel, fm, text, problems)
     elif name == "release.md":
@@ -768,11 +1046,7 @@ def criteria(run_dir):
         if text:
             fm = protocol.parse_frontmatter(text) or {}
             ux_required = fm.get("ux") == "required"
-            sec = _section_text(text, "Success criteria") or ""
-            for _, ln in kp.unfenced(sec.splitlines()):
-                m = _LIST_ITEM.match(ln)
-                if m:
-                    prd_criteria.append(m.group(1).strip())
+            prd_criteria.extend(_criteria_items(text))
     elif defect.is_file():
         text, _ = cli.read_file(defect, "defect.md", str)
         if text:

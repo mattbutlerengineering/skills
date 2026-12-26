@@ -72,7 +72,9 @@ document — the code is the artifact, and progress is the checkboxes.
    a `re-entry: implement` maintenance run that means rewriting
    `defect.md` to `re-entry: architect` and carrying its open items into
    the new `breakdown.md`, or the router keeps reading `defect.md`'s
-   boxes and never sees the new chain. A
+   boxes and never sees the new chain. When
+   the code departs from a contract in `architecture.md`, edit that
+   contract in the same commit; add no amendment section. A
    deviation from `architecture.md` that passes the protocol's "When to
    write an ADR" test gets an ADR (superseding or amending one it
    contradicts), cited from the Notes entry — never a silent divergence.

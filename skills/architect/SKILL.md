@@ -25,26 +25,31 @@ trade-off exists. Technical design only: no UX (upstream), no scheduling
    `python3 <this skill's directory>/../../tools/pipeline.py gate <run-dir> architect`.
    If missing, apply soft gating.
 
-3. **Study before drafting.** For feature runs, explore the existing
-   codebase: patterns, layering, naming, prior art for similar features. The
-   design must read like the codebase wrote it. For product runs, establish
-   the ground rules instead (language, framework, storage, deployment
-   target) — these are the questions to ask first.
+3. **Study before drafting.** Feature runs: read the code the change
+   touches. For each file to modify, search for its callers, the tests
+   that pin it, and generated or mirrored copies; missed ones are how past
+   designs failed. Product runs: settle language, framework, storage and
+   deployment target first.
 
 4. **Load applicable standards.** Read the target repo's
    `docs/standards.json` if present — never the plugin's own copy beside
    this skill (an unbootstrapped repo has none yet — proceed). Filter to
    statements whose `domain` is `factory` or `pipeline` — the
-   design-relevant slice. A decision below that bears on one cites its
-   `slug` in `TEMPLATE.md`'s "Decisions & alternatives" section.
+   design-relevant slice. A decision that bears on one cites its `slug`
+   under "Decisions & alternatives".
 
-5. **Draft.** Read [`references/canon.md`](references/canon.md) first — the
-   design rules that constrain what you may draft, and the vocabulary they
-   are written in. Then fill `TEMPLATE.md` (in this skill's directory) end
-   to end: approach, components and their responsibilities, data model,
-   interfaces/contracts between components, stack choices. For every
-   decision that had real alternatives, record the alternative and why it
-   lost — one line each.
+5. **Draft.** Read [`references/canon.md`](references/canon.md), then fill
+   `TEMPLATE.md` (in this skill's directory):
+   - Every line is a decision, a contract, a cited fact or a check. Delete
+     the rest; never restate the PRD.
+   - A claim about existing code carries `path:line` plus the quoted line, or
+     a command and its result. Read the line; never cite from memory.
+   - A gap filled without an answer or evidence goes under `Assumptions`.
+   - Design only what a success criterion needs.
+   - Contracts are exact signatures and values, not function bodies; answer
+     [`references/contract-questions.md`](references/contract-questions.md).
+   - At most 1,500 words of prose (tables and code blocks are free). Cut before adding an
+     `over-budget:` reason.
 
 6. **Surface the trade-offs.** Present the draft with the 2–4 decisions that
    genuinely could have gone another way, each with your recommendation.
@@ -60,20 +65,15 @@ trade-off exists. Technical design only: no UX (upstream), no scheduling
    A decision that fails any leg keeps only its one-line record.
 
 8. **Write the artifact.** Walk the closing checklist in
-   [`references/canon.md`](references/canon.md) against the draft first —
-   it is written against the template's own sections, so a miss names the
-   line to fix. Then run two readiness checks on the draft:
-   - **Paraphrase First**: as a fresh reader (ideally a zero-context
-     subagent), restate "What this proposes" and "How the existing system
-     works" in 2–5 sentences before checking terms — catches disconnected
-     sections that checklists miss. Fix any gap before saving.
-   - **Zero-design-choice readiness**: confirm the draft leaves no
-     unmade design choice that would force an implementer to invent a
-     schema, API signature, or error-handling policy.
-   - **Cold-reader pre-implementation check**: verify every PRD success
-     criterion maps to a component or contract, challenge implicit
-     assumptions from a fresh-reader perspective, and flag any
-     PRD↔Architecture drift before saving.
+   [`references/canon.md`](references/canon.md), then run these checks:
+   - **Paraphrase First**: restate "what this proposes" and "how the existing
+     system works" in 2–5 sentences; fix any gap.
+   - **Zero-design-choice readiness**: confirm the draft leaves no unmade
+     design choice that would force an implementer to invent a schema, API
+     signature, or error-handling policy.
+   - **Cold-reader pre-implementation check**: every PRD success criterion
+     has an `Acceptance criteria` row; challenge implicit assumptions and
+     flag any PRD↔Architecture drift.
    Then save as `architecture.md` in the run directory with
    protocol frontmatter. If UX Design was skipped, echo it:
    `ux: skipped — <ux-reason from prd.md>`. Validate with
@@ -125,12 +125,8 @@ never block when an optional tool is absent.
 
 ## Rules
 
-- Every requirement in the PRD must be traceable to some component in the
-  design — check before finishing.
 - Prefer boring technology and existing patterns; novelty needs a stated
   reason.
-- Interfaces are contracts: name inputs, outputs, and failure modes, not
-  just component names.
 - When the design replaces one rule or implementation with another, list
   the accepted behaviour changes from a comparison of the two rules — run
   both over the inputs where they differ — not from the reproductions that

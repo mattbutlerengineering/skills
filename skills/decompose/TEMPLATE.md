@@ -12,7 +12,7 @@ acceptance criteria are met.
 ## Milestone 1: <name — what's demonstrable when it's done>
 
 - [ ] **<Item>** — <what to build, one line>
-  - Accept: <checkable acceptance criterion>
+  - Accept: <AC-n it satisfies, if any: checkable acceptance criterion>
   - Blocked by: <item or —>
 - [ ] **<Item imported from the tracker>** — <one line> (tracker: #<id>)
   - Accept: <criterion — imported items still need one>

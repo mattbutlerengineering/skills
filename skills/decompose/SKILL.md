@@ -45,7 +45,8 @@ architecture contains the answers; the user reviews the cut lines.
      riskiest contract. Mark only real blockers: what must exist before
      this item can be tested? Leave independent items unblocked.
    - Every component in the architecture appears in some item; every PRD
-     success criterion is covered by some acceptance criterion.
+     success criterion is covered by some acceptance criterion, which
+     names its `AC-n`.
    - Opt-in tracker import: when the user points at existing issues in the
      project's issue tracker (or asks to work the backlog), fold them in
      as work items carrying their issue references in the protocol's

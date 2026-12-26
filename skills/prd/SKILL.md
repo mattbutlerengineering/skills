@@ -48,7 +48,7 @@ lives in the user's head, not in the codebase.
    the `ux:` field (and `ux-reason:` when `ux: not-applicable`). Scale to the run: a feature PRD is roughly a page; a
    product PRD is comprehensive. When the run's `idea.md` has a
    `## The demo` holding a script, copy it into a success criterion worded
-   "the demo runs as written", with the script as its checkable body; an
+   "WHEN the demo script runs THEN the demo runs as written", with the script as its checkable body; an
    absent or none demo writes no criterion. An ambiguity you hit mid-section that
    the interview did not settle gets an inline marker at the exact clause
    — `[NEEDS CLARIFICATION: <question>]` — rather than a guess; "Open
@@ -115,5 +115,7 @@ requirements drafting:
   choices. If the user volunteers one, park it in Open questions for the
   Architect stage.
 - Every user story names a real actor from the actor list.
-- Success criteria must be checkable by a person or a test — if you can't
-  imagine the check, rewrite the criterion.
+- Success criteria are numbered `**AC-n**` and written `WHEN` / `THEN`,
+  with edge cases and failure modes as their own criteria. Each must be
+  checkable by a person or a test — if you can't imagine the check, rewrite
+  it.
