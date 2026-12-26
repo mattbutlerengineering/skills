@@ -1,6 +1,6 @@
 # A technical design is decisions, contracts, cited facts and checks
 
-- Status: proposed
+- Status: provisional
 - Date: 2026-12-25
 
 ## Context
