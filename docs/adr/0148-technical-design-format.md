@@ -66,9 +66,10 @@ section and unrequested work 22 before, 25 after.
 
 ## Consequences
 
-- A comparison on four past runs found no gain in specified behaviour
-  (48/60 both, Opus grader) and 23% more total words:
-  `docs/research/architect-format-comparison-2026-12-25.md`. Not ready to accept.
+- Measured on 6 past runs: no reliable gain in design quality (-0.72 defects
+  per design, p = 0.24); prose halved, total length unchanged, the review step
+  added about 45% to cost:
+  `docs/research/architect-format-comparison-2026-12-25.md`.
 
 - Existing designs and PRDs are not rewritten; checks run on save.
 - Metric (ADR-0135): escape rate and lead time. After 10 runs compare design

@@ -74,3 +74,31 @@ One auditor, no second grader; counts are its judgement.
 The revised skill has not been run. Test it on these four cases and on two
 not used to derive the changes (`size-band-calibration`,
 `decompose-outcome-signals`).
+
+## Round two: the revised format (`v2`)
+
+The revised skill (fresh-context review, contract questions, removed
+sections): 3 runs on each original case, and old vs `v2` on two cases not
+used to derive the changes. All 48 designs (old, first new, `v2`) were audited
+together, shuffled, by `claude-opus-5-6`.
+
+| Per design, mean | Old (4 cases) | First new | `v2` | Old (2 holdout) | `v2` (holdout) |
+|---|---|---|---|---|---|
+| Defects and gaps | 12.2 | 13.2 | 11.8 | 12.2 | 10.8 |
+| False claims / checked | 14/157 | 9/173 | 12/162 | 4/78 | 3/97 |
+| Total words (median) | 2,044 | 2,518 | 2,064 | 2,160 | 2,189 |
+| Prose words (median) | 1,620 | 538 | 608 | 1,618 | 713 |
+| Deletable words | 242 | 811 | 290 | 353 | 368 |
+| Run cost | $0.71 | $0.69 | $1.01 | $0.86 | $1.31 |
+
+- `v2` minus old, defects per design over 6 cases: -0.72 (permutation
+  p = 0.24). Not distinguishable from no effect.
+- 10-item key: old 50/60, first new 48/60, `v2` 49/60.
+- The review subagent ran in 18/18 `v2` runs and added about 45% to cost.
+- One auditor, asked to find problems, reported about 12 per design in every
+  arm. It may be insensitive to real differences.
+- The same auditor model gave different counts for the same files between
+  rounds, so compare only within a table.
+
+**Conclusion:** none of the format or process changes measurably improved
+design quality. `v2` halves prose at equal total length and defect rate.
