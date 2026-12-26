@@ -62,7 +62,8 @@ reviewers).
      stale-verification gap). File a finding only when you can name a
      specific unguarded regression and why the tests stay green under it.
    - **Design** — does the code match `architecture.md`'s contracts and the
-     codebase's existing patterns? Undocumented deviations are findings.
+     codebase's existing patterns? A contract that differs from the code is a
+     finding, as is any other undocumented deviation.
      So is a decision in the diff or the run's artifacts that passes the
      protocol's "When to write an ADR" test with no ADR, and an edit to an
      existing ADR's Decision section where a superseding ADR was owed.

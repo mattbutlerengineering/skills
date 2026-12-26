@@ -104,7 +104,7 @@ introduce a port, an interface, or a strategy for a single
 implementation. Production plus a genuine test double counts as two;
 "we might swap this someday" does not.
 
-## Stack & dependencies
+## Dependencies
 
 **Volatility decides what sits behind a seam.** The things that change
 on someone else's schedule — vendors, frameworks, third-party APIs,
@@ -143,6 +143,7 @@ dependency is.
 - Does every cross-process interface state its timeout, its failure
   mode, and whether retry is safe?
 - Does every seam have two adapters, or a recorded reason it does not?
+- Does every quoted line actually support the fact beside it?
 
 ## Sources
 

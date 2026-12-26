@@ -30,7 +30,12 @@ ux: required | not-applicable
 
 ## Success criteria
 
-- [ ] <Checkable criterion — a person or a test can verify it.>
+<!-- One trigger and one observable result each, in the user's terms. Cover
+     edge cases and failure modes, each with its own ID. IDs are never reused
+     or renumbered. -->
+
+- [ ] **AC-1** WHEN <actor does something> THEN <observable result>
+- [ ] **AC-2** WHEN <edge case or failure> THEN <what the actor sees>
 
 ## Out of scope
 
