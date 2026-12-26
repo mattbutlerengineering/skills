@@ -22,7 +22,9 @@ ask, write nothing. Whenever you write nothing, say so and why at hand-off.
 
 When the owner asks to publish a design from a repo that does not publish,
 write the file in their checkout of the publishing repo, on its own branch
-and pull request, using `origin:` as its README describes. Nothing there
+and pull request, using `origin:` as its README describes. `origin:` is
+shown publicly: for a private source use a neutral value such as
+`a private repository`, unless the owner approves the name. Nothing there
 detects a later change to the source.
 
 ## What goes in it
@@ -40,7 +42,14 @@ Add nothing the artifacts do not say.
 
 ## Keeping it current
 
-Write it after `architecture.md` passes its check, so the source hash is of the
-final text, and commit both together. Whenever `architecture.md` changes later,
-rewrite the affected parts of the readable file from it, update its hash and
-rerun the README's commands. Never edit the readable file on its own.
+Write it after `architecture.md` passes its check. A commit hook may reformat
+`architecture.md`, so format it with the repo's formatter before hashing.
+Commit it together with the readable file and everything the publishing
+README's commands changed (such as the sitemap and slug list), then run that
+README's check again on the committed files.
+
+Whenever `architecture.md` changes later, rewrite the affected parts of the
+readable file from it and repeat those steps. Re-apply "Whether to write it"
+to the changed content: new sensitive detail goes in only on an explicit yes,
+and with nobody to ask, leave that detail out. Never edit the readable file on
+its own.

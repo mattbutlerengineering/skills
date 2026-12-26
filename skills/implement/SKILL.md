@@ -75,8 +75,10 @@ document — the code is the artifact, and progress is the checkboxes.
    boxes and never sees the new chain. When
    the code departs from a contract in `architecture.md`, edit that
    contract in the same commit; add no amendment section. If a readable
-   design names that file as its `source`, update the readable design and
-   its hash in that commit too. A
+   design names that file as its `source`, update it in that commit too,
+   following
+   `../architect/references/readable-design.md`:
+   re-apply its "Whether to write it" to the changed content. A
    deviation from `architecture.md` that passes the protocol's "When to
    write an ADR" test gets an ADR (superseding or amending one it
    contradicts), cited from the Notes entry — never a silent divergence.
