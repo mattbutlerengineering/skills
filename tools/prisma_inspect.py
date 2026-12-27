@@ -16,7 +16,10 @@ LABEL = "prisma-inspect"
 USAGE = f"{LABEL}: usage: python3 tools/prisma_inspect.py [root] [--diff-base <ref>] [--json]"
 
 _MAJOR_RE = re.compile(r"(\d+)")
-_MIG_DIR_RE = re.compile(r"^\d{14}_[a-z0-9_]+$")
+# `0_` is the prefix Prisma's baselining guide gives the first migration.
+_MIG_DIR_RE = re.compile(r"(?:\d{14}|0)_[a-z0-9_]+")
+_CONFIG_SCHEMA_RE = re.compile(r"""\bschema\s*:\s*["']([^"']+)["']""")
+_CONFIG_MIGRATIONS_RE = re.compile(r"""\bmigrations\s*:\s*\{[^{}]*?\bpath\s*:\s*["']([^"']+)["']""")
 _UNSAFE_CI_RE = re.compile(r"\bprisma\s+(?:migrate\s+(?:dev|reset)|db\s+push)\b")
 _SECRET_URL_RE = re.compile(r"(?:postgres(?:ql)?|mysql|sqlserver)://[^/\s\"'$]+:[^@\s\"'$]+@")
 _LOCK_MANAGERS = (
@@ -26,6 +29,20 @@ _LOCK_MANAGERS = (
     ("bun.lock", "bun"),
     ("package-lock.json", "npm"),
 )
+
+
+def _migrations_dir(root, schema):
+    """The migrations directory: where prisma.config.ts puts it, else beside
+    the schema (a file, or the directory a split schema is in)."""
+    text, _problem = cli.read_file(root / "prisma.config.ts", "prisma.config.ts", str)
+    placed = _CONFIG_MIGRATIONS_RE.search(text or "")
+    named = _CONFIG_SCHEMA_RE.search(text or "")
+    schema = named[1] if named else schema
+    candidates = [placed[1]] if placed else ["prisma/migrations"]
+    if schema and not placed:
+        beside = Path(schema).parent if schema.endswith(".prisma") else Path(schema)
+        candidates.append((beside / "migrations").as_posix())
+    return next((Path(c).as_posix() for c in candidates if (root / c).is_dir()), None)
 
 
 def _detect_prisma(root):
@@ -63,13 +80,8 @@ def _detect_prisma(root):
         schema_path = str(pkg_data["prisma"]["schema"])
     elif (root / "prisma" / "schema.prisma").is_file():
         schema_path = "prisma/schema.prisma"
-    migrations_dir = None
-    if (root / "prisma" / "migrations").is_dir():
-        migrations_dir = "prisma/migrations"
-    elif schema_path and schema_path.endswith(".prisma"):
-        cand = Path(schema_path).parent / "migrations"
-        if (root / cand).is_dir():
-            migrations_dir = cand.as_posix()
+    elif (root / "schema.prisma").is_file():
+        schema_path = "schema.prisma"
     return {
         "version_spec": version_raw,
         "major": major,
@@ -77,7 +89,7 @@ def _detect_prisma(root):
         "diff_flags": diff_flags,
         "package_manager": pm,
         "schema_path": schema_path,
-        "migrations_dir": migrations_dir,
+        "migrations_dir": _migrations_dir(root, schema_path),
     }
 
 
@@ -95,13 +107,6 @@ def inspect(root, diff_base=None, git=None):
     git = git or cli.runner("git")
     info = _detect_prisma(root)
     problems = []
-    if info["migrations_dir"]:
-        mdir = root / info["migrations_dir"]
-        for child in sorted(mdir.iterdir()):
-            if child.is_dir() and not _MIG_DIR_RE.fullmatch(child.name):
-                problems.append(
-                    f"{LABEL}: {info['migrations_dir']}/{child.name}: directory name must match YYYYMMDDHHMMSS_snake_case"
-                )
     try:
         # -uall: a new migration is a new directory, which git otherwise
         # collapses to `dir/`; -z: no quoting of non-ASCII or spaced names.
@@ -109,25 +114,40 @@ def inspect(root, diff_base=None, git=None):
                       "--no-renames"]).stdout
     except cli.CLI_FAILURES:
         status = ""  # not a git repo: the filesystem checks still apply
+    gone = set()
     for entry in status.split("\0"):
         code, rel = entry[:2], entry[3:]
         if rel.endswith("migration.sql"):
             if code == "??":
                 problems.append(f"{LABEL}: untracked migration file {rel}")
-            elif "M" in code:
+            elif "D" in code and "A" not in code:
+                gone.add(Path(rel).parent.name)
+                problems.append(f"{LABEL}: committed migration file {rel} is deleted (restore it; a database may have applied it)")
+            elif "M" in code and "A" not in code:
                 problems.append(f"{LABEL}: committed migration file {rel} has local modifications (never edit applied migrations)")
+    if info["migrations_dir"]:
+        for child in sorted((root / info["migrations_dir"]).iterdir()):
+            if not child.is_dir():
+                continue
+            shown = f"{LABEL}: {info['migrations_dir']}/{child.name}"
+            if not _MIG_DIR_RE.fullmatch(child.name):
+                problems.append(f"{shown}: directory name must match YYYYMMDDHHMMSS_snake_case")
+            elif not (child / "migration.sql").exists() and child.name not in gone:
+                problems.append(f"{shown}: no migration.sql (Prisma stops with P3015;"
+                                " restore the file or remove the directory)")
     if diff_base:
         try:
-            mod = git(["-C", str(root), "diff", "--diff-filter=M", "--name-only", "-z",
-                       f"{diff_base}...HEAD"]).stdout
+            mod = git(["-C", str(root), "diff", "--diff-filter=MD", "--no-renames",
+                       "--name-status", "-z", f"{diff_base}...HEAD"]).stdout
         except cli.CLI_FAILURES as err:
             mod = ""
             problems.append(f"{LABEL}: cannot compare migrations with {diff_base}: {cli.detail(err)}")
-        for rel in mod.split("\0"):
+        fields = mod.split("\0")
+        for status, rel in zip(fields[::2], fields[1::2]):
             if rel.endswith("migration.sql"):
-                problems.append(
-                    f"{LABEL}: committed migration {rel} modified relative to {diff_base} (add a new migration instead)"
-                )
+                what, advice = (("deleted", "restore it; a database may have applied it") if status == "D"
+                                else ("modified", "add a new migration instead"))
+                problems.append(f"{LABEL}: committed migration {rel} {what} relative to {diff_base} ({advice})")
     wf_dir = root / ".github" / "workflows"
     if wf_dir.is_dir():
         for wf in sorted(wf_dir.glob("*.y*ml")):
@@ -135,7 +155,7 @@ def inspect(root, diff_base=None, git=None):
             text, prob = cli.read_file(wf, rel, str)
             if not prob and text:
                 for idx, line in enumerate(text.splitlines(), 1):
-                    if _UNSAFE_CI_RE.search(line):
+                    if _UNSAFE_CI_RE.search(re.split(r"(?:^|\s)#", line)[0]):
                         problems.append(f"{LABEL}: {rel}:{idx}: unsafe Prisma command in CI/workflow (use migrate deploy)")
                 _check_secrets(wf, rel, problems)
     if info["schema_path"] and (root / info["schema_path"]).is_file():
