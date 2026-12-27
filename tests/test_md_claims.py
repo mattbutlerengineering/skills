@@ -82,6 +82,13 @@ class PathClaims(Tree):
             "md-claims: README.md:4: link target 'docs/gone.md' does not"
             " exist"])
 
+    def test_a_label_before_prose_is_not_a_link(self):
+        self.readme("[Note]: etc.\n[Example]: e.g.\n[a]: www.example.com\n"
+                    "[b]: www.example.com/x\n[c]: gone.md\n[d]: data:image/"
+                    + "a/" * 60000 + " =100x20\n")
+        self.assertEqual(self.check(), [
+            "md-claims: README.md:5: link target 'gone.md' does not exist"])
+
     def test_path_to_is_a_placeholder(self):
         self.readme("Edit `path/to/file.py`.\n"
                     + shell("python3 path/to/file.py"))
@@ -187,6 +194,17 @@ class CommandClaims(Tree):
             f"md-claims: README.md:{line}: command runs 'a.py', which does"
             " not exist" for line in (11, 14)])
 
+    def test_a_message_helper_does_not_pass_arguments_on(self):
+        for helper in ('die() { echo "$*" >&2; exit 1; }',
+                       'log() { printf "%s" "$@"; }',
+                       'main() {\n  x\n}\nmain "$@"'):
+            with self.subTest(helper=helper):
+                write(self.root / "run.sh", helper + "\n# --go\n")
+                self.readme(shell("bash run.sh --slow"))
+                self.assertEqual(self.check(), [
+                    "md-claims: README.md:2: flag '--slow' does not appear"
+                    " in run.sh"])
+
     def test_a_path_shaped_program_must_exist(self):
         write(self.root / "scripts" / "ok.sh", "case --go\n")
         self.readme(shell("./scripts/ok.sh --go && scripts/gone.sh"))
@@ -274,6 +292,41 @@ class CommandClaims(Tree):
         self.assertEqual(self.check(), [
             "md-claims: README.md:4: script 'jest' is not defined in"
             " package.json"])
+
+    def test_a_malformed_package_json_is_no_crash(self):
+        for value in ("1", "true", '[["a"]]', '"x"', "null"):
+            with self.subTest(value=value):
+                write(self.root / "package.json",
+                      f'{{"dependencies": {value}, "devDependencies": {value}}}')
+                self.readme(shell("yarn run build"))
+                self.assertEqual(self.check(), [
+                    "md-claims: README.md:2: script 'build' is not defined"
+                    " in package.json"])
+
+    def test_a_name_too_long_for_a_file_is_no_crash(self):
+        long = "x" * 300
+        self.readme(f"[a]({long}.md)\n`docs/{long}.md`\n" + shell(
+            f"cd {long}", f"python3 {long}.py", f"make -C {long} x"))
+        self.assertEqual(len(self.check()), 4)
+
+    def test_a_subshell_keeps_its_cd_to_itself(self):
+        write(self.root / "web" / "package.json", '{"scripts": {"dev": ""}}')
+        write(self.root / "b.py", "'--x'\n")
+        self.readme(shell("(cd web && npm run dev) && python3 b.py",
+                          "(cd web; npm run dev); python3 gone.py",
+                          "python3 b.py $(cat y) docs/z.py"))
+        self.assertEqual(self.check(), [
+            "md-claims: README.md:3: command runs 'gone.py', which does"
+            " not exist"])
+
+    def test_an_unmatched_parenthesis_is_no_crash(self):
+        self.readme(shell("make x &&)", ")", "(cd web", ") ; ("))
+        self.assertEqual(len(self.check()), 1)
+
+    def test_cd_into_a_clone_on_one_line_stays_at_the_root(self):
+        write(self.root / "Makefile", "build:\n")
+        self.readme(shell("git clone u/foo && cd foo && make build"))
+        self.assertEqual(self.check(), [])
 
     def test_console_blocks_check_only_prompted_lines(self):
         self.readme(shell("$ python3 gone.py", "python3 output.py",
