@@ -1,13 +1,9 @@
-"""The one fake git at the conductor's git port.
+"""The one fake git at the git port.
 
-The conductor's git port is cli.runner("git"): `git(args)` returns a
-subprocess.CompletedProcess and raises cli.CLI_FAILURES. Ten private
-fakes stood in for it across the conductor suites, each restating git's
-exit codes, and they disagreed with real git (#781): the one behind
-every RunCase launch answered `config --get-regexp` with exit 0, so the
-branch real git takes (exit 1, no match) was never exercised. This is
-FakeGh's shape (tests/fake_gh.py) at the git port, and
-tests/test_fake_git.py checks that no conductor suite keeps another.
+The port is cli.runner("git"): `git(args)` returns a
+subprocess.CompletedProcess and raises cli.CLI_FAILURES. Private fakes
+once restated git's exit codes and disagreed with real git (#781), so
+they are stated here once, in FakeGh's shape (tests/fake_gh.py).
 
 A suite declares WHAT git prints — canned stdout keyed by argv prefix,
 a str or a callable(args) -> str (which may also make what the command

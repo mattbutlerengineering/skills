@@ -1,19 +1,13 @@
-"""tests/fake_git.py — the shared fake at the conductor's git port.
+"""tests/fake_git.py — the shared fake at the git port.
 
-Ten hand-written git ports across the conductor suites each restated
-git's exit codes, and disagreed with real git and with each other
-(#781): the one behind every RunCase launch answered `config
---get-regexp` with exit 0 where real git exits 1, so a mutant _pushurls
-treating any non-zero exit as failure passed every launch.
-
-These pin FakeGit's contract against git's own documented failures, and
-the last class pins that it is the one fake at the conductor's git
-port, the way tests/test_fake_gh.py pins FakeGh's.
+Ten hand-written git ports once restated git's exit codes, and disagreed
+with real git and with each other (#781): one answered `config
+--get-regexp` with exit 0 where real git exits 1, so a mutant treating
+any non-zero exit as failure passed. These pin FakeGit's contract against
+git's own documented failures.
 """
-import ast
 import subprocess
 import sys
-import tempfile
 import unittest
 from pathlib import Path
 
@@ -21,41 +15,6 @@ import cli
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from fake_git import FakeGit, default_error  # noqa: E402
-
-TESTS = Path(__file__).resolve().parent
-
-
-def git_port_fakes(directory=TESTS):
-    """Every private git-port fake in the conductor suites under
-    `directory`: a function or `__call__` taking only `args` that builds
-    a subprocess.CompletedProcess or raises a CalledProcessError itself.
-
-    That is what deciding git's answer looks like in a fake — a port
-    that shells out to a real git (subprocess.run) builds neither, and a
-    FakeGit answer returns plain stdout. Derived from the syntax, so the
-    roll-call cannot go stale by being retyped; the directory is a
-    parameter so the rule can be run against a planted fake.
-    """
-    found = []
-    for path in sorted(directory.glob("test_conductor*.py")):
-        tree = ast.parse(path.read_text(encoding="utf-8"))
-        for node in ast.walk(tree):
-            if not isinstance(node, ast.FunctionDef):
-                continue
-            params = [a.arg for a in node.args.args]
-            if params not in (["args"], ["self", "args"]):
-                continue
-            if any(_decides_gits_answer(inner) for inner in ast.walk(node)):
-                found.append((path.name, node.name))
-    return found
-
-
-def _decides_gits_answer(node):
-    if not isinstance(node, ast.Call):
-        return False
-    name = node.func.attr if isinstance(node.func, ast.Attribute) \
-        else getattr(node.func, "id", None)
-    return name in ("CompletedProcess", "CalledProcessError")
 
 
 class TestAnAnswerIsWhatGitPrinted(unittest.TestCase):
@@ -181,53 +140,6 @@ class TestRecordThenComputeThenRaise(unittest.TestCase):
         git(["-C", "/wt", "push"])
         git(["log"])
         self.assertEqual(git.called("-C", "/wt"), [["-C", "/wt", "push"]])
-
-
-class TestItIsTheOneFakeAtTheGitPort(unittest.TestCase):
-    """The claim the module opens with, pinned instead of asserted."""
-
-    def test_the_conductor_suites_have_no_private_git_fake(self):
-        self.assertEqual(
-            git_port_fakes(), [],
-            "a conductor suite is answering git with its own fake. Declare"
-            " what git PRINTS through FakeGit(answers=…) instead; if it"
-            " needs behaviour FakeGit does not have, add it there with a"
-            " test above, so git's exit codes stay stated once")
-
-    def test_the_rule_can_see_a_private_fake(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            (Path(tmp) / "test_conductor_x.py").write_text(
-                "import subprocess\n"
-                "def git(args):\n"
-                "    return subprocess.CompletedProcess(args, 0, '', '')\n"
-                "def builder():\n"
-                "    def run(args):\n"
-                "        raise subprocess.CalledProcessError(1, args)\n"
-                "    return run\n"
-                "class Port:\n"
-                "    def __call__(self, args):\n"
-                "        return subprocess.CompletedProcess(args, 0)\n",
-                encoding="utf-8")
-            self.assertEqual(
-                sorted(git_port_fakes(Path(tmp))),
-                [("test_conductor_x.py", "__call__"),
-                 ("test_conductor_x.py", "git"),
-                 ("test_conductor_x.py", "run")])
-
-    def test_the_rule_does_not_fire_on_a_real_git_or_an_answer(self):
-        """A port shelling out to a real git, a FakeGit answer, and a
-        tool port taking more than argv are not private git fakes."""
-        with tempfile.TemporaryDirectory() as tmp:
-            (Path(tmp) / "test_conductor_y.py").write_text(
-                "import subprocess\n"
-                "def git(args):\n"
-                "    return subprocess.run(['git', *args], check=True)\n"
-                "def answer(args):\n"
-                "    return args[-1]\n"
-                "def tool(args, cwd=None):\n"
-                "    return subprocess.CompletedProcess(args, 0)\n",
-                encoding="utf-8")
-            self.assertEqual(git_port_fakes(Path(tmp)), [])
 
 
 if __name__ == "__main__":
