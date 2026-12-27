@@ -412,11 +412,38 @@ def _backlog_claim(root, line_no, by_ref):
     return []
 
 
+_RUN_DIRS = ("docs/features", "docs/fixes")
+
+
+def _branch_run_paths(git, root, base, branch):
+    """Run-artifact paths BRANCH changes since it left BASE. A shallow clone
+    or unrelated history has no merge base, so `...` fails there: compare
+    the two tips instead, which can over-report but never hides a run."""
+    args = ["-C", str(root), "diff", "--name-only", "-z"]
+    try:
+        out = git([*args, f"{base}...{branch}", "--", *_RUN_DIRS]).stdout
+    except cli.CLI_FAILURES:
+        out = git([*args, "--diff-filter=AM", base, branch, "--", *_RUN_DIRS]).stdout
+    return [p for p in out.split("\0") if p]
+
+
+def _worktree_runs(git, path, base):
+    """Run directories (`docs/features/<slug>`) a worktree has uncommitted
+    work in, or commits BASE lacks: every worktree also holds the merged
+    runs, which are not in flight."""
+    status = git(["-C", str(path), "status", "--porcelain", "-z", "-uall",
+                  "--no-renames", "--", *_RUN_DIRS]).stdout
+    paths = [entry[3:] for entry in status.split("\0") if entry]
+    if base is not None:
+        paths += _branch_run_paths(git, path, base, "HEAD")
+    return sorted({"/".join(p.split("/")[:3]) for p in paths if p.count("/") >= 3})
+
+
 def in_flight(root, base=None, git=None, gh=None):
     """Check unmerged branches, linked worktrees, and open PRs for run artifacts."""
     root = Path(root).resolve()
     git = git or cli.runner("git")
-    gh = gh or cli.runner("gh")
+    gh = gh or (lambda args: cli.runner("gh")(args, cwd=root))
     result = {
         "base": None,
         "branches": [],
@@ -424,6 +451,7 @@ def in_flight(root, base=None, git=None, gh=None):
         "prs": [],
         "prs_status": "not-run",
         "branches_status": "ok",
+        "worktrees_status": "ok",
         "status": "nothing-matched",
     }
     if base is None:
@@ -445,46 +473,44 @@ def in_flight(root, base=None, git=None, gh=None):
                 if br == "HEAD" or br.endswith("/HEAD"):
                     continue
                 try:
-                    diff = git(["-C", str(root), "diff", "--name-only",
-                                f"{base}...{br}", "--", "docs/features", "docs/fixes"]).stdout
-                    paths = [p.strip() for p in diff.splitlines() if p.strip()]
-                    if paths:
-                        result["branches"].append({"branch": br, "paths": paths})
-                except cli.CLI_FAILURES:
+                    paths = _branch_run_paths(git, root, base, br)
+                except cli.CLI_FAILURES as err:
+                    result["branches_status"] = f"unavailable: {br}: {cli.detail(err)}"
                     continue
+                if paths:
+                    result["branches"].append({"branch": br, "paths": paths})
         except cli.CLI_FAILURES as err:
             result["branches_status"] = f"unavailable: {cli.detail(err)}"
     try:
-        wt_out = git(["-C", str(root), "worktree", "list", "--porcelain"]).stdout
+        wt_out = git(["-C", str(root), "worktree", "list", "--porcelain", "-z"]).stdout
         for wt in reap_worktrees.parse_worktrees(wt_out):
             wt_path = Path(wt["path"])
-            if wt_path.resolve() == root:
+            if wt_path.resolve() == root or wt["head"] is None or not wt_path.is_dir():
+                continue  # this checkout, a bare repo, or a prunable leftover
+            try:
+                runs = _worktree_runs(git, wt_path, base)
+            except cli.CLI_FAILURES as err:
+                result["worktrees_status"] = f"unavailable: {wt_path}: {cli.detail(err)}"
                 continue
-            found = []
-            for sub in ("docs/features", "docs/fixes"):
-                sub_dir = wt_path / sub
-                if sub_dir.is_dir():
-                    for child in sorted(sub_dir.iterdir()):
-                        if child.is_dir():
-                            found.append(f"{sub}/{child.name}")
-            if found:
+            if runs:
                 result["worktrees"].append({
                     "path": str(wt_path),
-                    "branch": wt.get("branch"),
-                    "runs": found,
+                    "branch": wt["branch"],
+                    "runs": runs,
                 })
-    except cli.CLI_FAILURES:
-        pass
+    except cli.CLI_FAILURES as err:
+        result["worktrees_status"] = f"unavailable: {cli.detail(err)}"
     try:
-        pr_out = gh(["pr", "list", "--state", "open", "--json",
-                     "number,title,headRefName,url"]).stdout
+        pr_out = gh(["pr", "list", "--state", "open", "--limit", "1000",
+                     "--json", "number,title,headRefName,url"]).stdout
         parsed = json.loads(pr_out or "[]")
         result["prs"] = parsed if isinstance(parsed, list) else []
         result["prs_status"] = "ok"
     except (*cli.CLI_FAILURES, ValueError) as err:
-        result["prs_status"] = f"unavailable: {err}"
+        result["prs_status"] = f"unavailable: {cli.detail(err)}"
     has_matches = bool(result["branches"] or result["worktrees"] or result["prs"])
-    incomplete = (result["branches_status"] != "ok" or result["prs_status"] != "ok")
+    incomplete = any(result[key] != "ok" for key in
+                     ("branches_status", "worktrees_status", "prs_status"))
     if has_matches:
         result["status"] = "matches-found"
     elif incomplete:
@@ -1286,7 +1312,7 @@ def main(argv):
         model = in_flight(root, base=base)
         _emit(model, as_json, lambda m: (
             print(f"{LABEL}: in-flight {m['status']} (branches: {len(m['branches'])} [{m['branches_status']}], "
-                  f"worktrees: {len(m['worktrees'])}, prs: {len(m['prs'])} [{m['prs_status']}])"),
+                  f"worktrees: {len(m['worktrees'])} [{m['worktrees_status']}], prs: {len(m['prs'])} [{m['prs_status']}])"),
             [print(f"  branch {b['branch']}: {', '.join(b['paths'])}") for b in m["branches"]],
             [print(f"  worktree {w['path']} ({w['branch']}): {', '.join(w['runs'])}") for w in m["worktrees"]],
             [print(f"  pr #{p.get('number')}: {p.get('title')}") for p in m["prs"]],
