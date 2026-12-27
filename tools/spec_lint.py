@@ -38,8 +38,9 @@ TEST_PATH = re.compile(
     r"|(?:_(?:test|spec)\.[A-Za-z0-9]+$)"
     r"|(?:^|/)test_[^/\s]+\.[A-Za-z0-9]+$"
 )
-# What separates the words of a quoted command or a list of paths.
-WORD_BREAK = re.compile(r"[\s,;'\"=]+")
+# What separates the words of a quoted command or a list of paths; a brace
+# list (`{web,api}`) is part of its word.
+WORD_BREAK = re.compile(r"[\s,;'\"=]+(?![^{}]*\})")
 WILDCARD = re.compile(r"[*?\[{]")
 HEADING = re.compile(r"^(#{1,6})\s")
 USAGE = "spec-lint: usage: python3 tools/spec_lint.py [root]"

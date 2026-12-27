@@ -106,6 +106,9 @@ class TestRequirementEntries(unittest.TestCase):
                 "`pnpm --filter web test src/__tests__/a.test.ts`",
                 "`pnpm --filter web test src/__tests__/*.test.ts`",
                 "`npx vitest app/(shop)/cart.test.tsx`",
+                "`npx jest packages/{web,api}/src/__tests__/a.test.ts`",
+                "`npx vitest run src/{my cart,b}.test.ts`",
+                "`npx vitest run src/{cart,b}.test.ts,tests/x.py`",
                 "`(npx vitest app/(shop)/cart.test.tsx)`",
                 "`tests/test_a.py:test_x`",
                 "`spec/models/user_spec.rb`"):
