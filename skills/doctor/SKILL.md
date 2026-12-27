@@ -55,8 +55,9 @@ without editing files.
    for every run, and say how
    many complete runs you skipped. For each artifact present in the runs
    left, check what the protocol requires: a frontmatter block that
-   parses, a `stage:` matching the artifact, a `run:` in a legal form
-   (`product`, `feature:<slug>`, `maintenance:<slug>`), a `date:`, plus
+   parses, a `stage:` matching the artifact, a `run:` naming its own
+   directory (`product`, `feature:<slug>`, `maintenance:<slug>`), a real
+   `date:`, an `id:` no other `prd.md` declares (every run), plus
    the conditionals — `ux:` on a `prd.md`, `re-entry:` on a `defect.md`,
    and a `ux-reason:` whenever `ux: not-applicable`. Report which run you
    would orient to and what its next stage would be, so the user can check
