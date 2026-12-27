@@ -39,6 +39,7 @@ import re
 import shlex
 import sys
 from pathlib import Path
+from urllib.parse import unquote
 
 import cli
 from knowledge_plane import fenced, local_link_targets, repo_path, resolve_link
@@ -79,8 +80,10 @@ LONG_FLAG = re.compile(r"(?<![\w-])--[A-Za-z]")
 ARGUMENTS = re.compile(r"\$\{?[@*]")
 COMMAND_PREFIX = re.compile(r"^(?:if|while|until|then|else|do|!|exec|command"
                             r"|time|env|\w+=\S*)$")
-SHELL_FUNCTION = re.compile(r"^\s*(?:function\s+)?([\w-]+)\s*\(\)", re.M)
-READS_ARGUMENTS = {"echo", "printf", "for", "set", "getopt", "getopts",
+SHELL_FUNCTION = re.compile(
+    r"^[ \t]*(?:function[ \t]+([\w-]+)[ \t]*(?:\(\))?|([\w-]+)[ \t]*\(\))"
+    r"\s*\{(?:[ \t]*\n(.*?)^[ \t]*\}|([^\n]*)\})", re.M | re.S)
+READS_ARGUMENTS = {"echo", "printf", "logger", "for", "set", "getopt", "getopts",
                    "case", "[", "[[", "test"}
 SUBSTITUTION = re.compile(r"\$\(\([^()]*\)\)|\$\([^()]*\)|`[^`]*`")
 # Options under which the script is another package's, or optional.
@@ -172,10 +175,11 @@ def _prose_claims(number, line):
 def _is_definition(target, rest):
     """True when a line `[label]: TARGET REST` defines a link to a file,
     rather than labelling prose or naming a site."""
-    return bool(LINK_TITLE.match(rest)) and (
-        target.startswith(("./", "../"))
-        or repo_path(target.strip("<>").replace(" ", "_").lstrip("/")
-                     if not target.startswith("//") else "") is not None)
+    named = unquote(re.split("[#?]", target.strip("<>"))[0])
+    return bool(LINK_TITLE.match(rest)) and not named.startswith("//") and (
+        named.startswith(("./", "../"))
+        or repo_path(re.sub(r"[^\w.@+/-]", "_", named).lstrip("/"))
+        is not None)
 
 
 def _is_path(span):
@@ -436,18 +440,30 @@ def _passes_on(source):
     program, whose flags its source need not name."""
     if "parse_known_args" in source:
         return True
-    own = READS_ARGUMENTS | set(SHELL_FUNCTION.findall(source))
-    for line in source.replace("\\\n", " ").splitlines():
+    if not ARGUMENTS.search(source):
+        return False
+    bodies = {match[1] or match[2]: match[3] or match[4] or ""
+              for match in SHELL_FUNCTION.finditer(source)}
+    return _shell_passes_on(SHELL_FUNCTION.sub("", source), bodies)
+
+
+def _shell_passes_on(script, bodies):
+    """True when SCRIPT gives its arguments to a program, keeps them for
+    later, or gives them to one of BODIES ({function: its text}) that
+    does. A function's `$@` is its own, so it counts only when called."""
+    for line in script.replace("\\\n", " ").splitlines():
         given = ARGUMENTS.search(line)
         if not given or re.search(r"(?:^|\s)#", line[:given.start()]):
             continue
-        before = line[:given.start()]
-        if before.endswith(("=(", '=("')):  # kept in an array for later
-            return True
-        words = re.split(r"[;|&]+|(?<!\$)\{", before)[-1].split()
+        words = re.split(r"[;|&]+|(?<!\$)\{", line[:given.start()])[-1].split()
         program = next((word for word in words
-                        if not COMMAND_PREFIX.match(word)), '"').strip("\"'")
-        if program and program not in own:
+                        if not COMMAND_PREFIX.match(word)), "").strip("\"'")
+        if program in bodies:
+            # Read once: a second call, or one to itself, adds nothing.
+            body, bodies[program] = bodies[program], ""
+            if _shell_passes_on(body, bodies):
+                return True
+        elif program not in READS_ARGUMENTS:
             return True
     return False
 
@@ -488,6 +504,8 @@ def _verify_make(root, cwd, args):
         if not arg.startswith("-") and "=" not in arg:
             targets.append(arg)
         at += 1
+    if PLACEHOLDER.search(cwd.as_posix()):
+        return []
     where = cwd.relative_to(root).as_posix() if cwd.is_relative_to(root) \
         else str(cwd)
     # Listed, not probed: a case-insensitive filesystem answers is_file()

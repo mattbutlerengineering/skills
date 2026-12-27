@@ -91,6 +91,13 @@ class PathClaims(Tree):
         self.assertEqual(self.check(), [
             "md-claims: README.md:5: link target 'gone.md' does not exist"])
 
+    def test_a_reference_link_is_read_as_an_inline_one_is(self):
+        targets = ("docs/my%20gone.md", "docs/gone(1).md",
+                   "docs/gone.md?raw=1", "<./no file>", "<docs/no file.md>")
+        self.readme("".join(f"[a]: {target}\n" for target in targets))
+        self.assertEqual([p.split(":")[2] for p in self.check()],
+                         ["1", "2", "3", "4", "5"])
+
     def test_path_to_is_a_placeholder(self):
         self.readme("Edit `path/to/file.py`.\n"
                     + shell("python3 path/to/file.py"))
@@ -200,7 +207,11 @@ class CommandClaims(Tree):
         for call in ('docker run --rm x \\\n  "$@"', '"${BIN}" "$@"',
                      'if ! pytest "$@"; then', 'npm run x -- $*',
                      '[ $# -gt 0 ] && exec pytest "$@"', 'exec "$BIN" "$@"',
-                     'args=("$@")', 'FOO=1 time pytest "${@:2}"'):
+                     'args=("$@")', 'FOO=1 time pytest "${@:2}"',
+                     'exec "$@"', '"$@"', 'time "$@"', 'env A=1 "$@"',
+                     'ARGS=( "$@" )', 'ARGS="$@"', 'ARGS=$@',
+                     'run() {\n  docker run x "$@"\n}\nrun "$@"',
+                     'main() { run "$@"; }\nrun() { "$@"; }\nmain "$@"'):
             with self.subTest(call=call):
                 write(self.root / "run.sh",
                       "case $1 in --foo) ;; esac\n" + call + "\n")
@@ -208,7 +219,7 @@ class CommandClaims(Tree):
                 self.assertEqual(self.check(), [])
 
     def test_a_long_word_before_the_arguments_is_read_quickly(self):
-        write(self.root / "run.sh", "--foo\n" + ("x" * 900 + '; "$@"\n') * 200)
+        write(self.root / "run.sh", "--foo\n" + ("x" * 900 + '; echo "$@"\n') * 200)
         self.readme(shell("bash run.sh --slow"))
         started = time.monotonic()
         self.assertEqual(len(self.check()), 1)
@@ -217,7 +228,11 @@ class CommandClaims(Tree):
     def test_a_message_helper_does_not_pass_arguments_on(self):
         for helper in ('die() { echo "$*" >&2; exit 1; }',
                        'log() { printf "%s" "$@"; }',
-                       'main() {\n  x\n}\nmain "$@"'):
+                       'main() {\n  x\n}\nmain "$@"',
+                       'run() { "$@"; }\nrun ls',
+                       'log() {\n  local msg="$*"\n  logger "$*"\n'
+                       '  printf "%s | %s" x "$*"\n}\nlog hi',
+                       'f() { f "$@"; }\nf "$@"', 'logger "$*"'):
             with self.subTest(helper=helper):
                 write(self.root / "run.sh", helper + "\n# --go\n")
                 self.readme(shell("bash run.sh --slow"))
@@ -343,11 +358,11 @@ class CommandClaims(Tree):
         write(self.root / "Makefile", "build:\n")
         write(self.root / "web" / "package.json", '{"scripts": {"dev": ""}}')
         self.readme(shell(
-            "make -j$(nproc)", "make -j`nproc` build", "make -j$((2 + 1))",
+            "make -C $(top) nope", "make -j$(nproc)", "make -j`nproc` build", "make -j$((2 + 1))",
             "make $(basename $(pwd)) build",
             "(cd web && echo $(date) && npm run dev)", "make -j$(nproc) gone"))
         self.assertEqual(self.check(), [
-            "md-claims: README.md:7: make target 'gone' is not defined in"
+            "md-claims: README.md:8: make target 'gone' is not defined in"
             " Makefile"])
 
     def test_a_missing_directory_outside_the_root_is_not_a_clone(self):
