@@ -36,6 +36,113 @@ def write(path, text):
     path.write_text(text, encoding="utf-8")
 
 
+def write_tests(root, *paths):
+    """The test files a spec cites: a citation must name one that exists."""
+    for path in paths or ("tests/test_a.py", "tests/test_b.py",
+                          "tests/test_availability.py",
+                          "tests/availability_test.py",
+                          "src/booking.test.ts", "src/my cart.test.ts",
+                          "app/[id]/page.test.tsx",
+                          "packages/web/src/__tests__/a.test.ts",
+                          "spec/models/user_spec.rb"):
+        write(Path(root) / path, "")
+
+
+class TestRequirementEntries(unittest.TestCase):
+    """Every REQ- item under Requirements is read, however the list is
+    written, and the test it cites is there."""
+
+    def check(self, requirements):
+        with tempfile.TemporaryDirectory() as tmp:
+            write_tests(tmp)
+            write(Path(tmp) / "docs/spec/app/c.md",
+                  "# C\n\n## Current shipped behavior\n\nx\n\n"
+                  "## Invariants\n\n- y\n\n## Requirements\n\n"
+                  + requirements)
+            return spec_lint.check_specs(tmp)
+
+    NONE = ("spec-lint: docs/spec/app/c.md:13: requirement REQ-001 cites no"
+            " test that exists: ")
+
+    def test_a_requirement_whose_only_tests_are_gone_is_a_problem(self):
+        for cited, named in (
+                ("`tests/test_gone.py`", "tests/test_gone.py"),
+                ("`tests/test_gone.py::test_x[a]`", "tests/test_gone.py"),
+                ("`tests/test_gone.py:12`", "tests/test_gone.py"),
+                ("`tests/Test_a.py`", "tests/Test_a.py"),
+                ("`nowhere/tests/test_*.py`", "nowhere/tests/test_*.py"),
+                ("`tests/test_x.py`, `tests/test_y.py`",
+                 "tests/test_x.py, tests/test_y.py")):
+            with self.subTest(cited=cited):
+                self.assertEqual(self.check(f"- REQ-001: a — {cited}\n"),
+                                 [self.NONE + named])
+
+    def test_one_test_that_exists_is_enough(self):
+        # ADR-0146 asks for at least one; the rest may be an API route, a
+        # report path or a URL that only looks like a test.
+        for other in ("`reports/tests/latest.json`", "`GET api/tests/{id}`",
+                      "[ci](https://ci.example.com/tests/1)",
+                      "`tests/test_gone.py`"):
+            with self.subTest(other=other):
+                self.assertEqual(self.check(
+                    f"- REQ-001: a, {other} — `tests/test_a.py`\n"), [])
+
+    def test_every_way_of_citing_a_real_test_is_read(self):
+        for cited in (
+                "`pytest -q tests/test_a.py`", "`tests/test_a.py:12`",
+                "`tests/test_a.py:12-20`", "`tests/test_a.py#L12`",
+                "`tests/test_a.py::TestA::test_x[a b]`",
+                '`pytest "tests/test_a.py::test_x[a b]"`',
+                "`tests/test_a.py, tests/test_b.py`",
+                "`src/my cart.test.ts`", "[t](src/my%20cart.test.ts)",
+                "`app/[id]/page.test.tsx`", "`app/[id]/*.test.tsx`",
+                "`tests/test_*.py`", "`tests/**.py`", "`tests/test_?.py`",
+                "`tests/test_[ab].py`",
+                "`packages/{web,api}/src/__tests__/a.test.ts`",
+                "`cd packages/web && npx vitest src/__tests__/a.test.ts`",
+                "`spec/models/user_spec.rb`"):
+            with self.subTest(cited=cited):
+                self.assertEqual(self.check(f"- REQ-001: a — {cited}\n"), [])
+
+    def test_a_dangling_symlink_is_no_test(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "test_x.py").symlink_to("nowhere.py")
+            self.assertFalse(spec_lint._exists(Path(tmp), "test_x.py"))
+
+    def test_a_sub_bullet_naming_another_requirement_is_a_reference(self):
+        self.assertEqual(self.check(
+            "- REQ-002: b\n  - REQ-001 must hold first\n"
+            "  - Test: `tests/test_b.py`\n"
+            "- REQ-001: a — `tests/test_a.py`\n"), [])
+
+    def test_a_subheading_stays_inside_its_requirement(self):
+        self.assertEqual(self.check(
+            "### REQ-001: a\n\n#### Tests\n\n- `tests/test_a.py`\n"), [])
+
+    def test_every_list_style_is_read(self):
+        for item in ("1. REQ-002: b", "2) REQ-002: b", "- [ ] REQ-002: b",
+                     "- [x] **REQ-002**: b", "  - REQ-002: b",
+                     "- `REQ-002`: b", "- __REQ-002__: b", "#### REQ-002: b"):
+            with self.subTest(item=item):
+                self.assertEqual(self.check(
+                    f"- REQ-001: a — `tests/test_a.py`\n{item}\n"), [
+                    "spec-lint: docs/spec/app/c.md:14: requirement REQ-002"
+                    " links no automated test path"])
+
+    def test_a_test_cited_in_a_later_paragraph_counts(self):
+        for requirement in (
+                "- REQ-001: a\n\n  Test: `tests/test_a.py`\n",
+                "### REQ-001: a\n\nBody.\n\nTest: `tests/test_a.py`\n"):
+            with self.subTest(requirement=requirement):
+                self.assertEqual(self.check(requirement), [])
+
+    def test_prose_after_a_list_item_is_not_part_of_it(self):
+        self.assertEqual(self.check(
+            "- REQ-001: a\n\nSee `tests/test_a.py`.\n"), [
+            "spec-lint: docs/spec/app/c.md:13: requirement REQ-001 links no"
+            " automated test path"])
+
+
 class TestCheckSpecs(unittest.TestCase):
     def test_absent_spec_dir_passes(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -56,6 +163,7 @@ class TestCheckSpecs(unittest.TestCase):
 
     def test_valid_spec_passes(self):
         with tempfile.TemporaryDirectory() as tmp:
+            write_tests(tmp)
             write(Path(tmp) / "docs/spec/hospitality/availability.md",
                   VALID_SPEC)
             self.assertEqual(spec_lint.check_specs(tmp), [])
@@ -70,6 +178,7 @@ class TestCheckSpecs(unittest.TestCase):
             "  verified by `src/booking.test.ts`.\n"
         )
         with tempfile.TemporaryDirectory() as tmp:
+            write_tests(tmp)
             write(Path(tmp) / "docs/spec/hospitality/booking.md", wrapped)
             self.assertEqual(spec_lint.check_specs(tmp), [])
 
@@ -81,6 +190,7 @@ class TestCheckSpecs(unittest.TestCase):
             "- **REQ-001**: Works — `tests/test_a.py`\n"
         )
         with tempfile.TemporaryDirectory() as tmp:
+            write_tests(tmp)
             write(Path(tmp) / "docs/spec/hospitality/availability.md",
                   missing_inv)
             problems = spec_lint.check_specs(tmp)
@@ -98,6 +208,7 @@ class TestCheckSpecs(unittest.TestCase):
             "- **REQ-001**: Works — `tests/test_a.py`\n"
         )
         with tempfile.TemporaryDirectory() as tmp:
+            write_tests(tmp)
             write(Path(tmp) / "docs/spec/hospitality/availability.md", fenced)
             problems = spec_lint.check_specs(tmp)
         self.assertEqual(problems, [
@@ -115,6 +226,7 @@ class TestCheckSpecs(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "docs/spec/hospitality/availability.md"
             path.parent.mkdir(parents=True, exist_ok=True)
+            write_tests(tmp)
             path.write_bytes(at_cap)
             self.assertEqual(spec_lint.check_specs(tmp), [])
             path.write_bytes(over_cap)
@@ -134,6 +246,7 @@ class TestCheckSpecs(unittest.TestCase):
         self.assertLess(len(content), cap)
         self.assertGreater(byte_len, cap)
         with tempfile.TemporaryDirectory() as tmp:
+            write_tests(tmp)
             write(Path(tmp) / "docs/spec/hospitality/availability.md", content)
             problems = spec_lint.check_specs(tmp)
         self.assertEqual(len(problems), 1)
@@ -164,6 +277,7 @@ class TestCheckSpecs(unittest.TestCase):
             "- **REQ-005**: Absolute rejected — `/abs/tests/test_a.py`\n"
         )
         with tempfile.TemporaryDirectory() as tmp:
+            write_tests(tmp)
             write(Path(tmp) / "docs/spec/hospitality/availability.md", bad_reqs)
             problems = spec_lint.check_specs(tmp)
         self.assertEqual(len(problems), 6)
@@ -188,6 +302,7 @@ class TestCheckSpecs(unittest.TestCase):
             "## Requirements\n\nNone yet.\n"
         )
         with tempfile.TemporaryDirectory() as tmp:
+            write_tests(tmp)
             write(Path(tmp) / "docs/spec/hospitality/availability.md",
                   empty_reqs)
             problems = spec_lint.check_specs(tmp)
@@ -198,6 +313,7 @@ class TestCheckSpecs(unittest.TestCase):
 
     def test_invalid_nesting_depth_and_filenames_fail(self):
         with tempfile.TemporaryDirectory() as tmp:
+            write_tests(tmp)
             write(Path(tmp) / "docs/spec/orphan.md", VALID_SPEC)
             write(Path(tmp) / "docs/spec/product/sub/deep.md", VALID_SPEC)
             write(Path(tmp) / "docs/spec/BadProduct/ok.md", VALID_SPEC)
@@ -222,6 +338,7 @@ class TestCheckSpecs(unittest.TestCase):
             "- **REQ-001**: Duplicate — `tests/test_b.py`\n"
         )
         with tempfile.TemporaryDirectory() as tmp:
+            write_tests(tmp)
             write(Path(tmp) / "docs/spec/hospitality/availability.md", dup)
             problems = spec_lint.check_specs(tmp)
         self.assertEqual(problems, [

@@ -151,6 +151,7 @@ class TestDoctor(cli_contract.ReportContract,
             self.assertEqual(code, 1, out)
             self.assertIn("DOCTOR [tier 0]: spec-lint:", out)
 
+            write(repo / "tests/test_demo.py", "")
             write(
                 repo / "docs/spec/app/demo.md",
                 "# Demo\n\n## Current shipped behavior\n\nWorks.\n\n"

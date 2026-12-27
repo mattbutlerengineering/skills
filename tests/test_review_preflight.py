@@ -378,6 +378,7 @@ class TestReviewPreflight(cli_contract.ReportContract,
             joined = "\n".join(json.loads(out)["problems"])
             self.assertIn("spec-lint:", joined)
 
+            write(root / "tests/test_demo.py", "")
             write(
                 root / "docs/spec/app/demo.md",
                 "# Demo\n\n## Current shipped behavior\n\nWorks.\n\n"
