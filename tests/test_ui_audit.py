@@ -93,6 +93,102 @@ class TestUiAudit(unittest.TestCase):
             '<img :alt="label" src="a.png">\n<img v-bind:alt="label" src="a.png">\n'
             '<input :placeholder="p" :id="x">\n')), [])
 
+    def scan(self, scanner, name, text):
+        with tempfile.TemporaryDirectory() as tmp:
+            write(Path(tmp) / name, text)
+            return scanner(tmp, [])
+
+    def texts(self, text, name="App.tsx"):
+        inventory, _ = self.scan(ui_audit.scan_writing, name, text)
+        return [item["text"] for item in inventory]
+
+    def test_writing_reads_labels_as_react_code_writes_them(self):
+        for source, expected in (
+                ("<button onClick={() => go()}>Submit</button>", "Submit"),
+                ("<button\n  type='button'\n>\n  Save\n  it\n</button>",
+                 "Save it"),
+                ("<button title={a > b}><Icon size={2} /> Submit</button>",
+                 "Submit"),
+                ("<a href='/x'>Learn <b>more</b></a>", "Learn more"),
+                ("<h2>Hi{' '}there</h2>", "Hi there"),
+                ('<input placeholder="Don\'t worry" />', "Don't worry"),
+                ("<input placeholder='Say \"hi\"' />", 'Say "hi"'),
+                ("<button type='button' // don't submit\n>Submit</button>",
+                 "Submit"),
+                ("<button onClick={() => { // don't\n go() }}>Go</button>",
+                 "Go"),
+                ("const a = 'GET /*';\n<b/><button>Submit</button>\n/* x */",
+                 "Submit"),
+                ("<a href=/docs/>Click here</a>", "Click here"),
+                ("<R path={`${base}/*`} />\n<button>Submit</button>\n"
+                 "{/* foot */}", "Submit"),
+                ("<R path={`${base}/*/x`} />\n<button>Submit</button>\n"
+                 "{/* foot */}", "Submit"),
+                ('<button>Press "+" to add</button>', 'Press "+" to add'),
+                ("s = '<button>\\n Clear ' + x + ' now\\n</button>'",
+                 "Clear {…} now"),
+                ('<img alt="Image of {{ p.title }}">', "Image of {…}"),
+                ('<a title="Edit <%= x("a") %>">', "Edit {…}"),
+                ("s = '<a title=\"Edit ' + x.name + ' now\">'",
+                 "Edit {…} now"),
+                ("s = '<a title=\"Edit ' + (x ? \"a\" : b)", "Edit {…}"),
+                ("<a title={`x`} aria-label=\"Say 'hi', ok\" />",
+                 "Say 'hi', ok"),
+                ('<input placeholder={"Please type"} />', "Please type")):
+            with self.subTest(source=source):
+                self.assertEqual(self.texts(source), [expected])
+
+    def test_writing_reads_no_code_as_copy(self):
+        for source in (
+                "<button>{label}</button>", "<button>Hi {name}</button>",
+                "<Button onClick={() => go()} />\n<p>x</p><Button></Button>",
+                "<input :placeholder=\"ok ? 'Just a' : 'b'\">",
+                "<input placeholder=\"{{ 'just.key' | translate }}\">",
+                "<button>Submit <%= @order.name %></button>",
+                "<a href='/'><% if a %>Yes<% else %>No<% end %></a>",
+                "s = '<a title=\"' + item.name + '\" href=\"#\">'",
+                "s = ['<a title=\"', item.name, '\">']",
+                "<a title=\"<%= t('x') %>\" alt=\"${x}\">",
+                "s = '<button>' + str + '</button>'",
+                "s = '<a href=\"#\">\\n <i></i>\\n</a>'",
+                "<!-- <button>Submit</button> -->",
+                "{/* <button>Submit</button> */}",
+                "  // <button>Submit</button>"):
+            with self.subTest(source=source):
+                self.assertEqual(self.texts(source, "App.vue"), [])
+
+    def test_a_label_inside_a_link_is_read_once(self):
+        self.assertEqual(self.texts(
+            "<a href='/x'><h3>Just this</h3><p>More</p></a>"), ["Just this"])
+
+    def test_a_comment_keeps_later_line_numbers(self):
+        _, findings = self.scan(ui_audit.scan_writing, "a.html",
+                                "<!-- a\nb -->\n<button>Submit</button>")
+        self.assertEqual([f["line"] for f in findings], [3])
+
+    def test_polish_judges_no_attribute_it_cannot_see(self):
+        for source in ("<img {...props} />", "<img src={u} {alt}>",
+                       "<img :src='u' v-bind='attrs'>",
+                       "<div {...bind} onClick={go}>x</div>",
+                       "// <img src='old.png'>", "<!-- <img src=x> -->",
+                       "{/* <img src='x'> */}"):
+            with self.subTest(source=source):
+                self.assertEqual(
+                    self.scan(ui_audit.scan_polish, "a.svelte", source), [])
+
+    def test_polish_still_reports_beside_other_braces(self):
+        for source in ("<img {src}>", "<img src={{...a}} />",
+                       "<input accept='image/*' /><img src='a.png' />"
+                       "<i title='*/' />"):
+            with self.subTest(source=source):
+                self.assertEqual([f["rule"] for f in self.scan(
+                    ui_audit.scan_polish, "a.svelte", source)],
+                    ["img-missing-alt"])
+
+    def test_a_commented_css_rule_is_not_judged(self):
+        self.assertEqual(self.scan(ui_audit.scan_polish, "a.css",
+                                   "/* a { outline: none } */\n"), [])
+
     def test_a_missing_path_is_an_error_not_a_clean_scan(self):
         with tempfile.TemporaryDirectory() as tmp:
             for mode in ("polish", "patterns", "writing"):
