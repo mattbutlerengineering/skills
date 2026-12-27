@@ -38,6 +38,14 @@ _SLOT = re.compile(r"<[A-Za-z][A-Za-z0-9 _/:.,|()-]*>")
 _CODE_SPAN = decompose_grade._CODE_SPAN
 _AS_A_ACTOR = re.compile(r"\bAs\s+(?:an?|the)\s+([^,\n.;:]+)", re.IGNORECASE)
 _RESULT_LINE = re.compile(r"\bResult:\s*(PASS|FAIL|NOT RUN)\b", re.IGNORECASE)
+# A summary phrase that denies failures; "fail" left after removing these is
+# a disclosure.
+_NO_FAILURES = re.compile(r"(?<![\d.])(?:0|no|zero|without(?: any)?|nothing|none)\s+(?:\w+\s+)?fail\w*", re.IGNORECASE)
+_ZERO_NOT_RUN = re.compile(r"(?<!\d)0 not run\b", re.IGNORECASE)
+_CRITICAL_HEADING = re.compile(r"^###\s+Critical\b(.*)$", re.IGNORECASE)
+# "(fixed)", "— resolved in abc123": a status, not "must be fixed".
+_RESOLVED_STATUS = re.compile(r"[(\[;,\u2013\u2014-]\s*(?:fixed|resolved|addressed)\b(?!-)", re.IGNORECASE)
+_DECISION_LINE = re.compile(r"^\s*[-*+]\s+\**Decision:?\**:?\s*(.*)$", re.IGNORECASE)
 _SIGNAL_STRENGTH = re.compile(r"\bSignal strength:\s*(strong|moderate|weak|unobserved)\b", re.IGNORECASE)
 _DOOR_LINE = re.compile(r"\bDoor:\s*(one-way|two-way)\b", re.IGNORECASE)
 _STOP_AFTER_LINE = re.compile(r"^\s*stop-after:\s*([a-z-]+)\s*$", re.MULTILINE | re.IGNORECASE)
@@ -536,6 +544,21 @@ def in_flight(root, base=None, git=None, gh=None):
     return result
 
 
+def _blocker_done(blocker, keys):
+    """True when the item BLOCKER names is done. KEYS maps an item's lowercased
+    label, title or ID to its done state. An exact name wins, then the longest
+    key BLOCKER starts with, so `Item 10` is never read as `Item 1` nor
+    `API routes` as `API`; a shortened name needs every item it fits done."""
+    name = blocker.replace("`", "").strip().lower()
+    if name in keys:
+        return keys[name]
+    named = [k for k in keys if decompose_grade._resolves(name, k)]
+    if named:
+        return keys[max(named, key=len)]
+    fits = [k for k in keys if decompose_grade._resolves(k, name)]
+    return bool(fits) and all(keys[k] for k in fits)
+
+
 def next_item(run_dir):
     """(model, problems): checked/total and ready unblocked work items."""
     rdir = Path(run_dir).resolve()
@@ -548,8 +571,10 @@ def next_item(run_dir):
     lines = text.splitlines()
     rows = kp.breakdown_rows(lines)
     items = []
-    done_keys = set()
     all_keys = {}
+    comma_labels = [label for label in
+                    (decompose_grade._label({"block": row["block"]}) for row in rows)
+                    if "," in label]
     for row in rows:
         head = row["block"].splitlines()[0]
         title = kp.row_title(head) or head.strip()
@@ -564,33 +589,18 @@ def next_item(run_dir):
             "wo": wo,
             "done": is_done,
             "tracker": f"#{tracker}" if tracker else None,
-            "blockers": decompose_grade.blockers(row["block"]),
+            "blockers": decompose_grade.blockers(row["block"], comma_labels),
         }
         items.append(entry)
-        key_wo = wo.lower() if wo else None
-        key_title = title.lower()
-        all_keys[key_title] = is_done
-        if label:
-            all_keys[label.lower()] = is_done
-        if key_wo:
-            all_keys[key_wo] = is_done
-        if is_done:
-            done_keys.add(key_title)
-            if key_wo:
-                done_keys.add(key_wo)
+        for key in (title, label, wo, entry["tracker"]):
+            key = (key or "").replace("`", "").strip().lower()
+            if key:
+                all_keys[key] = is_done and all_keys.get(key, True)
     ready = []
     for item in items:
         if item["done"]:
             continue
-        unmet = []
-        for b in item["blockers"]:
-            bl = b.replace("`", "").strip().lower()
-            matched_done = any(
-                (bl == k or bl.startswith(k) or k.startswith(bl)) and v
-                for k, v in all_keys.items()
-            )
-            if not matched_done:
-                unmet.append(b)
+        unmet = [b for b in item["blockers"] if not _blocker_done(b, all_keys)]
         if not unmet:
             ready.append(item)
         item["unmet_blockers"] = unmet
@@ -619,11 +629,11 @@ def _check_verification(rel, text, problems):
         return
     sum_low = summary.lower()
     if (not_run > 0 or extra_not_ver > 0):
-        if "0 not run" in sum_low:
+        if _ZERO_NOT_RUN.search(summary):
             problems.append(f"{LABEL}: {rel}: ## Summary claims '0 NOT RUN' but {not_run} Result: NOT RUN and {extra_not_ver} Not verified item(s) exist")
         if "not run" not in sum_low and "not verified" not in sum_low and "unknown" not in sum_low:
             problems.append(f"{LABEL}: {rel}: ## Summary must disclose NOT RUN / unverified items ({not_run} NOT RUN, {extra_not_ver} Not verified)")
-    if fails > 0 and "fail" not in sum_low:
+    if fails > 0 and "fail" not in _NO_FAILURES.sub("", sum_low):
         problems.append(f"{LABEL}: {rel}: ## Summary does not disclose {fails} Result: FAIL item(s)")
 
 
@@ -667,6 +677,28 @@ def _check_defect(rel, fm, text, problems):
             problems.append(f"{LABEL}: {rel}: re-entry: architect must not keep inline checkboxes in ## Work items")
 
 
+def _unresolved_criticals(body):
+    """The `### Critical` headings whose finding is not recorded as fixed: by
+    a status in the heading, or by the template's `- Decision:` line(s)."""
+    lines = body.splitlines()
+    unresolved = []
+    for at, line in enumerate(lines):
+        match = _CRITICAL_HEADING.match(line)
+        if not match or _RESOLVED_STATUS.search(match.group(1)):
+            continue
+        decisions = []
+        for below in lines[at + 1:]:
+            if re.match(r"^#{1,3}\s", below):
+                break
+            decision = _DECISION_LINE.match(below)
+            if decision:
+                decisions.append(decision.group(1).strip(" *").lower())
+        if not decisions or not all(
+                re.match(r"(?:fixed|resolved|addressed)\b", d) for d in decisions):
+            unresolved.append(line.strip())
+    return unresolved
+
+
 def _check_review(rel, fm, text, problems):
     raw_lenses = fm.get("lenses-ran", "")
     lenses_str = str(raw_lenses).lower()
@@ -679,10 +711,8 @@ def _check_review(rel, fm, text, problems):
     body = _strip_code(text)
     if _section_text(body, "Verdict") is None:
         problems.append(f"{LABEL}: {rel}: missing '## Verdict' section")
-    for line in body.splitlines():
-        if re.match(r"^###\s+Critical\b", line, re.IGNORECASE):
-            if not re.search(r"\b(fixed|resolved|addressed)\b", line, re.IGNORECASE):
-                problems.append(f"{LABEL}: {rel}: unresolved critical finding heading: {line.strip()}")
+    for heading in _unresolved_criticals(body):
+        problems.append(f"{LABEL}: {rel}: unresolved critical finding heading: {heading}")
 
 
 def _check_release(rel, fm, text, problems):
