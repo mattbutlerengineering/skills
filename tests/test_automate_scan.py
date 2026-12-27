@@ -179,6 +179,17 @@ class TestAutomateScan(cli_contract.ReportContract,
             ".agents/mcp_config.json": json.dumps({"mcpServers": {"a": server}})}), [
             "automate-scan: .mcp.json MCP 'a' command binary 'absent' not found on PATH"])
 
+    def test_a_server_the_settings_reject_is_left_alone(self):
+        servers = {"a": {"command": "absent"}, "b": {"command": "absent"}}
+        for rejected in (["a"], "ab", None, [["a"]]):
+            with self.subTest(rejected=rejected):
+                left = "b" if rejected == ["a"] else "ab"
+                self.assertEqual(self._problems({
+                    ".mcp.json": json.dumps({"mcpServers": servers}),
+                    ".claude/settings.json": json.dumps({"disabledMcpjsonServers": rejected})}), [
+                    f"automate-scan: .mcp.json MCP '{name}' command binary 'absent' not found on PATH"
+                    for name in left])
+
     def test_an_mcp_servers_script_must_exist_where_it_runs(self):
         servers = {"a": {"command": "node", "args": ["gone.js"]},
                    "b": {"command": "node", "args": ["here.js"], "cwd": "sub"},

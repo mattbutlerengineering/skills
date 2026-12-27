@@ -511,6 +511,16 @@ def _check_subagent_refs(root, declared, problems):
                     )
 
 
+def _rejected_mcp_servers(root, surfaces):
+    """The .mcp.json servers that the project's own settings turn off."""
+    rejected = set()
+    for rel in surfaces["settings"]:
+        names = (_peek_json_dict(root / rel) or {}).get("disabledMcpjsonServers")
+        if isinstance(names, list):
+            rejected.update(name for name in names if isinstance(name, str))
+    return rejected
+
+
 def _check_claude(root, surfaces, which, add_problem):
     claude_agents = [a for a in surfaces["agents"] if a.startswith(".claude/agents/")]
     agent_probs = []
@@ -542,6 +552,10 @@ def _check_claude(root, surfaces, which, add_problem):
             add_problem(prob)
         else:
             servers = data["mcpServers"] if "mcpServers" in data else data
+            rejected = _rejected_mcp_servers(root, surfaces)
+            if isinstance(servers, dict):
+                servers = {name: cfg for name, cfg in servers.items()
+                           if name not in rejected}
             probs = []
             _check_mcp_servers(root, ".mcp.json", servers, which, probs)
             for p in probs:

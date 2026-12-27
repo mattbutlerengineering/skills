@@ -122,6 +122,30 @@ class RecommendedToolsDocsTest(unittest.TestCase):
                 self.assertNotIn(dead, text)
             self.assertIn("## Names that belong to someone else", text)
 
+    def test_no_command_installs_a_name_someone_else_owns(self):
+        sections = []
+        for path in (GUIDE, AUTOMATE_CATALOG):
+            text = path.read_text(encoding="utf-8")
+            part = text.partition("## Names that belong to someone else")[2]
+            sections.append(part.partition("\n## ")[0])
+        self.assertEqual(*sections)
+        npm, pypi = (set(re.findall(r"`([\w.-]+)`", part)) for part in
+                     sections[0].partition("- On npm")[2].split("- On PyPI"))
+        self.assertLessEqual({"claude-squad", "sandcastle", "graphify"}, npm)
+        self.assertLessEqual({"claude-mem", "strix", "ratchet"}, pypi)
+        npm_command = re.compile(
+            r"(?:npx|npm (?:install|i|exec))((?: +-[\w-]+)*) +([@\w][\w@./-]*)")
+        pip_command = re.compile(
+            r"(?:pip3? install|uvx|uv tool install|pipx (?:install|run))"
+            r"((?: +-[\w-]+)*) +['\"]?([\w.-]+)")
+        pages = [GUIDE, *sorted((ROOT / "skills").rglob("*.md"))]
+        for path in pages:
+            text = path.read_text(encoding="utf-8")
+            for command, owned in ((npm_command, npm), (pip_command, pypi)):
+                for match in command.finditer(text):
+                    name = match[2] if match[2].startswith("@") else match[2].split("@")[0]
+                    self.assertNotIn(name, owned, f"{path}: {match[0]}")
+
     def test_catalog_parity_and_adr0135_schema(self):
         guide_tools, guide_rows = _recommended_tools_and_rows(GUIDE)
         auto_tools, _auto_rows = _recommended_tools_and_rows(AUTOMATE_CATALOG)
