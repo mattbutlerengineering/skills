@@ -301,6 +301,69 @@ class TestReviewPreflight(cli_contract.ReportContract,
                 self.assertNotIn(secret, out)
                 self.assertNotIn(secret, out_h)
 
+    def _committed_problems(self, files, config=(), base_files=None):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            init_repo(root)
+            for rel, text in {"seed.txt": "seed\n", **(base_files or {})}.items():
+                write(root / rel, text)
+            git(root, "add", ".")
+            git(root, "commit", "-m", "base")
+            for key, value in config:
+                git(root, "config", key, value)
+            for rel, text in files.items():
+                write(root / rel, text)
+            git(root, "add", ".")
+            git(root, "commit", "-m", "change")
+            worktree = rp.run("HEAD~1", root=root)[1]
+            self.assertEqual(rp.run("HEAD~1", root=root, committed_only=True)[1], worktree)
+            return worktree
+
+    def test_non_ascii_doc_is_not_a_stale_verification_code_change(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            init_repo(root)
+            write(root / "docs/verification.md", "ok\n")
+            git(root, "add", ".")
+            git(root, "commit", "-m", "verify")
+            write(root / "docs/caf\u00e9.md", "note\n")
+            git(root, "add", ".")
+            git(root, "commit", "-m", "doc")
+            self.assertEqual(
+                rp.run("HEAD~1", root=root, run_dir=root / "docs")[1], [])
+
+    def test_scans_ignore_user_diff_config(self):
+        key = "AKIA" + "ABCDEFGHIJKLMNOP"
+        adr = "docs/adr/0001-x.md"
+        for config in (("diff.mnemonicPrefix", "true"), ("diff.noprefix", "true"),
+                       ("color.diff", "always"), ("diff.external", "true")):
+            with self.subTest(config=config):
+                self.assertEqual(
+                    self._committed_problems(
+                        {"s.py": f"k = '{key}'\n", adr: "# X\n\n## Decision\n\nNew.\n"},
+                        [config],
+                        {adr: "# X\n\n## Decision\n\nOld.\n"}),
+                    [f"review-preflight: {adr} modifies existing ## Decision section"
+                     " (ADRs are never rewritten — supersede instead)",
+                     "review-preflight: potential secret added in s.py:"
+                     " AWS access key ID (remove and rotate)"])
+
+    def test_scans_name_quoted_and_spaced_paths(self):
+        key = "AKIA" + "ABCDEFGHIJKLMNOP"
+        for rel in ("caf\u00e9.py", "my file.py", 'q"uo\\te.py', "tab\there.py"):
+            with self.subTest(rel=rel):
+                self.assertEqual(
+                    self._committed_problems({rel: f"k = '{key}'\n"}),
+                    [f"review-preflight: potential secret added in {rel}:"
+                     " AWS access key ID (remove and rotate)"])
+
+    def test_added_line_that_looks_like_a_header_stays_content(self):
+        key = "AKIA" + "ABCDEFGHIJKLMNOP"
+        self.assertEqual(
+            self._committed_problems({"s.py": f"++ b/other.py\nk = '{key}'\n"}),
+            ["review-preflight: potential secret added in s.py:"
+             " AWS access key ID (remove and rotate)"])
+
     def test_spec_lint_runs_when_docs_spec_touched(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

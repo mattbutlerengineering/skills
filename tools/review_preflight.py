@@ -81,6 +81,15 @@ _MIGRATION_BAD = (
 _ADD_NOT_NULL = re.compile(r"\bADD\s+COLUMN\b.*\bNOT\s+NULL\b(?!.*\bDEFAULT\b)", re.IGNORECASE)
 _DELETE_NO_WHERE = re.compile(r"\bDELETE\s+FROM\b(?!.*\bWHERE\b)", re.IGNORECASE)
 _HUNK_HEADER = re.compile(r"^@@\s+-(\d+)(?:,(\d+))?\s+\+(\d+)(?:,(\d+))?\s+@@")
+# The scans parse patch text, so pin its shape against user config
+# (diff.noprefix, diff.mnemonicPrefix, color.diff, diff.external, ...):
+# an unrecognized header would otherwise read as a clean diff.
+_PATCH_DIFF = ("diff", "-U0", "--inter-hunk-context=0", "--no-color",
+               "--no-ext-diff", "--no-textconv",
+               "--src-prefix=a/", "--dst-prefix=b/")
+_C_ESCAPE = re.compile(rb"\\([0-7]{3}|.)")
+_C_ESCAPE_CHARS = {b"a": b"\a", b"b": b"\b", b"t": b"\t", b"n": b"\n",
+                   b"v": b"\v", b"f": b"\f", b"r": b"\r"}
 _SOURCE_SKIP_EXTS = (".md", ".rst", ".txt", ".json", ".yaml", ".yml", ".toml", ".lock")
 _CODE_EXEC_EXTS = (".py", ".js", ".ts", ".jsx", ".tsx")
 _SECURITY_HAZARDS = (
@@ -123,7 +132,7 @@ def _collect_changes(root, base, head, include_worktree, git):
         if prob:
             return None, None, None, None, prob.replace("fast-path:", f"{LABEL}:", 1)
         try:
-            full_diff = git(["-C", str(root), "diff", "-U0", "-M", f"{base}...{head}"]).stdout
+            full_diff = git(["-C", str(root), *_PATCH_DIFF, "-M", f"{base}...{head}"]).stdout
         except cli.CLI_FAILURES as err:
             return None, None, None, None, f"{LABEL}: git diff failed: {cli.detail(err)}"
         return paths, [], base, full_diff, None
@@ -136,7 +145,7 @@ def _collect_changes(root, base, head, include_worktree, git):
     try:
         tracked_out = git(["-C", str(root), "diff", "--name-only", "--no-renames", "-z", merge_base]).stdout
         untracked_out = git(["-C", str(root), "ls-files", "--others", "--exclude-standard", "-z"]).stdout
-        full_diff = git(["-C", str(root), "diff", "-U0", "-M", merge_base]).stdout
+        full_diff = git(["-C", str(root), *_PATCH_DIFF, "-M", merge_base]).stdout
     except cli.CLI_FAILURES as err:
         return None, None, None, None, f"{LABEL}: git diff failed: {cli.detail(err)}"
 
@@ -159,7 +168,7 @@ def _check_adr_rewrites(root, base, head, include_worktree, merge_base, git):
     for rel in modified_adrs:
         try:
             old_text = git(["-C", str(root), "show", f"{old_ref}:{rel}"]).stdout
-            diff_text = git(["-C", str(root), "diff", "-U0", diff_target, "--", rel]).stdout
+            diff_text = git(["-C", str(root), *_PATCH_DIFF, diff_target, "--", rel]).stdout
         except cli.CLI_FAILURES:
             continue
         lines = old_text.splitlines()
@@ -223,19 +232,44 @@ def _load_standards(root, paths):
     return selected
 
 
-def _scan_added_lines(diff_text):
-    """Yield (current_file, added_line_text)."""
-    cur = None
-    for line in diff_text.splitlines():
-        if line.startswith("+++ b/"):
-            cur = line[6:]
-        elif line.startswith("+") and not line.startswith(("+++ b/", "+++ /dev/null")):
-            yield cur, line[1:]
+def _header_path(field):
+    """The path in a `--- `/`+++ ` header field, without its a/ or b/ prefix.
+
+    git C-quotes a name holding non-ASCII, quote or control bytes, and ends
+    an unquoted name that holds a space with a tab."""
+    if field.startswith('"'):
+        def unescape(match):
+            code = match.group(1)
+            if len(code) == 3:
+                return bytes([int(code, 8)])
+            return _C_ESCAPE_CHARS.get(code, code)
+        field = _C_ESCAPE.sub(unescape, field[1:-1].encode("utf-8")).decode("utf-8", "replace")
+    else:
+        field = field.removesuffix("\t")
+    return field[2:]
+
+
+def _scan_diff(diff_text, sign):
+    """Yield (current_file, line_text) for each hunk line starting with sign ("+" or "-").
+
+    Headers are read only outside hunks, so a content line that looks like
+    one (`++ b/x` added) stays content."""
+    cur, in_hunk, header = None, False, sign * 3 + " "
+    for line in diff_text.split("\n"):
+        if line.startswith("diff --git "):
+            cur, in_hunk = None, False
+        elif line.startswith("@@ "):
+            in_hunk = True
+        elif in_hunk:
+            if line.startswith(sign):
+                yield cur, line[1:]
+        elif line.startswith(header):
+            cur = _header_path(line[4:])
 
 
 def _iter_added_lines(root, diff_text, untracked):
     """Yield (file_path, line_text) across tracked diff additions and untracked text files."""
-    yield from _scan_added_lines(diff_text)
+    yield from _scan_diff(diff_text, "+")
     for rel in untracked:
         p = Path(root) / rel
         if not p.is_file():
@@ -246,16 +280,6 @@ def _iter_added_lines(root, diff_text, untracked):
             continue
         for line in text.splitlines():
             yield rel, line
-
-
-def _scan_removed_lines(diff_text):
-    """Yield (current_file, removed_line_text)."""
-    cur = None
-    for line in diff_text.splitlines():
-        if line.startswith("--- a/"):
-            cur = line[6:]
-        elif line.startswith("-") and not line.startswith(("--- a/", "--- /dev/null")):
-            yield cur, line[1:]
 
 
 def _check_stale_verification(root, run_dir, head, include_worktree, untracked, git):
@@ -270,10 +294,10 @@ def _check_stale_verification(root, run_dir, head, include_worktree, untracked, 
         if not log_out:
             return []
         diff_args = [log_out] if include_worktree else [f"{log_out}..{head}"]
-        later = git(["-C", str(root), "diff", "--name-only", *diff_args]).stdout
+        later = git(["-C", str(root), "diff", "--name-only", "-z", *diff_args]).stdout
     except cli.CLI_FAILURES:
         return []
-    changed = [p.strip() for p in later.splitlines() if p.strip()]
+    changed = [p for p in later.split("\0") if p]
     if include_worktree:
         changed.extend(untracked)
     code_changes = sorted({p for p in changed if not p.startswith("docs/")})
@@ -377,8 +401,8 @@ def run(base, head="HEAD", root=".", run_dir=None, committed_only=False, git=Non
         tracked_ui = [p for p in domains["Interface"] if p not in set(untracked)]
         if tracked_ui:
             try:
-                ui_diff = git(["-C", str(root), "diff", "-U0", "-M", diff_target, "--", *tracked_ui]).stdout
-                for fpath, text in _scan_removed_lines(ui_diff):
+                ui_diff = git(["-C", str(root), *_PATCH_DIFF, "-M", diff_target, "--", *tracked_ui]).stdout
+                for fpath, text in _scan_diff(ui_diff, "-"):
                     low = text.lower()
                     for sig in _INTERFACE_DROPPED:
                         if sig in low:
