@@ -31,6 +31,8 @@ import cli
 from knowledge_plane import adr_file_number, adr_records
 
 _README_ADR_FILE = re.compile(r"(?:\./)?([0-9]+-[A-Za-z0-9._-]+\.md)")
+# A table row, a list item, or a line that opens with a link or a file name.
+_INDEX_LINE = re.compile(r"\s*(?:\||[-*+]\s|\d+[.)]\s|\[|(?:\./)?\d+-)")
 
 
 def _entry(root, record):
@@ -86,9 +88,12 @@ def check_index(root):
     if problem:
         return [f"adr-status: {problem}"]
     listed = set(_README_ADR_FILE.findall(text))
+    # Prose may name a file that is no entry (the `0001-slug.md` pattern).
+    entries = {name for line in text.splitlines() if _INDEX_LINE.match(line)
+               for name in _README_ADR_FILE.findall(line)}
     for name in sorted(files - listed):
         problems.append(f"adr-status: docs/adr/{name} is not listed in docs/adr/README.md")
-    for name in sorted(listed - files):
+    for name in sorted(entries - files):
         problems.append(f"adr-status: docs/adr/README.md lists missing file {name}")
     return problems
 
