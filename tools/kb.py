@@ -107,14 +107,14 @@ def pages(root):
 
 def _nested_page_problems(root):
     """A page below a subdirectory of docs/kb/ would be read by nothing;
-    a file there without a summary is taken for something else."""
+    a file there without a page's own fields is some other note."""
     problems = []
     for path in sorted((root / KB_DIR).glob("*/**/*.md")):
         try:
             fields = read_frontmatter(path)
         except (OSError, UnicodeDecodeError):
             continue
-        if fields and "summary" in fields:
+        if fields and "summary" in fields and "verified" in fields:
             problems.append(
                 f"{LABEL}: {path.relative_to(root).as_posix()} is in a"
                 " subdirectory, which the index does not read — move it to"
@@ -494,11 +494,14 @@ def _stale_problems(root, page, git):
     whole_files = {rel for _, rel, sym in parsed if sym is None}
     symbol_entries = [(source, rel, sym) for source, rel, sym in parsed
                       if sym is not None and rel in changed_set]
-    stale = []
+    stale, own = [], {path.name for path in targets(root)}
     for rel in dict.fromkeys(rel for _, rel, sym in parsed if sym is None):
-        # git lists the files under a cited directory, never itself.
-        under = [path for path in changed if rel == "."
-                 or path.startswith(f"{rel}/")]
+        # git lists the files under a cited directory, never itself. The
+        # pages and the index are left out: re-verifying changes them, so
+        # a page citing the directory it is in would always be stale.
+        under = [path for path in changed if path not in own
+                 and not path.startswith(f"{KB_DIR.as_posix()}/")
+                 and (rel == "." or path.startswith(f"{rel}/"))]
         if under:
             more = f" and {len(under) - 1} more" if under[1:] else ""
             stale.append(f"{rel}/ ({under[0]}{more})")

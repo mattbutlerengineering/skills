@@ -563,6 +563,22 @@ class TestStale(unittest.TestCase):
             f" src/b.py changed since verified {self.sha[:7]} — re-verify"
             " it"])
 
+    def test_a_cited_directory_holding_the_page_can_be_verified(self):
+        for source in ("docs/", "."):
+            with self.subTest(source=source):
+                write(self.root / "docs" / "guide.md", f"for {source}\n")
+                git(self.root, "add", "-A")
+                git(self.root, "commit", "-qm", "guide")
+                sha = git(self.root, "rev-parse", "HEAD")
+                self.indexed(sources=source, verified=sha,
+                             summary=f"cites {source}")
+                git(self.root, "add", "-A")
+                git(self.root, "commit", "-qm", "re-verify")
+                self.assertEqual(kb.lint(self.root), [])
+                write(self.root / "docs" / "guide.md", "changed\n")
+                git(self.root, "commit", "-qam", "edit")
+                self.assertEqual(len(kb.lint(self.root)), 1)
+
     def test_a_source_written_with_a_leading_dot_goes_stale(self):
         self.indexed(sources="./src/a.py", verified=self.sha)
         write(self.root / "src" / "a.py", "x = 2\n")
@@ -596,6 +612,8 @@ class TestStale(unittest.TestCase):
         self.indexed(sources="src/a.py", verified=self.sha)
         write(self.root / "docs" / "kb" / "api" / "auth.md", page())
         write(self.root / "docs" / "kb" / "api" / "raw.md", "# Notes\n")
+        write(self.root / "docs" / "kb" / "raw" / "clip.md",
+              "---\ntitle: Clip\nsummary: a saved article\n---\n")
         self.assertEqual(kb.lint(self.root), [
             "kb: docs/kb/api/auth.md is in a subdirectory, which the index"
             " does not read — move it to docs/kb/"])
