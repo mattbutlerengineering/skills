@@ -1,5 +1,6 @@
 """Unit tests for tools/pipeline.py."""
 import json
+import re
 import subprocess
 import sys
 import tempfile
@@ -95,6 +96,18 @@ class TestOrientAndGate(unittest.TestCase):
             _code, out = cli_contract.capture(pipeline.main, ["orient", tmp, "--json"])
             self.assertEqual(len(json.loads(out)["problems"]), 2)
 
+    def test_an_unreadable_file_is_named_from_another_folder_and_as_a_sibling(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            run = Path(tmp) / "docs/features/f"
+            write(run / "architecture.md", "---\nstage: architect\n---\n")
+            (run / "prd.md").write_bytes(b"---\nux: required\n---\ncaf\xe9\n")
+            for command in (["orient", tmp, "--run", "docs/features/f"],
+                            ["check-artifact", str(run / "architecture.md")]):
+                with self.subTest(command=command[0]):
+                    code, out = cli_contract.capture(pipeline.main, command)
+                    self.assertEqual(code, 1, out)
+                    self.assertEqual(len(re.findall(r"cannot read \S*prd\.md", out)), 1, out)
+
     def test_an_unknown_re_entry_never_passes_the_gate(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -115,6 +128,63 @@ class TestOrientAndGate(unittest.TestCase):
                 write(fix / "defect.md", text)
                 code, out = cli_contract.capture(pipeline.main, ["gate", str(fix), "implement"])
                 self.assertEqual(code, 0, out)
+
+
+class TestTemplatePlaceholders(unittest.TestCase):
+    ROOT = Path(__file__).resolve().parent.parent
+
+    def slots(self, name, body):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / name
+            write(path, f"---\nstage: x\n---\n{body}\n")
+            found = [p for p in pipeline.check_artifact(path)[0] if "placeholder" in p]
+        return int(re.search(r": (\d+) unfilled", found[0])[1]) if found else 0
+
+    def test_every_slot_of_every_template_is_reported_when_left_in(self):
+        seen = 0
+        for name, stage in pipeline._FILE_STAGE.items():
+            template = self.ROOT / "skills" / stage / "TEMPLATE.md"
+            if not template.is_file():
+                continue
+            text = pipeline._strip_code(pipeline._COMMENT.sub("", template.read_text(encoding="utf-8")))
+            for slot in re.findall(r"<[^<>]+>", text.split("\n---\n", 1)[1]):
+                seen += 1
+                with self.subTest(name=name, slot=slot):
+                    self.assertEqual(self.slots(name, f"- {slot}"), 1)
+        self.assertGreater(seen, 100)
+
+    def test_a_rewrapped_slot_is_still_a_slot(self):
+        self.assertEqual(self.slots(
+            "prd.md", "<The problem from the user's\nperspective. Inherit and sharpen\nidea.md.>"), 1)
+
+    def test_html_types_links_and_comparisons_are_not_slots(self):
+        for body in ("one<br>two<br/>three<hr>", "press <kbd>Enter</kbd>",
+                     "<details open><summary>More</summary>x</details>",
+                     "a `x` List<User> and Map<String, List<User>>",
+                     "see <https://example.com/a11y>, <ops@example.com>",
+                     "rows < 10 and cost > 5",
+                     "<!-- hint kept from the template: <capability> -->"):
+            with self.subTest(body=body):
+                self.assertEqual(self.slots("prd.md", body), 0)
+
+    def test_an_invented_slot_is_still_reported(self):
+        for body in ("Owner: <name>", "docs/<slug>/x", "<summary>", "<TBD>"):
+            with self.subTest(body=body):
+                self.assertEqual(self.slots("prd.md", body), 1)
+
+    def test_a_commented_frontmatter_line_is_not_a_slot(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "prd.md"
+            write(path, "---\nstage: prd\n# ux-reason: <one-line rationale>\n---\nx\n")
+            self.assertNotIn("placeholder", "".join(pipeline.check_artifact(path)[0]))
+            write(path, "---\nstage: prd\nux-reason: <one-line rationale>\n---\nx\n")
+            self.assertIn("placeholder", "".join(pipeline.check_artifact(path)[0]))
+
+    def test_the_templates_are_found_in_an_npx_install(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            write(Path(tmp) / "prd/TEMPLATE.md", "---\nstage: prd\n---\n<It's new.>\n")
+            root = Path(tmp) / "idea-to-prod-runtime"
+            self.assertEqual(pipeline._template_slots("prd", root), {"<It's new.>"})
 
 
 class TestBoundaryAndBacklog(unittest.TestCase):
