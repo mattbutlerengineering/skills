@@ -100,7 +100,7 @@ if [ "$BACKUP" = true ]; then
   # pg_dump takes the connection URL, but refuses the parameters only
   # Prisma knows (`?schema=public`). Adjust for non-Postgres providers.
   # A backup that was asked for and failed stops the deploy.
-  PRISMA_ONLY='schema|connection_limit|pool_timeout|socket_timeout|pgbouncer|statement_cache_size|sslaccept|sslidentity'
+  PRISMA_ONLY='schema|connection_limit|pool_timeout|socket_timeout|pgbouncer|statement_cache_size|sslaccept|sslidentity|supa|uselibpqcompat'
   PG_URL=$(sed -E -e ':again' -e "s/([?&])($PRISMA_ONLY)=[^&]*(&|$)/\1/" -e 't again' \
     -e 's/[?&]$//' <<<"$DATABASE_URL")
   if pg_dump "$PG_URL" > "$BACKUP_FILE"; then

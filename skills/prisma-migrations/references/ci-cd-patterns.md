@@ -178,12 +178,15 @@ jobs:
 
 ### Option 2: Build-time Migrations
 
-Add to your build script in `package.json`:
+Prisma advises against this: use Option 1 for production. If you must,
+add a script of its own to `package.json` and set it as the project's
+Build Command in Vercel. Never put it in `build`, which also runs on
+laptops and in CI:
 
 ```json
 {
   "scripts": {
-    "build": "prisma migrate deploy && prisma generate && next build"
+    "migrate-and-build": "prisma migrate deploy && prisma generate && next build"
   }
 }
 ```
@@ -198,9 +201,9 @@ Set the service's **Pre-Deploy Command** to:
 npx prisma migrate deploy
 ```
 
-Railway runs it once, in its own container, before the new version
-starts, and stops the deployment when it fails. In the start command it
-would run in every replica instead.
+Railway runs it in its own container before the new version starts, and
+stops the deployment when it fails. A start command would run it again
+in every replica.
 
 For a one-off run from your own machine:
 
@@ -235,6 +238,8 @@ services:
     image: postgres:15
     environment:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes:
+      - db-data:/var/lib/postgresql/data # Survives `docker compose down`
     healthcheck:
       test: ["CMD", "pg_isready", "-U", "postgres"]
       interval: 5s
@@ -255,6 +260,9 @@ services:
     depends_on:
       migrate:
         condition: service_completed_successfully
+
+volumes:
+  db-data:
 ```
 
 ### Kubernetes Job

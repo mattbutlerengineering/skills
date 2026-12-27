@@ -61,6 +61,8 @@ class TestMigrationScriptStatus(unittest.TestCase):
                  "postgres://h/d?sslmode=require"),
                 ("postgres://h/d?pool_timeout=0&connect_timeout=9&schema=a&sslmode=x",
                  "postgres://h/d?connect_timeout=9&sslmode=x"),
+                ("postgres://h/d?sslmode=require&supa=base-pooler.x&uselibpqcompat=true",
+                 "postgres://h/d?sslmode=require"),
                 ("postgres://u:p%3F@h/schema=1", "postgres://u:p%3F@h/schema=1")):
             with self.subTest(url=url):
                 done = run_script(pending, "--backup", url=url)
@@ -75,6 +77,15 @@ class TestMigrationScriptStatus(unittest.TestCase):
 
 
 class TestGuides(unittest.TestCase):
+    def test_the_compose_database_keeps_its_data(self):
+        text = (REFERENCES / "ci-cd-patterns.md").read_text(encoding="utf-8")
+        self.assertIn(":/var/lib/postgresql/data", text)
+
+    def test_a_plain_build_never_migrates(self):
+        # `npm run build` runs on laptops and in CI, on whatever DATABASE_URL.
+        text = (REFERENCES / "ci-cd-patterns.md").read_text(encoding="utf-8")
+        self.assertNotRegex(text, r'"(?:vercel-)?build": "[^"]*migrate')
+
     def test_the_shadow_database_role_may_create_databases(self):
         text = (REFERENCES / "troubleshooting.md").read_text(encoding="utf-8")
         # CREATE on a database allows schemas in it, not new databases.
