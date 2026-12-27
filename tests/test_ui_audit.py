@@ -120,6 +120,11 @@ class TestUiAudit(unittest.TestCase):
                 ("const a = 'GET /*';\n<b/><button>Submit</button>\n/* x */",
                  "Submit"),
                 ("<a href=/docs/>Click here</a>", "Click here"),
+                ("<R path={`${base}/*`} />\n<button>Submit</button>\n"
+                 "{/* foot */}", "Submit"),
+                ("<R path={`${base}/*/x`} />\n<button>Submit</button>\n"
+                 "{/* foot */}", "Submit"),
+                ('<button>Press "+" to add</button>', 'Press "+" to add'),
                 ("s = '<button>\\n Clear ' + x + ' now\\n</button>'",
                  "Clear {…} now"),
                 ('<img alt="Image of {{ p.title }}">', "Image of {…}"),

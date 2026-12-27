@@ -86,11 +86,11 @@ _ATTR_STR_RE = re.compile(
 # string of markup (`title="' + name + '"`). Unclosed, it runs to the end.
 _CODE_IN_COPY = re.compile(
     r"""\{\{(?:.*?\}\}|.*)|\{%(?:.*?%\}|.*)|<%(?:.*?%>|.*)|\$\{(?:[^{}]*\}|.*)"""
-    r"""|(['"])\s*\+(?:.*?\+\s*\1|.*)|(['"])\s*,\s*[\w.()]+\s*,\s*\2""", re.DOTALL)
+    r"""|(['"])\s*\+(?!\1)(?:.*?\+\s*\1|.*)|(['"])\s*,\s*[\w.()]+\s*,\s*\2""", re.DOTALL)
 _LABEL_OPEN = re.compile(r"<(button|a|h[1-6])(?=[\s/>])", re.IGNORECASE)
 # `/*` opens a comment only at the start of a line, statement or block: one
-# later in a line may be in a string (`'GET /*'`).
-_COMMENT_RE = re.compile(r"<!--.*?-->|(^|[{;}])(?:[ \t]*/\*.*?\*/)+|^[ \t]*//[^\n]*", re.DOTALL | re.MULTILINE)
+# later in a line may be in a string (`'GET /*'`, or `${base}/*`).
+_COMMENT_RE = re.compile(r"<!--.*?-->|(^|[{;]|\}(?=\s))(?:[ \t]*/\*.*?\*/)+|^[ \t]*//[^\n]*", re.DOTALL | re.MULTILINE)
 _BACKTICK_PATH_RE = re.compile(r"`([A-Za-z0-9_./-]+\.[A-Za-z0-9]+)`")
 _DATED_RE = re.compile(r"\b\d{4}-\d{2}-\d{2}\b")
 
