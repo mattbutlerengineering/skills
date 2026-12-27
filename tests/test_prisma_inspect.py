@@ -43,7 +43,7 @@ class TestPrismaInspect(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             write(root / "package.json", json.dumps({"dependencies": {"@prisma/client": "6.5.0"}}))
-            (root / "prisma/migrations/20261201120000_init").mkdir(parents=True)
+            write(root / "prisma/migrations/20261201120000_init/migration.sql", "a\n")
             code, out = cli_contract.capture(prisma_inspect.main, [str(root), "--json"])
             self.assertEqual(code, 0, out)
             self.assertEqual(json.loads(out)["prisma"]["dialect"], "prisma-5-6")
@@ -81,6 +81,137 @@ class TestPrismaInspect(unittest.TestCase):
         self.assertEqual(prisma_inspect.inspect(root, diff_base="HEAD~1")[1], [
             f"prisma-inspect: committed migration {rel} modified relative to"
             " HEAD~1 (add a new migration instead)"])
+
+    def test_deleted_migration_is_a_problem(self):
+        root = self._repo()
+        rel = "db caf\u00e9/prisma/migrations/20250101000000_init/migration.sql"
+        for step in (("rm", "-q", "--cached", rel), ("rm", "-qf", rel)):
+            with self.subTest(step=step):
+                self._git(root, "reset", "-q", "--hard")
+                self._git(root, *step)
+                self.assertIn(
+                    f"prisma-inspect: committed migration file {rel} is"
+                    " deleted (restore it; a database may have applied it)",
+                    prisma_inspect.inspect(root)[1])
+        self._git(root, "commit", "-m", "drop")
+        self.assertEqual(prisma_inspect.inspect(root)[1], [])
+        self.assertEqual(prisma_inspect.inspect(root, diff_base="HEAD~1")[1], [
+            f"prisma-inspect: committed migration {rel} deleted relative to"
+            " HEAD~1 (restore it; a database may have applied it)"])
+
+    def test_a_deletion_below_the_repo_root_is_reported_once(self):
+        root = self._repo() / "db caf\u00e9"
+        (root / "prisma/migrations/20250101000000_init/migration.sql").unlink()
+        problems = prisma_inspect.inspect(root)[1]
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("is deleted (restore it", problems[0])
+
+    def test_only_this_projects_migrations_are_judged(self):
+        root = self._repo()
+        for rel in ("apps/a/package.json", "apps/a/how_to_migration.sql",
+                    "apps/b/prisma/migrations/20250101000000_b/migration.sql"):
+            write(root / rel, "{}")
+        self._git(root, "add", ".")
+        self._git(root, "commit", "-m", "apps")
+        self._git(root, "rm", "-rq", "apps/b", "apps/a/how_to_migration.sql")
+        app = root / "apps/a"
+        self.assertEqual(prisma_inspect.inspect(app)[1], [])
+        self._git(root, "commit", "-m", "drop")
+        self.assertEqual(
+            prisma_inspect.inspect(app, diff_base="HEAD~1")[1], [])
+
+    def test_a_migration_new_on_the_branch_may_be_renamed(self):
+        root = self._repo()
+        old = "prisma/migrations/20250102000000_next"
+        write(root / old / "migration.sql", "b\n")
+        self._git(root, "add", ".")
+        self._git(root, "commit", "-m", "next")
+        self._git(root, "mv", old, "prisma/migrations/20250103000000_next")
+        self.assertEqual(
+            prisma_inspect.inspect(root, diff_base="HEAD~1")[1], [])
+        self.assertEqual(len(prisma_inspect.inspect(root)[1]), 1)
+
+    def test_a_migration_in_conflict_is_a_problem(self):
+        root = self._repo()
+        rel = "prisma/migrations/20250102000000_next/migration.sql"
+        for branch in ("one", "two"):
+            self._git(root, "checkout", "-q", "-b", branch, "main")
+            write(root / rel, f"{branch}\n")
+            self._git(root, "add", ".")
+            self._git(root, "commit", "-m", branch)
+        subprocess.run(["git", "-C", str(root), "merge", "one"],
+                       capture_output=True)
+        self.assertEqual(prisma_inspect.inspect(root)[1], [
+            f"prisma-inspect: migration file {rel} has a merge conflict"])
+
+    def test_renamed_migration_reads_as_deleted(self):
+        root = self._repo()
+        old = "db caf\u00e9/prisma/migrations/20250101000000_init"
+        self._git(root, "mv", old, old + "ial")
+        self._git(root, "commit", "-m", "rename")
+        problems = prisma_inspect.inspect(root, diff_base="HEAD~1")[1]
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("_init/migration.sql deleted relative to", problems[0])
+
+    def test_a_staged_new_migration_may_still_change(self):
+        root = self._repo()
+        rel = "prisma/migrations/20250102000000_next/migration.sql"
+        write(root / rel, "b\n")
+        self._git(root, "add", ".")
+        write(root / rel, "c\n")
+        self.assertEqual(prisma_inspect.inspect(root)[1], [])
+
+    def _plain(self, *files):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        for name, text in files:
+            write(Path(tmp.name) / name, text)
+        return Path(tmp.name)
+
+    def test_a_baseline_directory_is_well_named(self):
+        root = self._plain(*(
+            (f"prisma/migrations/{name}/migration.sql", "a\n")
+            for name in ("0_init", "0_initial_baseline",
+                         "000000000000_squashed_migrations")))
+        self.assertEqual(prisma_inspect.inspect(root)[1], [])
+
+    def test_a_directory_without_its_sql_is_a_problem(self):
+        root = self._plain(("prisma/migrations/20250101000000_a/notes", ""))
+        self.assertEqual(prisma_inspect.inspect(root)[1], [
+            "prisma-inspect: prisma/migrations/20250101000000_a: no"
+            " migration.sql (Prisma stops with P3015; restore the file or"
+            " remove the directory)"])
+
+    def test_a_commented_command_does_not_run(self):
+        root = self._plain((".github/workflows/ci.yml", (
+            "# prisma migrate dev\n- run: x # not prisma db push\n"
+            "- run: a#b && prisma migrate reset\n"
+            "- run: echo \"a # b\" && npx prisma migrate dev # why\n")))
+        self.assertEqual(prisma_inspect.inspect(root)[1], [
+            f"prisma-inspect: .github/workflows/ci.yml:{line}: unsafe Prisma"
+            " command in CI/workflow (use migrate deploy)" for line in (3, 4)])
+
+    def test_finds_the_migrations_directory(self):
+        sql = "20250101000000_a/migration.sql"
+        for expected, files in (
+                ("db/moves", (("prisma.config.ts", (
+                    "export default defineConfig({\n  schema: 'db/',\n"
+                    "  migrations: {\n    seed: 'x',\n"
+                    "    path: './db/moves',\n  },\n})\n")),)),
+                ("prisma/migrations", (("prisma.config.ts", (
+                    "// migrations: { path: 'db/other' }\n"
+                    "/* schema: 'x/' */ y({ url: 'http://a' })\n")),)),
+                ("prisma/migrations", (("prisma.config.ts", (
+                    f"y({{ schema: '{'x' * 300}' }})\n")),)),
+                ("db/migrations", (("prisma.config.ts",
+                                    'x({ schema: "db/main.prisma" })\n'),)),
+                ("db/migrations", (("package.json", json.dumps(
+                    {"prisma": {"schema": "./db"}})), ("db/a.prisma", ""))),
+                ("migrations", (("schema.prisma", ""),))):
+            with self.subTest(files=files):
+                root = self._plain(*files, (f"{expected}/{sql}", "a\n"))
+                self.assertEqual(prisma_inspect.inspect(
+                    root)[0]["prisma"]["migrations_dir"], expected)
 
     def test_unresolvable_diff_base_is_a_problem_not_a_clean_pass(self):
         root = self._repo()

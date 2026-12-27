@@ -22,7 +22,7 @@ root (zero database connection required):
     python3 <this skill's directory>/../../tools/prisma_inspect.py [repo root] [--diff-base <ref>]
 
 It detects Prisma 5–6 vs 7 `migrate diff` flags, package manager, schema
-and migrations paths, edits to committed `migration.sql` files,
+and migrations paths, edited, deleted or missing `migration.sql` files,
 directory naming drift, unsafe CI commands, and hardcoded database URLs.
 
 Paths below assume Prisma's defaults (`prisma/schema.prisma`,
