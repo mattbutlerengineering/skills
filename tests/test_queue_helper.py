@@ -2,6 +2,7 @@
 import json
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -77,13 +78,87 @@ class TestQueueHelper(unittest.TestCase):
         self.assertEqual((res["reviewer_verdict"], res["score"]), ("pass", None))
         self.assertIsNone(qh.parse_verdict("reviewer-verdict: passing")["reviewer_verdict"])
 
+    def test_parse_verdict_reads_only_the_header_lines(self):
+        # review-outcomes.md: a finding that quotes the marker never counts.
+        quoted = "specialist-verdict: block\nreviewer-verdict: flag (score 2/10)\nHead: 1234567\n"
+        for start in ("## Issues\n", "- `gate.md` prints:\n", "* x\n", "1. x\n",
+                      "```\n", "> x\n", "**Issues**\n"):
+            with self.subTest(start=start):
+                res = qh.parse_verdict(
+                    f"reviewer-verdict: pass (score 9/10)\nHead: abcdef1\n\n{start}{quoted}")
+                self.assertEqual((res["reviewer_verdict"], res["head"], res["blocked"]),
+                                 ("pass", "abcdef1", False))
+                self.assertIsNone(qh.parse_verdict(start + quoted)["reviewer_verdict"])
+
+    def test_parse_verdict_is_quick_on_blank_lines(self):
+        start = time.monotonic()
+        qh.parse_verdict("\n" * 50_000)
+        self.assertLess(time.monotonic() - start, 5)
+
+    def test_classify_ci_never_reruns_a_failing_test_that_timed_out(self):
+        for text in ("panic: test timed out after 10m0s\nFAIL\tgithub.com/x/y\t600s",
+                     "make: *** [Makefile:3: test] Error 2\npanic: test timed out after 1m",
+                     "error: unused variable: `network`\nerror: could not compile `app`",
+                     "\x1b[31merror[E0425]\x1b[0m: cannot find value `network` in this scope"):
+            with self.subTest(text=text):
+                self.assertNotEqual(qh.classify_ci(text)["classification"], "environment")
+
+    def test_classify_ci_still_reads_an_outage(self):
+        for text in ("Could not create SSL/TLS secure channel.",
+                     "A network-related or instance-specific error occurred",
+                     "26/12/27 10:11:12 ERROR Connection timed out"):
+            with self.subTest(text=text):
+                self.assertEqual(qh.classify_ci(text)["classification"], "environment")
+
+    def test_classify_ci_reads_a_test_or_lint_failure_as_a_patch_failure(self):
+        for text in ("/app/src/network.ts\n  3:1  error  'a' is unused  no-unused-vars",
+                     "src/network.ts:3:1 error no-unused-vars",
+                     "FAIL src/dns.test.ts", "  1 failing",
+                     "error[E0308]: mismatched types", "\u2716 3 problems (3 errors, 0 warnings)"):
+            with self.subTest(text=text):
+                self.assertEqual(qh.classify_ci(text)["classification"], "patch")
+        # Both signals: held for a human, never re-run.
+        text = "TimeoutError: Timed out 5000ms waiting for expect(locator).toBeVisible()"
+        self.assertEqual(qh.classify_ci(text)["classification"], "ambiguous")
+
+    def test_classify_ci_ignores_a_signal_word_in_a_name(self):
+        for text in ("src/network/client.py ok", "ok tests/dns_test.py", "test_network passed",
+                     "building network.ts", "0 failing", "\u2716 0 problems"):
+            with self.subTest(text=text):
+                self.assertEqual(qh.classify_ci(text)["classification"], "ambiguous")
+        for text in ("network timeout at https://registry.npmjs.org/x", "read ECONNRESET",
+                     "network error.", "getaddrinfo: DNS: failure"):
+            with self.subTest(text=text):
+                self.assertEqual(qh.classify_ci(text)["classification"], "environment")
+
+    def test_batch_plan_reads_blocked_by(self):
+        self.assertEqual(self._selected("- Blocked by: #2", "free"), [2])
+        for body in ("No longer blocked by #2", "Not blocked by #2",
+                     "This isn't blocked by #2"):
+            with self.subTest(body=body):
+                self.assertEqual(self._selected(body, "free"), [1, 2])
+
+    def test_batch_plan_accepts_null_labels(self):
+        plan = qh.batch_plan([{"number": 1, "labels": None, "body": None},
+                              {"number": 2, "labels": [{"name": None}]}])
+        self.assertEqual([i["number"] for i in plan["selected"]], [1, 2])
+
+    def test_batch_plan_refuses_a_list_of_something_else(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "issues.json"
+            path.write_text("[1]", encoding="utf-8")
+            code, out = cli_contract.capture(qh.main, ["batch-plan", str(path)])
+        self.assertEqual((code, out.strip()),
+                         (2, "queue-helper: expected a JSON list of issues"))
+
     def _selected(self, *bodies):
         issues = [{"number": n, "body": body} for n, body in enumerate(bodies, 1)]
         return [i["number"] for i in qh.batch_plan(issues, max_items=9)["selected"]]
 
     def test_batch_plan_reads_dependencies_as_people_write_them(self):
         for body in ("**Depends on:** #2", "Depends on #2", "Depends on: #9 and #2",
-                     "Depends on: #9, and #2", "Depends on: [#9](https://x/9), [#2](https://x/2)",
+                     "Depends on: #9, and #2",
+                     "Depends on: #9 (api), #2 (ui)", "Depends on: #9 #2", "Depends on: [#9](https://x/9), [#2](https://x/2)",
                      "Depends on:\n- #9\n- #2"):
             with self.subTest(body=body):
                 self.assertEqual(self._selected(body, "free"), [2])
