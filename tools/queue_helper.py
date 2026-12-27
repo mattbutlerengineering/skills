@@ -25,24 +25,42 @@ _TABLE_ROW = re.compile(r"^\|\s*`([a-z][a-z0-9_-]*)`\s*\|", re.MULTILINE)
 _HOOK_HEADING = re.compile(r"^##\s+([a-z][a-z0-9_-]*)\s*$", re.MULTILINE)
 _HEAD_SHA = re.compile(r"^Head:\s*([0-9a-f]{7,40})\b", re.MULTILINE | re.IGNORECASE)
 _REV_VERDICT = re.compile(
-    r"^reviewer-verdict:\s*(pass|flag|error)(?:\s*\(score\s+([0-9.]+)/10\))?",
+    r"^reviewer-verdict:\s*(pass|flag|error)\b(?:\s*\(score\s+([0-9]+(?:\.[0-9]+)?)/10\))?",
     re.MULTILINE | re.IGNORECASE,
 )
 _SPEC_VERDICT = re.compile(r"^specialist-verdict:\s*(pass|block)\b", re.MULTILINE | re.IGNORECASE)
-_DEPENDS_ON = re.compile(r"\bDepends on:\s*(#[0-9]+(?:\s*,\s*#[0-9]+)*)", re.IGNORECASE)
-_FILE_PATH_RE = re.compile(r"`([A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)+)`")
+# `Depends on: #1, #2`, and the Markdown people write around it: bold, no
+# colon, linked references, "and", a bullet list on the next lines.
+_ISSUE_REF = r"\[?#[0-9]+(?:\]\([^)\n]*\))?"
+_DEPENDS_ON = re.compile(
+    rf"\bDepends on[*_]*:?[*_]*\s*(?:[-*]\s+)?"
+    rf"({_ISSUE_REF}(?:(?:\s*,?\s*(?:and|&)\s*|\s*,\s*|\s*\n\s*[-*]\s+){_ISSUE_REF})*)",
+    re.IGNORECASE)
+_ISSUE_NUMBER = re.compile(r"#([0-9]+)")
+# A backticked path, with an optional :line, :line-line or #L suffix. A name
+# with no slash counts only when it looks like a file, not `os.path`.
+_FILE_PATH_RE = re.compile(
+    r"`(?:\./)?("
+    r"[\w.@+()\[\]-]+(?:/[\w.@+()\[\]-]+)+/?"
+    r"|[\w.@+-]+/"
+    r"|[\w.-]+\.(?:md|py|js|mjs|cjs|jsx|ts|tsx|json|ya?ml|toml|lock|cfg|ini|txt|sh"
+    r"|html|css|scss|sql|prisma|go|mod|rs|rb|java|kt|swift|cs|php|vue|svelte)"
+    r"|Makefile|Dockerfile|Gemfile"
+    r")(?::[0-9]+(?:-[0-9]+)?|#L[0-9]+(?:-L[0-9]+)?)?`")
 
 _ENV_PATTERNS = re.compile(
-    r"\b(?:timed? ?out|rate[- ]limit|HTTP 429|HTTP 5\d\d|502|503|504|"
+    r"\b(?:timed? ?out|rate[- ]limit(?:ed|ing)?|"
+    r"(?:HTTP(?:/[\d.]+)?|status(?: code)?|error)[: ]+(?:429|5\d\d)|"
+    r"50[234] (?:Bad Gateway|Service|Gateway)|"
     r"network|ECONNRESET|ETIMEDOUT|TLS|DNS|registry unavailable|"
     r"runner lost|permission denied|resource not accessible|missing token|"
     r"could not resolve host|service unavailable)\b",
     re.IGNORECASE,
 )
 _PATCH_PATTERNS = re.compile(
-    r"\b(?:AssertionError|FAILED|FAIL:|TypeError|SyntaxError|NameError|"
-    r"ImportError|ModuleNotFoundError|lint:\s*[1-9]|drift:\s*[1-9]|"
-    r"compile error|type error|expected .+ got|exit code 1)\b",
+    r"\b(?:AssertionError|FAILED|FAIL(?=:)|TypeError|SyntaxError|NameError|"
+    r"ImportError|ModuleNotFoundError|lint:\s*[1-9]\d*|drift:\s*[1-9]\d*|"
+    r"compile error|type error|error TS\d+|expected .+ got|exit code 1)\b",
     re.IGNORECASE,
 )
 
@@ -148,6 +166,14 @@ def classify_ci(text):
     return {"classification": "ambiguous", "reason": "no decisive failure signal matched (fail closed)"}
 
 
+def _path_overlap(files, claimed):
+    """The paths in FILES that CLAIMED also touches; `src/pay/` touches
+    everything below it."""
+    def touches(a, b):
+        return a == b or (a.endswith("/") and b.startswith(a)) or (b.endswith("/") and a.startswith(b))
+    return sorted(f for f in files if any(touches(f, c) for c in claimed))
+
+
 def batch_plan(issues, priorities=(), max_items=3):
     open_nums = {i.get("number") for i in issues if isinstance(i.get("number"), int)}
     prio_map = {p.strip().lower(): idx for idx, p in enumerate(priorities) if p.strip()}
@@ -167,20 +193,22 @@ def batch_plan(issues, priorities=(), max_items=3):
     for issue in ordered:
         num = issue.get("number")
         body = str(issue.get("body") or "")
-        deps = [int(d.strip("#")) for m in _DEPENDS_ON.finditer(body)
-                for d in re.split(r"\s*,\s*", m.group(1))]
+        deps = [int(d) for m in _DEPENDS_ON.finditer(body)
+                for d in _ISSUE_NUMBER.findall(m.group(1))]
         open_deps = [d for d in deps if d in open_nums]
         if open_deps:
             skipped.append({"number": num, "reason": f"blocked by open dep(s): {open_deps}"})
             continue
         files = set(_FILE_PATH_RE.findall(body))
-        if files & claimed_files:
-            skipped.append({"number": num, "reason": f"file overlap: {sorted(files & claimed_files)}"})
+        overlap = _path_overlap(files, claimed_files)
+        if overlap:
+            skipped.append({"number": num, "reason": f"file overlap: {overlap}"})
             continue
         if len(selected) >= max_items:
             skipped.append({"number": num, "reason": f"batch full (max {max_items})"})
             continue
-        selected.append({"number": num, "title": issue.get("title", ""), "files": sorted(files)})
+        selected.append({"number": num, "title": issue.get("title", ""), "files": sorted(files),
+                         "unverified_deps": sorted(set(deps))})
         claimed_files.update(files)
     return {"selected": selected, "skipped": skipped}
 

@@ -58,6 +58,51 @@ class TestQueueHelper(unittest.TestCase):
         self.assertIn("overlap", skipped[10])
         self.assertIn("dep", skipped[12])
 
+    def test_classify_ci_never_calls_a_patch_failure_environment(self):
+        for text in ("lint: 12 problem(s)", "drift: 30 problem(s)",
+                     "FAIL: test_x (tests.test_x)", "error TS2322: Type 'string'"):
+            with self.subTest(text=text):
+                self.assertEqual(qh.classify_ci(text)["classification"], "patch")
+                self.assertEqual(
+                    qh.classify_ci(f"{text}\nconnection timed out")["classification"], "ambiguous")
+
+    def test_classify_ci_reads_status_codes_not_bare_numbers(self):
+        for text in ("API rate limited", "returned error: 503", "status code 502", "504 Gateway Timeout"):
+            with self.subTest(text=text):
+                self.assertEqual(qh.classify_ci(text)["classification"], "environment")
+        self.assertEqual(qh.classify_ci("ran 502 tests")["classification"], "ambiguous")
+
+    def test_parse_verdict_malformed_score_and_word(self):
+        res = qh.parse_verdict("reviewer-verdict: pass (score 8.5.1/10)")
+        self.assertEqual((res["reviewer_verdict"], res["score"]), ("pass", None))
+        self.assertIsNone(qh.parse_verdict("reviewer-verdict: passing")["reviewer_verdict"])
+
+    def _selected(self, *bodies):
+        issues = [{"number": n, "body": body} for n, body in enumerate(bodies, 1)]
+        return [i["number"] for i in qh.batch_plan(issues, max_items=9)["selected"]]
+
+    def test_batch_plan_reads_dependencies_as_people_write_them(self):
+        for body in ("**Depends on:** #2", "Depends on #2", "Depends on: #9 and #2",
+                     "Depends on: #9, and #2", "Depends on: [#9](https://x/9), [#2](https://x/2)",
+                     "Depends on:\n- #9\n- #2"):
+            with self.subTest(body=body):
+                self.assertEqual(self._selected(body, "free"), [2])
+
+    def test_batch_plan_reports_dependencies_it_cannot_see(self):
+        plan = qh.batch_plan([{"number": 1, "body": "Depends on: #9, #8"}, {"number": 2}])
+        self.assertEqual([i["unverified_deps"] for i in plan["selected"]], [[8, 9], []])
+
+    def test_batch_plan_sees_the_same_file_written_differently(self):
+        for one, other in (("README.md", "README.md"), ("Makefile", "Makefile"),
+                           ("a/b.py:12", "a/b.py"), ("./a/b.py", "a/b.py:3-9"),
+                           ("a/b.py#L4-L9", "a/b.py"), ("src/pay/", "src/pay/x.py"),
+                           ("src/pay/x.py", "src/"), ("app/[id]/page.tsx", "app/[id]/page.tsx")):
+            with self.subTest(one=one, other=other):
+                self.assertEqual(self._selected(f"`{one}`", f"`{other}`"), [1])
+        for one, other in (("os.path", "os.path"), ("src/pay/", "src/payments/x.py")):
+            with self.subTest(one=one, other=other):
+                self.assertEqual(self._selected(f"`{one}`", f"`{other}`"), [1, 2])
+
     def test_usage_error(self):
         code, out = cli_contract.capture(qh.main, [])
         self.assertEqual(code, 2)
