@@ -16,6 +16,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -453,6 +454,7 @@ class TrailingCommentTest(unittest.TestCase):
                 ("# still to decide", ""),
                 # Not comments, or not safe to cut.
                 ("#419", "#419"),
+                ("a\u00a0# b", "a\u00a0# b"),
                 ("issue #61, then PR #70", "issue #61, then PR #70"),
                 ("https://x.test/a#b", "https://x.test/a#b"),
                 ('["a # b", "c"]', '["a # b", "c"]'),
@@ -462,6 +464,12 @@ class TrailingCommentTest(unittest.TestCase):
                 text = f"---\nkey: {written}\nnext: x\n---\n"
                 self.assertEqual(parse_frontmatter(text), {"key": value, "next": "x"})
                 self.assertEqual(parse_frontmatter(text, raw=True)["key"], written)
+
+    def test_a_long_run_of_spaces_is_read_at_once(self):
+        value = "a" + " " * 200_000 + "b"
+        started = time.monotonic()
+        parse_frontmatter(f"---\nkey: {value}\n---\n")
+        self.assertLess(time.monotonic() - started, 5)
 
     def test_a_comment_in_a_block_is_text_and_in_a_map_is_not(self):
         self.assertEqual(

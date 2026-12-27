@@ -7,6 +7,7 @@ and `backlog claim`. Stdlib only, portable across any target repo.
 """
 import datetime
 import json
+import os
 import re
 import sys
 from pathlib import Path
@@ -117,6 +118,13 @@ def _run_artifact_name(run_dir, stage):
     return _STAGE_FILE.get(stage)
 
 
+def _unreadable(run_dir, shown):
+    """A problem naming each artifact in RUN_DIR that cannot be read."""
+    found = [cli.read_file(Path(run_dir) / name, f"{shown}/{name}", str)[1]
+             for name in protocol.RUN_ARTIFACTS]
+    return [f"{LABEL}: {problem}" for problem in found if problem]
+
+
 def _orient_one(root, run_dir):
     run_dir = Path(run_dir).resolve()
     root = Path(root).resolve()
@@ -196,7 +204,8 @@ def orient(root, run_arg=None, awaiting_retro=False):
         try:
             entry = _orient_one(root, rdir)
         except (OSError, UnicodeDecodeError, ValueError) as err:
-            problems.append(f"{LABEL}: {rdir.relative_to(root).as_posix()}: {err}")
+            shown = rdir.relative_to(root).as_posix()
+            problems += _unreadable(rdir, shown) or [f"{LABEL}: {shown}: {err}"]
             continue
         if entry["complete"]:
             complete_count += 1
@@ -218,7 +227,9 @@ def orient(root, run_arg=None, awaiting_retro=False):
 
 def _print_orient(model):
     runs = model["runs"]
-    if not runs:
+    if not runs and model.get("problems"):
+        print(f"{LABEL}: no readable active run — fix the file(s) named below first")
+    elif not runs:
         retro_note = ""
         count = model.get("awaiting_retro_count", 0)
         if count:
@@ -1262,6 +1273,15 @@ def _emit(model, as_json, printer):
 
 def main(argv):
     """`python3 tools/pipeline.py <subcommand> ...` — executable pipeline protocol helper."""
+    try:
+        return _run(argv)
+    except (OSError, UnicodeDecodeError) as err:
+        problems = [problem for arg in argv[1:] if os.path.isdir(arg)
+                    for problem in _unreadable(arg, arg.rstrip("/"))]
+        return cli.report(LABEL, problems or [f"{LABEL}: {err}"])
+
+
+def _run(argv):
     if not argv or argv[0] in ("-h", "--help"):
         print(USAGE)
         return 0 if argv else 2
@@ -1289,10 +1309,11 @@ def main(argv):
         model, problems = orient(root, run_arg=run_arg, awaiting_retro=awaiting_retro)
         if model is None:
             return cli.report(LABEL, problems)
+        model["problems"] = problems
         _emit(model, as_json, _print_orient)
-        if problems:
+        if problems and not as_json:
             return cli.report(LABEL, problems)
-        return 0
+        return 1 if problems else 0
 
     if cmd == "gate":
         if len(rest) != 2:

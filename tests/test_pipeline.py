@@ -71,6 +71,30 @@ class TestOrientAndGate(unittest.TestCase):
             self.assertEqual({run["ref"]: run["next_stage"] for run in json.loads(out)["runs"]},
                              {"maintenance:y": "architect", "feature:x": "architect"})
 
+    def test_an_unreadable_artifact_is_named_never_a_traceback(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            feature, fix = Path(tmp) / "docs/features/f", Path(tmp) / "docs/fixes/y"
+            write(feature / "idea.md", "---\nstage: idea\n---\n")
+            (feature / "prd.md").write_bytes(b"---\nux: required\n---\ncaf\xe9\n")
+            fix.mkdir(parents=True)
+            (fix / "defect.md").write_bytes(b"---\nre-entry: implement\n---\n- [ ] caf\xe9\n")
+            for run, name in ((feature, "prd.md"), (fix, "defect.md")):
+                commands = [["orient", tmp, "--run", str(run)], ["orient", tmp],
+                            ["gate", str(run), "implement"], ["boundary", str(run), "review"],
+                            ["criteria", str(run)], ["assumptions", str(run)]]
+                if run == fix:
+                    commands += [["next-item", str(run)], ["boundary", str(run), "capture"]]
+                for command in commands:
+                    for flags in ([], ["--json"]):
+                        with self.subTest(run=run.name, command=command[0], flags=flags):
+                            code, out = cli_contract.capture(pipeline.main, command + flags)
+                            self.assertEqual(code, 1, out)
+                            self.assertRegex(out, rf"cannot read \S*{name}")
+            _code, out = cli_contract.capture(pipeline.main, ["orient", tmp])
+            self.assertNotIn("next stage is idea", out)
+            _code, out = cli_contract.capture(pipeline.main, ["orient", tmp, "--json"])
+            self.assertEqual(len(json.loads(out)["problems"]), 2)
+
     def test_an_unknown_re_entry_never_passes_the_gate(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

@@ -173,7 +173,7 @@ def parse_frontmatter(text, raw=False):
 
 # A YAML comment: `#` at the start or after a space. It must also be
 # followed by one, so a value naming an issue (`#419`) is kept whole.
-_COMMENT = re.compile(r"(?:^|\s+)#(?:\s.*)?$")
+_COMMENT = re.compile(r"(?:^|(?<![ \t])[ \t]+)#(?:[ \t].*)?$")
 _QUOTED = re.compile(r"""("(?:[^"\\]|\\.)*"|'(?:[^']|'')*')(.*)$""")
 
 
