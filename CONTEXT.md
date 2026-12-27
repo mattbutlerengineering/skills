@@ -182,11 +182,17 @@ outlives every run and cites the code it rests on.
 _Avoid_: knowledge plane (taken), wiki, memory bank
 
 **Trace view**:
-The dated, chronological report that joins one run's tickets,
-requirements, decisions and feedback, derived on demand from their
-owners by `trace.py` and never committed (ADR-0092). A reader, not a
-store: it owns no fact.
+The dated report that joins one run's, or one file's, tickets,
+requirements, meetings, decisions and feedback, derived on demand from
+their owners by `trace.py` and never committed (ADR-0092, ADR-0150). A
+reader, not a store: it owns no fact.
 _Avoid_: timeline index, knowledge graph, trace log
+
+**Meeting record**:
+One dated file in a target repo's `docs/meetings/` holding a meeting's
+outcomes, each citing the ADR, PRD, run or issue it produced (ADR-0150).
+It says where a decision came from; it never is the decision.
+_Avoid_: minutes, transcript, meeting notes
 
 **Dispatch plane**:
 The work queue — work-order issues plus the dependency graph — mirrored

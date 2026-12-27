@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """trace: one dated view of ticket -> requirement -> decision -> feedback
-for a key (ADR-0092).
+for a key (ADR-0092, ADR-0150).
 
     python3 tools/trace.py <key> [--json] [--budget BYTES] [--since DATE]
                                  [--root DIR]
@@ -11,6 +11,20 @@ or a `docs/kb/<slug>.md` page. It resolves to one run, and the report
 lists that run's history in four chronological sections — TICKETS,
 REQUIREMENTS, DECISIONS, FEEDBACK — then CHANGES SINCE, every commit to
 the run's artifacts from `--since` (default: the run's first commit).
+
+A key may also be any file git knows, and an `ADR-####` no run cites is
+read as its own file. That answers "why is this file the way it is":
+the runs, ADRs and meetings the file is linked to, each with the
+evidence for the link. DECISIONS come first, strongest evidence first,
+so the byte cap never cuts the answer. A run that only mentions the file
+is counted in a note, not listed. It reads
+files and git only, never gh. A commit with no parent (an import, or
+the edge of a shallow clone) links nothing, because it touches every
+file at once.
+
+MEETINGS lists the `docs/meetings/YYYY-MM-DD-<slug>.md` records that
+cite the run, its PRD or an ADR in the view; it is left out when there
+are none.
 
 A derived view, never a store: it is regenerated on every call, never
 committed, and draws only edges the existing grammar expresses — the
@@ -39,7 +53,8 @@ from pathlib import Path
 
 from cli import CLI_FAILURES, detail, gh_read, read_file, report, runner
 from knowledge_plane import (ADR_TOKEN, CLOSES_TOKEN, PRD_TOKEN, WO_TOKEN,
-                             adr_paths, adr_records, breakdown_rows,
+                             adr_file_number, adr_paths, adr_records,
+                             breakdown_rows,
                              parse_run, sanitize, status_head, unfenced,
                              work_orders)
 from protocol import (MAINTENANCE_STAGE_ARTIFACTS, STAGE_ARTIFACTS,
@@ -53,7 +68,13 @@ NO_DATE = "-" * 10
 VIEW_FIELDS = "number,title,state,createdAt,closedAt,body"
 LIST_FIELDS = "number,title,state,createdAt,closedAt"
 NAMED_OTHERS = 5
-SECTIONS = ("tickets", "requirements", "decisions", "feedback")
+SECTIONS = ("tickets", "requirements", "meetings", "decisions", "feedback")
+# A file view answers "why" first: the byte cap cuts from the bottom.
+FILE_SECTIONS = ("decisions", "requirements", "meetings", "tickets",
+                 "feedback")
+MEETINGS_DIR = Path("docs") / "meetings"
+# A meeting's date is its file name's, so it has one owner.
+MEETING_FILE = re.compile(r"(\d{4}-\d{2}-\d{2})-[^/]+\.md")
 DECISION_STAGES = {"architect"}
 FEEDBACK_STAGES = {"verify", "review", "ship", "operate"}
 # The ADR's own `- Date:` line: the start of its validity window, and
@@ -189,6 +210,13 @@ def _citing(runs, key):
             if any(key in a["ids"] for a in run["artifacts"].values())]
 
 
+def cites_ref(ref, text):
+    """True when `text` cites a run ref. The product run's ref is a bare
+    English word, so it is never matched in prose."""
+    return ref != "product" and bool(re.search(
+        rf"(?<![\w:-]){re.escape(ref)}(?![\w-])", text))
+
+
 def _closes(run):
     """[(issue number, artifact)] for each Closes line in the run."""
     return [(int(n), name) for name, a in run["artifacts"].items()
@@ -269,9 +297,7 @@ def resolve_issue(root, number, runs, state, run):
                       f" ({state['skipped']})"]
     body = issue.get("body") or ""
     for candidate in runs:
-        if candidate["ref"] != "product" and re.search(
-                rf"(?<![\w:-]){re.escape(candidate['ref'])}(?![\w-])",
-                body):
+        if cites_ref(candidate["ref"], body):
             return candidate, []
     for key in sorted(_tokens(body.splitlines())):
         found, notes = resolve_id(root, key, runs)
@@ -319,7 +345,8 @@ def resolve(root, key, runs, state, run):
         found, said = resolve_kb(root, key, runs)
     else:
         return None, [], [f"{LABEL}: {key} is not a run ref, typed id,"
-                          " issue number (#N) or docs/kb/ page"]
+                          " issue number (#N), docs/kb/ page or file git"
+                          " knows"]
     if not found:
         return None, [], [f"{LABEL}: {problem}" for problem in said]
     return found, said, []
@@ -391,6 +418,17 @@ def _adr_date(record):
                  if m), None)
 
 
+def _adr_head(record, records):
+    """An ADR's status, with the date of the ADR that changed it."""
+    head = status_head(record["status"]) or record["status"] \
+        or "no status"
+    later = ADR_TOKEN.search(head)
+    if later and f"ADR-{later.group(1)}" in records:
+        other = _adr_date(records[f"ADR-{later.group(1)}"])
+        head += f" ({other})" if other else ""
+    return head
+
+
 def adr_events(root, run):
     """Each ADR the run cites, at its own date, with its status and the
     date of the ADR that superseded or amended it."""
@@ -401,17 +439,59 @@ def adr_events(root, run):
         record = records.get(key)
         if record is None:
             continue
-        head = status_head(record["status"]) or record["status"] \
-            or "no status"
-        later = ADR_TOKEN.search(head)
-        if later and f"ADR-{later.group(1)}" in records:
-            other = _adr_date(records[f"ADR-{later.group(1)}"])
-            head += f" ({other})" if other else ""
+        head = _adr_head(record, records)
         cited = ", ".join(name for name, a in run["artifacts"].items()
                           if key in a["ids"])
         date = _adr_date(record)
         events.append(event(date or "", date,
                             f"{key} {head}, cited by {cited}", ref=key))
+    return events
+
+
+def _title(lines):
+    return next((sanitize(line[2:].strip()) for _, line in unfenced(lines)
+                 if line.startswith("# ")), None)
+
+
+def read_meetings(root, notes):
+    """[{rel, date, title, text, ids}] for each dated record in
+    docs/meetings/, in name order. A file with no dated name is named in
+    notes, except a README."""
+    found = []
+    folder = root / MEETINGS_DIR
+    for path in sorted(folder.glob("*.md")) if folder.is_dir() else []:
+        rel = path.relative_to(root).as_posix()
+        match = MEETING_FILE.fullmatch(path.name)
+        if not match or not valid_day(match.group(1)):
+            if path.name != "README.md":
+                notes.append(f"{rel} is not read: its name does not start"
+                             " with a YYYY-MM-DD- date")
+            continue
+        text, problem = read_file(path, rel, str)
+        if problem:
+            notes.append(problem)
+        elif text is not None:
+            lines = text.splitlines()
+            found.append({"rel": rel, "date": match.group(1),
+                          "title": _title(lines) or path.stem, "text": text,
+                          "ids": _tokens(lines)})
+    return found
+
+
+def meeting_events(meetings, ids, refs=(), names=None):
+    """The meetings that cite one of `ids` or `refs`, or name the file
+    `names` matches, each saying which."""
+    events = []
+    for m in meetings:
+        why = sorted(m["ids"] & set(ids)) + [
+            ref for ref in refs if cites_ref(ref, m["text"])]
+        said = [f"cites {', '.join(why)}"] if why else []
+        if names and names.search(m["text"]):
+            said.append("names it")
+        if said:
+            events.append(event(m["date"], m["date"],
+                                f"{m['title']} ({'; '.join(said)})",
+                                ref=m["rel"]))
     return events
 
 
@@ -477,9 +557,239 @@ def _ordered(events):
                                key=lambda pair: (pair[1]["sort"], pair[0]))]
 
 
+# --- the file view (ADR-0150) -----------------------------------------
+
+def file_key(root, key):
+    """The key as a path under root (posix, relative), or None when it
+    lies outside. It need not exist: git may know a deleted file."""
+    path = Path(os.path.normpath(root / key))
+    try:
+        rel = path.relative_to(root).as_posix()
+    except ValueError:
+        return None
+    return None if rel == "." else rel
+
+
+def file_commits(root, rel, git):
+    """[{sha, when, parents, subject, body, files}] for one file, oldest
+    first, following renames. `files` is every path the commit touched,
+    and is empty for a commit with no parent."""
+    base = ["-C", str(root), "--literal-pathspecs", "-c",
+            "core.quotePath=false", "-c", "log.showSignature=false"]
+    out = git([*base, "log", "--follow",
+               "--format=%x00%h%x1f%aI%x1f%p%x1f%s%x1f%b", "--", rel])
+    commits = []
+    for chunk in out.split("\0")[1:]:
+        sha, when, parents, subject, body = chunk.split("\x1f", 4)
+        commits.append({"sha": sha, "when": when, "parents": parents,
+                        "subject": subject, "body": body, "files": []})
+    linked = {c["sha"]: c for c in commits if c["parents"]}
+    if linked:
+        out = git([*base, "show", "--no-color", "--no-renames",
+                   "--relative", "--name-only", "--format=%x00%h",
+                   *linked])
+        for chunk in out.split("\0")[1:]:
+            sha, *files = chunk.split("\n")
+            linked[sha]["files"] = [f for f in files if f]
+    return commits[::-1]
+
+
+def names_file(root, rel, git):
+    """A pattern matching text that names the file: its path, or its
+    bare name when that has an extension and no other tracked file
+    shares it (`SKILL.md` names no one file)."""
+    forms, name = [re.escape(rel)], rel.rsplit("/", 1)[-1]
+    tracked = git(["-C", str(root), "-c", "core.quotePath=false",
+                   "ls-files"]).splitlines()
+    if "." in name[1:] and sum(
+            t.rsplit("/", 1)[-1] == name for t in tracked) <= 1:
+        forms.append(re.escape(name))
+    return re.compile(rf"(?<![\w./-])(?:{'|'.join(forms)})(?![\w-]|\.\w)")
+
+
+def file_decisions(records, own, cited, names, commits):
+    """The ADRs linked to a file, strongest evidence first, then newest:
+    the ADR itself, one the file cites, one naming the file, one changed
+    in the same commit, one a commit message cites."""
+    changed, messages = set(), set()
+    for c in commits:
+        changed |= {f"ADR-{n[1]}" for f in c["files"]
+                    if f.startswith("docs/adr/")
+                    and (n := adr_file_number(f.rsplit("/", 1)[-1]))}
+        messages |= {f"ADR-{n}" for n in
+                     ADR_TOKEN.findall(f"{c['subject']}\n{c['body']}")}
+    ranked = []
+    for key, record in records.items():
+        text = "\n".join(line for _, line in unfenced(record["lines"]))
+        # Strongest first: the first that holds ranks the ADR.
+        evidence = (
+            (key == own, "this decision"),
+            (key in cited, "the file cites it"),
+            (own and own in _tokens(record["lines"]),
+             "it cites this decision"),
+            (names.search(text), "it names the file"),
+            (key in changed, "changed in the same commit"),
+            (key in messages, "a commit message cites it"))
+        held = [n for n, (holds, _) in enumerate(evidence) if holds]
+        if not held:
+            continue
+        why = [evidence[n][1] for n in (held[:1] if key == own else held)]
+        date = _adr_date(record)
+        ranked.append((held[0], date or "", key, event(
+            date or "", date, f"{key} {_adr_head(record, records)}:"
+            f" {sanitize(record['title'])} ({'; '.join(why)})", ref=key)))
+    ranked.sort(key=lambda r: r[1:3], reverse=True)
+    ranked.sort(key=lambda r: r[0])
+    return [r[3] for r in ranked]
+
+
+def file_runs(root, runs, cited, text, names, commits):
+    """(requirement events, feedback events, refs only mentioning it):
+    the runs linked to a file, by changing in the same commit or by the
+    file citing them. A linked run's Verify-onward artifact that names
+    the file is feedback."""
+    sections = dict(artifact_sections())
+    wanted, feedback, mentions = [], [], []
+    for run in runs:
+        rel = run["path"].relative_to(root).as_posix() + "/"
+        # The product run's directory is docs/ itself, which holds
+        # everything else too: only its own artifacts count.
+        own = {rel + name for name in sections}
+        hits = [c for c in commits if any(
+            f in own if run["ref"] == "product" else f.startswith(rel)
+            for f in c["files"])]
+        naming = [name for name, a in run["artifacts"].items()
+                  if names.search("\n".join(a["lines"]))]
+        why = [said for hit, said in (
+            (run["prd"] in cited or cites_ref(run["ref"], text),
+             "the file cites it"),
+            (hits, "changed in the same commit")) if hit]
+        if not why:
+            if naming:
+                mentions.append(run["ref"])
+            continue
+        label = run["ref"] + (f" ({run['prd']})" if run["prd"] else "")
+        title = next((t for a in run["artifacts"].values()
+                      if (t := _title(a["lines"]))), None)
+        when = hits[0]["when"] if hits else ""
+        wanted.append(event(
+            when, when[:10] or None,
+            f"{label}{f': {title}' if title else ''} ({'; '.join(why)})",
+            hits[0]["sha"] if hits else None, run["ref"]))
+        late = [n for n in naming if sections[n] == "feedback"]
+        if late:
+            feedback.append(event(when, when[:10] or None,
+                                  f"{run['ref']} names it in"
+                                  f" {', '.join(late)}", ref=run["ref"]))
+    return wanted, feedback, mentions
+
+
+def file_tickets(commits):
+    """One event per commit that closed an issue, each issue at its
+    first such commit only."""
+    seen, events = set(), []
+    for c in commits:
+        new = [n for n in dict.fromkeys(CLOSES_TOKEN.findall(
+            f"{c['subject']}\n{c['body']}")) if n not in seen]
+        seen.update(new)
+        if new:
+            issues = ", ".join(f"#{n}" for n in new)
+            events.append(event(c["when"], c["when"][:10],
+                                f"{issues} closed by a commit to this file",
+                                c["sha"], f"#{new[0]}"))
+    return events
+
+
+def build_file(root, key, rel, runs, notes, since, git):
+    """(view, problems) for one file, from files and git alone."""
+    commits = file_commits(root, rel, git)
+    path = root / rel
+    if path.is_dir():
+        return None, [f"{LABEL}: {key} is a directory; name one file"]
+    if not commits and not path.is_file():
+        return None, [f"{LABEL}: {key} is not a run ref, typed id,"
+                      " issue number (#N), docs/kb/ page or file git"
+                      " knows"]
+    text, problem = read_file(path, rel, str)
+    if problem:
+        notes.append(problem)
+    elif text is None:
+        notes.append(f"{rel} is no longer in the tree")
+    if not commits:
+        notes.append(f"{rel} is not committed")
+    if git(["-C", str(root), "rev-parse",
+            "--is-shallow-repository"]).strip() == "true":
+        notes.append("the clone is shallow, so older commits are not read"
+                     " (git fetch --unshallow)")
+    text = text or ""
+    lines = text.splitlines()
+    # Only markdown fences quote; in code a ``` is just text.
+    cited = _tokens(lines) if rel.endswith(".md") else (
+        set(PRD_TOKEN.findall(text)) | {
+            f"ADR-{n}" for n in ADR_TOKEN.findall(text)})
+    found, problems = adr_records(root)
+    notes.extend(problems)
+    records = {f"ADR-{r['number']}": r for r in found}
+    own = next((k for k, r in records.items() if r["path"] == path), None)
+    names = names_file(root, rel, git)
+    decisions = file_decisions(records, own, cited, names, commits)
+    wanted, feedback, mentions = file_runs(root, runs, cited, text, names,
+                                           commits)
+    if mentions:
+        more = len(mentions) - NAMED_OTHERS
+        notes.append("mentioned, but not changed, by"
+                     f" {', '.join(mentions[:NAMED_OTHERS])}"
+                     + (f" and {more} more" if more > 0 else ""))
+    linked = {e["ref"] for e in decisions}
+    refs = [e["ref"] for e in wanted]
+    prds = {r["prd"] for r in runs if r["ref"] in refs and r["prd"]}
+    meetings = meeting_events(
+        [m for m in read_meetings(root, notes) if m["rel"] != rel],
+        linked | prds, refs, names)
+    changes = [event(c["when"], c["when"][:10], sanitize(c["subject"]),
+                     c["sha"], rel) for c in commits]
+    start = since or min((c["date"] for c in changes), default=None)
+    return {
+        "key": key, "run": None, "prd": None,
+        "head": git(["-C", str(root), "rev-parse", "--short",
+                     "HEAD"]).strip(),
+        "since": start,
+        "issue_history": "not read (a file view reads git only)",
+        "notes": notes,
+        "tickets": _ordered(file_tickets(commits)),
+        "requirements": _ordered(wanted),
+        "meetings": _ordered(meetings),
+        "decisions": [{k: v for k, v in e.items() if k != "sort"}
+                      for e in decisions],
+        "feedback": _ordered(feedback),
+        "changes": _ordered([c for c in changes
+                             if start is None or c["date"] >= start]),
+    }, []
+
+
+def file_for(root, key, runs):
+    """The file a key is read as, or None when it names a run: a path of
+    no other key kind, or the file of an ADR no run cites."""
+    if ADR_TOKEN.fullmatch(key):
+        if _citing(runs, key):
+            return None
+        return next((path.relative_to(root).as_posix()
+                     for number, path in adr_paths(root)
+                     if f"ADR-{number}" == key), None)
+    if (key.startswith((*SCALES, "#")) or key == "product"
+            or PRD_TOKEN.fullmatch(key) or WO_TOKEN.fullmatch(key)):
+        return None
+    rel = file_key(root, key)
+    return None if rel and rel.startswith("docs/kb/") else rel
+
+
 def build(root, key, record, notes, state, run, since, git):
     sections, changes = artifact_events(root, record, git)
     sections["decisions"] += adr_events(root, record)
+    sections["meetings"] = meeting_events(
+        read_meetings(root, state["notes"]),
+        {i for a in record["artifacts"].values() for i in a["ids"]
+         if i.startswith("ADR-")} | {record["prd"]}, [record["ref"]])
     tickets = ticket_numbers(record)
     sections["tickets"] = ticket_events(tickets, state, run)
     sections["feedback"] += citing_events(record, tickets, state, run)
@@ -508,9 +818,11 @@ def _line(e):
 
 def render(view):
     prd = f" ({view['prd']})" if view["prd"] else ""
-    lines = [f"{view['run']}{prd} as of {view['head']}"]
+    lines = [f"{view['run'] or view['key']}{prd} as of {view['head']}"]
     lines += [f"note: {n}" for n in view["notes"]]
-    for name in SECTIONS:
+    for name in SECTIONS if view["run"] else FILE_SECTIONS:
+        if name == "meetings" and not view[name]:
+            continue
         lines.append(name.upper())
         lines += [_line(e) for e in view[name]]
     lines.append(f"CHANGES SINCE {view['since'] or 'the start'}")
@@ -570,15 +882,21 @@ def main(argv, run=None, environ=os.environ, git=_git):
     run = run or root_gh(root)
     state = gh_state(environ)
     runs = read_runs(root, state["notes"])
-    record, notes, problems = resolve(root, args.key, runs, state, run)
-    if problems:
-        return report(LABEL, problems)
+    rel = file_for(root, args.key, runs)
     try:
-        view = build(root, args.key, record, notes, state, run, args.since,
-                     git)
+        if rel:
+            view, problems = build_file(root, args.key, rel, runs,
+                                        state["notes"], args.since, git)
+        else:
+            record, notes, problems = resolve(root, args.key, runs, state,
+                                              run)
+            view = None if problems else build(
+                root, args.key, record, notes, state, run, args.since, git)
     except CLI_FAILURES as err:
         return report(LABEL, [f"{LABEL}: git is unavailable:"
                               f" {detail(err)}"])
+    if problems:
+        return report(LABEL, problems)
     if args.json:
         print(json.dumps(view, indent=2))
     else:

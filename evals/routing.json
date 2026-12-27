@@ -1062,6 +1062,18 @@
       "query": "Issue #688 came up in standup. What run does it belong to, and how have the requirements and decisions behind it changed over time?"
     },
     {
+      "id": "knowledge-base-7",
+      "kind": "situational",
+      "expected": "knowledge-base",
+      "query": "Why does the session cache expire after ten minutes instead of an hour? Find who decided that and what they were weighing before I change it"
+    },
+    {
+      "id": "knowledge-base-8",
+      "kind": "situational",
+      "expected": "knowledge-base",
+      "query": "Here are my notes from today's design meeting. File what we decided so people can find out later why we went this way"
+    },
+    {
       "id": "knowledge-base-vs-audit-1",
       "kind": "near-miss",
       "expected": "knowledge-base",

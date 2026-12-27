@@ -1,6 +1,6 @@
 ---
 name: knowledge-base
-description: Use to record or check project knowledge and notes — "write down the gotchas", "what this PR taught us", quirks every new session trips over, stale docs/kb pages, dated history of a run or issue. Not audit (find defects), deepen (redesign), doctor (install) or automate (hooks).
+description: Use to record or look up project knowledge — "write down the gotchas", "what this PR taught us", "why is this file built this way", decisions or meeting notes to file, stale docs/kb pages, history of a run or issue. Not audit (find defects), deepen (redesign), doctor (install) or automate (hooks).
 metadata:
   author: Matt Butler
 ---
@@ -30,7 +30,8 @@ artifact. The run artifacts are the **knowledge plane**; this is the
 | "What did the last sessions keep tripping over?" | **Ingest from transcripts** — step 2a |
 | "Is it still true?", or before trusting a page | **Lint and maintain** — step 3 |
 | "Are CLAUDE.md / AGENTS.md / GEMINI.md / the rules still right?" | **Instruction-file drift** — step 4 |
-| "What did we ask for, decide and hear back about X, and when?" | **Trace** — step 5 |
+| "Why is this file built this way?", "What did we ask for, decide and hear back about X?" | **Trace** — step 5 |
+| "Record this decision", meeting notes to file | **Record** — step 6 |
 
 ## The tool
 
@@ -210,9 +211,18 @@ Run the shipped trace tool, from the same directory as `kb.py`:
     python3 <this skill's directory>/../../tools/trace.py <key> [--since YYYY-MM-DD] [--budget BYTES] [--json] [--root DIR]
 
 A key is a run ref (`feature:<slug>`, `maintenance:<slug>`), a typed
-id, an issue number (`#N`) or a `docs/kb/<slug>.md` page. The tool
-resolves it to one run and prints TICKETS, REQUIREMENTS, DECISIONS and
-FEEDBACK as dated lists, then CHANGES SINCE. It is a derived view
+id, an issue number (`#N`), a `docs/kb/<slug>.md` page or the path of
+any file, a deleted one included. The tool resolves it to one run, or to
+the file itself, and prints TICKETS, REQUIREMENTS, MEETINGS, DECISIONS
+and FEEDBACK as dated lists, then CHANGES SINCE.
+
+For "why is this built this way", trace the file. Its DECISIONS come
+strongest evidence first; open the top ones and answer from their text,
+citing the ADR. A superseded ADR explains the past, not the present. A
+shared commit is weak evidence: say so. When nothing explains the file,
+answer that no reason was recorded, and never infer one.
+
+It is a derived view
 (ADR-0092): never save or commit what it prints, and never add a
 store, index or tracker to hold it.
 
@@ -231,6 +241,15 @@ cites one. It is a convention, not a gate.
 
 Done when: the user has the tool's output, or its problem string, and
 nothing else was stated as a repo fact.
+
+## 6. Record — a decision, a requirement or a meeting
+
+Read `references/record.md`. Sort each item to its one owner, draft it,
+and stop for the user to promote. A meeting record says where a decision
+came from; the ADR stays the decision (ADR-0150).
+
+Done when: every promoted item is written, and `trace.py` on each new
+file lists every id it cites.
 
 ## Optional companion tools
 
