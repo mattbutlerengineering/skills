@@ -9,6 +9,7 @@ Pinned against tempfile fixture trees, as board.py is.
 import contextlib
 import io
 import json
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -16,8 +17,10 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import adr_status  # noqa: E402
+import git_repo  # noqa: E402
 
 
 def write(path, text):
@@ -177,43 +180,177 @@ class TestNewFlags(unittest.TestCase):
             self.assertIn("0003-unlisted.md is not listed", text)
             self.assertIn("missing file 0002-gone.md", text)
 
-    def test_check_collisions_flags_conflicting_adr_number(self):
-        import subprocess
-        sys.path.insert(0, str(Path(__file__).resolve().parent))
-        import git_repo
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            git_repo.init(root, "-b", "main")
-            subprocess.run(["git", "-C", str(root), "config", "user.email", "t@t"],
-                           check=True, capture_output=True)
-            subprocess.run(["git", "-C", str(root), "config", "user.name", "t"],
-                           check=True, capture_output=True)
-            adr(root, "0001-base.md", "Base", "- Status: accepted")
-            subprocess.run(["git", "-C", str(root), "add", "."],
-                           check=True, capture_output=True)
-            subprocess.run(["git", "-C", str(root), "commit", "-m", "base"],
-                           check=True, capture_output=True)
-            subprocess.run(["git", "-C", str(root), "checkout", "-b", "feat"],
-                           check=True, capture_output=True)
-            adr(root, "0002-feat.md", "Feat", "- Status: accepted")
-            subprocess.run(["git", "-C", str(root), "add", "."],
-                           check=True, capture_output=True)
-            subprocess.run(["git", "-C", str(root), "commit", "-m", "feat"],
-                           check=True, capture_output=True)
-            subprocess.run(["git", "-C", str(root), "checkout", "main"],
-                           check=True, capture_output=True)
-            adr(root, "0002-main.md", "Main", "- Status: accepted")
-            subprocess.run(["git", "-C", str(root), "add", "."],
-                           check=True, capture_output=True)
-            subprocess.run(["git", "-C", str(root), "commit", "-m", "main"],
-                           check=True, capture_output=True)
-            subprocess.run(["git", "-C", str(root), "checkout", "feat"],
-                           check=True, capture_output=True)
-            out = io.StringIO()
-            with contextlib.redirect_stdout(out):
-                code = adr_status.main(["--check-collisions", "main", str(root)])
-            self.assertEqual(code, 1)
-            self.assertIn("collision on ADR-0002", out.getvalue())
+
+class TestCheckCollisions(unittest.TestCase):
+    """Ship's pre-flight: every ADR number the branch adds is free. main
+    and feat split after ADR-0001; main then took 0003."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        git_repo.init(self.root, "-b", "main")
+        self.adr("0001-base.md")
+        self.adr("0002-old.md")
+        self.commit()
+        self.git("checkout", "-q", "-b", "feat")
+        self.git("checkout", "-q", "main")
+        self.adr("0003-main.md")
+        self.commit()
+        self.git("checkout", "-q", "feat")
+
+    def adr(self, name):
+        adr(self.root, name, "T", "- Status: accepted")
+
+    def git(self, *args):
+        subprocess.run(["git", "-C", str(self.root), *args], check=True,
+                       capture_output=True)
+
+    def commit(self):
+        self.git("add", "-A")
+        self.git("-c", "user.email=t@t", "-c", "user.name=t", "-c",
+                 "commit.gpgsign=false", "commit", "-q", "-m", "c")
+
+    def check(self, root=None):
+        return adr_status.check_collisions(root or self.root, "main")
+
+    def test_a_number_the_base_took_is_a_collision(self):
+        self.adr("0003-feat.md")
+        self.commit()
+        self.assertEqual(self.check(), ([
+            "adr-status: collision on ADR-0003: docs/adr/0003-feat.md"
+            " conflicts with docs/adr/0003-main.md on main"], 1))
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(adr_status.main(
+                ["--check-collisions", "main", str(self.root)]), 1)
+
+    def test_a_free_number_is_no_collision(self):
+        self.adr("0004-feat.md")
+        self.commit()
+        self.assertEqual(self.check(), ([], 0))
+
+    def test_two_new_adrs_sharing_a_number_collide(self):
+        self.adr("0005-x.md")
+        self.adr("0005-y.md")
+        self.commit()
+        self.assertEqual(self.check(), ([
+            "adr-status: collision on ADR-0005: docs/adr/0005-y.md conflicts"
+            " with docs/adr/0005-x.md on this branch"], 1))
+
+    def test_an_uncommitted_adr_is_checked(self):
+        self.adr("0003-feat.md")
+        self.assertEqual(self.check()[1], 1)
+        self.git("add", "-A")
+        self.assertEqual(self.check()[1], 1)
+
+    def test_an_adr_renumbered_onto_a_taken_number_collides(self):
+        self.git("mv", "docs/adr/0002-old.md", "docs/adr/0003-old.md")
+        self.commit()
+        self.assertEqual(self.check(), ([
+            "adr-status: collision on ADR-0003: docs/adr/0003-old.md"
+            " conflicts with docs/adr/0003-main.md on main"], 1))
+
+    def test_an_adr_whose_slug_changed_keeps_its_number(self):
+        self.git("mv", "docs/adr/0002-old.md", "docs/adr/0002-new.md")
+        self.commit()
+        self.assertEqual(self.check(), ([], 0))
+
+    def test_every_kind_of_file_citing_the_number_is_named(self):
+        self.adr("0003-feat.md")
+        write(self.root / "docs" / "prd.md", "Per ADR-0003.\n")
+        write(self.root / "src" / "a.py", "# ADR-0003\n")
+        write(self.root / "src" / "b.py", "# ADR-00031\n")
+        self.commit()
+        self.assertIn(" (cited in: docs/prd.md, src/a.py)",
+                      self.check()[0][0])
+
+    def test_citations_past_ten_are_counted(self):
+        self.adr("0003-feat.md")
+        for n in range(12):
+            write(self.root / "src" / f"f{n:02}.py", "# ADR-0003\n")
+        self.assertIn("src/f09.py and 2 more)", self.check()[0][0])
+
+    def test_a_project_below_the_repo_root_is_checked(self):
+        project = self.root / "app"
+        self.git("checkout", "-q", "main")
+        adr(project, "0001-main.md", "T", "- Status: accepted")
+        self.commit()
+        self.git("checkout", "-q", "feat")
+        adr(project, "0001-feat.md", "T", "- Status: accepted")
+        self.commit()
+        self.assertEqual(self.check(project), ([
+            "adr-status: collision on ADR-0001: docs/adr/0001-feat.md"
+            " conflicts with docs/adr/0001-main.md on main"], 1))
+
+    def test_only_the_adr_files_themselves_are_compared(self):
+        self.adr("0004-feat.md")
+        for name in ("0004-feat.png", "assets/0004-flow.svg",
+                     "drafts/0004-old.md", "0004-feat.md.orig"):
+            write(self.root / "docs" / "adr" / name, "x")
+        self.assertEqual(self.check(), ([], 0))
+        self.commit()
+        self.assertEqual(self.check(), ([], 0))
+
+    def test_an_adr_the_base_also_holds_is_not_its_own_collision(self):
+        self.adr("0004-feat.md")
+        self.commit()
+        self.git("checkout", "-q", "main")
+        self.adr("0004-feat.md")  # as a squash merge leaves it
+        self.commit()
+        self.git("checkout", "-q", "feat")
+        self.assertEqual(self.check(), ([], 0))
+        self.git("checkout", "main", "--", "docs/adr/0003-main.md")
+        self.assertEqual(self.check(), ([], 0))
+
+    def test_a_collision_deleted_only_in_the_working_tree_still_counts(self):
+        self.adr("0003-feat.md")
+        self.commit()
+        (self.root / "docs" / "adr" / "0003-feat.md").unlink()
+        self.assertEqual(self.check()[1], 1)
+
+    def test_a_slug_renamed_but_not_committed_is_one_adr(self):
+        self.adr("0004-a.md")
+        self.commit()
+        self.git("mv", "docs/adr/0004-a.md", "docs/adr/0004-b.md")
+        self.assertEqual(self.check(), ([], 0))
+
+    def test_the_users_git_config_changes_nothing(self):
+        project = self.root / "app"
+        self.git("checkout", "-q", "main")
+        adr(project, "0001-main.md", "T", "- Status: accepted")
+        self.commit()
+        self.git("checkout", "-q", "feat")
+        adr(project, "0001-feat.md", "T", "- Status: accepted")
+        write(project / "c.md", "ADR-0001\n")
+        for key, value in (("color.ui", "always"), ("color.grep", "always"),
+                           ("grep.fullName", "true"),
+                           ("submodule.recurse", "true")):
+            self.git("config", key, value)
+        self.assertEqual(self.check(project), ([
+            "adr-status: collision on ADR-0001: docs/adr/0001-feat.md"
+            " conflicts with docs/adr/0001-main.md on main"
+            " (cited in: c.md)"], 1))
+
+    def test_a_citation_is_found_at_any_digit_width(self):
+        self.adr("003-feat.md")
+        write(self.root / "a.py", "# ADR-003\n")
+        write(self.root / "b.py", "# ADR-0003\n")
+        write(self.root / "c.py", "# ADR-0030\n")
+        self.assertIn("(cited in: a.py, b.py)", self.check()[0][0])
+
+    def test_no_shared_history_is_named(self):
+        self.git("checkout", "-q", "--orphan", "alone")
+        self.adr("0009-alone.md")
+        self.commit()
+        self.assertEqual(self.check(), ([
+            "adr-status: git check failed: main and HEAD have no merge base"
+            " here (a shallow clone needs git fetch --unshallow)"], 2))
+
+    def test_an_unknown_base_is_a_problem_not_a_pass(self):
+        problems, code = adr_status.check_collisions(self.root, "nope")
+        self.assertEqual(code, 2)
+        self.assertTrue(problems[0].startswith(
+            "adr-status: git check failed: "))
 
 
 if __name__ == "__main__":
