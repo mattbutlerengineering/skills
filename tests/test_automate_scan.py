@@ -50,6 +50,39 @@ class TestAutomateScan(cli_contract.ReportContract,
             self.assertIn("no_such_bin_xyz", joined)
             self.assertIn("make deploy", joined)
 
+    def _problems(self, files):
+        with tempfile.TemporaryDirectory() as tmp:
+            for rel, text in files.items():
+                write(Path(tmp) / rel, text)
+            return automate_scan.scan(tmp, which=lambda name: None)[1]
+
+    def test_readme_make_calls_are_read_from_code_only(self):
+        makefile = "lint test: deps\n\ttrue\ndeps:\n\ttrue\nV := 1\n"
+        readme = ("We make sure it works and make it fast.\n\n"
+                  "Run `make lint`, `make -j 4 test V=2`, `make -C sub all` or `make <target>`.\n\n"
+                  "```sh\n# make nothing\ncd x && make deps  # make sure\n$ make gone\n```\n")
+        self.assertEqual(self._problems({"Makefile": makefile, "README.md": readme}), [
+            "automate-scan: README.md names 'make gone' which is not a target in Makefile"])
+        for extra in ("include more.mk\n", "%.o: %.c\n\ttrue\n"):
+            with self.subTest(extra=extra):
+                self.assertEqual(self._problems(
+                    {"Makefile": makefile + extra, "README.md": readme}), [])
+
+    def test_hook_paths_resolve_the_project_dir_and_shell_syntax(self):
+        commands = ['"$CLAUDE_PROJECT_DIR"/.claude/hooks/gone.sh',
+                    "${CLAUDE_PROJECT_DIR}/.claude/hooks/here.sh",
+                    "$CLAUDE_PROJECT_DIR/gone2.sh --x",
+                    "$OTHER/x.sh", "~nobody/x.sh", "~/no-such-hook-file.sh",
+                    "[[ -f x ]] && true", "source ./x.sh"]
+        settings = json.dumps({"hooks": {"Stop": [{"hooks": [
+            {"type": "command", "command": c} for c in commands]}]}})
+        prefix = "automate-scan: .claude/settings.json hook command targets missing path "
+        self.assertEqual(self._problems({".claude/settings.json": settings,
+                                         ".claude/hooks/here.sh": "true\n"}), [
+            prefix + "'$CLAUDE_PROJECT_DIR/.claude/hooks/gone.sh'",
+            prefix + "'$CLAUDE_PROJECT_DIR/gone2.sh'",
+            prefix + "'~/no-such-hook-file.sh'"])
+
     def test_clean_empty_dir(self):
         with tempfile.TemporaryDirectory() as tmp:
             code, out = cli_contract.capture(automate_scan.main, [tmp])

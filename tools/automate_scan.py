@@ -26,11 +26,16 @@ USAGE = f"{LABEL}: usage: python3 tools/automate_scan.py [root] [--cli <name|all
 
 _BUILTIN_SUBAGENTS = {"explore", "plan", "general-purpose", "research", "self", "image-generator"}
 _SUBAGENT_RE = re.compile(r"""subagent_type["']?\s*[:=]\s*["']([A-Za-z0-9_:-]+)["']""")
-_MAKE_TARGET_DEF = re.compile(r"^([A-Za-z0-9_.-]+)\s*:(?!=)", re.MULTILINE)
-_MAKE_CALL = re.compile(r"\bmake\s+([A-Za-z0-9_.-]+)")
+_MAKE_RULE = re.compile(r"^([^\s:=#][^:=#\n]*?)\s*::?(?!=)", re.MULTILINE)
+_MAKE_INCLUDE = re.compile(r"^\s*[-s]?include\s", re.MULTILINE)
+_MAKE_CALL = re.compile(r"(?:^|&&|\|\||[;|])\s*(?:\$\s+)?make((?:[ \t]+[^\s&;|#`]+)+)")
+_CODE_SPAN = re.compile(r"`([^`\n]+)`")
+_PROJECT_DIR = re.compile(r"\$(?:CLAUDE_PROJECT_DIR\b|\{CLAUDE_PROJECT_DIR\})/")
 _SHELL_BUILTINS = {"if", "then", "else", "fi", "for", "do", "done", "case", "esac",
                    "echo", "printf", "test", "true", "false", "cd", "export", "set",
-                   "exit", "exec", "command", "sh", "bash", "zsh"}
+                   "exit", "exec", "command", "sh", "bash", "zsh",
+                   "[", "[[", "{", "(", "!", "source", ".", "while", "until",
+                   "eval", "trap", "unset", "read", "type"}
 
 
 def _strip_jsonc_comments(text):
@@ -349,10 +354,19 @@ def _check_command(root, rel, cmd, which, problems, kind="hook"):
     else:
         return
     head = next((t for t in tokens if "=" not in t), None)
-    if not head or head in _SHELL_BUILTINS or head.startswith("$"):
+    if not head or head in _SHELL_BUILTINS:
         return
-    if "/" in head:
-        candidate = Path(head) if Path(head).is_absolute() else (root / head)
+    in_project = _PROJECT_DIR.match(head)
+    if in_project:
+        path = head[in_project.end():]
+    elif head.startswith("~/"):
+        path = str(Path.home() / head[2:])
+    else:
+        path = head
+    if "$" in path or path.startswith("~"):
+        return  # another variable or user: not resolvable here
+    if in_project or "/" in path:
+        candidate = root / path  # an absolute path replaces root
         if not candidate.exists():
             problems.append(f"{LABEL}: {rel} {kind} command targets missing path '{head}'")
     elif not which(head):
@@ -601,11 +615,40 @@ def _check_makefile_readme(root, problems):
     rm_text, p2 = cli.read_file(rm, "README.md", str)
     if p1 or p2 or not mk_text or not rm_text:
         return
-    targets = {t for t in _MAKE_TARGET_DEF.findall(mk_text) if not t.startswith(".")}
-    for m in _MAKE_CALL.finditer(rm_text):
-        tgt = m.group(1)
-        if tgt not in targets and tgt not in ("-C", "-f", "-j"):
+    targets = {t for rule in _MAKE_RULE.findall(mk_text) for t in rule.split()}
+    if _MAKE_INCLUDE.search(mk_text) or any("%" in t or "$" in t for t in targets):
+        return  # rules this text does not list
+    for tgt in _readme_make_targets(rm_text):
+        if tgt not in targets:
             problems.append(f"{LABEL}: README.md names 'make {tgt}' which is not a target in Makefile")
+
+
+def _readme_make_targets(text):
+    """Targets of the `make` commands in README code: a fenced block or an
+    inline span. Prose ("make sure") is not a command. A call with -C or -f
+    reads another Makefile, so it names nothing here."""
+    code, fenced = [], False
+    for line in text.splitlines():
+        if line.lstrip().startswith(("```", "~~~")):
+            fenced = not fenced
+        elif fenced:
+            code.append(line)
+        else:
+            code.extend(_CODE_SPAN.findall(line))
+    targets = []
+    for snippet in code:
+        for call in _MAKE_CALL.finditer(snippet):
+            args = call.group(1).split()
+            if any(a.startswith(("-C", "-f", "--directory", "--file")) for a in args):
+                continue
+            for prev, arg in zip([""] + args, args):
+                if arg.startswith("-") or re.search(r"[=<>{}$*\[\]]|\.\.\.", arg):
+                    continue
+                if prev in ("-j", "-l") and arg.isdigit():
+                    continue
+                if arg not in targets:
+                    targets.append(arg)
+    return targets
 
 
 COMPANION_CLI_BINS = (
