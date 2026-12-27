@@ -8,8 +8,10 @@ author-date order and pathspec semantics are what is under test
 CLI-failure strings, and a recording wrapper around the real runner pins
 the git verbs the tool is allowed to run.
 """
+import contextlib
 import datetime
 import hashlib
+import io
 import json
 import os
 import subprocess
@@ -1137,6 +1139,23 @@ class TestRecord(ReportCase):
         self.assertEqual(self.snapshots(), [])
         self.assertIn(f"{P}--record refused: the measurement has problems",
                       out.splitlines())
+
+    def test_a_shallow_clone_is_a_problem_and_is_never_recorded(self):
+        # Its cut-off history measured every run as unmeasurable with 0
+        # problems, and --record would have filed that for good.
+        self.repo.git("add", "-A")
+        with tempfile.TemporaryDirectory() as tmp:
+            shallow = git_repo.clone(f"file://{self.repo.root}",
+                                     Path(tmp) / "shallow", "--depth", "1")
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                code = decompose_signals.main(["--record"], root=shallow,
+                                              run=git_run())
+            self.assertEqual(code, 1)
+            self.assertFalse((shallow / "evals").exists())
+        self.assertIn(f"{P}this clone is shallow, so its history cannot be"
+                      " measured — run `git fetch --unshallow`",
+                      out.getvalue().splitlines())
 
     def test_two_records_on_the_same_refs_agree(self):
         self.main(["--record"])
