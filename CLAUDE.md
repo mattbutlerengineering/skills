@@ -39,6 +39,8 @@ command, the exit codes and what the output is never evidence for.
   `one_owner.py`, `test_canary.py`, `decompose_signals.py`,
   `eval_trends.py`, `decompose_lessons.py`, `decompose_grade.py`,
   `voice_grade.py`, `svg_check.py`.
+- `permission_canary.py` runs the installed harness binaries in a
+  temporary directory; no model call.
 - `goal_metrics.py` needs `gh` (about a minute); free otherwise, and it
   writes only with `--append`.
 - `reap_worktrees.py` needs `git`, `gh` and `lsof`; it is a dry run

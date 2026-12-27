@@ -102,6 +102,16 @@ pre-pass, deliberately **not** a gate:
   check`, like the three above. The count is a proxy, not Claude's
   tokenizer: it is valid only for comparing two replies to the same
   prompt. `python3 tools/factory.py voice-grade` is the same tool.
+- `python3 tools/permission_canary.py [--harness NAME]... [--json] [--keep]`
+  — permission parity across the installed harnesses (#2603,
+  `docs/harnesses.md`): a deny rule, a read-only subagent and a hook,
+  reported `pass`, `fail` or `not verified`. Temporary projects are built
+  only for installed Claude Code, Codex, OpenCode (no hook) and Grok. Exit 0 when nothing failed (not a parity claim), 1 on
+  a fail, 2 on bad usage. No model call; it runs the installed harness
+  binaries, which may make their own network requests. With `--keep` the
+  temporary tree stays and is yours to delete. Never evidence that a
+  project's own rules carried over, or that a `not verified` row is safe.
+  `python3 tools/factory.py permission-canary` is the same tool.
 - `python3 tools/spec_lint.py [root]` — validates optional living product
   specs under `docs/spec/<product>/<capability>.md` (ADR-0146): layout
   depth, lowercase kebab-case names, UTF-8 decoding, 16,384-byte UTF-8

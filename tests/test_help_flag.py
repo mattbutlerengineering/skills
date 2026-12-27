@@ -15,7 +15,8 @@ TOOLS = ("run_tests", "kb", "reap_worktrees", "md_claims", "svg_check",
          "decompose_lessons", "decompose_grade", "launch_demo",
          "test_canary", "pipeline", "doctor", "review_preflight",
          "lean_markers", "ui_audit", "automate_scan", "prisma_inspect",
-         "queue_helper", "spec_lint")
+         "queue_helper", "spec_lint",
+         "permission_canary")
 # These print their module docstring as the help text.
 DOCSTRING_TOOLS = ("npx_bundle",)
 

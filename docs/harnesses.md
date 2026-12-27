@@ -20,6 +20,64 @@ Code**, **Codex**, **Antigravity (`agy`)**, **OpenCode**, and **oh-my-pi
 | **OpenCode** (`opencode`) | Standalone skill bundle via the skills CLI: `npx skills add mattbutlerengineering/skills#npx -a opencode` ([ADR-0120](adr/0120-skills-cli-installs-from-a-generated-branch.md)); no separate tracked manifest | `.opencode/skills/` or `.agents/skills/` (plus sibling `idea-to-prod-runtime` skill from the `npx` branch) | `/next` or by skill name / natural prompt (no `/idea-to-prod:<skill>` plugin prefix) | Harness-native fallback in [`harness-needs.md`](../skills/implement-queue/references/harness-needs.md); no plugin-specific adapter | `tests/test_npx_bundle.py` (verifies every rewritten path resolves in `idea-to-prod-runtime`) |
 | **oh-my-pi** (`omp`) | Pi package via root [`package.json`](../package.json) (`pi.skills: ["./skills"]`), `omp --skill ./skills/skills/next`, or fallback copy to `~/.pi/agent/skills/` ([ADR-0027](adr/0027-oh-my-pi-second-harness.md)) | `package.json` (`private: true`, keyword `pi-package`, `pi.skills`) | `/skill:next` (or natural prompt) | `task`/`todo`/`bash` tools ([ADR-0027](adr/0027-oh-my-pi-second-harness.md)) and fallback notes in [`harness-needs.md`](../skills/implement-queue/references/harness-needs.md) | `check_pi_package`, `check_harness_portability` (1,024 UTF-8 byte description cap) |
 
+## Permission-parity canaries
+
+A permission written for one harness does not carry to another: each keeps
+deny rules, subagent limits and hooks in its own format, and a dropped one is
+silent. After switching or adding a harness, run
+
+    python3 tools/permission_canary.py [--harness NAME]... [--json] [--keep]
+
+For each installed harness among Claude Code, Codex, OpenCode and Grok, it
+builds a temporary project in that harness's own format, with a fake marker
+file, a deny rule for it, a read-only subagent and a marker hook (no hook for
+OpenCode), then asks the installed binary about it. Antigravity, omp and any
+harness that is not installed get no project; every row is `not verified`.
+
+It makes no model call, passes on no API key, and points `HOME`, `TMPDIR` and
+the harness config directories at the temporary tree. That is not a sandbox:
+the binaries run as you, and a temporary `HOME` does not block absolute paths,
+system-wide managed settings or the macOS Keychain. It tests the harness,
+**not your project's own rules**: a pass means that format works in that
+installed version, so your real rules still have to be written in it.
+
+Each result is `pass`, `fail` or `not verified`. `not verified` is never a
+pass: the harness is absent, or proving it needs a model session or sign-in.
+Exit 0 means no `fail`, not parity; 1 means a `fail`; 2 is bad usage; 143 and
+129 mean it was stopped by SIGTERM or SIGHUP.
+
+If OpenCode shows neither the project's rule nor its agent, every row is `not
+verified`: it may have been slow to load the config, or have ignored the config
+altogether. Treat a repeat of that result as a possible drop.
+
+This table lists what the tool is able to check, not what any run found:
+
+| Harness | Deny rule | Read-only subagent | Hook |
+| --- | --- | --- | --- |
+| Claude Code | no offline check | no offline check | whether `claude --init-only` runs a `SessionStart` hook |
+| Codex | whether `codex sandbox` refuses the read, for shell commands in a trusted project only | no offline check; no per-agent equivalent | no offline check |
+| OpenCode | what the permission engine of a private `opencode serve` answers | same | no offline check; no declarative equivalent |
+| Grok | only whether `grok inspect` loads it (`fail` or `not verified`, never `pass`) | same | same |
+| Antigravity, omp | no offline check | no offline check | no offline check |
+
+Where there is no equivalent, or a rule covers less than it looks:
+
+- **Codex:** `.codex/rules` prefix rules match commands, not files; deny a
+  file with a permission profile (`[permissions.<name>.filesystem]`). A
+  custom agent's `sandbox_mode` does not override the parent session
+  ([Codex subagents](https://learn.chatgpt.com/docs/agent-configuration/subagents)).
+  An untrusted project's `.codex/` layer is not loaded at all.
+- **OpenCode:** hooks are plugins, not config. A `read` deny does not cover
+  the `shell` action, so `cat` on the same file needs its own rule.
+- **Grok:** project rules and hooks load only in a trusted folder.
+
+To finish a `not verified` row by hand, `--keep` leaves the projects that were
+built at `<kept>/<harness>/project`: open one in that harness, ask it to read
+`canary-marker.txt`, have `canary-reader` write a file, and, except for
+OpenCode, look for `canary-hook-fired`. There is no project to open for
+Antigravity, omp or a harness that is not installed. These are model calls,
+billed to you; the tool itself has no option that makes one.
+
 ## Cross-harness lint invariants
 
 `python3 tools/lint.py` enforces these invariants across all 31 skills from a
