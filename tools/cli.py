@@ -144,7 +144,7 @@ def version(binary):
 
 def decode_events(lines):
     """Decode an iterable of JSON-lines into event dicts. Blank and
-    undecodable lines are skipped — harness streams interleave noise
+    undecodable lines, and JSON that is no object, are skipped — harness streams interleave noise
     with events, and a half-written trailing line must not abort the
     run. The one decode every harness stream shares (ADR-0053); the
     per-harness registry (trigger_eval.HARNESSES) names it so recorders
@@ -154,9 +154,11 @@ def decode_events(lines):
         if not line:
             continue
         try:
-            yield json.loads(line)
-        except json.JSONDecodeError:
+            event = json.loads(line)
+        except (ValueError, RecursionError):  # ADR-0075's parse guard
             continue
+        if isinstance(event, dict):
+            yield event
 
 
 class EventStream:

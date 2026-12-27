@@ -38,6 +38,10 @@ if [ "$slug" = "result-error" ]; then
   echo '{"type":"result","subtype":"success","is_error":true}'
   exit 1
 fi
+if [ "$slug" = "silent-exit" ]; then
+  echo 'not logged in' >&2
+  exit 1
+fi
 if [ "$slug" = "none" ]; then
   echo '{"type": "result"}'
   exit 0
@@ -60,11 +64,11 @@ class FakeClaudeTest(RunEvalContract, unittest.TestCase):
 
     def test_cli_errors_cannot_pass_distractors(self):
         cases = [case(kind, None, kind, kind="distractor")
-                 for kind in ("auth-error", "result-error")]
+                 for kind in ("auth-error", "result-error", "silent-exit")]
         output, _ = self.run_quiet(
             cases, {"idea": "d"}, workers=2, runs_per_query=1,
             timeout=10, threshold=0.5, model=None, isolate=True)
-        self.assertEqual(output["summary"]["errors"], 2)
+        self.assertEqual(output["summary"]["errors"], 3)
         self.assertEqual(output["summary"]["passed"], 0)
         self.assertEqual(output["confusion"], {})
 

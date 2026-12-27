@@ -599,6 +599,13 @@ class TestDecodeEvents(unittest.TestCase):
         self.assertEqual(list(cli.decode_events(lines)),
                          [{"type": "result"}, {"n": 1}])
 
+    def test_json_that_is_no_event_object_is_skipped(self):
+        # Noise can be valid JSON; every reader calls .get on an event.
+        lines = ["0", "null", '"text"', "[1]", "9" * 5000,
+                 '{"type": "result"}']
+        self.assertEqual(list(cli.decode_events(lines)),
+                         [{"type": "result"}])
+
     def test_an_empty_iterable_decodes_to_nothing(self):
         self.assertEqual(list(cli.decode_events([])), [])
 

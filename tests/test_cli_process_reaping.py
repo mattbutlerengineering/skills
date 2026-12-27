@@ -218,9 +218,9 @@ class TestProcessTreeReaping(unittest.TestCase):
         watcher = self.watch_for_grandchild(budget=70)
         with mock.patch.object(cli, "time",
                                ReadinessGatedClock(self.pid_file)):
-            fired = run_single_query("q", {"idea": "d"}, timeout=2,
-                                     model=None, isolate=False)
-        self.assertIsNone(fired)
+            with self.assertRaisesRegex(RuntimeError, "verdict"):
+                run_single_query("q", {"idea": "d"}, timeout=2,
+                                 model=None, isolate=False)
         self.assert_grandchild_reaped(watcher)
 
     def test_grandchild_of_an_exited_leader_is_still_reaped(self):
@@ -236,9 +236,9 @@ class TestProcessTreeReaping(unittest.TestCase):
         watcher = self.watch_for_grandchild(budget=70)
         with mock.patch.object(cli, "time",
                                ReadinessGatedClock(self.pid_file)):
-            fired = run_single_query("q", {"idea": "d"}, timeout=2,
-                                     model=None, isolate=False)
-        self.assertIsNone(fired)
+            with self.assertRaisesRegex(RuntimeError, "verdict"):
+                run_single_query("q", {"idea": "d"}, timeout=2,
+                                 model=None, isolate=False)
         self.assert_grandchild_reaped(watcher)
 
     def test_a_fully_exited_group_is_tolerated(self):
@@ -246,9 +246,9 @@ class TestProcessTreeReaping(unittest.TestCase):
         # group empty, so the cleanup's group kill has nothing to signal
         # and must swallow the lookup failure rather than crash the run.
         self.install_fake(FAKE_VANISHING_CLAUDE)
-        fired = run_single_query("q", {"idea": "d"}, timeout=2,
-                                 model=None, isolate=False)
-        self.assertIsNone(fired)
+        with self.assertRaisesRegex(RuntimeError, "verdict"):
+            run_single_query("q", {"idea": "d"}, timeout=2,
+                             model=None, isolate=False)
 
 
 if __name__ == "__main__":
