@@ -696,7 +696,14 @@ def check_backlog(text):
 _INVISIBLE_CONTROL_RE = re.compile(
     r"[\u202a-\u202e\u2066-\u2069\u200b-\u200d\U000e0000-\U000e007f]"
 )
-_PIPED_INSTALL_RE = re.compile(r"\b(?:curl|wget)\b[^\n|]*\|\s*(?:ba|z)?sh\b")
+_SHELL = r"(?:[\w./-]*/)?(?:ba|z|da|k|fi)?sh(?![\w/-]|\.\w)"
+_FETCH = r"(?:curl|wget)\b"
+# Fetched text run as a script: piped into a shell, directly or through
+# other commands (`| sudo -E bash`, `| tee f | sh`), or substituted into one
+# (`bash <(curl ...)`, `sh -c "$(curl ...)"`, `eval "$(curl ...)"`).
+_PIPED_INSTALL_RE = re.compile(
+    rf"\b{_FETCH}[^\n]*?\|\s*(?:(?:sudo|doas|env|command|exec|nohup)\b[^\n|;&]*?\s)?{_SHELL}"
+    rf"|(?<![\w./-])(?:{_SHELL}(?:\s+-\w+)*|eval|source|\.)\s+[\"']?(?:<\(|\$\(|`)\s*{_FETCH}")
 
 
 def unicode_safety_problems(path, text, label=None):
@@ -720,7 +727,10 @@ def piped_install_problems(path, text, label=None):
     (curl/wget ... | sh/bash/zsh). Pure stdlib. [] when clean."""
     label = label or str(path)
     problems = []
-    for lineno, line in enumerate(text.splitlines(), 1):
+    lines = enumerate(text.splitlines(), 1)
+    for lineno, line in lines:
+        while line.endswith("\\"):  # a continued command is one line
+            line = line[:-1] + next(lines, (0, ""))[1]
         match = _PIPED_INSTALL_RE.search(line)
         if match:
             problems.append(
