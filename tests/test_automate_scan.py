@@ -172,6 +172,13 @@ class TestAutomateScan(cli_contract.ReportContract,
                                     "b": {"command": "$TOOL", "cwd": cwd}}})}), [
                     "automate-scan: .mcp.json MCP 'a' command binary 'absent' not found on PATH"])
 
+    def test_mcp_json_has_no_off_switch(self):
+        server = {"command": "absent", "disabled": True}
+        self.assertEqual(self._problems({
+            ".mcp.json": json.dumps({"mcpServers": {"a": server}}),
+            ".agents/mcp_config.json": json.dumps({"mcpServers": {"a": server}})}), [
+            "automate-scan: .mcp.json MCP 'a' command binary 'absent' not found on PATH"])
+
     def test_an_mcp_servers_script_must_exist_where_it_runs(self):
         servers = {"a": {"command": "node", "args": ["gone.js"]},
                    "b": {"command": "node", "args": ["here.js"], "cwd": "sub"},
@@ -205,10 +212,11 @@ class TestAutomateScan(cli_contract.ReportContract,
         self.assertEqual(self._problems({".agents/hooks.json": json.dumps(
             {"Stop": handler, "SessionStart": handler[0],
              "PreToolUse": {"matcher": "x", "hooks": handler},
+             "PostToolUse": {"command": "true"},
              "mine": {"enabled": True, "Stop": handler}})}), [
             f"automate-scan: .agents/hooks.json has handlers directly under '{key}'"
             " (Antigravity reads a hook name there, with its events inside)"
-            for key in ("Stop", "SessionStart", "PreToolUse")])
+            for key in ("Stop", "SessionStart", "PreToolUse", "PostToolUse")])
 
     def test_every_snippet_in_the_guide_passes_the_scan(self):
         guide = Path("skills/automate/references/cli-surfaces.md").read_text(encoding="utf-8")

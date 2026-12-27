@@ -91,6 +91,37 @@ class RecommendedToolsDocsTest(unittest.TestCase):
 
         self.assertEqual(_excl_names(GUIDE), _excl_names(AUTOMATE_CATALOG))
 
+    def test_both_catalogs_give_the_same_working_install(self):
+        installs = {
+            "context7": "`https://mcp.context7.com/mcp`",
+            "claude-squad": "`brew install claude-squad`",
+            "SkillSpector": "`pip install skillspector`",
+            "docling": "`pip install docling`",
+            "agentlint": "`pip install agentlint`",
+            "graphify": "`pip install graphifyy`",
+            "skylos": "`pip install skylos`",
+            "deepsec": "`npx deepsec`",
+            "cc-safety-net": "`npm install -g cc-safety-net`",
+            "sandcastle": "`npm install -D @ai-hero/sandcastle`",
+            "playwright-cli": "`npm install -g @playwright/cli`",
+            "chrome-devtools-mcp": "`npx chrome-devtools-mcp@latest`",
+            "open-code-review": "`npm install -g @alibaba-group/open-code-review`",
+            "abtop": "`brew install abtop`",
+            "worktrunk": "`brew install worktrunk`",
+            "nono": "`brew install nono`",
+            "crit": "`brew install crit`",
+        }
+        for path in (GUIDE, AUTOMATE_CATALOG):
+            text = path.read_text(encoding="utf-8")
+            rows = {row.split("`")[1]: row for row in text.splitlines()
+                    if row.startswith("| [`")}
+            for name, command in installs.items():
+                self.assertIn(command, rows[name], path.name)
+            for dead in ("context7.com/sse", "go install github.com/smtg-ai",
+                         "no PyPI package"):
+                self.assertNotIn(dead, text)
+            self.assertIn("## Names that belong to someone else", text)
+
     def test_catalog_parity_and_adr0135_schema(self):
         guide_tools, guide_rows = _recommended_tools_and_rows(GUIDE)
         auto_tools, _auto_rows = _recommended_tools_and_rows(AUTOMATE_CATALOG)

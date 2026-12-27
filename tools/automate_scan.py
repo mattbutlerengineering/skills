@@ -446,8 +446,11 @@ def _check_mcp_servers(root, rel, servers, which, problems):
     if not isinstance(servers, dict):
         return
     for name, cfg in servers.items():
-        if (not isinstance(cfg, dict) or cfg.get("disabled") is True
-                or cfg.get("enabled") is False):
+        if not isinstance(cfg, dict):
+            continue
+        # Claude Code's .mcp.json has no per-server off switch.
+        if rel != ".mcp.json" and (cfg.get("disabled") is True
+                                   or cfg.get("enabled") is False):
             continue
         cmd = cfg.get("command")
         if not cmd:
@@ -571,7 +574,7 @@ def _check_agy(root, which, add_problem):
                         "(Antigravity treats every top-level key as a hook spec)"
                     )
                 else:
-                    if isinstance(val, list) or val.keys() & {"type", "matcher", "hooks"}:
+                    if isinstance(val, list) or val.keys() & {"type", "matcher", "hooks", "command"}:
                         add_problem(
                             f"{LABEL}: {hooks_rel} has handlers directly under '{key}' "
                             "(Antigravity reads a hook name there, with its events inside)"
