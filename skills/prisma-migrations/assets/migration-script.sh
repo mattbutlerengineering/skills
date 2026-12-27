@@ -97,9 +97,13 @@ if [ "$BACKUP" = true ]; then
   echo -e "${YELLOW}Creating database backup...${NC}"
   BACKUP_FILE="backup_$(date +%Y%m%d_%H%M%S).sql"
 
-  # pg_dump takes the connection URL directly; adjust for non-Postgres
-  # providers. A backup that was asked for and failed stops the deploy.
-  if pg_dump "$DATABASE_URL" > "$BACKUP_FILE"; then
+  # pg_dump takes the connection URL, but refuses the parameters only
+  # Prisma knows (`?schema=public`). Adjust for non-Postgres providers.
+  # A backup that was asked for and failed stops the deploy.
+  PRISMA_ONLY='schema|connection_limit|pool_timeout|socket_timeout|pgbouncer|statement_cache_size|sslaccept|sslidentity|supa|uselibpqcompat'
+  PG_URL=$(sed -E -e ':again' -e "s/([?&])($PRISMA_ONLY)=[^&]*(&|$)/\1/" -e 't again' \
+    -e 's/[?&]$//' <<<"$DATABASE_URL")
+  if pg_dump "$PG_URL" > "$BACKUP_FILE"; then
     echo -e "${GREEN}Backup created: $BACKUP_FILE${NC}"
   else
     echo -e "${RED}Backup failed. Aborting before any migration runs.${NC}"
@@ -120,12 +124,16 @@ else
   echo "To troubleshoot:"
   echo "  1. Check the error message above"
   echo "  2. Run: npx prisma migrate status"
-  echo "  3. If partially applied, fix manually then run:"
+  echo "  3. If you finish the migration by hand, run:"
   echo "     npx prisma migrate resolve --applied <migration_name>"
+  echo "     If you undo the part that ran, run:"
+  echo "     npx prisma migrate resolve --rolled-back <migration_name>"
   echo ""
   if [ "$BACKUP" = true ] && [ -f "$BACKUP_FILE" ]; then
-    echo "To restore from backup:"
-    echo "  psql \"\$DATABASE_URL\" < $BACKUP_FILE"
+    echo "To restore from backup, load it into a new, empty database and"
+    echo "point the application there. Over the existing tables it fails"
+    echo "part-way and leaves them as they are:"
+    echo "  psql -v ON_ERROR_STOP=1 \"<URL of the new database>\" < $BACKUP_FILE"
   fi
   exit 1
 fi
