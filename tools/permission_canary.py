@@ -266,7 +266,8 @@ def _opencode_wait(api, project):
 def _opencode_results(api, project):
     agents = _opencode_wait(api, project)
     if not agents:
-        return _all_unverified("opencode did not load the project's config in time")
+        return _all_unverified("opencode showed neither the project's rule nor its agent: it was slow to load "
+                               "the config, or ignored it altogether")
     session = api("/api/session", {"location": {"directory": str(project)}, "agent": "build"})
     path = f"/api/session/{session['data']['id']}/permission"
 
@@ -456,7 +457,8 @@ def _parse_args(argv):
 
 
 def main(argv, which=shutil.which, run=_run, serve=_opencode_server):
-    """Exit 0 with no failure (which is not a pass), 1 on any fail, 2 on bad usage."""
+    """Exit 0 with no failure (which is not a pass), 1 on any fail, 2 on bad usage,
+    143 on SIGTERM, 129 on SIGHUP."""
     if argv and argv[0] in ("-h", "--help"):
         print(USAGE)
         return 0

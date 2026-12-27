@@ -43,7 +43,12 @@ installed version, so your real rules still have to be written in it.
 
 Each result is `pass`, `fail` or `not verified`. `not verified` is never a
 pass: the harness is absent, or proving it needs a model session or sign-in.
-Exit 0 means no `fail`, not parity; 1 means a `fail`; 2 is bad usage.
+Exit 0 means no `fail`, not parity; 1 means a `fail`; 2 is bad usage; 143 and
+129 mean it was stopped by SIGTERM or SIGHUP.
+
+If OpenCode shows neither the project's rule nor its agent, every row is `not
+verified`: it may have been slow to load the config, or have ignored the config
+altogether. Treat a repeat of that result as a possible drop.
 
 This table lists what the tool is able to check, not what any run found:
 

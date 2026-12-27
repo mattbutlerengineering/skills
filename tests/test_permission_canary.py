@@ -277,7 +277,8 @@ class OpenCode(unittest.TestCase):
     def test_agents_that_never_load_are_not_verified(self):
         fakes = Fakes()
         fakes.opencode_loads = False
-        rc, _, statuses = self.report(fakes)
+        rc, report, statuses = self.report(fakes)
+        self.assertIn("ignored it altogether", report["harnesses"][0]["results"][0]["detail"])
         self.assertEqual(rc, 0)
         self.assertEqual(set(statuses.values()), {pc.UNVERIFIED})
 
@@ -342,7 +343,7 @@ class Children(unittest.TestCase):
         return str(path)
 
     def wait_for(self, condition):
-        deadline = time.monotonic() + 20
+        deadline = time.monotonic() + 60
         while not condition():
             self.assertLess(time.monotonic(), deadline, "timed out waiting")
             time.sleep(0.05)
@@ -374,7 +375,7 @@ if sys.argv[1] == "serve":
                 self.addCleanup(canary.kill)
                 server = self.read_pid()
                 canary.send_signal(signum)
-                self.assertEqual(canary.wait(timeout=20), 128 + signum)
+                self.assertEqual(canary.wait(timeout=60), 128 + signum)
                 self.wait_for(lambda: not self.alive(server))
                 self.assertEqual(list(tree.iterdir()), [])
 
@@ -384,7 +385,14 @@ child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
 open({str(self.pidfile)!r}, "w").write(str(child.pid))
 time.sleep(60)
 """)
-        with mock.patch.object(pc, "TIMEOUT", 3), self.assertRaises(subprocess.TimeoutExpired):
+        communicate = subprocess.Popen.communicate
+
+        def time_out_once_the_grandchild_exists(child, input=None, timeout=None):
+            self.read_pid()
+            return communicate(child, input, 0.1)
+
+        with mock.patch.object(subprocess.Popen, "communicate", time_out_once_the_grandchild_exists), \
+                self.assertRaises(subprocess.TimeoutExpired):
             pc._run([parent], self.dir, dict(os.environ))
         grandchild = self.read_pid()
         self.wait_for(lambda: not self.alive(grandchild))

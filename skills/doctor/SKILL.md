@@ -102,8 +102,9 @@ move to another harness, run
 
     python3 <this skill's directory>/../../tools/permission_canary.py
 
-and surface its output verbatim. It writes only to a temporary directory and
-makes no model call. `not verified` is never a pass, and it tests each
+and surface its output verbatim. The tool itself writes its projects to a
+temporary directory and makes no model call; that is not a sandbox, since the
+harness binaries run as you. `not verified` is never a pass, and it tests each
 harness's own config format, not your project's rules.
 
 ## Optional companion tools
