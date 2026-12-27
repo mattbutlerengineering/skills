@@ -4,6 +4,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
@@ -115,7 +116,11 @@ class TestAutomateScan(cli_contract.ReportContract,
                     "python3 -c 'x' gone.py", "bash -lc 'a' gone.sh", "node -e 1 gone.js",
                     "python3 $OTHER/gone.py", "uv run pytest", "uv run --with x gone.py",
                     "bun run build", "bash", "npx tool gone.js",
-                    "deno run -A https://deno.land/x/gone.ts", "python3 hooks/")
+                    "deno run -A https://deno.land/x/gone.ts", "deno run jsr:@a/b/gone.ts",
+                    "uv run --directory=sub gone.py", "bun --cwd=sub gone.ts",
+                    "python3 .claude\\hooks\\gone.py", "python3 %CLAUDE_PROJECT_DIR%/gone.py",
+                    "node '{env:HOME}/gone.js'", "bash \"`git rev-parse --show-toplevel`/gone.sh\"",
+                    "python3 " + "x" * 300 + ".py", "python3 hooks/")
         self.assertEqual(self._hook_problems(
             [{"command": c} for c in commands], {"hooks/there.py": ""}), [])
 
@@ -128,13 +133,48 @@ class TestAutomateScan(cli_contract.ReportContract,
         self.assertEqual(
             self._hook_problems([{"command": "bash hooks/a.sh"}], files), [])
 
+    def test_a_powershell_script_needs_no_execute_bit(self):
+        self.assertEqual(self._hook_problems(
+            [{"command": "./a.ps1", "shell": "powershell"}], {"a.ps1": ""}), [])
+
+    def test_a_path_that_cannot_be_read_is_not_called_missing(self):
+        def refuse(_path, **_kwargs):
+            raise PermissionError(13, "Permission denied")
+        with mock.patch.object(Path, "stat", refuse), mock.patch.object(Path, "exists", refuse):
+            problems = []
+            automate_scan._check_command(Path("/r"), "x", "bash /root/a.sh", str, problems)
+            automate_scan._check_command(Path("/r"), "x", "/root/a.sh", str, problems)
+        self.assertEqual(problems, [])
+
+    def test_antigravity_commands_run_beside_hooks_json(self):
+        hooks = json.dumps({"lint": {"Stop": [{"type": "command", "command": c} for c in (
+            "node ./scripts/lint.js", "./scripts/here.sh", "node scripts/gone.js")]}})
+        self.assertEqual([p for p in self._problems({
+            ".agents/hooks.json": hooks, ".agents/scripts/lint.js": "",
+            ".agents/scripts/here.sh": ""}) if "binary" not in p], [
+            "automate-scan: .agents/hooks.json hook command targets missing path 'scripts/gone.js'"])
+
+    def test_an_unreadable_agent_file_does_not_stop_the_scan(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for rel in ("a.md", "s/notes.md"):
+                write(Path(tmp) / ".claude/agents" / rel, "")
+                (Path(tmp) / ".claude/agents" / rel).write_bytes(b"---\nname: caf\xe9\n---\n")
+            problems = automate_scan.scan(tmp)[1]
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn(".claude/agents/a.md", problems[0])
+
     def test_an_mcp_servers_script_must_exist_where_it_runs(self):
         servers = {"a": {"command": "node", "args": ["gone.js"]},
-                   "b": {"command": "node", "args": ["gone.js"], "cwd": "elsewhere"}}
+                   "b": {"command": "node", "args": ["here.js"], "cwd": "sub"},
+                   "c": {"command": "node", "args": ["gone.js"], "cwd": "sub"},
+                   "d": {"command": "node", "args": ["gone.js"], "cwd": "$HOME/x"},
+                   "e": {"command": "/no/such/bin", "cwd": "$HOME/x"}}
         with tempfile.TemporaryDirectory() as tmp:
+            write(Path(tmp) / "sub/here.js", "")
             write(Path(tmp) / ".mcp.json", json.dumps({"mcpServers": servers}))
             self.assertEqual(automate_scan.scan(tmp, which=lambda name: name)[1], [
-                "automate-scan: .mcp.json MCP 'a' command targets missing path 'gone.js'"])
+                f"automate-scan: .mcp.json MCP '{name}' command targets missing path '{path}'"
+                for name, path in (("a", "gone.js"), ("c", "gone.js"), ("e", "/no/such/bin"))])
 
     def test_agents_a_reference_can_name(self):
         names = ("deep", "my-plugin:review:security", "claude-code-guide",

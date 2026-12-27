@@ -40,7 +40,7 @@ _PROJECT_DIR = re.compile(r"\$(?:CLAUDE_PROJECT_DIR\b|\{CLAUDE_PROJECT_DIR(?::-[
 _INTERPRETERS = re.compile(r"(?:python[\d.]*|node|bash|sh|zsh|ruby|perl|tsx|bun|deno|uv)")
 _NEEDS_RUN = {"uv", "deno"}
 _SCRIPT = re.compile(r"[^\s;&|<>()*?]*[\w-]\.(?:py|js|mjs|cjs|ts|mts|sh|bash|zsh|rb|pl)")
-_NOT_A_SCRIPT_NEXT = re.compile(r"-[A-Za-z]*[cmepr]|--(?:eval|print|require|import|loader)")
+_NOT_A_SCRIPT_NEXT = re.compile(r"-[A-Za-z]*[cmepr]|--(?:eval|print|require|import|loader)|--(?:directory|project|cwd|chdir)(?:=.*)?")
 _SHELL_BUILTINS = {"if", "then", "else", "fi", "for", "do", "done", "case", "esac",
                    "echo", "printf", "test", "true", "false", "cd", "export", "set",
                    "exit", "exec", "command", "sh", "bash", "zsh",
@@ -354,17 +354,35 @@ def _extract_hook_commands(obj):
     return cmds
 
 
-def _project_path(root, word):
-    """The file WORD names from the project, or None when only a shell or
-    another machine could say (another variable, another user's home)."""
+def _project_path(root, word, base):
+    """The file WORD names, or None when only a shell or another machine
+    could say. A relative path starts at BASE, where the command runs;
+    BASE is None when that place is unknown."""
     in_project = _PROJECT_DIR.match(word)
     if in_project:
-        word = word[in_project.end():]
+        word, base = word[in_project.end():], root
     elif word.startswith("~/"):
         word = str(Path.home() / word[2:])
-    if "$" in word or word.startswith("~"):
+    if re.search(r"[$`%{\\]", word) or word.startswith("~"):
         return None
-    return root / word  # an absolute path replaces root
+    if base is None:
+        return Path(word) if word.startswith("/") else None
+    return base / word  # an absolute path replaces base
+
+
+def _is_missing(path):
+    """True only when PATH is known to be absent."""
+    try:
+        return not path.exists()
+    except OSError:
+        return False
+
+
+def _lacks_execute_bit(path):
+    try:
+        return path.is_file() and not os.access(path, os.X_OK)
+    except OSError:
+        return False
 
 
 def _script_of(tokens):
@@ -385,13 +403,16 @@ def _script_of(tokens):
         if _NOT_A_SCRIPT_NEXT.fullmatch(word):
             return None
         if not word.startswith("-"):
-            if "://" in word:
+            if re.match(r"\w{2,}:", word):  # https:, jsr:, npm:
                 return None
             return word if _SCRIPT.fullmatch(word.rsplit("/", 1)[-1]) else None
     return None
 
 
-def _check_command(root, rel, cmd, which, problems, kind="hook"):
+def _check_command(root, rel, cmd, which, problems, kind="hook", base=...):
+    """Report a command whose program or script is not there. BASE is where
+    it runs: ROOT unless given, None when unknown."""
+    base = root if base is ... else base
     if isinstance(cmd, list):
         tokens = [str(t) for t in cmd if str(t).strip()]
     elif isinstance(cmd, str):
@@ -401,21 +422,23 @@ def _check_command(root, rel, cmd, which, problems, kind="hook"):
             return
     else:
         return
-    script = _script_of(tokens)
+    # shlex drops the backslashes of a Windows path: no script to look up.
+    windows = isinstance(cmd, str) and re.search(r"\w\\\w", cmd)
+    script = None if windows else _script_of(tokens)
     if script:
-        path = _project_path(root, script)
-        if path and not path.exists():
+        path = _project_path(root, script, base)
+        if path and _is_missing(path):
             problems.append(f"{LABEL}: {rel} {kind} command targets missing path '{script}'")
     head = next((t for t in tokens if "=" not in t), None)
     if not head or head in _SHELL_BUILTINS:
         return
-    path = _project_path(root, head)
+    path = _project_path(root, head, base)
     if path is None:
         return
     if "/" in head:
-        if not path.exists():
+        if _is_missing(path):
             problems.append(f"{LABEL}: {rel} {kind} command targets missing path '{head}'")
-        elif path.is_file() and not os.access(path, os.X_OK):
+        elif not head.endswith(".ps1") and _lacks_execute_bit(path):
             problems.append(f"{LABEL}: {rel} {kind} command '{head}' is not executable"
                             " (chmod +x it, or name its interpreter)")
     elif not which(head):
@@ -429,30 +452,36 @@ def _check_mcp_servers(root, rel, servers, which, problems):
         if not isinstance(cfg, dict):
             continue
         cmd = cfg.get("command")
-        if not cmd or cfg.get("cwd"):  # paths there are not from the root
+        if not cmd:
             continue
+        cwd = cfg.get("cwd")
+        base = _project_path(root, cwd, root) if isinstance(cwd, str) and cwd else root
         if isinstance(cmd, list):
-            _check_command(root, rel, cmd, which, problems, kind=f"MCP '{name}'")
+            _check_command(root, rel, cmd, which, problems, kind=f"MCP '{name}'", base=base)
         elif isinstance(cmd, str):
             args = cfg.get("args")
             if isinstance(args, list) and " " not in cmd:
-                _check_command(root, rel, [cmd] + args, which, problems, kind=f"MCP '{name}'")
+                _check_command(root, rel, [cmd] + args, which, problems, kind=f"MCP '{name}'", base=base)
             else:
-                _check_command(root, rel, cmd, which, problems, kind=f"MCP '{name}'")
+                _check_command(root, rel, cmd, which, problems, kind=f"MCP '{name}'", base=base)
 
 
 def _check_agents(root, agent_files, problems):
     declared = set()
     for rel in agent_files:
-        p = root / rel
-        fm = protocol.read_frontmatter(p)
+        text, prob = cli.read_file(root / rel, rel, str)
+        if prob:
+            problems.append(f"{LABEL}: {prob}")
+            continue
+        fm = protocol.parse_frontmatter(text or "")
         if not fm or not fm.get("name"):
             problems.append(f"{LABEL}: {rel} lacks frontmatter 'name:' (agent is inert in Claude Code)")
         else:
             declared.add(str(fm["name"]).strip().lower())
     # Claude Code reads subfolders too; a file there may be plain notes.
     for path in sorted((root / ".claude/agents").glob("*/**/*.md")):
-        fm = protocol.read_frontmatter(path)
+        text, _prob = cli.read_file(path, path.name, str)
+        fm = protocol.parse_frontmatter(text or "")
         if fm and fm.get("name"):
             declared.add(str(fm["name"]).strip().lower())
     return declared
@@ -545,7 +574,9 @@ def _check_agy(root, which, add_problem):
                 else:
                     probs = []
                     for cmd in _extract_hook_commands(val):
-                        _check_command(root, hooks_rel, cmd, which, probs, kind="hook")
+                        # Antigravity runs a hook from the file's own directory.
+                        _check_command(root, hooks_rel, cmd, which, probs, kind="hook",
+                                       base=root / ".agents")
                     for p in probs:
                         add_problem(p)
 
