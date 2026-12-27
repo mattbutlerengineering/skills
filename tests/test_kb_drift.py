@@ -135,6 +135,59 @@ class TestPaths(Tree):
         ]) + "\n")
         self.assertEqual(self.drift(), [])
 
+    def test_an_import_of_a_missing_file_is_reported(self):
+        self.file("docs/a.md", "x\n")
+        self.file("docs/with space.md", "x\n")
+        self.file(".gitignore", "local/\n")
+        self.file("CLAUDE.md", "@docs/a.md\nSee @docs/gone.md, and\n"
+                  "@docs/with\\ space.md @~/me.md @/etc/x.md @../out.md\n"
+                  "`@docs/span.md` me@example.md @scope/pkg @local/x.md\n"
+                  "```\n@docs/fence.md\n```\n(@docs/paren.md)\n")
+        self.assertEqual(self.drift(), [
+            "drift: CLAUDE.md:2 imports 'docs/gone.md', which does not"
+            " exist, so nothing loads"])
+
+    def test_a_mention_that_is_not_an_import_is_left_alone(self):
+        self.file("docs/f.md", "x\n")
+        self.file("CLAUDE.md", "Write `` `@README.md` `` or `a wrapped\n"
+                  "@docs/span.md` span.\n<!-- TODO: @docs/old.md\n"
+                  "@docs/older.md -->\n@path/to/file.md @docs/f.md#setup\n"
+                  "@prisma/client/runtime/library.js @next.js"
+                  " @tsconfig/node20/tsconfig.json @src/utils\n")
+        self.assertEqual(self.drift(), [])
+
+    def test_an_import_after_a_comment_keeps_its_line(self):
+        self.file("CLAUDE.md", "```\n<!-- `\n```\n<!-- a\nb -->\n\n@gone.json\n"
+                  "@src/gone.ts\nan `odd backtick\n\n@docs/gone.mdc\n")
+        self.assertEqual(self.drift(), [
+            f"drift: CLAUDE.md:{line} imports {name!r}, which does not"
+            " exist, so nothing loads" for line, name in (
+                (7, "gone.json"), (8, "src/gone.ts"), (11, "docs/gone.mdc"))])
+
+    def test_an_import_resolves_only_beside_its_file(self):
+        self.file("docs/a.md", "x\n")
+        self.file(".claude/CLAUDE.md", "@docs/a.md\n@../docs/a.md\n@a.md\n")
+        self.assertEqual(self.drift(), [
+            "drift: .claude/CLAUDE.md:1 imports '.claude/docs/a.md', which"
+            " does not exist, so nothing loads",
+            "drift: .claude/CLAUDE.md:3 imports '.claude/a.md', which does"
+            " not exist, so nothing loads"])
+
+    def test_an_ignore_marker_excuses_an_import(self):
+        self.file("CLAUDE.md", "@docs/gone.md @b.md\n"
+                  "<!-- drift-ignore: @docs/gone.md b.md -->\n")
+        self.assertEqual(self.drift(), [])
+
+    def test_a_name_too_long_for_a_file_is_missing_not_a_crash(self):
+        long = "x" * 300 + ".md"
+        self.file("CLAUDE.md", f"`{long}` `docs/{long}` @{long}\n")
+        self.assertEqual(len(self.drift()), 3)
+
+    def test_path_to_is_a_placeholder(self):
+        self.file("CLAUDE.md", "Run `python3 path/to/x.py` on"
+                  " `path/to/y.md`; [z](path/to/z.md).\n")
+        self.assertEqual(self.drift(), [])
+
     def test_a_bare_extension_is_not_a_path(self):
         self.file("CLAUDE.md", "Edit `.md` and `.js/.ts` files.\n")
         self.assertEqual(self.drift(), [])
@@ -250,6 +303,33 @@ class TestSlashCommands(Tree):
         self.file("CLAUDE.md", "Scratch goes in `/tmp`. Run `/loop 5m /foo`,"
                   " `/schedule`, `/simplify`, `/theme`.\n")
         self.assertEqual(self.drift(), [])
+
+    def test_newer_built_ins_and_aliases_resolve(self):
+        self.file("CLAUDE.md", "Use `/effort high`, `/fast`, `/plan`,"
+                  " `/btw`, `/sandbox`, `/settings`,"
+                  " `/slides` and `/branch`.\n")
+        self.assertEqual(self.drift(), [])
+
+    def test_a_route_is_not_a_command(self):
+        self.file("CLAUDE.md", "The `/health` endpoint is public.\n"
+                  "API routes: `/users`, `/orders`.\nRun `/gone` first.\n"
+                  "Serve it at the URL `/app2`.\n")
+        self.assertEqual(self.drift(), [
+            "drift: CLAUDE.md:3 references /gone, which resolves to no"
+            " skill or command in this repo"])
+
+    def test_a_command_beside_the_word_route_is_still_checked(self):
+        self.file("CLAUDE.md", "| `/create-endpoint` | Scaffold an endpoint |"
+                  "\n`/ship-pr` opens a PR and prints its URL.\n"
+                  "`/sort` routes each issue.\nCall `/users` and `/orders`"
+                  " endpoints, GET `/ping`, or the `/live` route.\n"
+                  "After the endpoint. `/late` runs.\n"
+                  "Then post `/note`; Delete `/old`; see the API endpoint"
+                  " `/v1`.\n")
+        self.assertEqual(
+            [p.split("references ")[1].split(",")[0] for p in self.drift()],
+            ["/create-endpoint", "/ship-pr", "/sort", "/late",
+             "/note", "/old"])
 
     def test_plugin_qualified_commands(self):
         write(self.root / ".claude-plugin" / "plugin.json",
