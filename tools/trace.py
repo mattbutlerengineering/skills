@@ -65,8 +65,10 @@ ISSUE_KEY = re.compile(r"#[1-9][0-9]*")
 DEFAULT_BUDGET = 4096
 ISSUE_WINDOW = 100
 NO_DATE = "-" * 10
-VIEW_FIELDS = "number,title,state,createdAt,closedAt,body"
-LIST_FIELDS = "number,title,state,createdAt,closedAt"
+# REST, never `gh issue view` or `list`: those use GraphQL, which Claude
+# Code cloud sessions refuse. gh fills in the braces from the checkout.
+REPO = "repos/{owner}/{repo}"
+ISSUE_FIELDS = ("number", "created_at")
 NAMED_OTHERS = 5
 SECTIONS = ("tickets", "requirements", "meetings", "decisions", "feedback")
 # A file view answers "why" first: the byte cap cuts from the bottom.
@@ -248,10 +250,12 @@ def _gh(state, args, operation, run, **kwargs):
 
 def view_issue(number, state, run):
     if number not in state["cache"]:
-        value = _gh(state, ["issue", "view", str(number), "--json",
-                            VIEW_FIELDS], f"gh issue view #{number}", run,
-                    expect=dict)
+        value = _gh(state, ["api", f"{REPO}/issues/{number}"],
+                    f"gh api issue #{number}", run, expect=dict)
         if value is None:
+            return None
+        if not all(value.get(field) for field in ISSUE_FIELDS):
+            state["skipped"] = f"gh api issue #{number} returned no issue"
             return None
         state["cache"][number] = value
     return state["cache"][number]
@@ -517,11 +521,11 @@ def ticket_events(tickets, state, run):
     events = []
     for n, via in tickets.items():
         issue = issues[n]
-        events.append(event(issue["createdAt"], issue["createdAt"][:10],
+        events.append(event(issue["created_at"], issue["created_at"][:10],
                             f"#{n} opened ({via}):"
                             f" {sanitize(issue.get('title'))}", ref=f"#{n}"))
-        if issue.get("closedAt"):
-            events.append(event(issue["closedAt"], issue["closedAt"][:10],
+        if issue.get("closed_at"):
+            events.append(event(issue["closed_at"], issue["closed_at"][:10],
                                 f"#{n} closed", ref=f"#{n}"))
     timelines, problems = read_timelines(list(tickets), run, LABEL)
     state["notes"].extend(problems)
@@ -540,15 +544,25 @@ def citing_events(record, tickets, state, run):
              if t and t != "product"]
     if not terms:
         return []
-    found = _gh(state, ["issue", "list", "--state", "all", "--search",
-                        " OR ".join(f'"{t}"' for t in terms), "--json",
-                        LIST_FIELDS], "gh issue list", run,
-                window=ISSUE_WINDOW)
-    return [event(i["createdAt"], i["createdAt"][:10],
+    repo = _gh(state, ["api", REPO], "gh api repo", run, expect=dict)
+    if repo is None:
+        return []
+    # The search endpoint takes no {owner}/{repo}, so it needs the name.
+    found = _gh(state, ["api", "-X", "GET", "search/issues", "-f",
+                        f"q=repo:{repo.get('full_name')} is:issue "
+                        + " OR ".join(f'"{t}"' for t in terms),
+                        "-f", f"per_page={ISSUE_WINDOW}"],
+                "gh api search/issues", run, expect=dict) or {}
+    items = [i for i in found.get("items") or []
+             if all(i.get(field) for field in ISSUE_FIELDS)]
+    if found.get("total_count", 0) > len(items):
+        state["notes"].append(f"{found['total_count']} issues cite the run;"
+                              f" only the first {len(items)} are listed")
+    return [event(i["created_at"], i["created_at"][:10],
                   f"#{i['number']} cites the run"
                   f" ({str(i.get('state', '')).lower()}):"
                   f" {sanitize(i.get('title'))}", ref=f"#{i['number']}")
-            for i in found or [] if i.get("number") not in tickets]
+            for i in items if i["number"] not in tickets]
 
 
 def _ordered(events):

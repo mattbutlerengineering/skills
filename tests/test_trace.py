@@ -33,7 +33,21 @@ trace_view = importlib.util.module_from_spec(_SPEC)
 _SPEC.loader.exec_module(trace_view)
 
 CI = {"CI": "true"}
-TIMELINE = "repos/{owner}/{repo}/issues/12/timeline"
+ISSUES = "repos/{owner}/{repo}/issues"
+TIMELINE = f"{ISSUES}/12/timeline"
+SEARCH = ("api", "-X", "GET", "search/issues")
+
+
+def rest_issue(number, title, created, closed=None, body=None):
+    """One issue in the shape GitHub's REST API returns."""
+    return {"number": number, "title": title,
+            "state": "closed" if closed else "open", "created_at": created,
+            "closed_at": closed, "body": body}
+
+
+def search_page(items, total=None):
+    return json.dumps({"total_count": len(items) if total is None else total,
+                       "incomplete_results": False, "items": items})
 
 
 def write(path, text):
@@ -253,10 +267,9 @@ class TestKeyResolution(Repo):
                                  (1, f"{problem}\ntrace: 1 problem(s)\n"))
 
     def test_an_issue_resolves_online_through_the_run_its_body_cites(self):
-        gh = FakeGh({("issue", "view", "30"): json.dumps(
-            {"number": 30, "title": "Bug", "state": "OPEN",
-             "createdAt": "2026-01-06T00:00:00Z", "closedAt": None,
-             "body": "Follow-up to maintenance:bug."})})
+        gh = FakeGh({("api", f"{ISSUES}/30"): json.dumps(rest_issue(
+            30, "Bug", "2026-01-06T00:00:00Z",
+            body="Follow-up to maintenance:bug."))})
         code, out = self.trace("#30", run=gh, environ={})
         self.assertEqual(code, 0, out)
         self.assertEqual(out.splitlines()[0], f"maintenance:bug as of {self.d}")
@@ -302,28 +315,20 @@ class TestNonUtf8Artifact(Repo):
 
 class TestIssueHistory(Repo):
     def online_gh(self):
-        def view(number, title, created, closed):
-            return json.dumps({"number": number, "title": title,
-                               "state": "CLOSED", "createdAt": created,
-                               "closedAt": closed, "body": ""})
+        ship = rest_issue(13, "Ship it", "2026-01-03T13:00:00Z",
+                          "2026-01-05T11:00:00Z")
         return FakeGh({
-            ("issue", "view", "12"): view(12, "Build it",
-                                          "2026-01-02T13:00:00Z",
-                                          "2026-01-05T09:00:00Z"),
-            ("issue", "view", "13"): view(13, "Ship it",
-                                          "2026-01-03T13:00:00Z",
-                                          "2026-01-05T11:00:00Z"),
+            ("api", f"{ISSUES}/12"): json.dumps(rest_issue(
+                12, "Build it", "2026-01-02T13:00:00Z",
+                "2026-01-05T09:00:00Z")),
+            ("api", f"{ISSUES}/13"): json.dumps(ship),
             ("api", TIMELINE): json.dumps([[
                 {"event": "labeled", "label": {"name": "wo:ready"},
                  "created_at": "2026-01-03T00:00:00Z"}]]),
-            ("api", "repos/{owner}/{repo}/issues/13/timeline"): "[[]]",
-            ("issue", "list"): json.dumps([
-                {"number": 13, "title": "Ship it", "state": "CLOSED",
-                 "createdAt": "2026-01-03T13:00:00Z",
-                 "closedAt": "2026-01-05T11:00:00Z"},
-                {"number": 20, "title": "Retro on\nfeature:demo",
-                 "state": "OPEN", "createdAt": "2026-01-06T00:00:00Z",
-                 "closedAt": None}]),
+            ("api", f"{ISSUES}/13/timeline"): "[[]]",
+            ("api", "repos/{owner}/{repo}"): '{"full_name": "o/r"}',
+            SEARCH: search_page([ship, rest_issue(
+                20, "Retro on\nfeature:demo", "2026-01-06T00:00:00Z")]),
         })
 
     def test_online_tickets_and_citing_issues_are_dated(self):
@@ -345,10 +350,32 @@ class TestIssueHistory(Repo):
         self.assertEqual(feedback[-1],
                          "  2026-01-06  #20 cites the run (open):"
                          " Retro on feature:demo")
-        self.assertIn(["issue", "list", "--state", "all", "--search",
-                       '"feature:demo" OR "PRD-0001"', "--json",
-                       "number,title,state,createdAt,closedAt",
-                       "--limit", "100"], gh.calls)
+        self.assertIn([*SEARCH, "-f", 'q=repo:o/r is:issue'
+                       ' "feature:demo" OR "PRD-0001"',
+                       "-f", "per_page=100"], gh.calls)
+
+    def test_every_gh_read_is_rest(self):
+        # gh's issue and pr commands use GraphQL, which Claude Code cloud
+        # sessions refuse, so issue history was never read there.
+        gh = self.online_gh()
+        self.trace("feature:demo", run=gh, environ={})
+        self.assertEqual({c[0] for c in gh.calls}, {"api"})
+
+    def test_a_search_with_more_results_than_one_page_says_so(self):
+        gh = self.online_gh()
+        gh.answers[SEARCH] = search_page([rest_issue(
+            20, "Retro", "2026-01-06T00:00:00Z")], total=140)
+        _, out = self.trace("feature:demo", run=gh, environ={})
+        self.assertIn("note: 140 issues cite the run; only the first 1 are"
+                      " listed\n", out)
+
+    def test_an_answer_with_no_issue_fields_is_not_read_as_history(self):
+        gh = self.online_gh()
+        gh.answers[("api", f"{ISSUES}/12")] = '{"message": "odd"}'
+        code, out = self.trace("feature:demo", run=gh, environ={})
+        self.assertEqual(code, 0)
+        self.assertIn("note: issue history not read (gh api issue #12"
+                      " returned no issue)\n", out)
 
     def test_the_product_run_never_searches_for_the_bare_word(self):
         gh = FakeGh()
@@ -359,11 +386,12 @@ class TestIssueHistory(Repo):
         self.assertEqual(gh.calls, [])
 
     def test_the_product_run_still_searches_for_its_prd_id(self):
-        gh = FakeGh({("issue", "list"): "[]"})
+        gh = FakeGh({("api", "repos/{owner}/{repo}"):
+                     '{"full_name": "o/r"}', SEARCH: search_page([])})
         trace_view.citing_events({"ref": "product", "prd": "PRD-0009"},
                                  {}, {"skipped": None, "notes": []}, gh)
-        self.assertEqual([c[4:7] for c in gh.calls],
-                         [["--search", '"PRD-0009"', "--json"]])
+        self.assertEqual([c[5] for c in gh.called(*SEARCH)],
+                         ['q=repo:o/r is:issue "PRD-0009"'])
 
     def test_events_order_by_utc_instant_across_offsets(self):
         """20:00+09:00 is 11:00Z, before 12:00Z, and on the same UTC day;
@@ -381,12 +409,12 @@ class TestIssueHistory(Repo):
             ("late", "2026-01-05")])
 
     def test_an_unreachable_gh_is_one_stated_line_and_exit_zero(self):
-        gh = FakeGh(failing=["issue"])
+        gh = FakeGh(failing=["api"])
         code, out = self.trace("feature:demo", run=gh, environ={})
         self.assertEqual(code, 0)
         self.assertEqual(out.splitlines()[1],
                          "note: issue history not read"
-                         " (gh issue view #12 failed: boom)")
+                         " (gh api issue #12 failed: boom)")
         self.assertEqual(len(gh.calls), 1)
         self.assertIn("  ----------  #12 tracker of WO-0001",
                       out.splitlines())
