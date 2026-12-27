@@ -157,6 +157,72 @@ class TestUiAudit(unittest.TestCase):
             with self.subTest(source=source):
                 self.assertEqual(self.texts(source, "App.vue"), [])
 
+    def catalogue(self, name, text):
+        inventory, _ = self.scan(ui_audit.scan_writing, name, text)
+        return [(i["line"], i["key"], i["text"]) for i in inventory]
+
+    def test_json_catalogue_lists_and_lines(self):
+        self.assertEqual(self.catalogue("locales/en.json", (
+            '{\n "a": {"steps": ["One", "Caf\u00e9"]},\n "n": 3,\n'
+            ' "b": "One",\n "c": "\\u00e9t\\u00e9"\n}\n')), [
+            (2, "a.steps.0", "One"), (2, "a.steps.1", "Caf\u00e9"),
+            (4, "b", "One"), (5, "c", "\u00e9t\u00e9")])
+        self.assertEqual(self.catalogue("locales/en.json", "[" * 9000), [])
+
+    def test_arb_catalogue_without_its_metadata(self):
+        self.assertEqual(self.catalogue("lib/app_en.arb", (
+            '{"@@locale": "en", "wait": "Please wait",\n'
+            ' "@wait": {"description": "just a note"}}')),
+            [(1, "wait", "Please wait")])
+
+    def test_strings_catalogue(self):
+        self.assertEqual(self.catalogue("en.lproj/Localizable.strings", (
+            '/* "x" = "no"; */\n"save" = "Please save";\n// "y" = "no";\n'
+            '"q"="Say \\"just\\"\\nnow";\nCFName = "App";\n')), [
+            (2, "save", "Please save"), (4, "q", 'Say "just" now'),
+            (5, "CFName", "App")])
+
+    def test_po_catalogue(self):
+        self.assertEqual(self.catalogue("locale/en.po", (
+            'msgid ""\nmsgstr ""\n"Language: en\\n"\n\n#: a.py:3\n'
+            'msgctxt "menu"\nmsgid "wait"\nmsgstr "Please wait"\n\n'
+            'msgid "Just "\n"click"\nmsgstr ""\n\n'
+            'msgid "%d item"\nmsgid_plural "%d items"\n'
+            'msgstr[0] "%d thing"\nmsgstr[1] ""\n"%d \\"things\\""\n\n'
+            '#~ msgid "old"\n#~ msgstr "old"\n')), [
+            (8, "wait", "Please wait"), (10, "Just click", "Just click"),
+            (16, "%d item", "%d thing"), (17, "%d item", '%d "things"')])
+
+    def test_a_po_source_is_read_from_its_own_language_only(self):
+        entry = 'msgid "Please wait"\nmsgstr ""\n'
+        done = 'msgid "Save"\nmsgstr "X"\n'
+        for name, text, expected in (
+                ("locale/fr/LC_MESSAGES/a.po", done + entry, ["X"]),
+                ("locale/en_GB/LC_MESSAGES/a.po", done + entry,
+                 ["X", "Please wait"]),
+                ("locale/en.po", done + entry, ["X", "Please wait"]),
+                ("token/fr.po", done + entry, ["X"]),
+                ("locale/a.pot", entry, ["Please wait"])):
+            with self.subTest(name=name):
+                self.assertEqual(
+                    [row[2] for row in self.catalogue(name, text)], expected)
+
+    def test_an_untranslated_po_plural_reads_its_source(self):
+        self.assertEqual(self.catalogue("a.po", (
+            'msgid "%d item"\nmsgid_plural "%d items"\n'
+            'msgstr[0] ""\nmsgstr[1] ""\n')), [
+            (1, "%d item", "%d item"), (2, "%d item", "%d items")])
+
+    def test_ftl_catalogue(self):
+        self.assertEqual(self.catalogue("en/main.ftl", (
+            "# just = a comment\nwait = Please wait\nlogin =\n"
+            "    Just sign in\n    .title = Sign in\n"
+            "n = { $n ->\n    [one] One item\n   *[other] { $n } items\n"
+            "}\n")), [
+            (2, "wait", "Please wait"), (4, "login", "Just sign in"),
+            (5, "login.title", "Sign in"), (7, "n", "One item"),
+            (8, "n", "{ $n } items")])
+
     def test_a_label_inside_a_link_is_read_once(self):
         self.assertEqual(self.texts(
             "<a href='/x'><h3>Just this</h3><p>More</p></a>"), ["Just this"])

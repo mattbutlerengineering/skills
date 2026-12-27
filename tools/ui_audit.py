@@ -27,7 +27,7 @@ _UI_SUFFIXES = {
     ".njk", ".twig", ".liquid", ".jinja", ".jinja2", ".pug",
 }
 _CODE_SUFFIXES = _UI_SUFFIXES | {".ts", ".js", ".mjs", ".cjs"}
-_I18N_SUFFIXES = {".json", ".po", ".arb", ".strings"}
+_I18N_SUFFIXES = {".json", ".po", ".pot", ".arb", ".strings", ".ftl"}
 
 _OUTLINE_NONE = re.compile(r"outline\s*:\s*(?:none|0)\b", re.IGNORECASE)
 # An unterminated tag is given up after this many characters.
@@ -91,6 +91,9 @@ _LABEL_OPEN = re.compile(r"<(button|a|h[1-6])(?=[\s/>])", re.IGNORECASE)
 # `/*` opens a comment only at the start of a line, statement or block: one
 # later in a line may be in a string (`'GET /*'`, or `${base}/*`).
 _COMMENT_RE = re.compile(r"<!--.*?-->|(^|[{;]|\}(?=\s))(?:[ \t]*/\*.*?\*/)+|^[ \t]*//[^\n]*", re.DOTALL | re.MULTILINE)
+_STRINGS_ENTRY = re.compile(r'''^[ \t]*(?:"((?:\\.|[^"\\])*)"|([\w.-]+))\s*=\s*"((?:\\.|[^"\\])*)"\s*;''', re.M)
+_PO_LINE = re.compile(r'''(?:(msgid|msgid_plural|msgstr|msgctxt)(?:\[\d+\])?\s+)?"((?:\\.|[^"\\])*)"\s*$''')
+_FTL_LINE = re.compile(r"(-?[A-Za-z][\w-]*)\s*=\s*(.*)|\s+(?:\.([\w-]+)\s*=\s*|\*?\[[^\]]*\]\s*)?(.*)")
 _BACKTICK_PATH_RE = re.compile(r"`([A-Za-z0-9_./-]+\.[A-Za-z0-9]+)`")
 _DATED_RE = re.compile(r"\b\d{4}-\d{2}-\d{2}\b")
 
@@ -360,13 +363,87 @@ def _parse_glossary(glossary_path):
 
 
 def _flatten_json_strings(obj, prefix=""):
-    out = []
-    if isinstance(obj, dict):
-        for k, v in obj.items():
-            out.extend(_flatten_json_strings(v, f"{prefix}.{k}" if prefix else str(k)))
-    elif isinstance(obj, str):
-        out.append((prefix, obj))
-    return out
+    if isinstance(obj, str):
+        return [(prefix, obj)]
+    pairs = obj.items() if isinstance(obj, dict) else enumerate(obj) if isinstance(obj, list) else ()
+    return [found for k, v in pairs for found in _flatten_json_strings(v, f"{prefix}.{k}" if prefix else str(k))]
+
+
+def _unescape(value):
+    """A quoted catalogue value as it reads, its line breaks as spaces."""
+    return re.sub(r"\\(.)", lambda m: " " if m[1] in "nrt" else m[1], value).strip()
+
+
+def _json_catalogue(text, is_arb):
+    try:
+        data = json.loads(text)
+    except (ValueError, RecursionError):
+        return
+    if is_arb and isinstance(data, dict):  # "@key" describes a message
+        data = {k: v for k, v in data.items() if not k.startswith("@")}
+    at = 0
+    for key, value in _flatten_json_strings(data):
+        # In document order, so each search starts where the last one ended.
+        hits = [h for h in (text.find(json.dumps(value, ensure_ascii=a), at) for a in (False, True)) if h >= 0]
+        at = min(hits, default=at)
+        yield _line_of(text, at), key, value
+
+
+def _po_catalogue(text, rel):
+    """Each translation; the source text of an entry without one only in an
+    English file or one with no translation at all, or every language would
+    repeat it."""
+    entries, field = [], None
+    for lineno, line in enumerate(text.split("\n"), 1):
+        m = _PO_LINE.match(line.strip())
+        if not m:
+            field = None
+            continue
+        if m[1]:
+            if not entries or m[1] == "msgctxt" or (m[1] == "msgid" and "msgid" in entries[-1]):
+                entries.append({})
+            field = entries[-1].setdefault(m[1], [])
+            field.append([lineno, ""])
+        if field:
+            field[-1][1] += m[2]
+    # An empty msgid holds the file's header.
+    entries = [e for e in entries if e.get("msgid", [[0, ""]])[0][1]]
+    is_source = re.search(r"(?:^|[/_.-])en[/_.-]", rel) or not any(
+        value for e in entries for _, value in e.get("msgstr", []))
+    for entry in entries:
+        told = [t for t in entry.get("msgstr", []) if t[1]]
+        rest = entry["msgid"] + entry.get("msgid_plural", []) if is_source else []
+        for lineno, value in told or rest:
+            yield lineno, _unescape(entry["msgid"][0][1]), _unescape(value)
+
+
+def _ftl_catalogue(text):
+    """Each line of text under its message, `message.attribute` or variant."""
+    message = key = ""
+    for lineno, line in enumerate(text.split("\n"), 1):
+        m = _FTL_LINE.fullmatch(line.rstrip())
+        if not m:
+            continue
+        if m[1]:
+            message = key = m[1]
+        elif m[3]:
+            key = f"{message}.{m[3]}"
+        value = m[2] if m[1] else m[4]
+        if key and value and not re.fullmatch(r"\}|\{[^{}]*->", value):
+            yield lineno, key, value
+
+
+def _catalogue(suffix, text, rel):
+    """(line, key, text) for each message in the i18n catalogue at REL."""
+    if suffix in (".json", ".arb"):
+        return _json_catalogue(text, suffix == ".arb")
+    if suffix in (".po", ".pot"):
+        return _po_catalogue(text, rel)
+    if suffix == ".ftl":
+        return _ftl_catalogue(text)
+    text = _without_comments(text)
+    return ((_line_of(text, m.start(3)), _unescape(m[1] or m[2] or ""), _unescape(m[3]))
+            for m in _STRINGS_ENTRY.finditer(text))
 
 
 def scan_writing(root, paths, glossary_path=None):
@@ -382,15 +459,12 @@ def scan_writing(root, paths, glossary_path=None):
         text, prob = cli.read_file(path, rel, str)
         if prob or not text:
             continue
-        if path.suffix.lower() == ".json":
-            if not any(seg in rel.lower() for seg in ("i18n", "locale", "locales", "lang", "messages", "strings")):
+        suffix = path.suffix.lower()
+        if suffix in _I18N_SUFFIXES:
+            if suffix == ".json" and not any(seg in rel.lower() for seg in ("i18n", "locale", "locales", "lang", "messages", "strings")):
                 continue
-            try:
-                data = json.loads(text)
-            except ValueError:
-                continue
-            for key, val in _flatten_json_strings(data):
-                inventory.append({"file": rel, "line": 1, "kind": "i18n", "key": key, "text": val})
+            for line, key, val in _catalogue(suffix, text, rel):
+                inventory.append({"file": rel, "line": line, "kind": "i18n", "key": key, "text": val})
         else:
             text = _without_comments(text)
             for m in _ATTR_STR_RE.finditer(text):
