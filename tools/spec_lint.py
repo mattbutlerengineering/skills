@@ -7,7 +7,6 @@ no docs/spec/ directory reports zero problems and exits 0.
 
   python3 tools/spec_lint.py [root]
 """
-import glob
 import re
 import sys
 from pathlib import Path
@@ -28,9 +27,9 @@ REQ_LINE = re.compile(
     r"^(?:(?P<indent>\s*)(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?|(?P<heading>#{3,6})\s+)"
     r"[*_`]*(?P<id>REQ-(?:[A-Za-z0-9-]|_(?!_))*)[*_`]*(?=$|[\s:.,;—–-])"
 )
-# After its id, a sub-bullet that defines a requirement has a colon or a
-# dash, or nothing; one that refers to a requirement goes on in prose.
-DEFINES = re.compile(r"[*_`]*\s*(?:$|[:—–-])")
+# A nested bullet defines a requirement when a colon follows its id, past
+# any markup and a parenthesis; otherwise it refers to one.
+DEFINES = re.compile(r"[*_`]*\s*(?:\([^)]*\)\s*)?:")
 VALID_REQ_ID = re.compile(r"^REQ-(?:[A-Z][A-Z0-9]*-)*\d+$")
 CODE_OR_LINK = re.compile(r"`([^`\n]+)`|\[[^\]]*\]\(([^)\s]+)\)")
 TEST_PATH = re.compile(
@@ -40,7 +39,7 @@ TEST_PATH = re.compile(
     r"|(?:^|/)test_[^/\s]+\.[A-Za-z0-9]+$"
 )
 # What separates the words of a quoted command or a list of paths.
-WORD_BREAK = re.compile(r"[\s,;'\"()=]+")
+WORD_BREAK = re.compile(r"[\s,;'\"=]+")
 WILDCARD = re.compile(r"[*?\[{]")
 HEADING = re.compile(r"^(#{1,6})\s")
 USAGE = "spec-lint: usage: python3 tools/spec_lint.py [root]"
@@ -86,11 +85,19 @@ def _in_a_package(root, target):
     """True when TARGET exists one or two directories down: a workspace
     command (`pnpm --filter web test ...`) names its package, not the
     package's directory."""
-    try:
-        return any(any(root.glob(f"{down}{glob.escape(target)}"))
-                   for down in ("*/", "*/*/"))
-    except (OSError, ValueError):
-        return False
+    return any(_exists(package, target)
+               for down in ("*/", "*/*/") for package in root.glob(down)
+               if "node_modules" not in package.parts and _is_dir(package))
+
+
+def _word(text):
+    """TEXT without the parentheses of a subshell around it; balanced ones
+    (`app/(shop)/`) are part of a path."""
+    while text.endswith(")") and text.count(")") > text.count("("):
+        text = text[:-1]
+    while text.startswith("(") and text.count("(") > text.count(")"):
+        text = text[1:]
+    return text
 
 
 def _cited_tests(root, entry_text):
@@ -104,7 +111,8 @@ def _cited_tests(root, entry_text):
         whole = _test_path(span)
         if whole and _exists(root, whole):
             return [whole], True
-        words = [word for word in WORD_BREAK.split(span) if word]
+        words = [word for word in map(_word, WORD_BREAK.split(span))
+                 if word]
         bases = [root] + [
             root / word for word in words if not word.startswith("/")
             and ".." not in Path(word).parts and _is_dir(root / word)]
@@ -119,21 +127,19 @@ def _cited_tests(root, entry_text):
 def _entries(lines):
     """[[lineno, id, text]] for each requirement. A list item runs on
     through blank and indented lines; a heading runs to the next heading
-    of its level or requirement. A bullet nested in a requirement is a
-    requirement of its own only when it defines an id not listed
-    elsewhere; otherwise it refers to one and stays in its parent."""
-    listed = {match["id"] for _, line in lines
-              if (match := REQ_LINE.match(line)) and not match["indent"]}
-    entries, active, level, depth = [], None, 0, 0
+    of its level or requirement. A nested bullet that refers to a
+    requirement, or repeats the id of one listed at the top level, stays
+    in the entry around it."""
+    top = {match["id"] for _, line in lines
+           if (match := REQ_LINE.match(line)) and not match["indent"]}
+    entries, active, level = [], None, 0
     for lineno, line in lines:
         match = REQ_LINE.match(line)
-        indent = len((match["indent"] or "").expandtabs(4)) if match else 0
-        if match and (active is None or indent <= depth or (
-                match["id"] not in listed
+        if match and (not match["indent"] or (
+                match["id"] not in top
                 and DEFINES.match(line, match.end("id")))):
-            listed.add(match["id"])
-            active, level, depth = [lineno, match["id"], line], len(
-                match["heading"] or ""), indent
+            active, level = [lineno, match["id"], line], len(
+                match["heading"] or "")
             entries.append(active)
             continue
         if active is None or not line.strip():

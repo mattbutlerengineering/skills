@@ -43,6 +43,7 @@ def write_tests(root, *paths):
                           "tests/availability_test.py",
                           "src/booking.test.ts", "src/my cart.test.ts",
                           "app/[id]/page.test.tsx",
+                          "app/(shop)/cart.test.tsx",
                           "packages/web/src/__tests__/a.test.ts",
                           "spec/models/user_spec.rb"):
         write(Path(root) / path, "")
@@ -103,6 +104,9 @@ class TestRequirementEntries(unittest.TestCase):
                 "`(cd packages/web && npx vitest src/__tests__/a.test.ts)`",
                 "`npm --prefix=packages/web test -- src/__tests__/a.test.ts`",
                 "`pnpm --filter web test src/__tests__/a.test.ts`",
+                "`pnpm --filter web test src/__tests__/*.test.ts`",
+                "`npx vitest app/(shop)/cart.test.tsx`",
+                "`(npx vitest app/(shop)/cart.test.tsx)`",
                 "`tests/test_a.py:test_x`",
                 "`spec/models/user_spec.rb`"):
             with self.subTest(cited=cited):
@@ -127,6 +131,26 @@ class TestRequirementEntries(unittest.TestCase):
                          f"- REQ-001: a — `tests/test_a.py`\n  - {said}\n"):
                 with self.subTest(spec=spec):
                     self.assertEqual(self.check(spec), [])
+
+    def test_a_nested_id_without_a_colon_is_a_reference(self):
+        test = "`tests/test_a.py`"
+        for spec in (
+                f"- REQ-001: a — {test}\n  - Depends on:\n    - REQ-BILL-003\n",
+                f"- REQ-001: a\n  - REQ-BILL-003 — see b.md\n  - {test}\n",
+                f"- REQ-001: a — {test}\n\n- Notes:\n"
+                "  - REQ-001 also covers refunds\n  - REQ-BILL-003 in b.md\n",
+                f"- Cart\n  - REQ-001: a — {test}\n  - REQ-B-3 comes first\n"):
+            with self.subTest(spec=spec):
+                self.assertEqual(self.check(spec), [])
+
+    def test_a_nested_id_with_a_colon_is_a_requirement(self):
+        for spec in ("  - REQ-002: b\n", "  - **REQ-002** (P1): b\n",
+                     "  - `REQ-002`: b\n", "  - **REQ-002:** b\n"):
+            with self.subTest(spec=spec):
+                self.assertEqual(self.check(
+                    "- REQ-001: a — `tests/test_a.py`\n" + spec),
+                    ["spec-lint: docs/spec/app/c.md:14: requirement REQ-002"
+                     " links no automated test path"])
 
     def test_a_repeated_id_in_a_nested_group_is_a_duplicate(self):
         self.assertEqual(self.check(
