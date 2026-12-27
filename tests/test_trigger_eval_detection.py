@@ -152,8 +152,11 @@ class TestTerminalEvents(unittest.TestCase):
         events = exploding_events([{"type": "result"}])
         self.assertIsNone(detect_fired(events, NAMES))
 
-    def test_exhausted_stream_returns_none(self):
-        self.assertIsNone(detect_fired(iter([]), NAMES))
+    def test_a_stream_with_no_verdict_is_an_error_not_a_decline(self):
+        for events in ([], [{"type": "system"}]):
+            with self.subTest(events=events), \
+                    self.assertRaisesRegex(RuntimeError, "verdict"):
+                detect_fired(iter(events), NAMES)
 
 
 class TestLivePipeAdapter(unittest.TestCase):

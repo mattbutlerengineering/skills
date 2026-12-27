@@ -127,6 +127,11 @@ def _match_slug(text, name_to_slug):
     return None
 
 
+# A stream that stops with neither a tool call nor its closing event: the
+# timeout cut it, or the CLI exited (logged out, killed) without answering.
+NO_VERDICT = "the stream ended before the harness reached a verdict"
+
+
 def detect_fired(events, name_to_slug):
     """Consume decoded stream-json events; return the fired slug or None.
 
@@ -134,7 +139,8 @@ def detect_fired(events, name_to_slug):
     Early detection via input_json_delta accumulation (returns before
     tool execution), content_block_stop/message_stop fallbacks, the
     legacy full assistant message shape for older CLI output, and a
-    non-Skill/Read tool starting first meaning no fire.
+    non-Skill/Read tool starting first meaning no fire. A stream that
+    ends before any of those raises: it observed nothing.
     """
     pending_tool = None
     accumulated_json = ""
@@ -182,7 +188,7 @@ def detect_fired(events, name_to_slug):
             if event.get("is_error"):
                 raise RuntimeError("claude returned an error result")
             return None
-    return None
+    raise RuntimeError(NO_VERDICT)
 
 
 def _flush_block(block, calls, texts):
@@ -303,7 +309,8 @@ def detect_omp_fired(events, name_to_slug):
     call decides: toolcall_end (the model finished emitting the call,
     arguments fully parsed) fires before the tool executes;
     tool_execution_start is the fallback should the assistant-event shape
-    drift. agent_end without any tool call means no fire.
+    drift. agent_end without any tool call means no fire; a stream that
+    ends before either raises, as detect_fired does.
     """
     for event in events:
         etype = event.get("type")
@@ -318,7 +325,7 @@ def detect_omp_fired(events, name_to_slug):
                                   event.get("args"), name_to_slug)
         elif etype == "agent_end":
             return None
-    return None
+    raise RuntimeError(NO_VERDICT)
 
 
 def _claude_command(prompt, model, isolate, run_id=None):
