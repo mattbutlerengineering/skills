@@ -132,6 +132,33 @@ class TestPrismaInspect(unittest.TestCase):
             prisma_inspect.inspect(root, diff_base="HEAD~1")[1], [])
         self.assertEqual(len(prisma_inspect.inspect(root)[1]), 1)
 
+    def test_a_new_migration_that_lost_its_sql_is_a_problem(self):
+        root = self._repo()
+        new = root / "prisma/migrations/20250102000000_next"
+        write(new / "migration.sql", "b\n")
+        self._git(root, "add", ".")
+        self._git(root, "commit", "-m", "next")
+        (new / "migration.sql").unlink()
+        problems = prisma_inspect.inspect(root, diff_base="HEAD~1")[1]
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("20250102000000_next: no migration.sql", problems[0])
+
+    def test_migrations_outside_the_given_root_are_judged(self):
+        root = self._repo()
+        rel = "db/migrations/20250101000000_a/migration.sql"
+        write(root / rel, "a\n")
+        write(root / "app/package.json", json.dumps(
+            {"prisma": {"schema": "../db/schema.prisma"}}))
+        self._git(root, "add", ".")
+        self._git(root, "commit", "-m", "shared")
+        write(root / rel, "edited\n")
+        self.assertEqual(prisma_inspect.inspect(root / "app")[1], [
+            f"prisma-inspect: committed migration file {rel} has local"
+            " modifications (never edit applied migrations)"])
+        self._git(root, "commit", "-am", "edit")
+        self.assertEqual(len(prisma_inspect.inspect(
+            root / "app", diff_base="HEAD~1")[1]), 1)
+
     def test_a_migration_in_conflict_is_a_problem(self):
         root = self._repo()
         rel = "prisma/migrations/20250102000000_next/migration.sql"
