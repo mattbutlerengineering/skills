@@ -58,6 +58,10 @@ To keep non-inferable project facts (invariants, gotchas, ADRs) indexed
 inline in `CLAUDE.md` / `AGENTS.md`, invoke `/knowledge-base` to
 initialize `docs/kb/` and maintain it with `kb.py index` and `kb.py drift`.
 
+The same skill records decisions (`docs/adr/`) and meeting outcomes
+(`docs/meetings/`), and answers "why is this file built this way" with
+`trace.py <path>`, which needs full git history (`git fetch --unshallow`).
+
 ## 5. Optional: recommended companion tools
 
 Every skill works on a bare install, so nothing extra is required. When you

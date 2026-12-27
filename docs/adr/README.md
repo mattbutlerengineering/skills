@@ -112,7 +112,7 @@ the canonical vocabulary.
 | [0089](0089-an-enforced-standard-may-cite-a-standing-adr.md) | An enforced standard may cite a standing ADR | accepted |
 | [0090](0090-the-gate-timeline-read-and-open-queues-join-human-gates.md) | The gate timeline read and the open queues join human_gates | accepted |
 | [0091](0091-the-restructure-blockers-re-measured-and-pinned.md) | The tools/factory restructure blockers, re-measured and pinned | superseded in part by ADR-0110 (the knowledge_plane.py and protocol.py rows) and ADR-0106 (the cli.py and gates.py rows; the cli.py row earlier by ADR-0097, later by ADR-0110) |
-| [0092](0092-a-derived-trace-view-joins-the-knowledge-owners-over-time.md) | A derived trace view joins the knowledge owners over time | accepted (Owner, 2026-10-14) |
+| [0092](0092-a-derived-trace-view-joins-the-knowledge-owners-over-time.md) | A derived trace view joins the knowledge owners over time | amended by ADR-0150 |
 | [0093](0093-every-plugin-eval-case-carries-its-skill-tag.md) | Every plugin-eval case carries its skill directory as a tag | accepted (Owner, 2026-10-14) |
 | [0094](0094-parse-run-reads-every-artifact-through-the-guarded-read.md) | parse_run reads every run artifact and the ADR index through the guarded read | accepted (Owner, 2026-10-14) |
 | [0095](0095-the-plugin-version-moves-only-in-a-release-pr-or-at-a-conductor-merge.md) | The plugin version moves only in a release PR or at a Conductor merge | accepted (Owner, 2026-10-15) |
@@ -170,3 +170,4 @@ the canonical vocabulary.
 | [0147](0147-delivery-completes-at-ship.md) | Delivery completes at Ship; Operate is post-launch | accepted |
 | [0148](0148-technical-design-format.md) | A technical design is decisions, contracts, cited facts and checks | amended by ADR-0149 |
 | [0149](0149-readable-design-derived-from-architecture.md) | A readable design is derived from architecture.md | provisional |
+| [0150](0150-trace-answers-for-a-file-and-reads-meeting-records.md) | Trace answers for a file, and reads meeting records | accepted (Owner, 2026-12-27) |

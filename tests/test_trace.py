@@ -228,20 +228,24 @@ class TestKeyResolution(Repo):
     def test_unresolvable_keys_are_exact_problem_strings(self):
         cases = {
             "banana": "trace: banana is not a run ref, typed id, issue"
-                      " number (#N) or docs/kb/ page",
+                      " number (#N), docs/kb/ page or file git knows",
             "feature:nope": "trace: feature:nope names no run directory",
             # docs/ is a candidate directory but holds no run artifact
             # here: no product run, not an empty view and exit 0.
             "product": "trace: product names no run directory",
-            "ADR-0003": "trace: ADR-0003 is declared or cited by no run",
+            "ADR-0009": "trace: ADR-0009 is declared or cited by no run",
+            "docs/adr": "trace: docs/adr is a directory; name one file",
+            "../out.py": "trace: ../out.py is not a run ref, typed id,"
+                         " issue number (#N), docs/kb/ page or file git"
+                         " knows",
             "docs/kb/none.md": "trace: docs/kb/none.md does not exist",
             "#30": "trace: #30 has no tracker row or Closes line in any"
                    " run, and issue history was not read (CI is set)",
             # The issue key has no leading zero (cost_ledger.ISSUE_KEY).
             "#0": "trace: #0 is not a run ref, typed id, issue number"
-                  " (#N) or docs/kb/ page",
+                  " (#N), docs/kb/ page or file git knows",
             "#012": "trace: #012 is not a run ref, typed id, issue number"
-                    " (#N) or docs/kb/ page",
+                    " (#N), docs/kb/ page or file git knows",
         }
         for key, problem in cases.items():
             with self.subTest(key=key):
@@ -400,8 +404,8 @@ class TestJson(Repo):
         report = json.loads(out)
         self.assertEqual(sorted(report), [
             "changes", "decisions", "feedback", "head", "issue_history",
-            "key", "notes", "prd", "requirements", "run", "since",
-            "tickets"])
+            "key", "meetings", "notes", "prd", "requirements", "run",
+            "since", "tickets"])
         self.assertEqual(
             (report["key"], report["run"], report["prd"], report["head"],
              report["since"], report["issue_history"]),
@@ -416,6 +420,154 @@ class TestJson(Repo):
             "text": "#12 tracker of WO-0001"})
         self.assertEqual(report["requirements"][1]["ref"],
                          "docs/features/demo/prd.md")
+
+
+class TestFileView(Repo):
+    """Why is this file the way it is (ADR-0150): links from a file to
+    decisions, runs and meetings, each with its evidence."""
+
+    def setUp(self):
+        super().setUp()
+        adrs = self.root / "docs" / "adr"
+        write(self.root / "src" / "cache.py", "# Keyed by tenant: ADR-0002\n")
+        write(self.run_dir / "breakdown.md", "# Breakdown\n\nBuilt.\n")
+        write(adrs / "0003-co.md", adr("accepted", "2026-01-03", "Changed"))
+        write(self.root / "docs" / "fixes" / "bug" / "verification.md",
+              "# V\n\nRan `src/cache.py`.\n")
+        self.e = commit(self.root, "2026-01-06T10:00:00+00:00",
+                        "add cache\n\nCloses #40, closes #41\nPer ADR-0001.")
+        write(adrs / "0004-names.md",
+              adr("accepted", "2026-01-07", "Names it").replace(
+                  "Body.", "`cache.py` stays small."))
+        write(adrs / "0005-fenced.md",
+              adr("accepted", "2026-01-07", "Quotes it").replace(
+                  "Body.", "```\ncache.py\n```\nand my_cache.py"))
+        self.f = commit(self.root, "2026-01-07T10:00:00+00:00", "more adrs")
+
+    def test_a_file_lists_its_links_with_the_strongest_evidence_first(self):
+        code, out = self.trace("src/cache.py")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(out.splitlines(), [
+            f"src/cache.py as of {self.f}",
+            "DECISIONS",
+            "  2026-01-02  ADR-0002 accepted: New (the file cites it)",
+            "  2026-01-07  ADR-0004 accepted: Names it (it names the file)",
+            "  2026-01-03  ADR-0003 accepted: Changed (changed in the same"
+            " commit)",
+            "  2025-12-01  ADR-0001 superseded by ADR-0002 (2026-01-02): Old"
+            " (a commit message cites it)",
+            "REQUIREMENTS",
+            f"  2026-01-06  feature:demo (PRD-0001): Idea (changed in the"
+            f" same commit)  {self.e}",
+            f"  2026-01-06  maintenance:bug: Defect (changed in the same"
+            f" commit)  {self.e}",
+            "TICKETS",
+            f"  2026-01-06  #40, #41 closed by a commit to this file"
+            f"  {self.e}",
+            "FEEDBACK",
+            "  2026-01-06  maintenance:bug names it in verification.md",
+            "CHANGES SINCE 2026-01-06",
+            f"  2026-01-06  add cache  {self.e}",
+        ])
+
+    def test_a_file_view_never_calls_gh(self):
+        gh = FakeGh()
+        self.assertEqual(self.trace("src/cache.py", run=gh, environ={})[0], 0)
+        self.assertEqual(gh.calls, [])
+
+    def test_a_run_that_only_mentions_the_file_is_a_note(self):
+        write(self.root / "docs" / "features" / "other" / "idea.md",
+              "# Other\n\nRun `python3 src/cache.py`.\n")
+        _, out = self.trace("src/cache.py")
+        self.assertIn("note: mentioned, but not changed, by feature:other\n",
+                      out)
+        self.assertNotIn("feature:other:", out)
+
+    def test_a_commit_with_no_parent_links_nothing(self):
+        # The root commit added idea.md, both ADRs and the kb page at
+        # once; so does the edge commit of a shallow clone.
+        _, out = self.trace("docs/features/demo/idea.md")
+        self.assertNotIn("changed in the same commit", out)
+
+    def test_a_shallow_clone_says_older_commits_are_not_read(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            clone = Path(tmp) / "c"
+            git_repo.clone(f"file://{self.root}", clone, "--depth", "1")
+            self.root = clone
+            _, out = self.trace("src/cache.py")
+        self.assertIn("note: the clone is shallow, so older commits are not"
+                      " read (git fetch --unshallow)\n", out)
+        self.assertNotIn("changed in the same commit", out)
+
+    def test_a_shared_name_does_not_link_an_adr(self):
+        write(self.root / "lib" / "cache.py", "")
+        commit(self.root, "2026-01-08T10:00:00+00:00", "second cache.py")
+        self.assertNotIn("ADR-0004", self.trace("src/cache.py")[1])
+
+    def test_a_deleted_file_is_still_traced(self):
+        (self.root / "src" / "cache.py").unlink()
+        gone = commit(self.root, "2026-01-08T10:00:00+00:00", "drop cache")
+        code, out = self.trace("src/cache.py")
+        self.assertEqual(code, 0, out)
+        self.assertIn("note: src/cache.py is no longer in the tree\n", out)
+        self.assertIn(f"  2026-01-08  drop cache  {gone}\n", out)
+
+    def test_an_uncommitted_file_says_so(self):
+        write(self.root / "src" / "new.py", "# ADR-0002\n")
+        code, out = self.trace("src/new.py")
+        self.assertEqual(code, 0, out)
+        self.assertIn("note: src/new.py is not committed\n", out)
+        self.assertIn("ADR-0002 accepted: New (the file cites it)", out)
+
+    def test_an_adr_no_run_cites_is_read_as_its_own_file(self):
+        write(self.root / "docs" / "adr" / "0006-later.md",
+              adr("accepted", "2026-01-08", "Later").replace(
+                  "Body.", "Extends ADR-0004."))
+        code, out = self.trace("ADR-0004")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(out.splitlines()[:4], [
+            f"ADR-0004 as of {self.f}",
+            "DECISIONS",
+            "  2026-01-07  ADR-0004 accepted: Names it (this decision)",
+            "  2026-01-08  ADR-0006 accepted: Later (it cites this"
+            " decision)"])
+
+
+class TestMeetings(Repo):
+    def setUp(self):
+        super().setUp()
+        folder = self.root / "docs" / "meetings"
+        write(folder / "2026-01-03-sync.md",
+              "# Tenant sync\n\n- Accepted ADR-0002 for feature:demo.\n")
+        write(folder / "README.md", "# Meetings\n")
+
+    def test_a_run_lists_the_meetings_that_cite_it_or_its_decisions(self):
+        _, out = self.trace("feature:demo")
+        self.assertIn(
+            "MEETINGS\n  2026-01-03  Tenant sync (cites ADR-0002,"
+            " feature:demo)\nDECISIONS\n", out)
+
+    def test_a_file_reaches_the_meeting_behind_its_decision(self):
+        write(self.root / "a.py", "# ADR-0002\n")
+        self.assertIn("MEETINGS\n  2026-01-03  Tenant sync (cites"
+                      " ADR-0002)\n", self.trace("a.py")[1])
+
+    def test_a_meeting_key_shows_what_it_decided(self):
+        code, out = self.trace("docs/meetings/2026-01-03-sync.md")
+        self.assertEqual(code, 0, out)
+        self.assertIn("ADR-0002 accepted: New (the file cites it)", out)
+        self.assertIn("feature:demo (PRD-0001): Idea (the file cites it)",
+                      out)
+        self.assertNotIn("MEETINGS", out)
+
+    def test_a_meeting_with_no_real_date_in_its_name_is_noted(self):
+        for name in ("sync.md", "2026-02-30-sync.md"):
+            write(self.root / "docs" / "meetings" / name, "# ADR-0002\n")
+        _, out = self.trace("feature:demo")
+        for name in ("sync.md", "2026-02-30-sync.md"):
+            self.assertIn(f"note: docs/meetings/{name} is not read: its name"
+                          " does not start with a YYYY-MM-DD- date\n", out)
+        self.assertNotIn("README", out)
 
 
 class TestCli(Repo):
