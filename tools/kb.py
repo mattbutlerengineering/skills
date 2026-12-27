@@ -31,6 +31,7 @@ facts (CONTEXT.md).
 """
 import ast
 import json
+import posixpath
 import re
 import sys
 from datetime import date, datetime, timedelta, timezone
@@ -102,6 +103,23 @@ def pages(root):
                       "file": path, "fields": fields,
                       "unreadable": unreadable})
     return found
+
+
+def _nested_page_problems(root):
+    """A page below a subdirectory of docs/kb/ would be read by nothing;
+    a file there without a page's own fields is some other note."""
+    problems = []
+    for path in sorted((root / KB_DIR).glob("*/**/*.md")):
+        try:
+            fields = read_frontmatter(path)
+        except (OSError, UnicodeDecodeError):
+            continue
+        if fields and "summary" in fields and "verified" in fields:
+            problems.append(
+                f"{LABEL}: {path.relative_to(root).as_posix()} is in a"
+                " subdirectory, which the index does not read — move it to"
+                f" {KB_DIR.as_posix()}/")
+    return problems
 
 
 def _unreadable_problem(page):
@@ -448,15 +466,17 @@ def _stale_problems(root, page, git):
     # A deleted source still diffs (it is how a page learns it went); a
     # source outside the repo makes git diff fail, and _link_problems
     # already reports it.
-    parsed = [(source, *split_source(source)) for source in sources]
+    parsed = [(source, posixpath.normpath(rel), symbol)
+              for source in sources for rel, symbol in [split_source(source)]]
     inside_files = list(dict.fromkeys(
         rel for _, rel, _ in parsed
         if link_target_problem(root, root / rel) != "outside the repo"))
     if not inside_files:
         return []
     try:
-        out = git(base + ["diff", "-z", "--name-only", sha, "HEAD", "--",
-                          *inside_files])
+        # --relative: ROOT may sit below the git repo's own.
+        out = git(base + ["diff", "-z", "--name-only", "--relative", sha,
+                          "HEAD", "--", *inside_files])
     except cli.CLI_FAILURES as err:
         if isinstance(err, OSError):
             raise
@@ -474,7 +494,17 @@ def _stale_problems(root, page, git):
     whole_files = {rel for _, rel, sym in parsed if sym is None}
     symbol_entries = [(source, rel, sym) for source, rel, sym in parsed
                       if sym is not None and rel in changed_set]
-    stale = []
+    stale, own = [], {path.name for path in targets(root)}
+    for rel in dict.fromkeys(rel for _, rel, sym in parsed if sym is None):
+        # git lists the files under a cited directory, never itself. The
+        # pages and the index are left out: re-verifying changes them, so
+        # a page citing the directory it is in would always be stale.
+        under = [path for path in changed if path not in own
+                 and not path.startswith(f"{KB_DIR.as_posix()}/")
+                 and (rel == "." or path.startswith(f"{rel}/"))]
+        if under:
+            more = f" and {len(under) - 1} more" if under[1:] else ""
+            stale.append(f"{rel}/ ({under[0]}{more})")
     for path in changed:
         if path in whole_files:
             stale.append(f"{path} (renamed to {renamed[path]})"
@@ -497,8 +527,8 @@ def _symbol_changed(base, sha, rel, symbol, git):
     if not rel.endswith(".py") or not symbol:
         return True
     try:
-        old_text = git(base + ["show", f"{sha}:{rel}"])
-        new_text = git(base + ["show", f"HEAD:{rel}"])
+        old_text = git(base + ["show", f"{sha}:./{rel}"])
+        new_text = git(base + ["show", f"HEAD:./{rel}"])
     except cli.CLI_FAILURES as err:
         if isinstance(err, OSError):
             raise
@@ -525,8 +555,8 @@ def _renames(root, sha, git):
     HEAD, so a moved source reads as an UPDATE to `sources:`, not a
     deletion. Whole-tree: a pathspec on the old path would hide the new
     one from rename detection."""
-    out = git(["-C", str(root), "diff", "-z", "--name-status", "-M", sha,
-               "HEAD"])
+    out = git(["-C", str(root), "diff", "-z", "--name-status", "-M",
+               "--relative", sha, "HEAD"])
     fields, renames, at = out.split("\0"), {}, 0
     while at < len(fields) and fields[at]:
         # -z: a rename is three fields (R<score>, old, new), anything
@@ -560,6 +590,7 @@ def lint(root, git=_git, today=None):
     every = pages(root)
     block = render_index(every)
     problems = _budget_problems(block)
+    problems += _nested_page_problems(root)
     for page in every:
         problems += _field_problems(page)
     for page in every:

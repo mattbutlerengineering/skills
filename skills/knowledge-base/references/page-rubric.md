@@ -58,7 +58,9 @@ max-age: 30d
   cause and the fix, still inside the same 200 bytes. Lint does not
   check this; it is how the next agent recognises the page.
 - `sources` — repo-relative paths the claims rest on. When any of them
-  changes in git after `verified`, lint calls the page stale. For a
+  changes in git after `verified`, lint calls the page stale. A cited
+  directory (`src/`) goes stale with any file in it, so cite files where
+  you can. For a
   Python file, append `#symbol` (or `#Class.method`) to scope staleness
   to that function, class, method, or constant — avoiding false-positive
   re-verifies when unrelated code in the same file changes (`kb.py lint`
