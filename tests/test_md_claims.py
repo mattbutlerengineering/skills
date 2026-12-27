@@ -72,6 +72,21 @@ class LinkClaims(Tree):
 
 
 class PathClaims(Tree):
+    def test_a_reference_link_is_a_claim(self):
+        write(self.root / "docs" / "a.md", "x\n")
+        self.readme("See [a][1], [b][2].\n\n[1]: docs/a.md 'A'\n"
+                    "[2]: <docs/gone.md>\n[3]: https://x.example/gone\n"
+                    "[^4]: docs/note.md is a footnote.\n"
+                    "[P1]: Cannot find docs/x.md here.\n[P2]: Cannot\n")
+        self.assertEqual(self.check(), [
+            "md-claims: README.md:4: link target 'docs/gone.md' does not"
+            " exist"])
+
+    def test_path_to_is_a_placeholder(self):
+        self.readme("Edit `path/to/file.py`.\n"
+                    + shell("python3 path/to/file.py"))
+        self.assertEqual(self.check(), [])
+
     def test_a_missing_inline_path_is_a_problem(self):
         self.readme("The config lives in `config/app.toml`.\n")
         self.assertEqual(self.check(), [
@@ -133,6 +148,45 @@ class CommandClaims(Tree):
             "md-claims: README.md:2: flag '--fast' does not appear in"
             " run.py"])
 
+    def test_a_flag_the_script_cannot_be_judged_on_passes(self):
+        for source, flags in (
+                ("execute_from_command_line(sys.argv)\n", "--noinput"),
+                ("add_argument('--fast')\n", "--help"),
+                ("add_argument('--fast', action=BooleanOptionalAction)\n",
+                 "--no-fast"),
+                ("@option('--fast')\n@version_option()\n", "--version"),
+                ("add_argument('--fast')\n_, rest = p.parse_known_args()\n",
+                 "--slow"),
+                ("docker run --rm img \"$@\"\n", "--slow"),
+                ("add_argument('--fast')\n", "-- --slow")):
+            with self.subTest(source=source, flags=flags):
+                write(self.root / "run.py", source)
+                self.readme(shell(f"python3 run.py {flags}"))
+                self.assertEqual(self.check(), [])
+
+    def test_a_shell_script_that_reads_its_own_arguments_is_judged(self):
+        write(self.root / "run.sh",
+              'for arg in "$@"; do case $arg in --go) ;; esac; done\n')
+        self.readme(shell("bash run.sh --go --slow"))
+        self.assertEqual(self.check(), [
+            "md-claims: README.md:2: flag '--slow' does not appear in"
+            " run.sh"])
+
+    def test_cd_carries_to_the_later_lines_of_its_block(self):
+        write(self.root / "web" / "package.json", '{"scripts": {"dev": ""}}')
+        write(self.root / "web" / "src" / "a.py", "\n")
+        write(self.root / "b.py", "\n")
+        self.readme(shell("git clone https://x.example/y.git", "cd y",
+                          "cd web", "npm run dev", "python3 b.py",
+                          "cd src", "python3 a.py", "cd ../..",
+                          "python3 b.py", "python3 a.py")
+                    + shell("python3 a.py") + shell(
+                        'cd "$DIR"', "python3 a.py")
+                    + shell("cd ..", "python3 a.py"))
+        self.assertEqual(self.check(), [
+            f"md-claims: README.md:{line}: command runs 'a.py', which does"
+            " not exist" for line in (11, 14)])
+
     def test_a_path_shaped_program_must_exist(self):
         write(self.root / "scripts" / "ok.sh", "case --go\n")
         self.readme(shell("./scripts/ok.sh --go && scripts/gone.sh"))
@@ -157,6 +211,23 @@ class CommandClaims(Tree):
         self.assertEqual(self.check(), [
             "md-claims: README.md:3: make target 'chek' is not defined in"
             " Makefile"])
+
+    def test_make_patterns_variables_and_includes_define_targets(self):
+        write(self.root / "Makefile", "include common.mk\n-include .env\n"
+              "%.o: %.c\n\tcc\n$(BIN)/app: x\n\tcc\n")
+        write(self.root / "common.mk", "lint:\n\ttrue\n")
+        write(self.root / "sub" / "Makefile", "all:\n\ttrue\n")
+        self.readme(shell("make lint a.o bin/app gone",
+                          "make --directory=sub all gone",
+                          "make -Csub all", "make --directory sub all"))
+        self.assertEqual(self.check(), [
+            "md-claims: README.md:2: make target 'gone' is not defined in"
+            " Makefile",
+            "md-claims: README.md:3: make target 'gone' is not defined in"
+            " sub/Makefile"])
+        write(self.root / "Makefile", "include $(TOP)/rules.mk\nall:\n")
+        self.readme(shell("make lint"))
+        self.assertEqual(self.check(), [])
 
     def test_make_without_a_makefile_is_a_problem(self):
         self.readme(shell("make check"))
@@ -185,11 +256,37 @@ class CommandClaims(Tree):
             "md-claims: README.md:3: command runs npm build, but no"
             " package.json exists in ."])
 
+    def test_a_script_run_in_a_workspace_is_not_judged(self):
+        write(self.root / "package.json", '{"scripts": {"test": "x"}}\n')
+        self.readme(shell(
+            "npm run dev -w web", "npm run --workspace web dev",
+            "npm run dev --workspace=web", "npm run dev --workspaces",
+            "pnpm run -r dev", "pnpm run --filter web dev",
+            "npm run dev --if-present", "npm run dev -- -w"))
+        self.assertEqual(self.check(), [
+            "md-claims: README.md:9: script 'dev' is not defined in"
+            " package.json"])
+
+    def test_yarn_run_may_name_an_installed_program(self):
+        write(self.root / "package.json",
+              '{"devDependencies": {"jest": "1", "typescript": "5"}}\n')
+        self.readme(shell("yarn run jest", "yarn run tsc", "npm run jest"))
+        self.assertEqual(self.check(), [
+            "md-claims: README.md:4: script 'jest' is not defined in"
+            " package.json"])
+
     def test_console_blocks_check_only_prompted_lines(self):
         self.readme(shell("$ python3 gone.py", "python3 output.py",
                           lang="console"))
         self.assertEqual(self.check(), [
             "md-claims: README.md:2: command runs 'gone.py', which does"
+            " not exist"])
+
+    def test_a_prompt_makes_the_other_lines_of_any_block_output(self):
+        self.readme(shell("# setup", "$ python3 gone.py \\", "  --x",
+                          "HTTP/1.1 200 OK"))
+        self.assertEqual(self.check(), [
+            "md-claims: README.md:3: command runs 'gone.py', which does"
             " not exist"])
 
     def test_external_programs_placeholders_and_heredocs_are_skipped(self):
