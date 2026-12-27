@@ -186,13 +186,22 @@ gaps, but have not yet been run hands-on to graduate to Tier 1.
 
 ## Names that belong to someone else
 
-Several tools above share a name with an unrelated package. Install only
-from the command in the row, or from the linked repository when the row
-gives none; never guess `npx <name>` or `pip install <name>`.
+Many tools above share a name with an unrelated package. Install only from
+the command in the row, or from the linked repository when the row gives
+none; never guess `npx <name>` or `pip install <name>`.
 
-- On npm, `agentlint`, `archify`, `graphify`, `gstack`, `hallmark`, `nono`,
-  `ratchet` and `roundtable` are other projects.
-- On PyPI, `crit`, `gstack`, `ratchet` and `roundtable` are other projects.
+On 2026-12-27 nothing in the registries tied these packages to the linked
+repository. A name missing here has not been vouched for.
+
+- On npm: `agentlint`, `archify`, `claude-hud`, `claude-squad`,
+  `code-review`, `codegraph`, `context7`, `crit`, `fastmcp`,
+  `github-mcp-server`, `graphify`, `gstack`, `hallmark`, `headroom`,
+  `hindsight`, `markitdown`, `nono`, `orca`, `ponytail`, `ratchet`,
+  `roundtable`, `sandcastle`, `serena`, `strix`, `tokencost`.
+- On PyPI: `agent-desktop`, `agentmemory`, `ccusage`, `claude-mem`,
+  `code-review`, `codegraph`, `crit`, `github-mcp-server`, `gstack`,
+  `hallmark`, `headroom`, `hindsight`, `knip`, `nono`, `orca`, `ponytail`,
+  `ratchet`, `repomix`, `roundtable`, `sandcastle`, `serena`, `strix`.
 
 ## Deliberately excluded (and why)
 
