@@ -74,12 +74,15 @@ REFERENCE = re.compile(r"^ {0,3}\[(?!\^)[^\]]+\]:\s*(<[^>]+>|\S+)(.*)$")
 LINK_TITLE = re.compile(r"\s*(?:\"[^\"]*\"|'[^']*'|\([^)]*\))?\s*$")
 SAMPLE_PATH = re.compile(r"(?:^|/)path/to/")
 LONG_FLAG = re.compile(r"(?<![\w-])--[A-Za-z]")
-# A shell command given the script's own arguments, and the words before
-# them that only print, loop over or parse them.
-ARGUMENTS_ON = re.compile(r"([\w./-]+)[^;&|{}]*\$\{?@")
+# The script's own arguments, in shell; the words that may come before the
+# program given them; and the ones that only print, test or read them.
+ARGUMENTS = re.compile(r"\$\{?[@*]")
+COMMAND_PREFIX = re.compile(r"^(?:if|while|until|then|else|do|!|exec|command"
+                            r"|time|env|\w+=\S*)$")
 SHELL_FUNCTION = re.compile(r"^\s*(?:function\s+)?([\w-]+)\s*\(\)", re.M)
 READS_ARGUMENTS = {"echo", "printf", "for", "set", "getopt", "getopts",
-                   "case", "if", "while"}
+                   "case", "[", "[[", "test"}
+SUBSTITUTION = re.compile(r"\$\(\([^()]*\)\)|\$\([^()]*\)|`[^`]*`")
 # Options under which the script is another package's, or optional.
 ELSEWHERE = re.compile(
     r"^(?:-w|-ws|-r|-F|-C|--(?:workspaces?|recursive|filter|dir|prefix|cwd"
@@ -169,10 +172,10 @@ def _prose_claims(number, line):
 def _is_definition(target, rest):
     """True when a line `[label]: TARGET REST` defines a link to a file,
     rather than labelling prose or naming a site."""
-    named = target.split("#", 1)[0]
-    return bool(LINK_TITLE.match(rest)) and not target.startswith("www.") \
-        and (target.startswith("<") or "/" in named
-             or repo_path(named) is not None)
+    return bool(LINK_TITLE.match(rest)) and (
+        target.startswith(("./", "../"))
+        or repo_path(target.strip("<>").replace(" ", "_").lstrip("/")
+                     if not target.startswith("//") else "") is not None)
 
 
 def _is_path(span):
@@ -320,6 +323,8 @@ def _verify_command(root, cwd, doc, line):
     if TEMPLATE.search(line):
         return [], cwd
     line = FD_PREFIX.sub("", line)
+    while SUBSTITUTION.search(line):  # innermost first
+        line = SUBSTITUTION.sub("$_", line)
     try:
         lexer = shlex.shlex(line, posix=True, punctuation_chars=True)
         lexer.whitespace_split = True
@@ -340,6 +345,8 @@ def _verify_command(root, cwd, doc, line):
             # repo, so entering it moves nothing.
             if after is None or os.path.isdir(after):
                 cwd = after
+            elif _settle(root, after) is None:
+                cwd = None
         else:
             problems += _verify_segment(root, cwd, doc_dir, segment)
     return problems, cwd
@@ -430,10 +437,19 @@ def _passes_on(source):
     if "parse_known_args" in source:
         return True
     own = READS_ARGUMENTS | set(SHELL_FUNCTION.findall(source))
-    return any(match and match[1] not in own
-               for line in source.splitlines()
-               if re.search(r"\$\{?@", line) and len(line) < 1000
-               for match in [ARGUMENTS_ON.search(line.split("#", 1)[0])])
+    for line in source.replace("\\\n", " ").splitlines():
+        given = ARGUMENTS.search(line)
+        if not given or re.search(r"(?:^|\s)#", line[:given.start()]):
+            continue
+        before = line[:given.start()]
+        if before.endswith(("=(", '=("')):  # kept in an array for later
+            return True
+        words = re.split(r"[;|&]+|(?<!\$)\{", before)[-1].split()
+        program = next((word for word in words
+                        if not COMMAND_PREFIX.match(word)), '"').strip("\"'")
+        if program and program not in own:
+            return True
+    return False
 
 
 def _takes(source, flag):
