@@ -2,6 +2,10 @@
 
 This guide covers common migration issues and their solutions.
 
+The `psql` commands here take `DATABASE_URL` without the parameters only
+Prisma knows. With Prisma's usual `?schema=public` they stop at
+`invalid URI query parameter: "schema"`, as `pg_dump` does.
+
 ## Migration Status Issues
 
 ### P3009: Failed Migration
@@ -110,17 +114,25 @@ Error creating shadow database. You must have CREATE and DROP privileges.
 **Solution 1: Grant Permissions**
 
 ```sql
--- PostgreSQL
-GRANT CREATE ON DATABASE mydb TO myuser;
+-- PostgreSQL: let the development user create the shadow database
+ALTER ROLE myuser CREATEDB;
 
 -- Or create a dedicated shadow database
 CREATE DATABASE mydb_shadow OWNER myuser;
 ```
 
-Then in `.env`:
+For a dedicated one, set its URL in `.env`, never the same value as
+`DATABASE_URL`:
 
 ```
 SHADOW_DATABASE_URL="postgresql://myuser:pass@localhost:5432/mydb_shadow"
+```
+
+and name it in the `datasource` block of `schema.prisma` (in Prisma 7,
+under `datasource` in `prisma.config.ts`), or Prisma does not use it:
+
+```prisma
+shadowDatabaseUrl = env("SHADOW_DATABASE_URL")
 ```
 
 **Solution 2: Use Superuser for Development**
@@ -181,18 +193,20 @@ npx prisma migrate dev --name fix_users_table
 
 **Error**: Conflicts when merging branches with migrations.
 
-**Solution:**
+**Solution:** Change only your own branch's migration, and only while no
+shared database has applied it.
 
 ```bash
 # Option 1: Re-sequence migrations
-# Rename the conflicting migration to have a later timestamp
-mv prisma/migrations/20240115_feature_a \
-   prisma/migrations/20240116_feature_a
+# Rename your migration to have a later timestamp
+git mv prisma/migrations/20240115_feature_a \
+       prisma/migrations/20240116_feature_a
+npx prisma migrate reset  # Development only: replays the new order
 
-# Option 2: Squash and re-create
+# Option 2: Re-create your migration on top of the merged ones
+git rm -r prisma/migrations/20240115_feature_a
 npx prisma migrate reset  # Development only
-# Then create a fresh migration with combined changes
-npx prisma migrate dev --name combined_feature
+npx prisma migrate dev --name feature_a
 ```
 
 ## Data-Related Issues

@@ -250,15 +250,17 @@ jobs:
           # history. An EMPTY database has no _prisma_migrations either:
           # marking the baseline applied there would skip creating every
           # table — let migrate deploy build it instead.
-          HAS_HISTORY=$(psql "$DATABASE_URL" -Atc "select to_regclass('_prisma_migrations')")
-          TABLES=$(psql "$DATABASE_URL" -Atc "select count(*) from information_schema.tables where table_schema = 'public'")
+          # psql refuses Prisma's own URL parameters (?schema=public):
+          # PG_DATABASE_URL is the same database without them.
+          HAS_HISTORY=$(psql "$PG_DATABASE_URL" -Atc "select to_regclass('_prisma_migrations')")
+          TABLES=$(psql "$PG_DATABASE_URL" -Atc "select count(*) from information_schema.tables where table_schema = 'public'")
           if [ -z "$HAS_HISTORY" ] && [ "$TABLES" -gt 0 ]; then
             echo "needs_baseline=true" >> $GITHUB_OUTPUT
           else
             echo "needs_baseline=false" >> $GITHUB_OUTPUT
           fi
         env:
-          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          PG_DATABASE_URL: ${{ secrets.PG_DATABASE_URL }}
 
       - name: Apply baseline
         if: steps.check.outputs.needs_baseline == 'true'

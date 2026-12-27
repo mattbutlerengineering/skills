@@ -136,7 +136,7 @@ jobs:
 
 ## Vercel
 
-Vercel runs `prisma generate` automatically when it detects a Prisma schema. For migrations:
+Vercel caches dependencies between builds, so the client can be stale. Add `prisma generate` to the `postinstall` script in `package.json`. For migrations:
 
 ### Option 1: Separate Migration Job (Recommended)
 
@@ -168,9 +168,12 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - name: Deploy to Vercel
-        run: vercel deploy --prod
+        run: npx --yes vercel deploy --prod
         env:
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          # From .vercel/project.json, which `vercel link` writes
+          VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+          VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
 ```
 
 ### Option 2: Build-time Migrations
@@ -180,34 +183,31 @@ Add to your build script in `package.json`:
 ```json
 {
   "scripts": {
-    "vercel-build": "prisma migrate deploy && prisma generate && next build"
+    "build": "prisma migrate deploy && prisma generate && next build"
   }
 }
 ```
 
-**Caution**: This runs migrations on every preview deployment. Better for simple setups.
+**Caution**: This runs migrations on every preview deployment, so an unmerged branch changes whatever database its preview uses. Give previews their own database first; without that, they share production's.
 
 ## Railway
 
-Railway can run migrations as a one-off command:
+Set the service's **Pre-Deploy Command** to:
 
 ```bash
-# In Railway CLI
-railway run npx prisma migrate deploy
+npx prisma migrate deploy
 ```
 
-Or configure in `railway.json`:
+Railway runs it once, in its own container, before the new version
+starts, and stops the deployment when it fails. In the start command it
+would run in every replica instead.
 
-```json
-{
-  "build": {
-    "builder": "NIXPACKS",
-    "buildCommand": "npm ci && npx prisma generate"
-  },
-  "deploy": {
-    "startCommand": "npx prisma migrate deploy && npm start"
-  }
-}
+For a one-off run from your own machine:
+
+```bash
+# Runs locally with the service's variables, so DATABASE_URL must be
+# reachable from here (not a *.railway.internal address)
+railway run npx prisma migrate deploy
 ```
 
 ## Docker Deployments
@@ -222,6 +222,7 @@ FROM node:20-alpine
 WORKDIR /app
 COPY package*.json ./
 COPY prisma ./prisma/
+# Prisma 7: COPY prisma.config.ts ./
 RUN npm ci
 CMD ["npx", "prisma", "migrate", "deploy"]
 ```
@@ -229,8 +230,16 @@ CMD ["npx", "prisma", "migrate", "deploy"]
 Docker Compose:
 
 ```yaml
-version: "3.8"
 services:
+  db:
+    image: postgres:15
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "postgres"]
+      interval: 5s
+      retries: 10
+
   migrate:
     build:
       context: .
@@ -337,7 +346,18 @@ Prisma doesn't support automatic rollbacks. Plan for failures:
 ```yaml
 - name: Backup database
   run: |
-    pg_dump "$DATABASE_URL" > backup_$(date +%Y%m%d_%H%M%S).sql
+    # Without Prisma's own parameters (?schema=public), which pg_dump refuses
+    pg_dump "$PG_DATABASE_URL" > backup_$(date +%Y%m%d_%H%M%S).sql
+    # Then copy it to private storage: the runner's disk is erased with the job
+  env:
+    PG_DATABASE_URL: ${{ secrets.PG_DATABASE_URL }}
+```
+
+Restore into a new, empty database and point the application there. Over
+the existing tables a plain dump fails part-way and changes nothing back:
+
+```bash
+psql -v ON_ERROR_STOP=1 "$NEW_DATABASE_URL" < backup_20240115_120000.sql
 ```
 
 ### 2. Manual Rollback Migration
@@ -408,8 +428,10 @@ Many deployment platforms require connection pooling. Use direct connection for 
 ```yaml
 - name: Notify on failure
   if: failure()
-  uses: slackapi/slack-github-action@v1
+  uses: slackapi/slack-github-action@v4.1.0
   with:
+    webhook: ${{ secrets.SLACK_WEBHOOK_URL }}
+    webhook-type: incoming-webhook
     payload: |
       {
         "text": "Migration failed for ${{ github.repository }}",
@@ -423,8 +445,6 @@ Many deployment platforms require connection pooling. Use direct connection for 
           }
         ]
       }
-  env:
-    SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK }}
 ```
 
 ## Summary Checklist
