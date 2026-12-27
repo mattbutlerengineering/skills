@@ -163,6 +163,19 @@ class TestNewFlags(unittest.TestCase):
                 code = adr_status.main(["--next-number", tmp])
             self.assertEqual((code, out.getvalue().strip()), (0, "0008"))
 
+    def test_check_index_reads_a_file_named_in_prose_as_no_entry(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            adr(Path(tmp), "0002-real.md", "Real", "- Status: accepted")
+            readme = Path(tmp) / "docs" / "adr" / "README.md"
+            for entry in ("| [0002](0002-real.md) |", "- 0002-real.md",
+                          "1. [Real](./0002-real.md)", "0002-real.md: Real"):
+                with self.subTest(entry=entry):
+                    write(readme, f"Files are named like `0001-slug.md`.\n\n{entry}\n")
+                    self.assertEqual(adr_status.check_index(tmp), [])
+                    write(readme, f"{entry}\n{entry.replace('real', 'gone')}\n")
+                    self.assertEqual(adr_status.check_index(tmp), [
+                        "adr-status: docs/adr/README.md lists missing file 0002-gone.md"])
+
     def test_check_index_detects_drift(self):
         with tempfile.TemporaryDirectory() as tmp:
             adr(tmp, "0001-a.md", "A", "- Status: accepted")

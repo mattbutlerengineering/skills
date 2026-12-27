@@ -29,6 +29,7 @@ _SUBAGENT_RE = re.compile(r"""subagent_type["']?\s*[:=]\s*["']([A-Za-z0-9_:-]+)[
 _MAKE_RULE = re.compile(r"^([^\s:=#][^:=#\n]*?)\s*::?(?!=)", re.MULTILINE)
 _MAKE_INCLUDE = re.compile(r"^\s*[-s]?include\s", re.MULTILINE)
 _MAKE_CALL = re.compile(r"(?:^|&&|\|\||[;|])\s*(?:\$\s+)?make((?:[ \t]+[^\s&;|#`]+)+)")
+# one-owner: kb_drift.SPAN (ADR-0061) — independent tool; sharing a one-line code-span regex adds unnecessary coupling
 _CODE_SPAN = re.compile(r"`([^`\n]+)`")
 _PROJECT_DIR = re.compile(r"\$(?:CLAUDE_PROJECT_DIR\b|\{CLAUDE_PROJECT_DIR\})/")
 _SHELL_BUILTINS = {"if", "then", "else", "fi", "for", "do", "done", "case", "esac",

@@ -68,6 +68,7 @@ SKIP_DIRS = frozenset((".git", "node_modules", ".venv", "venv",
                        "__pycache__", "dist", "build"))
 KEPT_HIDDEN = frozenset((".claude", ".github", ".claude-plugin",
                          ".antigravity-plugin", ".codex-plugin", ".agents"))
+# one-owner: automate_scan._CODE_SPAN (ADR-0061) — independent tool; sharing a one-line code-span regex adds unnecessary coupling
 SPAN = re.compile(r"`([^`\n]+)`")
 COMMAND = re.compile(r"(?:^|\s)(?:python3?|node|bash|sh|zsh|bun|deno|"
                      r"ruby|tsx)\s+(\S+)")
