@@ -112,9 +112,22 @@ class TestDoctor(cli_contract.ReportContract,
             " and docs/features/pay/prd.md — give the newer one an unused id"])
 
     def test_prds_without_an_id_do_not_collide(self):
-        self.assertEqual(self.prds(
-            ("a", "feature:a", "2026-12-01", ""),
-            ("b", "feature:b", "2026-12-01", "")), [])
+        for typed_id in ("", "TBD", "PRD-####"):
+            with self.subTest(typed_id=typed_id):
+                self.assertEqual(self.prds(
+                    ("a", "feature:a", "2026-12-01", typed_id),
+                    ("b", "feature:b", "2026-12-01", typed_id)), [])
+
+    def test_a_symlinked_run_is_read_once(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            features = Path(tmp) / "docs" / "features"
+            write(features / "real" / "prd.md",
+                  "---\nid: PRD-0001\nstage: prd\nrun: feature:real\n"
+                  "date: 2026-12-01\nux: required\n---\n")
+            (features / "alias").symlink_to("real")
+            code, out = cli_contract.capture(
+                doctor.main, [tmp, "--plugin-root", str(ROOT)])
+        self.assertEqual(code, 0, out)
 
     def test_a_run_naming_another_directory_is_a_problem(self):
         self.assertEqual(self.prds(
@@ -132,7 +145,7 @@ class TestDoctor(cli_contract.ReportContract,
                 self.assertEqual(self.prds(
                     ("a", "feature:a", date, "PRD-0001")), [
                     "DOCTOR [tier 0]: docs/features/a/prd.md has date:"
-                    f" {date!r} — write it as YYYY-MM-DD"])
+                    f" {date!r} — write a real day as YYYY-MM-DD"])
 
     def test_npx_runtime_works_under_any_parent_directory_name(self):
         with tempfile.TemporaryDirectory() as tmp:

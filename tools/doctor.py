@@ -5,6 +5,7 @@ Reuses protocol.py, knowledge_plane.py, reap_worktrees.py, spec_lint.py, and cli
 Never writes a file, commits, or opens an issue. Stdlib only, portable.
 """
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -124,7 +125,7 @@ def _check_artifact_frontmatter(path, rel, ref, problems):
         problems.append(
             f"DOCTOR [tier 0]: {rel} has invalid or missing run: {run_val!r} — set product, feature:<slug>, or maintenance:<slug>"
         )
-    elif run_val != ref and protocol._BACKLOG_RUN_REF.fullmatch(ref):
+    elif ref and run_val != ref and protocol._BACKLOG_RUN_REF.fullmatch(ref):
         problems.append(
             f"DOCTOR [tier 0]: {rel} has run: {run_val!r}, expected {ref!r} — fix frontmatter"
         )
@@ -134,7 +135,7 @@ def _check_artifact_frontmatter(path, rel, ref, problems):
         )
     elif not pipeline._is_iso_date(fm["date"]):
         problems.append(
-            f"DOCTOR [tier 0]: {rel} has date: {fm['date']!r} — write it as YYYY-MM-DD"
+            f"DOCTOR [tier 0]: {rel} has date: {fm['date']!r} — write a real day as YYYY-MM-DD"
         )
     if path.name == "prd.md":
         ux = fm.get("ux")
@@ -178,12 +179,14 @@ def _check_runs(repo_root, all_runs, problems):
             continue
         rel = rdir.relative_to(repo_root).as_posix()
         orient_lines.append(f"orient: {rel} -> {nxt}")
+        # A symlinked run's artifacts name the directory it points at.
+        ref = None if rdir.is_symlink() else protocol.run_ref(repo_root, rdir)
         for name in protocol.RUN_ARTIFACTS:
             art = rdir / name
             if art.is_file():
                 try:
                     _check_artifact_frontmatter(
-                        art, f"{rel}/{name}", protocol.run_ref(repo_root, rdir), problems)
+                        art, f"{rel}/{name}", ref, problems)
                 except (OSError, UnicodeDecodeError) as err:
                     problems.append(f"DOCTOR [tier 0]: cannot read {rel}/{name}: {err} — fix file encoding")
     if not orient_lines:
@@ -202,7 +205,7 @@ def _check_typed_ids(repo_root, problems):
         except (OSError, UnicodeDecodeError):
             continue  # _check_runs reports it
         typed_id = (fm or {}).get("id")
-        if typed_id and isinstance(typed_id, str):
+        if isinstance(typed_id, str) and re.fullmatch(r"[A-Z]+-\d+", typed_id) and not rdir.is_symlink():
             holders.setdefault(typed_id, []).append(path.relative_to(repo_root).as_posix())
     for typed_id, paths in holders.items():
         if len(paths) > 1:
