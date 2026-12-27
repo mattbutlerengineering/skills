@@ -47,6 +47,7 @@ VERBS = {
     "decompose-lessons": ("decompose_lessons", "argv"),
     "decompose-signals": ("decompose_signals", "argv"),
     "doctor": ("doctor", "argv"),
+    "eval-append-only": ("eval_append_only", "argv"),
     "eval-trends": ("eval_trends", "argv"),
     "fast-path": ("fast_path", "argv"),
     "goal-metrics": ("goal_metrics", "argv"),

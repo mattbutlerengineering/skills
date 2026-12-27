@@ -165,9 +165,10 @@ the canonical vocabulary.
 | [0142](0142-a-workers-peak-context-is-read-from-its-transcript.md) | A worker's peak context is read from its transcript | accepted |
 | [0143](0143-a-daily-workflow-cuts-the-plugin-release.md) | A daily workflow cuts the plugin release | accepted (Owner, 2026-12-13) |
 | [0144](0144-antigravity-and-codex-supported-harnesses.md) | Antigravity and Codex are supported harnesses (Claude primary) | accepted |
-| [0145](0145-retire-work-order-factory-subsystem.md) | Retire the zero-traffic work-order and factory stamping subsystem | accepted |
+| [0145](0145-retire-work-order-factory-subsystem.md) | Retire the zero-traffic work-order and factory stamping subsystem | amended by ADR-0151 |
 | [0146](0146-living-product-spec-and-delta-merge.md) | Lightweight living product spec and delta-merge convention | accepted |
 | [0147](0147-delivery-completes-at-ship.md) | Delivery completes at Ship; Operate is post-launch | accepted |
 | [0148](0148-technical-design-format.md) | A technical design is decisions, contracts, cited facts and checks | amended by ADR-0149 |
 | [0149](0149-readable-design-derived-from-architecture.md) | A readable design is derived from architecture.md | provisional |
 | [0150](0150-trace-answers-for-a-file-and-reads-meeting-records.md) | Trace answers for a file, and reads meeting records | accepted (Owner, 2026-12-27) |
+| [0151](0151-ci-refuses-a-changed-eval-record.md) | CI refuses a changed eval record, again | accepted (Owner, 2026-12-27) |
