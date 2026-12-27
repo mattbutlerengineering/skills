@@ -1,6 +1,6 @@
 # Retire the zero-traffic work-order and factory stamping subsystem
 
-- Status: accepted
+- Status: amended by ADR-0151
 - Date: 2026-12-19
 
 Supersedes ADR-0032, ADR-0033, ADR-0034, ADR-0035, ADR-0036, ADR-0041,

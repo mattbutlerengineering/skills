@@ -12,6 +12,7 @@ here**, naming its metric.
 | CI test suite (`tools/run_tests.py`) | The full unittest suite on every PR | quality | 2026-11-09, [#1611](https://github.com/mattbutlerengineering/skills/pull/1611): the npx bundle test failed, fixed by a follow-up commit in the PR | keep |
 | `tools/lint.py` | Skill, plugin and protocol structure checks | quality | 2026-11-09, [#1611](https://github.com/mattbutlerengineering/skills/pull/1611): caught intermediate push drift | keep |
 | `tools/kb.py drift` | Instruction-file drift in CLAUDE.md, AGENTS.md and rules | quality | 2026-12-19, ADR-0145: pins instruction files to live paths and skills | keep |
+| `tools/eval_append_only.py` | Refuses a PR that rewrites or deletes an eval record (ADR-0151) | quality | 2026-11-20 audit rewrote one record and deleted another, before the check existed ([#2272](https://github.com/mattbutlerengineering/skills/issues/2272)) | keep |
 | `validator.yml` check job | Runs suite, lint and kb drift on every PR and main push | quality | 2026-11-19, [#2071](https://github.com/mattbutlerengineering/skills/pull/2071) | keep |
 | `release.yml` / `tools/release_due.py` | Cuts and merges the plugin version bump when shipped paths changed | speed | 2026-12-13: 27 shipped commits sat 19 days unreleased until a hand-cut PR | keep |
 | `npx-branch.yml` | Rebuilds the `npx` install branch on release | speed | publishes (not a check) | keep |

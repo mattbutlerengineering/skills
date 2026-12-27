@@ -245,6 +245,7 @@ conventions) live in [`docs/pipeline-protocol.md`](docs/pipeline-protocol.md).
 - [`LEDGER.md`](LEDGER.md) — per-skill maturity (draft / used-once / battle-tested)
 - `python3 tools/lint.py` — structural lint of the install, router, and eval surface (the `CHECKERS` tuple in [`lint.py`](tools/lint.py) is the authoritative list); runs in CI on every PR and every push to main
 - `python3 tools/kb.py drift` — instruction-file drift: dangling paths, skill and agent tables, and slash commands in `CLAUDE.md`, `AGENTS.md`, `GEMINI.md`, `.claude/rules` and `.agents/rules` ([`kb_drift.py`](tools/kb_drift.py)); runs in CI on every PR and every push to main
+- `python3 tools/eval_append_only.py` — refuses a branch that rewrites or deletes a recorded eval result; runs in CI on every PR and every push to main
 - `python3 tools/run_tests.py` — the full offline suite, one process per test module in parallel: pipeline protocol, eval seams, and the plugin tools, mostly against fixture trees plus pins on the real repo; runs in CI on every PR and every push to main (`python3 -m unittest discover tests` is the same suite serially)
 - `python3 tools/trigger_eval.py --record` — routing eval: which skill fires for each query in [`evals/routing.json`](evals/routing.json) (needs the `claude` CLI; costs real runs)
 - [`docs/output-evals.md`](docs/output-evals.md) — on-demand output evals grading skill artifacts against expectations

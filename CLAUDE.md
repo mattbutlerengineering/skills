@@ -15,7 +15,7 @@ Metrics (lead time, escape rate, unattended share, overhead ratio) and the
 prioritization rule: ADR-0135. The zero-traffic work-order and factory
 stamping subsystem was retired under ADR-0145.
 
-## Verify (CI runs all three on every PR and every push to main)
+## Verify (CI runs all four on every PR and every push to main)
 
 - `python3 tools/run_tests.py` — the full suite, one `python3 -m unittest
   tests.<module>` child per module across `os.cpu_count()` workers
@@ -28,6 +28,10 @@ stamping subsystem was retired under ADR-0145.
   (dangling paths, roster tables, slash commands; ADR-0078), output
   matching `drift: 0 problem(s)`
   <!-- drift-ignore: GEMINI.md -->
+
+- `python3 tools/eval_append_only.py` — an eval record this branch
+  rewrites or deletes, against its merge base with `origin/main`
+  (ADR-0151), output matching `eval-append-only: 0 problem(s)`
 
 On demand only, never CI. Read a tool's entry in
 `docs/on-demand-tools.md` before running it: the entry gives the
@@ -79,7 +83,8 @@ command, the exit codes and what the output is never evidence for.
 
 ## Eval honesty (non-negotiable)
 
-- `evals/results/` is append-only: dated snapshots, never rewritten.
+- `evals/results/` is append-only: dated snapshots, never rewritten
+  (CI-enforced, ADR-0151).
 - Never edit an eval definition to make a failing case pass.
 - LEDGER maturity graduates only via a real run — never fabricate run or
   eval evidence. (ADR-0012, ADR-0019; details in `evals/README.md`.)

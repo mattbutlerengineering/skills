@@ -57,9 +57,9 @@ with skipped judge graders is never cited.
 
 - Results files are snapshots pinned to a model and CLI version — dated,
   append-only, never rewritten. A new run gets a new file. This
-  covers `evals/results/` and `plugin-evals/records/`. No check enforces
-  it since ADR-0145 retired ADR-0139's detector, so a reviewer refuses a
-  diff that rewrites, deletes or renames a record.
+  covers `evals/results/` and `plugin-evals/records/`. CI
+  fails a PR that rewrites, deletes or renames a record
+  (`tools/eval_append_only.py`, ADR-0151).
 - A failing trigger case gets one 5-run rerun (`--only <id>
   --runs-per-query 5`) before being treated as real; sampling noise at three
   runs is common.

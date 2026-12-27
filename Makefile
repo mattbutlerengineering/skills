@@ -8,4 +8,5 @@
 check:
 	python3 tools/lint.py
 	python3 tools/kb.py drift
+	python3 tools/eval_append_only.py
 	python3 tools/run_tests.py
