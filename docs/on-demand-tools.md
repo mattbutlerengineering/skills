@@ -46,7 +46,8 @@ pre-pass, deliberately **not** a gate:
   boundary labelled observed or inferred (ADR-0109). Free and outside
   every gate, like `one_owner.py`. It never fetches: PR head refs count
   only after the manual `git fetch origin
-  '+refs/pull/*/head:refs/remotes/pr/*'`. `--record` writes the result
+  '+refs/pull/*/head:refs/remotes/pr/*'`, and a shallow clone (a cloud
+  session's) is a problem until `git fetch --unshallow`. `--record` writes the result
   append-only to `evals/results/decompose-signals-<date>[-N].json`, on a
   clean `docs/` only; factory evidence, never LEDGER evidence.
 - `python3 tools/eval_trends.py` — a per-surface pass-rate trend view over the

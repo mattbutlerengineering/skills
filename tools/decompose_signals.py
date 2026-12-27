@@ -131,6 +131,17 @@ def read_history(root, run):
             "commits": commits}, []
 
 
+def _shallow_problems(root, run):
+    """A shallow clone's missing commits read as runs with no boundary, so
+    every figure is wrong, and a --record of one is never corrected. A git
+    too old to answer reads as not shallow, as in kb.py."""
+    out, _ = _git(run, root, ["rev-parse", "--is-shallow-repository"])
+    if (out or "").strip() != "true":
+        return []
+    return [f"{LABEL}: this clone is shallow, so its history cannot be"
+            " measured — run `git fetch --unshallow`"]
+
+
 def read_version(root, run, sha, path):
     """(text of `path` at commit `sha`, problems); None on a failed show."""
     return _git(run, root, ["show", f"{sha}:{path}"])
@@ -507,6 +518,7 @@ def measure(root, run):
     history, problems = read_history(root, run)
     if history is None:
         return None, problems
+    problems += _shallow_problems(root, run)
     read = _reader(root, run, problems)
     runs = [_run_record(root, path.parent, lines, history["commits"], read,
                         problems)
