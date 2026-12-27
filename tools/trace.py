@@ -54,8 +54,9 @@ from pathlib import Path
 from cli import CLI_FAILURES, detail, gh_read, read_file, report, runner
 from knowledge_plane import (ADR_TOKEN, CLOSES_TOKEN, PRD_TOKEN, WO_TOKEN,
                              adr_file_number, adr_paths, adr_records,
-                             breakdown_rows,
-                             parse_run, sanitize, status_head, unfenced,
+                             breakdown_rows, local_link_targets,
+                             parse_run, resolve_link, sanitize, status_head,
+                             unfenced,
                              work_orders)
 from protocol import (MAINTENANCE_STAGE_ARTIFACTS, STAGE_ARTIFACTS,
                       parse_frontmatter, run_ref)
@@ -465,7 +466,7 @@ def _title(lines):
 
 
 def read_meetings(root, notes):
-    """[{rel, date, title, text, ids}] for each dated record in
+    """[{rel, path, date, title, text, ids}] for each dated record in
     docs/meetings/, in name order. A file with no dated name is named in
     notes, except a README."""
     found = []
@@ -483,7 +484,7 @@ def read_meetings(root, notes):
             notes.append(problem)
         elif text is not None:
             lines = text.splitlines()
-            found.append({"rel": rel, "date": match.group(1),
+            found.append({"rel": rel, "path": path, "date": match.group(1),
                           "title": _title(lines) or path.stem, "text": text,
                           "ids": _tokens(lines)})
     return found
@@ -491,13 +492,13 @@ def read_meetings(root, notes):
 
 def meeting_events(meetings, ids, refs=(), names=None):
     """The meetings that cite one of `ids` or `refs`, or name the file
-    `names` matches, each saying which."""
+    `names` tests for (names_file), each saying which."""
     events = []
     for m in meetings:
         why = sorted(m["ids"] & set(ids)) + [
             ref for ref in refs if cites_ref(ref, m["text"])]
         said = [f"cites {', '.join(why)}"] if why else []
-        if names and names.search(m["text"]):
+        if names and names(m["path"], m["text"]):
             said.append("names it")
         if said:
             events.append(event(m["date"], m["date"],
@@ -627,18 +628,31 @@ def file_commits(root, rel, git):
 
 
 def names_file(root, rel, git):
-    """A pattern matching text that names the file: its path (a relative
-    link's leading ../ allowed), or its bare name when that has an
-    extension and no other tracked file shares it (`SKILL.md` names no
-    one file)."""
+    """names(doc, text): whether `text`, from the file `doc`, names the
+    file at `rel`. A link names the file it resolves to from `doc`.
+    Prose names it by path, or by bare name when that has an extension
+    and no other tracked file shares it (`SKILL.md` names no one
+    file)."""
     forms, name = [re.escape(rel)], rel.rsplit("/", 1)[-1]
     tracked = git(["-C", str(root), "-c", "core.quotePath=false",
                    "ls-files"]).splitlines()
     if "." in name[1:] and sum(
             t.rsplit("/", 1)[-1] == name for t in tracked) <= 1:
         forms.append(re.escape(name))
-    return re.compile(rf"(?<![\w./-])(?:\.\.?/)*(?:{'|'.join(forms)})"
-                      r"(?![\w-]|\.\w)")
+    prose = re.compile(rf"(?<![\w./-])(?:\./)?(?:{'|'.join(forms)})"
+                       r"(?![\w-]|\.\w)")
+    wanted = os.path.normpath(root / rel)
+
+    def names(doc, text):
+        for target in local_link_targets(text):
+            path = resolve_link(root, doc, target)
+            if path and os.path.normpath(path) == wanted:
+                return True
+            # Read as a link, so never again as prose.
+            text = text.replace(f"]({target}", "](").replace(
+                f"](<{target}", "](<")
+        return bool(prose.search(text))
+    return names
 
 
 def file_decisions(records, own, cited, names, commits):
@@ -661,7 +675,7 @@ def file_decisions(records, own, cited, names, commits):
             (key in cited, "the file cites it"),
             (own and own in _tokens(record["lines"]),
              "it cites this decision"),
-            (names.search(text), "it names the file"),
+            (names(record["path"], text), "it names the file"),
             (key in changed, "changed in the same commit"),
             (key in messages, "a commit message cites it"))
         held = [n for n, (holds, _) in enumerate(evidence) if holds]
@@ -693,7 +707,7 @@ def file_runs(root, runs, cited, text, names, commits):
             f in own if run["ref"] == "product" else f.startswith(rel)
             for f in c["files"])]
         naming = [name for name, a in run["artifacts"].items()
-                  if names.search("\n".join(a["lines"]))]
+                  if names(run["path"] / name, "\n".join(a["lines"]))]
         why = [said for hit, said in (
             (run["prd"] in cited or cites_ref(run["ref"], text),
              "the file cites it"),
@@ -908,6 +922,9 @@ def root_gh(root):
 
 def main(argv, run=None, environ=os.environ, git=_git):
     args = parse_args(argv)
+    # An argument that is not UTF-8 arrives with surrogates, which no
+    # report can print.
+    args.key = re.sub("[\ud800-\udfff]", "\ufffd", args.key)
     if args.since is not None and not valid_day(args.since):
         return report(LABEL, [f"{LABEL}: --since takes YYYY-MM-DD, not"
                               f" {args.since!r}"])
