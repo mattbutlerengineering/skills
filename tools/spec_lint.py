@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """spec-lint: validate lightweight living product specs under docs/spec/.
 
-Checks the shape, naming, section structure, requirement-to-test links,
-and UTF-8 byte budget defined by ADR-0146. Strictly opt-in: a repo with
+Checks the shape, naming, section structure, requirement-to-test links
+(at least one cited test must exist), and UTF-8 byte budget defined by ADR-0146. Strictly opt-in: a repo with
 no docs/spec/ directory reports zero problems and exits 0.
 
   python3 tools/spec_lint.py [root]
@@ -10,9 +10,10 @@ no docs/spec/ directory reports zero problems and exits 0.
 import re
 import sys
 from pathlib import Path
+from urllib.parse import unquote
 
 import cli
-from knowledge_plane import unfenced
+from knowledge_plane import link_target_problem, unfenced
 
 LABEL = "spec-lint"
 BYTE_BUDGET = 16384
@@ -20,33 +21,140 @@ REQUIRED_SECTIONS = ("Current shipped behavior", "Invariants", "Requirements")
 
 KEBAB_NAME = re.compile(r"^[a-z0-9][a-z0-9-]*$")
 SECTION_HEADING = re.compile(r"^##\s+(.+?)\s*#*\s*$")
+# A list item of any marker, depth or checkbox, or a ### heading, that
+# opens with a REQ- id. An item this misses would go unchecked in silence.
 REQ_LINE = re.compile(
-    r"^(?:[-*+]\s+|#{3,6}\s+)(?:\*\*)?(REQ-[A-Za-z0-9_-]*)(?:\*\*)?(?=$|[\s:.,;—–-])"
+    r"^(?:(?P<indent>\s*)(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?|(?P<heading>#{3,6})\s+)"
+    r"[*_`]*(?P<id>REQ-(?:[A-Za-z0-9-]|_(?!_))*)[*_`]*(?=$|[\s:.,;—–-])"
 )
+# A nested bullet defines a requirement when a colon follows its id, past
+# any markup and a parenthesis; otherwise it refers to one.
+DEFINES = re.compile(r"[*_`]*\s*(?:\([^)]*\)\s*)?:")
 VALID_REQ_ID = re.compile(r"^REQ-(?:[A-Z][A-Z0-9]*-)*\d+$")
 CODE_OR_LINK = re.compile(r"`([^`\n]+)`|\[[^\]]*\]\(([^)\s]+)\)")
 TEST_PATH = re.compile(
     r"(?:^|/)(?:tests?|__tests__)/[^/\s]+"
     r"|(?:\.(?:test|spec)\.[A-Za-z0-9]+$)"
-    r"|(?:_test\.[A-Za-z0-9]+$)"
+    r"|(?:_(?:test|spec)\.[A-Za-z0-9]+$)"
     r"|(?:^|/)test_[^/\s]+\.[A-Za-z0-9]+$"
 )
+# What separates the words of a quoted command or a list of paths; a brace
+# list (`{web,api}`) is part of its word.
+WORD_BREAK = re.compile(r"[\s,;'\"=]+(?![^{}]*\})")
+WILDCARD = re.compile(r"[*?\[{]")
+HEADING = re.compile(r"^(#{1,6})\s")
 USAGE = "spec-lint: usage: python3 tools/spec_lint.py [root]"
 
 
-def _links_automated_test(entry_text):
-    """True when ENTRY_TEXT cites a safe repo-relative automated test path."""
-    for code, link in CODE_OR_LINK.findall(entry_text):
-        raw = (code or link).strip()
-        target = raw.split("#", 1)[0].split("?", 1)[0].split("::", 1)[0]
-        if not target or target.startswith("/") or ".." in Path(target).parts:
-            continue
-        if TEST_PATH.search(target):
+def _test_path(cited):
+    """The safe repo-relative test path CITED names, without its anchor,
+    line number or test id, or None. No test path holds a colon, so a URL
+    is cut to its scheme and is none."""
+    target = cited.split("#", 1)[0].split(":", 1)[0]
+    if not target or target.startswith("/") \
+            or ".." in Path(target).parts or not TEST_PATH.search(target):
+        return None
+    return target
+
+
+def _is_dir(path):
+    try:
+        return path.is_dir()
+    except OSError:  # a word too long to be a file name
+        return False
+
+
+def _exists(root, target):
+    """True when TARGET names something under ROOT, case included. A
+    pattern is judged by the directory before its first wildcard, since
+    runners disagree on what one matches; brackets in a folder that is
+    there (`app/[id]/`) are its name, not a pattern."""
+    path = root / target
+    try:
+        if link_target_problem(root, path) is None and path.exists():
             return True
-    return False
+    except OSError:
+        return False
+    wildcard = WILDCARD.search(target)
+    if not wildcard or (_is_dir(path.parent)
+                        and not WILDCARD.search(path.name)):
+        return False
+    return _is_dir(root / target[:wildcard.start()].rpartition("/")[0])
 
 
-def _validate_content(rel, text):
+def _in_a_package(root, target):
+    """True when TARGET exists one or two directories down: a workspace
+    command (`pnpm --filter web test ...`) names its package, not the
+    package's directory."""
+    return any(_exists(package, target)
+               for down in ("*/", "*/*/") for package in root.glob(down)
+               if "node_modules" not in package.parts and _is_dir(package))
+
+
+def _word(text):
+    """TEXT without the parentheses of a subshell around it; balanced ones
+    (`app/(shop)/`) are part of a path."""
+    while text.endswith(")") and text.count(")") > text.count("("):
+        text = text[:-1]
+    while text.startswith("(") and text.count("(") > text.count(")"):
+        text = text[1:]
+    return text
+
+
+def _cited_tests(root, entry_text):
+    """(cited, found): the test paths ENTRY_TEXT cites, and whether any
+    exists. A span is read whole, since a path may hold spaces, then word
+    by word, as a command; a command's paths may also be relative to a
+    directory it names (`cd packages/web && ...`)."""
+    cited = []
+    for code, link in CODE_OR_LINK.findall(entry_text):
+        span = code or unquote(link)
+        whole = _test_path(span)
+        if whole and _exists(root, whole):
+            return [whole], True
+        words = [word for word in map(_word, WORD_BREAK.split(span))
+                 if word]
+        bases = [root] + [
+            root / word for word in words if not word.startswith("/")
+            and ".." not in Path(word).parts and _is_dir(root / word)]
+        for target in filter(None, map(_test_path, words)):
+            if any(_exists(base, target) for base in bases) or (
+                    len(words) > 1 and _in_a_package(root, target)):
+                return [target], True
+            cited.append(target)
+    return list(dict.fromkeys(cited)), False
+
+
+def _entries(lines):
+    """[[lineno, id, text]] for each requirement. A list item runs on
+    through blank and indented lines; a heading runs to the next heading
+    of its level or requirement. A nested bullet that refers to a
+    requirement, or repeats the id of one listed at the top level, stays
+    in the entry around it."""
+    top = {match["id"] for _, line in lines
+           if (match := REQ_LINE.match(line)) and not match["indent"]}
+    entries, active, level = [], None, 0
+    for lineno, line in lines:
+        match = REQ_LINE.match(line)
+        if match and (not match["indent"] or (
+                match["id"] not in top
+                and DEFINES.match(line, match.end("id")))):
+            active, level = [lineno, match["id"], line], len(
+                match["heading"] or "")
+            entries.append(active)
+            continue
+        if active is None or not line.strip():
+            continue
+        heading = HEADING.match(line)
+        if (not heading or len(heading[1]) > level) if level \
+                else line[0] in " \t":
+            active[2] += " " + line.strip()
+        else:
+            active = None
+    return entries
+
+
+def _validate_content(root, rel, text):
     """Problem strings for one decoded capability spec."""
     problems = []
     headings = {}
@@ -73,25 +181,7 @@ def _validate_content(rel, text):
     if "requirements" not in headings:
         return problems
 
-    req_lines = section_lines.get("requirements", [])
-    entries = []
-    active = None
-    for lineno, line in req_lines:
-        match = REQ_LINE.match(line)
-        if match:
-            if active is not None:
-                entries.append(active)
-            active = [lineno, match.group(1), line]
-            continue
-        if active is not None:
-            if line.strip() and (line.startswith(" ") or line.startswith("\t")):
-                active[2] += " " + line.strip()
-            else:
-                entries.append(active)
-                active = None
-    if active is not None:
-        entries.append(active)
-
+    entries = _entries(section_lines["requirements"])
     if not entries:
         problems.append(
             f"{LABEL}: {rel}: '## Requirements' lists no REQ- entries"
@@ -111,15 +201,21 @@ def _validate_content(rel, text):
                 f"{LABEL}: {rel}:{lineno}: duplicate requirement ID {req_id!r}"
             )
         seen_ids.add(req_id)
-        if not _links_automated_test(entry_text):
+        cited, found = _cited_tests(root, entry_text)
+        if not cited:
             problems.append(
                 f"{LABEL}: {rel}:{lineno}: requirement {req_id} "
                 "links no automated test path"
             )
+        elif not found:
+            problems.append(
+                f"{LABEL}: {rel}:{lineno}: requirement {req_id} cites no "
+                f"test that exists: {', '.join(cited)}"
+            )
     return problems
 
 
-def _check_spec_file(path, rel):
+def _check_spec_file(root, path, rel):
     """Size, UTF-8 decoding, and content problems for one capability spec."""
     try:
         raw = path.read_bytes()
@@ -135,7 +231,7 @@ def _check_spec_file(path, rel):
         text = raw.decode("utf-8")
     except UnicodeDecodeError as err:
         return [f"{LABEL}: cannot read {rel}: {err}"]
-    problems.extend(_validate_content(rel, text))
+    problems.extend(_validate_content(root, rel, text))
     return problems
 
 
@@ -190,7 +286,7 @@ def check_specs(root):
                 "(expected lowercase kebab-case .md)"
             )
             continue
-        problems.extend(_check_spec_file(path, rel))
+        problems.extend(_check_spec_file(root, path, rel))
     return problems
 
 
