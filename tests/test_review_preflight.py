@@ -388,6 +388,63 @@ class TestReviewPreflight(cli_contract.ReportContract,
             code, out = cli_contract.capture(rp.main, ["main", "HEAD", "--root", str(root), "--json"])
             self.assertEqual(code, 0, out)
 
+    def lean_problems(self, root, *args):
+        _, out = cli_contract.capture(
+            rp.main, ["main", "HEAD", "--root", str(root), "--json", *args])
+        return [p.split("review-preflight: lean: marker in ")[1].split()[0]
+                for p in json.loads(out)["problems"] if "lean:" in p]
+
+    def test_lean_markers_are_found_below_the_repo_root(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            init_repo(root)
+            write(root / "README.md", "base\n")
+            git(root, "add", ".")
+            git(root, "commit", "-m", "base")
+            git(root, "checkout", "-q", "-b", "feat")
+            write(root / "sub/a.py", "# lean: x\n# until y\n")
+            write(root / "sub/sp \u00e9.py", "# lean: x\n# until y\n")
+            write(root / "sub/b.py", "# lean: x\n")
+            git(root, "add", ".")
+            self.assertEqual(self.lean_problems(root / "sub"), ["sub/b.py"])
+            git(root, "commit", "-m", "work")
+            self.assertEqual(self.lean_problems(
+                root / "sub", "--committed-only"), ["sub/b.py"])
+
+    def test_only_the_added_lean_marker_is_reported(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            init_repo(root)
+            write(root / "a.py", "# lean: x\ny = 1\n")
+            git(root, "add", ".")
+            git(root, "commit", "-m", "base")
+            write(root / "a.py", "# lean: x\ny = 1\n# lean: x\n")
+            write(root / "b.py", "\x0c# lean: x\n")
+            self.assertEqual(self.lean_problems(root), ["a.py", "b.py"])
+            git(root, "add", ".")
+            self.assertEqual(self.lean_problems(root), ["a.py", "b.py"])
+
+    def test_a_lean_marker_is_judged_whole(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            init_repo(root)
+            write(root / "README.md", "base\n")
+            write(root / "old.py", "# until y\nx = 1\n")
+            git(root, "add", ".")
+            git(root, "commit", "-m", "base")
+            write(root / "a.py", "# lean: one lock\n# until it is slow\n")
+            write(root / "old.py", "# lean: x\n# until y\nx = 1\n")
+            write(root / "b.py", "x = 1  # lean: one lock\n")
+            write(root / "c.py", 's = "# lean: one lock"\n')
+            git(root, "add", "a.py", "old.py")
+            code, out = cli_contract.capture(
+                rp.main, ["main", "HEAD", "--root", str(root), "--json"])
+        self.assertEqual(code, 1, out)
+        self.assertEqual(
+            [p for p in json.loads(out)["problems"] if "lean:" in p],
+            ["review-preflight: lean: marker in b.py lacks trigger/upgrade"
+             " clause: one lock"])
+
     def test_security_and_silent_failure_leads_skip_tests_and_docs(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
