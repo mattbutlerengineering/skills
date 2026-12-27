@@ -412,6 +412,7 @@ def _backlog_claim(root, line_no, by_ref):
     return []
 
 
+_PR_PAGE = 100
 _RUN_DIRS = ("docs/features", "docs/fixes")
 
 
@@ -437,6 +438,24 @@ def _worktree_runs(git, path, base):
     if base is not None:
         paths += _branch_run_paths(git, path, base, "HEAD")
     return sorted({"/".join(p.split("/")[:3]) for p in paths if p.count("/") >= 3})
+
+
+def _open_prs(gh):
+    """Every open PR. REST rather than `gh pr list`, whose GraphQL call is
+    refused where only REST is served (Claude Code cloud sessions); gh
+    fills {owner}/{repo} from the repo it runs in."""
+    prs, page = [], 1
+    while True:
+        batch = json.loads(gh(["api", "repos/{owner}/{repo}/pulls?state=open"
+                               f"&per_page={_PR_PAGE}&page={page}"]).stdout)
+        if not isinstance(batch, list):
+            raise ValueError("gh api pulls did not return a list")
+        prs += [{"number": p["number"], "title": p["title"],
+                 "headRefName": p["head"]["ref"], "url": p["html_url"]}
+                for p in batch]
+        if len(batch) < _PR_PAGE:
+            return prs
+        page += 1
 
 
 def in_flight(root, base=None, git=None, gh=None):
@@ -501,10 +520,7 @@ def in_flight(root, base=None, git=None, gh=None):
     except cli.CLI_FAILURES as err:
         result["worktrees_status"] = f"unavailable: {cli.detail(err)}"
     try:
-        pr_out = gh(["pr", "list", "--state", "open", "--limit", "1000",
-                     "--json", "number,title,headRefName,url"]).stdout
-        parsed = json.loads(pr_out or "[]")
-        result["prs"] = parsed if isinstance(parsed, list) else []
+        result["prs"] = _open_prs(gh)
         result["prs_status"] = "ok"
     except (*cli.CLI_FAILURES, ValueError) as err:
         result["prs_status"] = f"unavailable: {cli.detail(err)}"

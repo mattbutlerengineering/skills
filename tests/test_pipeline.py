@@ -276,6 +276,36 @@ class TestCheckArtifactAndHelpers(unittest.TestCase):
                 res = self._in_flight(root, base="HEAD~1", git=failing(verb))
                 self.assertEqual((res["status"], res[key]), ("check-incomplete", reason))
 
+    def test_in_flight_reads_every_page_of_open_prs(self):
+        root = self._repo_with_a_merged_run()
+        pulls = [{"number": n, "title": f"t{n}", "head": {"ref": f"b{n}"},
+                  "html_url": f"https://x/{n}", "body": "unused"} for n in range(101)]
+        paths = []
+
+        def gh(args):
+            paths.append(args)
+            page = len(paths)
+            return subprocess.CompletedProcess(
+                args, 0, json.dumps(pulls[(page - 1) * 100:page * 100]), "")
+
+        res = pipeline.in_flight(root, gh=gh)
+        self.assertEqual(paths, [
+            ["api", f"repos/{{owner}}/{{repo}}/pulls?state=open&per_page=100&page={n}"]
+            for n in (1, 2)])
+        self.assertEqual((res["status"], res["prs_status"], len(res["prs"])),
+                         ("matches-found", "ok", 101))
+        self.assertEqual(res["prs"][100], {"number": 100, "title": "t100",
+                                           "headRefName": "b100", "url": "https://x/100"})
+
+    def test_in_flight_unreadable_pr_list_is_not_a_clean_result(self):
+        root = self._repo_with_a_merged_run()
+        for out in ('{"message": "Not Found"}', "", "not json"):
+            with self.subTest(out=out):
+                res = pipeline.in_flight(
+                    root, gh=lambda args: subprocess.CompletedProcess(args, 0, out, ""))
+                self.assertEqual(res["status"], "check-incomplete")
+                self.assertTrue(res["prs_status"].startswith("unavailable: "))
+
     def test_usage_and_bad_args(self):
         code, out = cli_contract.capture(pipeline.main, [])
         self.assertEqual(code, 2)
