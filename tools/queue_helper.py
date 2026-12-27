@@ -29,11 +29,13 @@ _REV_VERDICT = re.compile(
     re.MULTILINE | re.IGNORECASE,
 )
 _SPEC_VERDICT = re.compile(r"^specialist-verdict:\s*(pass|block)\b", re.MULTILINE | re.IGNORECASE)
+# Where a verdict comment's header lines end: its first heading or finding.
+_HEADER_END = re.compile(r"^\s*(?:#{1,6}\s|[-*+]\s|\d+[.)]\s|```|~~~|>)", re.MULTILINE)
 # `Depends on: #1, #2`, and the Markdown people write around it: bold, no
 # colon, linked references, "and", a bullet list on the next lines.
 _ISSUE_REF = r"\[?#[0-9]+(?:\]\([^)\n]*\))?"
 _DEPENDS_ON = re.compile(
-    rf"\bDepends on[*_]*:?[*_]*\s*(?:[-*]\s+)?"
+    rf"\b(?:Depends on|Blocked by)[*_]*:?[*_]*\s*(?:[-*]\s+)?"
     rf"({_ISSUE_REF}(?:(?:\s*,?\s*(?:and|&)\s*|\s*,\s*|\s*\n\s*[-*]\s+){_ISSUE_REF})*)",
     re.IGNORECASE)
 _ISSUE_NUMBER = re.compile(r"#([0-9]+)")
@@ -48,18 +50,21 @@ _FILE_PATH_RE = re.compile(
     r"|Makefile|Dockerfile|Gemfile"
     r")(?::[0-9]+(?:-[0-9]+)?|#L[0-9]+(?:-L[0-9]+)?)?`")
 
+# Not inside a path or a name: `src/network.ts` is no network failure.
 _ENV_PATTERNS = re.compile(
-    r"\b(?:timed? ?out|rate[- ]limit(?:ed|ing)?|"
+    r"(?<![\w/.-])(?:timed? ?out|rate[- ]limit(?:ed|ing)?|"
     r"(?:HTTP(?:/[\d.]+)?|status(?: code)?|error)[: ]+(?:429|5\d\d)|"
     r"50[234] (?:Bad Gateway|Service|Gateway)|"
     r"network|ECONNRESET|ETIMEDOUT|TLS|DNS|registry unavailable|"
     r"runner lost|permission denied|resource not accessible|missing token|"
-    r"could not resolve host|service unavailable)\b",
+    r"could not resolve host|service unavailable)(?![\w/-]|\.\w)",
     re.IGNORECASE,
 )
 _PATCH_PATTERNS = re.compile(
     r"\b(?:AssertionError|FAILED|FAIL(?=:)|TypeError|SyntaxError|NameError|"
     r"ImportError|ModuleNotFoundError|lint:\s*[1-9]\d*|drift:\s*[1-9]\d*|"
+    r"FAIL(?= +\S*[/.])|[1-9]\d* failing|[1-9]\d* problems? \([1-9]|"
+    r"waiting for expect|error\[E\d+|\d+:\d+:? +error|"
     r"compile error|type error|error TS\d+|expected .+ got|exit code 1)\b",
     re.IGNORECASE,
 )
@@ -108,9 +113,10 @@ def check_profile(profile_path, skill_root=None):
 
 
 def parse_verdict(text):
-    head_m = _HEAD_SHA.search(text)
-    rev_m = _REV_VERDICT.search(text)
-    spec_hits = [m.group(1).lower() for m in _SPEC_VERDICT.finditer(text)]
+    header = _HEADER_END.split(text, maxsplit=1)[0]
+    head_m = _HEAD_SHA.search(header)
+    rev_m = _REV_VERDICT.search(header)
+    spec_hits = [m.group(1).lower() for m in _SPEC_VERDICT.finditer(header)]
     issues = []
     in_issues = False
     for line in text.splitlines():
@@ -181,7 +187,7 @@ def batch_plan(issues, priorities=(), max_items=3):
     def prio_key(issue):
         labels = [
             (lb.get("name") if isinstance(lb, dict) else str(lb)).lower()
-            for lb in issue.get("labels", [])
+            for lb in issue.get("labels") or []
         ]
         rank = min((prio_map.get(lb, len(prio_map)) for lb in labels), default=len(prio_map))
         return (rank, issue.get("number", 0))
@@ -318,7 +324,7 @@ def main(argv):
         except ValueError as err:
             print(f"{LABEL}: invalid JSON input: {err}")
             return 2
-        if not isinstance(issues, list):
+        if not isinstance(issues, list) or not all(isinstance(i, dict) for i in issues):
             print(f"{LABEL}: expected a JSON list of issues")
             return 2
         print(json.dumps(batch_plan(issues, priorities=priorities, max_items=max_items), indent=2))
