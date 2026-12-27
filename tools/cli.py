@@ -585,17 +585,18 @@ def read_execution(path):
     return (tokens, float(cost)), None
 
 
-def runner(binary, timeout=None):
+def runner(binary, timeout=None, errors=None):
     """A run(args, input=None, cwd=None) callable shelling out to
     `binary`, returning the CompletedProcess. A failed or missing binary
     raises CLI_FAILURES — the caller's concern, not this adapter's — as
     does one still running after `timeout` seconds (None: wait forever).
+    `errors` is how output that is not UTF-8 decodes (None: it raises).
     `input` is the child's stdin text and `cwd` its working directory;
     the defaults leave every earlier caller byte-for-byte unchanged."""
     def run(args, input=None, cwd=None):
         return subprocess.run([binary, *args], check=True,
                               capture_output=True, text=True,
-                              encoding="utf-8",
+                              encoding="utf-8", errors=errors,
                               timeout=timeout, input=input, cwd=cwd)
     return run
 
