@@ -5,23 +5,10 @@ decides when such a token is quoted rather than claimed, the local
 markdown link grammar every doc checker resolves links with, the
 run-directory layout, and where a factory tool finds the repo root.
 
-These primitives grew up inside gates.py because its detectors needed
-them first, but every dispatch-plane tool reads the same plane:
-assembler.py resolves breakdown rows, validator.py maps work orders to
-tracker issues, orientation_pack.py bundles cited ADRs, budget_guard.py
-and cost_report.py locate the repo — and each imported gates for the
-privilege, while label_sync.py carried its own repo_root copy. ADR-0037
-gives the plane's grammar one home; gates.py keeps only the detectors.
-
-parse_run (ADR-0039's amendment, ADR-0068) widens the walk from
-run_dirs/breakdown_files to the run-level artifacts several detectors
-independently re-read 3-4x per pass — still read-only, still no
-row/slice policy. Issue #442 wired gate detectors A, C, D, G, H and I
-onto it; `scannable` is the one addition that migration made: gates.py
-keeps `_scannable_files` (its OWN policy — which directories count as
-"scannable" is a gates.py detector choice, not run layout), and hands
-parse_run the already-selected path list to read once, alongside
-everything else this function already reads once.
+ADR-0037 gives that grammar one home, so no reader of the plane keeps its
+own copy. parse_run (ADR-0039's amendment, ADR-0068) widens the walk from
+run_dirs/breakdown_files to the run-level artifacts, read once each: still
+read-only, still no row or slice policy.
 """
 import os
 import re
@@ -683,22 +670,6 @@ def work_orders(root, files=None):
     return index, problems
 
 
-def mirror_map(root):
-    """{tracker issue number: WO token} from the breakdown rows. The
-    knowledge plane is authoritative and the mirror one-way (ADR-0032):
-    a row with no (tracker: #N) simply is not in any queue, and an issue
-    with no row is not a work order. Read from work_orders, so a
-    duplicated tracker maps to the row every other lookup resolves.
-
-    The one composition of the two names above that the tracker-facing
-    tools — the gate digest, the miner, the dashboard — all need, and
-    the reason ADR-0039 put the mirror grammar here in the first place:
-    it reads rows, and it names no gate."""
-    index, _ = work_orders(root)
-    return {number: row["wo"] for number, row in index["issue"].items()
-            if row["wo"]}
-
-
 # The ADR record (issue #747): which files in docs/adr are decision
 # records, what status each declares, and its standing. Six readers used
 # to answer these with three file globs and three status readers, so a
@@ -721,21 +692,6 @@ def adr_file_number(name):
         return None
     written = match.group("num")
     return f"{int(written):04d}", written
-
-
-def adr_digits(number, written):
-    """NUMBER's digits at the width WRITTEN (adr_file_number's `written`,
-    or a citation's digits) has, so a renumbered `ADR-027` stays 3-digit
-    (issue #860)."""
-    return f"{int(number):0{len(written)}d}"
-
-
-def adr_citation(number):
-    """A citation of ADR NUMBER at whatever width it is written, its
-    digits in group `num`: `ADR-027` and `ADR-0027` both cite 27. Only
-    the renumberer reads this; ADR_TOKEN stays the gates' 4-digit
-    grammar (#774, #821)."""
-    return re.compile(rf"\bADR-(?P<num>0*{int(number)})\b")
 
 
 # The status vocabulary (docs/adr/README.md), as a status head plus an

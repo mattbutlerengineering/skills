@@ -1,52 +1,31 @@
 #!/usr/bin/env python3
-"""cli: the shared adapter over an external CLI (ADR-0037).
+"""cli: the shared adapter over an external CLI and local files (ADR-0037).
 
-Two tools shell out to a binary and turn its failures into problem
-strings — label_sync.py (gh) and budget_guard.py (git) — and before this
-seam each carried a byte-identical copy of the failure tuple and the
-one-line detail formatter. Two adapters make the seam real: the failure
-vocabulary and its formatting live here once; each caller keeps its own
-port (gh_runner returns stdout, git_runner the CompletedProcess) and its
-own problem-string label. Tests inject a fake runner so they never touch
-a real CLI.
+A tool that shells out to a binary turns its failures into problem
+strings. The failure vocabulary (CLI_FAILURES) and its one-line form
+(detail) live here once; each caller keeps its own problem-string label.
+runner makes a stdout port over a binary, gh_runner is the one over gh,
+and tests inject a fake so they never touch a real CLI. gh_read is the
+whole gh read above it: run, catch, parse, shape-check, window, prefix.
 
-The harness-IO conventions live here for the same reason: child_env
-(nesting a harness under Claude Code), version (provenance probes),
-write_outputs (the $GITHUB_OUTPUT heredoc form assembler.py and
-cost_report.py both emit), read_event (the $GITHUB_EVENT_PATH read
-gates.py and assembler.py both make — ADR-0042), and read_execution (the
-claude-code-action execution file's spend record — issue #222), with
-prettier_json, the form a kept result event is written in (#832).
-decode_events and harness_run (ADR-0053) are the streaming half: the
-one JSON-lines decode every harness stream shares, and the
-spawn-watch-reap lifecycle of a `-p` harness child (own process group,
-drain-after-exit reader, unconditional group kill) that trigger_eval.py
-and charter_replay.py both run. harness_run is POSIX-only (select on
-pipes, os.killpg), the stance trigger_eval.py has always documented.
-report is the caller half of the problem-string contract — print the
-problems, print the `<label>: N problem(s)` summary with a computed
-count, return the exit code — retyped in ten mains before it moved here
-(ADR-0051). read_file is the guarded local-file read — unreadable,
-undecodable, unparsable, or the wrong top-level shape, each an
-unlabelled problem string where every reader had typed its own guard,
-and absence left to the caller (ADR-0075). runner takes an optional
-timeout and its run an optional stdin input, so a tool driving a
-recorder or a voice (launch_demo.py) needs no private runner.
+The harness half (ADR-0053): child_env nests a harness under Claude Code,
+version is a provenance probe, decode_events is the one JSON-lines decode
+every harness stream shares, and harness_run is the spawn-watch-reap
+lifecycle of a `-p` child (own process group, drain-after-exit reader,
+unconditional group kill). harness_run is POSIX-only (select on pipes,
+os.killpg).
 
-gh_runner, the stdout port over runner("gh"), lives beside runner for the
-same reason write_outputs moved here (ADR-0040): it had grown four real
-callers (label_sync, validator, gate_digest, sweeps), three of them
-importing it tool-to-tool from label_sync. gh_read is the whole gh read
-above it — run, catch, parse, shape-check, window, prefix — one call
-where fourteen sites each composed five undocumented facts by hand.
+report is the caller half of the problem-string contract: print the
+problems, print `<label>: N problem(s)` with a computed count, return the
+exit code (ADR-0051). read_file is the guarded local-file read (ADR-0075):
+unreadable, undecodable, unparsable, or the wrong top-level shape is an
+unlabelled problem string, and absence is left to the caller.
 """
 import codecs
 import contextlib
 import json
 import math
 import os
-import re
-import secrets
 import select
 import signal
 import subprocess
@@ -83,21 +62,12 @@ def child_env():
     return {k: v for k, v in os.environ.items() if k != "CLAUDECODE"}
 
 
-# The stderr tail a problem string keeps when its caller asks for one
-# (#939): a commit hook prints its complaint and then husky's one-liner,
-# a push its rejection above "failed to push some refs"; the last line
-# alone carried only the summary into the Conductor's stall asks.
-STDERR_TAIL = 3
-
-
-def detail(err, every_line=False, tail=1):
+def detail(err, every_line=False):
     """One-line detail for a failed CLI call's problem string: the
     command's own stderr when it ran, else the OS error (e.g. the binary
-    not installed). Its last line by default; its last `tail` non-blank
-    lines, each stripped and joined on " | ", for a command whose reason
-    sits above its last line (#939: a commit hook, a push); with
-    every_line, every line, for one like git merge whose reason sits
-    above "Aborting" (#726)."""
+    not installed). Its last line by default; with every_line, every
+    non-blank line, stripped and joined on " | ", for a command like git
+    merge whose reason sits above "Aborting" (#726)."""
     stderr = getattr(err, "stderr", None) or ""
     if isinstance(stderr, bytes):
         # subprocess.run attaches a timed-out child's output undecoded,
@@ -106,7 +76,7 @@ def detail(err, every_line=False, tail=1):
     lines = [line.strip() for line in stderr.splitlines() if line.strip()]
     if not lines:
         return str(err)
-    return " | ".join(lines if every_line else lines[-tail:])
+    return " | ".join(lines if every_line else lines[-1:])
 
 
 def report(label, problems, prefix="", suffix=""):
@@ -250,25 +220,6 @@ def harness_run(cmd, cwd, timeout, env=None, spawn=None):
         process.stdout.close()
 
 
-def _heredoc_delimiter(text):
-    """A delimiter `text` does not contain, randomised per call.
-
-    A delimiter derivable from the output key lets a value close its own
-    heredoc, after which the runner reads the rest of that value as
-    further assignments — so a value could set any output, including the
-    `dispatch` flag that decides whether an agent runs at all. GitHub's
-    multiline-output documentation calls for a random delimiter for this
-    reason. The loop is not defensive padding for an impossible state: it
-    is what makes "the body cannot contain the delimiter" true rather
-    than merely overwhelmingly likely, and a silent collision is exactly
-    the bug this exists to prevent.
-    """
-    while True:
-        delim = f"__EOF_{secrets.token_hex(16)}__"
-        if delim not in text:
-            return delim
-
-
 def write_atomic(path, text):
     """Replace PATH's contents with TEXT in one rename, so a concurrent
     reader sees the old file or the new one, never a truncated one, and
@@ -318,53 +269,6 @@ def append_line(path, line):
         handle.write(lead + line.encode("utf-8") + b"\n")
 
 
-def write_outputs(env, outputs):
-    """Append outputs to $GITHUB_OUTPUT for the workflow's downstream steps.
-    Multiline values (e.g. the assembler's prompt) use GitHub's heredoc
-    form. No GITHUB_OUTPUT (a hand or local run) is a silent no-op."""
-    path = env.get("GITHUB_OUTPUT")
-    if not path:
-        return
-    chunks = []
-    for key, value in outputs.items():
-        text = str(value)
-        if "\n" in text:
-            delim = _heredoc_delimiter(text)
-            chunks.append(f"{key}<<{delim}\n{text}\n{delim}")
-        else:
-            chunks.append(f"{key}={text}")
-    with open(path, "a", encoding="utf-8") as handle:
-        handle.write("\n".join(chunks) + "\n")
-
-
-def read_event(env):
-    """(the CI event payload, error) from $GITHUB_EVENT_PATH. (None, None)
-    when the environment carries no event path — absence is a fact, not an
-    error, and each caller judges it (detector B skips silently outside a
-    PR run; the assembler calls it a problem). An unreadable, unparsable,
-    or non-object payload is an error string the caller labels.
-
-    $FACTORY_EVENT_PATH, when set, wins: a step cannot overwrite the
-    runner's GITHUB_EVENT_PATH through $GITHUB_ENV (GitHub protects its
-    GITHUB_* defaults), so validator.yml's dispatch shims hand their
-    synthesized pull_request payload over under this name instead."""
-    name = ("FACTORY_EVENT_PATH" if env.get("FACTORY_EVENT_PATH")
-            else "GITHUB_EVENT_PATH")
-    path = env.get(name)
-    if not path:
-        return None, None
-    try:
-        event = json.loads(Path(path).read_text(encoding="utf-8"))
-    except (OSError, ValueError, RecursionError) as err:
-        # ValueError covers JSONDecodeError, UnicodeDecodeError and an
-        # integer past the digit limit; RecursionError deep nesting
-        # (ADR-0075's parse guard).
-        return None, f"cannot read {name} {path}: {err}"
-    if not isinstance(event, dict):
-        return None, f"{name} {path} is not a JSON object"
-    return event, None
-
-
 def read_file(path, shown, kind):
     """(value, problem) for one local file — the guarded read every
     reader of a repo file shares (ADR-0075). kind is what the caller
@@ -374,7 +278,7 @@ def read_file(path, shown, kind):
 
     (None, None) when no regular file is at path: absence is a fact, not
     an error, and each caller keeps its own meaning for it (a "missing"
-    problem, an empty result, a skip) — read_event's convention.
+    problem, an empty result, a skip).
     Otherwise exactly one of the pair is None: value is an instance of
     kind, or problem is one unlabelled string naming the file as
     `shown`, which the caller prefixes with its own label (ADR-0051):
@@ -419,172 +323,6 @@ def read_file(path, shown, kind):
     if kind is list and not isinstance(value, list):
         return None, f"{shown} is not a JSON array"
     return value, None
-
-
-# prettier's default printWidth: the line a one-line array must fit.
-PRETTIER_WIDTH = 80
-_EXPONENT = re.compile(r"e\+?(-?)0*(?=\d)")
-
-
-def prettier_json(value):
-    """value as the JSON text prettier leaves unchanged (#832): a
-    consumer's prettier check rewrote the Conductor's compact runs/*.json,
-    and would rewrite plain indent=2 too. Indent two, a trailing newline,
-    every non-empty object expanded (prettier keeps an object expanded
-    when it is written so), an array on one line when it fits, else one
-    item a line, or filled lines for numbers; exponents as prettier
-    prints them. A consumer whose printWidth is not 80 can still differ
-    on an array whose one-line form lands between the two widths."""
-    return _pretty(value, 0, 0, 0) + "\n"
-
-
-def _scalar(value):
-    text = json.dumps(value)
-    return _EXPONENT.sub(r"e\1", text) if isinstance(value, float) else text
-
-
-def _flat(value):
-    """value on one line, or None when it holds a non-empty object."""
-    if isinstance(value, dict):
-        return None if value else "{}"
-    if not isinstance(value, list):
-        return _scalar(value)
-    items = [_flat(item) for item in value]
-    return None if None in items else "[" + ", ".join(items) + "]"
-
-
-def _must_break(items):
-    """prettier's rule: two or more items, all arrays (or all objects),
-    each holding more than one entry."""
-    return len(items) > 1 and all(
-        isinstance(item, type(items[0])) and isinstance(item, (list, dict))
-        and len(item) > 1 for item in items)
-
-
-def _pretty(value, indent, column, tail):
-    """value starting at column, tail characters (a comma) after it."""
-    pad = " " * (indent + 2)
-    if isinstance(value, dict) and value:
-        last = len(value) - 1
-        lines = [pad + json.dumps(key) + ": "
-                 + _pretty(item, indent + 2,
-                           len(pad) + len(json.dumps(key)) + 2, n < last)
-                 + ("," if n < last else "")
-                 for n, (key, item) in enumerate(value.items())]
-        return "{\n" + "\n".join(lines) + "\n" + " " * indent + "}"
-    flat = _flat(value)
-    if not isinstance(value, list) or not value or (
-            flat is not None and not _must_break(value)
-            and column + len(flat) + tail <= PRETTIER_WIDTH):
-        return flat
-    last = len(value) - 1
-    if last and all(isinstance(item, (int, float))
-                    and not isinstance(item, bool) for item in value):
-        return "[\n" + _fill([_scalar(item) + ("," if n < last else "")
-                              for n, item in enumerate(value)], pad) \
-            + "\n" + " " * indent + "]"
-    lines = [pad + _pretty(item, indent + 2, len(pad), n < last)
-             + ("," if n < last else "") for n, item in enumerate(value)]
-    return "[\n" + "\n".join(lines) + "\n" + " " * indent + "]"
-
-
-def _fill(words, pad):
-    """prettier's fill: the next number joins the line while it fits."""
-    lines = [pad + words[0]]
-    for word in words[1:]:
-        if len(lines[-1]) + 1 + len(word) <= PRETTIER_WIDTH:
-            lines[-1] += " " + word
-        else:
-            lines.append(pad + word)
-    return "\n".join(lines)
-
-
-# The usage counts a result entry may carry; absent fields count zero
-# (the CLI omits cache fields on cache-less runs), present fields must be
-# non-negative integers.
-USAGE_TOKEN_FIELDS = ("input_tokens", "output_tokens",
-                      "cache_creation_input_tokens",
-                      "cache_read_input_tokens")
-# The same four counts as the headless CLI's per-model modelUsage spells
-# them. A budget stop (error_max_budget_usd) zeroes `usage` and carries
-# its counts only here (#725, observed 2026-10-11).
-MODEL_USAGE_TOKEN_FIELDS = ("inputTokens", "outputTokens",
-                            "cacheCreationInputTokens",
-                            "cacheReadInputTokens")
-
-
-def _model_usage_tokens(path, model_usage):
-    """(tokens, error): the sum of every model's MODEL_USAGE_TOKEN_FIELDS
-    in a result entry's modelUsage ({model: {field: count}})."""
-    if not isinstance(model_usage, dict) or not all(
-            isinstance(counts, dict) for counts in model_usage.values()):
-        return None, (f"execution file {path} result entry's modelUsage is"
-                      " not an object of objects")
-    tokens = 0
-    for model, counts in model_usage.items():
-        for field in MODEL_USAGE_TOKEN_FIELDS:
-            value = counts.get(field, 0)
-            if isinstance(value, bool) or not isinstance(value, int) \
-                    or value < 0:
-                return None, (f"execution file {path} modelUsage {model}"
-                              f" {field} {value!r} is not a non-negative"
-                              " integer")
-            tokens += value
-    return tokens, None
-
-
-def read_execution(path):
-    """((tokens, cost), error) from a claude-code-action execution file —
-    the harness's own record of what a dispatched run spent (issue #222).
-    The file is the action's execution log: a JSON array of turn records
-    whose final "result" entry carries total_cost_usd and the usage token
-    counts; tokens is their sum, or, when usage sums to zero, the sum of
-    modelUsage's per-model counts (a budget stop zeroes usage, #725). Any shape this cannot account for is
-    (None, error) — the caller (budget_guard record-run) refuses to write
-    rather than inventing a ledger row, the same fail-closed direction as
-    the ledger itself."""
-    # Hand-written rather than read_file (ADR-0075): an absent file is
-    # an OSError message here, where read_file gives (None, None), and
-    # the log may be an array or one object, so neither JSON kind fits.
-    try:
-        text = Path(path).read_text(encoding="utf-8")
-    except OSError as err:
-        return None, f"cannot read execution file {path}: {err}"
-    except UnicodeDecodeError as err:
-        return None, f"execution file {path} is not valid JSON: {err}"
-    try:
-        log = json.loads(text)
-    except (ValueError, RecursionError) as err:  # ADR-0075's parse guard
-        return None, f"execution file {path} is not valid JSON: {err}"
-    entries = log if isinstance(log, list) else [log]
-    results = [entry for entry in entries
-               if isinstance(entry, dict) and entry.get("type") == "result"]
-    if not results:
-        return None, f"execution file {path} has no result entry"
-    result = results[-1]
-    cost = result.get("total_cost_usd")
-    if isinstance(cost, bool) or not isinstance(cost, (int, float)) \
-            or not finite(cost) \
-            or cost < 0:
-        return None, (f"execution file {path} result entry's"
-                      f" total_cost_usd {cost!r} is not a non-negative"
-                      " number")
-    usage = result.get("usage", {})
-    if not isinstance(usage, dict):
-        return None, (f"execution file {path} result entry's usage is not"
-                      " an object")
-    tokens = 0
-    for field in USAGE_TOKEN_FIELDS:
-        value = usage.get(field, 0)
-        if isinstance(value, bool) or not isinstance(value, int) or value < 0:
-            return None, (f"execution file {path} usage {field} {value!r}"
-                          " is not a non-negative integer")
-        tokens += value
-    if tokens == 0 and "modelUsage" in result:
-        tokens, error = _model_usage_tokens(path, result["modelUsage"])
-        if error:
-            return None, error
-    return (tokens, float(cost)), None
 
 
 def runner(binary, timeout=None, errors=None):
@@ -636,19 +374,16 @@ def gh_read(args, operation, label=None, run=gh_runner, expect=list,
     problem string ("gh pr list", "gh api timeline for #12") — passed in,
     never derived from args, because the second is not derivable and
     deriving the rest would move strings the exact-string tests pin.
-    `label` is the caller's problem-string label ("asm", "gd", "V"), or
-    None for a reader whose own callers own the label (live_labels, used
-    with `L: ` and with `sweeps: `).
+    `label` is the caller's problem-string label, or None for a reader
+    whose own callers own the label.
 
     Answers GhResult(value, problems, truncated). `value` is the parsed
     JSON, or None when the read is unusable — a failed, missing, or
     rate-limited gh (CLI_FAILURES, caught here rather than at fourteen
     call sites), unreadable output, or the wrong top-level shape. A full
     window leaves the value usable and flips `truncated`: the seam states
-    the fact and the CALLER decides what it means — most report and
-    continue, work_queue and sweeps.live_issues refuse the value outright,
-    and sweeps.known_keys replaces the shared sentence through
-    `full_note` because truncation costs something different there."""
+    the fact and the CALLER decides what it means, and may replace the
+    shared sentence through `full_note`."""
     prefix = f"{label}: " if label else ""
     argv = list(args) if window is None else [*args, "--limit", str(window)]
     try:
@@ -694,62 +429,3 @@ def json_lines(text):
             yield lineno, None, str(err)
 
 
-def marked_issue(open_issues, marker):
-    """The lowest-numbered open issue whose body starts with `marker` —
-    how a scheduled writer finds the one issue it owns — or None."""
-    return next((entry["number"] for entry in
-                 sorted(open_issues, key=lambda e: e["number"])
-                 if (entry.get("body") or "").startswith(marker)), None)
-
-
-def upsert_pinned_issue(existing, title, body, label, run=gh_runner):
-    """(problems): create-or-update a writer's pinned issue. The edit path
-    re-pins and tolerates the refusal: re-pinning a pinned issue fails,
-    and gh gives no cheap way to tell that steady state from a real one,
-    so the retry exists for a human unpin to heal on the next run. The
-    create path's pin failure IS a problem: nothing else would retry an
-    issue born unpinned. The gate digest and the rejection miner share
-    it (they held two copies until the 2026-10-25 consolidation)."""
-    if existing is not None:
-        try:
-            run(["issue", "edit", str(existing), "--body", body])
-        except CLI_FAILURES as err:
-            return [f"{label}: gh issue edit {existing} failed:"
-                    f" {detail(err)}"]
-        try:
-            run(["issue", "pin", str(existing)])
-        except CLI_FAILURES:
-            pass
-        return []
-    try:
-        url = run(["issue", "create", "--title", title,
-                   "--body", body]).strip()
-    except CLI_FAILURES as err:
-        return [f"{label}: gh issue create failed: {detail(err)}"]
-    try:
-        run(["issue", "pin", url.rsplit("/", 1)[-1]])
-    except CLI_FAILURES as err:
-        return [f"{label}: gh issue pin failed: {detail(err)}"]
-    return []
-
-
-def label_names(payload):
-    """The label names on a gh label-carrying payload, in payload order.
-    Accepts both shapes gh answers with: an object carrying a `labels`
-    array (issue view, an issue-list entry) or the label array itself
-    (label list; label_sync.load_labels emits the same shape).
-
-    One deliberate strictness for every caller — the strictest all of
-    them tolerate: an entry that is not an object, or whose name is not
-    a non-empty string, contributes NO name. A nameless label cannot be
-    compared, added, or removed by name, and coercing it (to None or "")
-    smuggles a non-name into the caller's next comparison — the
-    validator's lifecycle transition carried exactly that hazard. A
-    missing or malformed `labels` key is an empty list for the same
-    reason."""
-    labels = payload.get("labels") if isinstance(payload, dict) else payload
-    if not isinstance(labels, list):
-        return []
-    return [entry["name"] for entry in labels
-            if isinstance(entry, dict)
-            and isinstance(entry.get("name"), str) and entry["name"]]

@@ -12,27 +12,21 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools"))
 
 from protocol import (RUN_ARTIFACTS, MAINTENANCE_STAGE_ARTIFACTS,  # noqa: E402
-                      STAGE_ARTIFACTS, breakdown_path, checkbox_progress, open_box,
+                      STAGE_ARTIFACTS, breakdown_path, checkbox_progress,
                       run_ref)
 
 MAINTENANCE = ROOT / "tests" / "fixtures" / "maintenance-orientation"
 
 
-class TestOpenBox(unittest.TestCase):
-    """open_box is checkbox_progress's grammar one line at a time
-    (#2367): the open boxes it finds are exactly the ones counted."""
-
-    def test_agrees_with_checkbox_progress_line_by_line(self):
+class TestCheckboxGrammar(unittest.TestCase):
+    def test_every_bullet_counts_and_a_glued_box_does_not(self):
         text = ("- [ ] open\n- [x] done\n  - [ ] nested\n* [X] star\n"
                 "- [ ]\n-[ ] glued\n- [ ]glued\n+ [ ] plus\n")
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "breakdown.md"
             path.write_text(text, encoding="utf-8")
             checked, total = checkbox_progress(path)
-        opened = [line for line in text.splitlines() if open_box(line)]
-        self.assertEqual(opened, ["- [ ] open", "  - [ ] nested", "- [ ]",
-                                  "+ [ ] plus"])
-        self.assertEqual(total - checked, len(opened))
+        self.assertEqual((checked, total), (2, 6))
 
 
 class TestCheckboxProgress(unittest.TestCase):
