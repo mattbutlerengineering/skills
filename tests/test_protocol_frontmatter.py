@@ -441,5 +441,33 @@ class TestOneFenceDefinition(unittest.TestCase):
                 self.assertEqual(fence_definitions(source), [])
 
 
+class TrailingCommentTest(unittest.TestCase):
+    def test_a_comment_ends_a_value_as_yaml_reads_it(self):
+        for written, value in (
+                ("architect # why", "architect"),
+                ("architect\t#\twhy", "architect"),
+                ("architect #", "architect"),
+                ("'a # b' # why", "a # b"),
+                ('"a \\" # b" # why', 'a \\" # b'),
+                ("'it''s # b'", "it''s # b"),
+                ("# still to decide", ""),
+                # Not comments, or not safe to cut.
+                ("#419", "#419"),
+                ("issue #61, then PR #70", "issue #61, then PR #70"),
+                ("https://x.test/a#b", "https://x.test/a#b"),
+                ('["a # b", "c"]', '["a # b", "c"]'),
+                ('"a # b', '"a # b'),
+                ('"a" and "b # c" d', '"a" and "b # c" d')):
+            with self.subTest(written=written):
+                text = f"---\nkey: {written}\nnext: x\n---\n"
+                self.assertEqual(parse_frontmatter(text), {"key": value, "next": "x"})
+                self.assertEqual(parse_frontmatter(text, raw=True)["key"], written)
+
+    def test_a_comment_in_a_block_is_text_and_in_a_map_is_not(self):
+        self.assertEqual(
+            parse_frontmatter("---\na: |\n  one # kept\nb: # note\n  k: v # note\nc: | # odd\n---\n"),
+            {"a": "one # kept", "b": {"k": "v"}, "c": "| # odd"})
+
+
 if __name__ == "__main__":
     unittest.main()
