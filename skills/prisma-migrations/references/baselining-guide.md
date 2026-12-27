@@ -59,7 +59,7 @@ npx prisma migrate resolve --applied <migration_name>
 Example:
 
 ```bash
-npx prisma migrate resolve --applied 20240115120000_initial_baseline
+npx prisma migrate resolve --applied 0_initial_baseline
 ```
 
 This adds a record to `_prisma_migrations` without running the SQL.
@@ -116,7 +116,7 @@ git commit -m "chore: add baseline migration"
 git push
 
 # 6. Mark as applied on production (via CI/CD or manually)
-DATABASE_URL="production_url" npx prisma migrate resolve --applied 20240115120000_initial_baseline
+DATABASE_URL="production_url" npx prisma migrate resolve --applied 0_initial_baseline
 
 # 7. Verify
 DATABASE_URL="production_url" npx prisma migrate status
@@ -129,10 +129,10 @@ If you have staging and production with the same schema:
 
 ```bash
 # Mark as applied on staging
-DATABASE_URL="staging_url" npx prisma migrate resolve --applied 20240115120000_initial_baseline
+DATABASE_URL="staging_url" npx prisma migrate resolve --applied 0_initial_baseline
 
 # Mark as applied on production
-DATABASE_URL="production_url" npx prisma migrate resolve --applied 20240115120000_initial_baseline
+DATABASE_URL="production_url" npx prisma migrate resolve --applied 0_initial_baseline
 ```
 
 ## Handling Schema Differences
@@ -154,35 +154,38 @@ Create the baseline, then selectively mark as applied:
 
 ```bash
 # If staging matches the baseline perfectly
-DATABASE_URL="staging_url" npx prisma migrate resolve --applied 20240115120000_initial_baseline
+DATABASE_URL="staging_url" npx prisma migrate resolve --applied 0_initial_baseline
 
 # If production needs manual intervention first
 psql "production_url" -c "ALTER TABLE users ADD COLUMN IF NOT EXISTS email_verified boolean;"
-DATABASE_URL="production_url" npx prisma migrate resolve --applied 20240115120000_initial_baseline
+DATABASE_URL="production_url" npx prisma migrate resolve --applied 0_initial_baseline
 ```
 
-## Baselining with Existing `_prisma_migrations` Table
+## Replacing an Existing History
 
-If you've previously used Prisma Migrate and need to re-baseline:
-
-### Clear Migration History (Careful!)
+To replace a long history with one migration, first check that every
+environment has applied all of it (`npx prisma migrate status`) and that
+`schema.prisma` matches it. Then swap the files and mark the new
+migration as applied:
 
 ```bash
-# Only if you're sure you want to start fresh
-psql "$DATABASE_URL" -c "DELETE FROM _prisma_migrations;"
+# The old files stay in git history
+git rm -r prisma/migrations/[0-9]*
+mkdir -p prisma/migrations/000000000000_squashed_migrations
+npx prisma migrate diff --from-empty \
+  --to-schema-datamodel prisma/schema.prisma \
+  --script > prisma/migrations/000000000000_squashed_migrations/migration.sql
+# Prisma 7: --to-schema prisma/schema.prisma
+
+# On each database that applied the old migrations
+npx prisma migrate resolve --applied 000000000000_squashed_migrations
 ```
 
-Then follow the standard baselining process.
-
-### Or Resolve Existing Migrations
-
-```bash
-# Mark old migrations as rolled back
-npx prisma migrate resolve --rolled-back old_migration_name
-
-# Then resolve new baseline as applied
-npx prisma migrate resolve --applied new_baseline_name
-```
+SQL you added to old migrations by hand (views, triggers, data changes)
+is not in the schema, so copy what a new database needs into the new
+file. Leave the old rows in `_prisma_migrations` alone: they are the
+record of what ran. They cannot be marked as rolled back either; Prisma
+allows that only for a failed migration (P3012).
 
 ## Troubleshooting Baselining
 
@@ -195,7 +198,7 @@ The migration name must match exactly:
 ls prisma/migrations/
 
 # Use the full directory name (without the path)
-npx prisma migrate resolve --applied 20240115120000_initial_baseline
+npx prisma migrate resolve --applied 0_initial_baseline
 ```
 
 ### Schema Drift After Baselining

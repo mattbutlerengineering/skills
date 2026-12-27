@@ -351,12 +351,17 @@ npx prisma migrate dev --create-only --name rollback_add_feature
 npx prisma migrate deploy
 ```
 
-### 3. Mark as Rolled Back
+### 3. Resolve a Failed Migration
 
-If a migration was partially applied and you've manually fixed it:
+Only for a migration that failed part-way. Which command depends on what
+you did by hand:
 
 ```bash
+# You undid the part that ran: the next deploy runs it again
 npx prisma migrate resolve --rolled-back 20240101_add_feature
+
+# You finished the rest: no deploy runs it again
+npx prisma migrate resolve --applied 20240101_add_feature
 ```
 
 ## Secrets Management

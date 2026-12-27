@@ -1,5 +1,6 @@
 """Unit tests for tools/prisma_inspect.py."""
 import json
+import re
 import subprocess
 import sys
 import tempfile
@@ -220,6 +221,25 @@ class TestPrismaInspect(unittest.TestCase):
         self.assertTrue(problems[0].startswith(
             "prisma-inspect: cannot compare migrations with no-such-ref: "), problems)
         self.assertEqual(prisma_inspect.inspect(root)[1], [])
+
+
+class TestBaseliningGuide(unittest.TestCase):
+    """The guide's commands are pasted against production databases."""
+
+    def setUp(self):
+        self.text = (Path(__file__).resolve().parent.parent / "skills"
+                     / "prisma-migrations" / "references"
+                     / "baselining-guide.md").read_text(encoding="utf-8")
+
+    def test_every_migration_marked_applied_is_one_the_guide_creates(self):
+        made = set(re.findall(r"mkdir -p prisma/migrations/(\S+)", self.text))
+        marked = set(re.findall(r"resolve --applied (\w+)", self.text))
+        self.assertTrue(marked)
+        self.assertEqual(marked - made, set())
+
+    def test_no_successful_migration_is_marked_rolled_back(self):
+        # Prisma refuses with P3012: only a failed one can be.
+        self.assertNotIn("--rolled-back", self.text)
 
 
 if __name__ == "__main__":
