@@ -30,13 +30,11 @@ _CODE_SUFFIXES = _UI_SUFFIXES | {".ts", ".js", ".mjs", ".cjs"}
 _I18N_SUFFIXES = {".json", ".po", ".arb", ".strings"}
 
 _OUTLINE_NONE = re.compile(r"outline\s*:\s*(?:none|0)\b", re.IGNORECASE)
-_CLICK_ON_NON_INTERACTIVE = re.compile(r"<(?:div|span)\b[^>]*\bon[Cc]lick\s*=[^>]*>", re.DOTALL)
+# An unterminated tag is given up after this many characters.
+_TAG_LIMIT = 5000
+_TAG_OPEN = re.compile(r"<(div|span|button|img|input|meta)(?=[\s/>])", re.IGNORECASE)
 _POS_TABINDEX = re.compile(r"\btab[Ii]ndex\s*=\s*(?:\{\s*[1-9]\d*\s*\}|[\"'][1-9]\d*[\"'])")
-_VIEWPORT_LOCK = re.compile(r"<meta\b[^>]*name=[\"']viewport[\"'][^>]*>", re.IGNORECASE)
 _ASSERTIVE = re.compile(r"""aria-live\s*=\s*["']assertive["']|role\s*=\s*["']alert["']""", re.IGNORECASE)
-_SUBMIT_DISABLED = re.compile(r"<button\b[^>]*type=[\"']submit[\"'][^>]*\bdisabled\b[^>]*>", re.IGNORECASE)
-_IMG_TAG = re.compile(r"<img\b[^>]*>", re.IGNORECASE | re.DOTALL)
-_INPUT_TAG = re.compile(r"<input\b[^>]*>", re.IGNORECASE | re.DOTALL)
 _CSS_BLOCK = re.compile(r"([^{}]+)\{([^{}]+)\}")
 _FIXED_H_OVERFLOW = re.compile(r"\bheight\s*:\s*\d+(?:px|rem|em)\b", re.IGNORECASE)
 _OVERFLOW_HIDDEN = re.compile(r"\boverflow(?:-[xy])?\s*:\s*hidden\b", re.IGNORECASE)
@@ -87,6 +85,42 @@ _BACKTICK_PATH_RE = re.compile(r"`([A-Za-z0-9_./-]+\.[A-Za-z0-9]+)`")
 _DATED_RE = re.compile(r"\b\d{4}-\d{2}-\d{2}\b")
 
 
+def _tags(text):
+    """Yield (offset, name, tag, attrs) for each opening tag the polish rules
+    read. TAG is the source text; ATTRS is the tag with every quoted value
+    and `{...}` expression blanked, so an attribute name is matched as one.
+    The tag ends at the first `>` outside both: a JSX arrow function
+    (`onClick={() => go()}`) or a quoted `a > b` does not end it."""
+    for m in _TAG_OPEN.finditer(text):
+        attrs, quote, depth, end = [], "", 0, None
+        for i in range(m.end(), min(len(text), m.end() + _TAG_LIMIT)):
+            ch = text[i]
+            if quote:
+                if ch == quote:
+                    quote = ""
+            elif ch in "\"'" or (ch == "`" and depth):
+                quote = ch
+            elif ch == "{":
+                depth += 1
+            elif ch == "}":
+                depth = max(depth - 1, 0)
+            elif not depth:
+                attrs.append(ch)
+                if ch == ">":
+                    end = i + 1
+                    break
+        if end is not None:
+            yield m.start(), m.group(1).lower(), text[m.start():end], "".join(attrs)
+
+
+def _has_attr(attrs, names):
+    return re.search(rf"(?<![\w-])(?:{names})(?=[\s=/>])", attrs, re.IGNORECASE) is not None
+
+
+def _missing_paths(root, extra_paths):
+    return [p for p in extra_paths if not (Path(root) / p).exists()]
+
+
 def _line_of(text, offset):
     return text.count("\n", 0, offset) + 1
 
@@ -131,41 +165,45 @@ def scan_polish(root, paths):
                                  "rule": "outline-removed", "wcag": "2.4.7",
                                  "detail": "outline removed without :focus-visible"})
         if not is_css:
-            for m in _CLICK_ON_NON_INTERACTIVE.finditer(text):
-                tag = m.group(0)
-                if not re.search(r"\b(?:role|tab[Ii]ndex|onKey(?:Down|Up|Press))\s*=", tag):
-                    findings.append({"file": rel, "line": _line_of(text, m.start()),
-                                     "rule": "clickable-non-interactive", "wcag": "2.1.1",
-                                     "detail": "click handler on div/span without role, tabindex, or key handler"})
             for m in _POS_TABINDEX.finditer(text):
                 findings.append({"file": rel, "line": _line_of(text, m.start()),
                                  "rule": "positive-tabindex", "wcag": "2.4.3",
                                  "detail": f"positive tabindex disrupts focus order: {m.group(0)}"})
-            for m in _VIEWPORT_LOCK.finditer(text):
-                if re.search(r"maximum-scale\s*=\s*1(?:\.0)?\b|user-scalable\s*=\s*no\b", m.group(0), re.I):
-                    findings.append({"file": rel, "line": _line_of(text, m.start()),
-                                     "rule": "viewport-zoom-locked", "wcag": "1.4.4",
-                                     "detail": "viewport disables pinch zoom"})
             for m in _ASSERTIVE.finditer(text):
                 findings.append({"file": rel, "line": _line_of(text, m.start()),
                                  "rule": "assertive-live-region", "wcag": "4.1.3",
                                  "detail": "verify assertive live region / alert is truly urgent"})
-            for m in _SUBMIT_DISABLED.finditer(text):
-                findings.append({"file": rel, "line": _line_of(text, m.start()),
-                                 "rule": "disabled-submit", "wcag": "3.3.1",
-                                 "detail": "disabled submit button hides validation feedback"})
-            for m in _IMG_TAG.finditer(text):
-                if not re.search(r"\balt\s*=", m.group(0), re.I):
-                    findings.append({"file": rel, "line": _line_of(text, m.start()),
-                                     "rule": "img-missing-alt", "wcag": "1.1.1",
-                                     "detail": "<img> element lacks alt attribute"})
-            for m in _INPUT_TAG.finditer(text):
-                tag = m.group(0)
-                if re.search(r"\bplaceholder\s*=", tag, re.I) and not re.search(
-                        r"\b(?:aria-label|aria-labelledby|id)\s*=", tag, re.I):
-                    findings.append({"file": rel, "line": _line_of(text, m.start()),
-                                     "rule": "placeholder-only-input", "wcag": "3.3.2",
-                                     "detail": "<input> uses placeholder without label/id/aria-label"})
+            for offset, name, tag, attrs in _tags(text):
+                line = _line_of(text, offset)
+                if name in ("div", "span"):
+                    if (_has_attr(attrs, "onclick") and not _has_attr(
+                            attrs, "role|tabindex|onkeydown|onkeyup|onkeypress")):
+                        findings.append({"file": rel, "line": line,
+                                         "rule": "clickable-non-interactive", "wcag": "2.1.1",
+                                         "detail": "click handler on div/span without role, tabindex, or key handler"})
+                elif name == "meta":
+                    if (re.search(r"name=[\"']viewport[\"']", tag, re.I) and re.search(
+                            r"maximum-scale\s*=\s*1(?:\.0)?\b|user-scalable\s*=\s*no\b", tag, re.I)):
+                        findings.append({"file": rel, "line": line,
+                                         "rule": "viewport-zoom-locked", "wcag": "1.4.4",
+                                         "detail": "viewport disables pinch zoom"})
+                elif name == "button":
+                    if (re.search(r"type=[\"']submit[\"']", tag, re.I)
+                            and _has_attr(attrs, ":?disabled")):
+                        findings.append({"file": rel, "line": line,
+                                         "rule": "disabled-submit", "wcag": "3.3.1",
+                                         "detail": "disabled submit button hides validation feedback"})
+                elif name == "img":
+                    if not _has_attr(attrs, "(?:v-bind)?:?alt"):
+                        findings.append({"file": rel, "line": line,
+                                         "rule": "img-missing-alt", "wcag": "1.1.1",
+                                         "detail": "<img> element lacks alt attribute"})
+                elif name == "input":
+                    if (_has_attr(attrs, "(?:v-bind)?:?placeholder") and not _has_attr(
+                            attrs, "(?:v-bind)?:?(?:aria-label|aria-labelledby|id)")):
+                        findings.append({"file": rel, "line": line,
+                                         "rule": "placeholder-only-input", "wcag": "3.3.2",
+                                         "detail": "<input> uses placeholder without label/id/aria-label"})
         if is_css or "<style" in text.lower():
             for m in _CSS_BLOCK.finditer(text):
                 sel, body = m.group(1).strip(), m.group(2)
@@ -373,6 +411,13 @@ def main(argv):
     extra = args[1:] if len(args) > 1 else []
     if not Path(root).is_dir():
         print(f"{LABEL}: {root} is not a directory")
+        return 2
+    missing = _missing_paths(root, extra)
+    if glossary is not None and not Path(glossary).is_file():
+        missing.append(glossary)
+    if missing:
+        for path in missing:
+            print(f"{LABEL}: {path} does not exist")
         return 2
     if mode == "polish":
         findings = scan_polish(root, extra)
