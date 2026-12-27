@@ -171,14 +171,15 @@ migration as applied:
 ```bash
 # The old files stay in git history
 git rm -r prisma/migrations/[0-9]*
-mkdir -p prisma/migrations/000000000000_squashed_migrations
+mkdir -p prisma/migrations/000000000000_squashed_baseline
 npx prisma migrate diff --from-empty \
   --to-schema-datamodel prisma/schema.prisma \
-  --script > prisma/migrations/000000000000_squashed_migrations/migration.sql
+  --script > prisma/migrations/000000000000_squashed_baseline/migration.sql
 # Prisma 7: --to-schema prisma/schema.prisma
 
-# On each database that applied the old migrations
-npx prisma migrate resolve --applied 000000000000_squashed_migrations
+# On each database that applied the old migrations, before the next
+# `migrate deploy` reaches it (a deploy first fails: the tables exist)
+npx prisma migrate resolve --applied 000000000000_squashed_baseline
 ```
 
 SQL you added to old migrations by hand (views, triggers, data changes)

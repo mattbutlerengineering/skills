@@ -264,6 +264,11 @@ class TestBaseliningGuide(unittest.TestCase):
         self.assertTrue(marked)
         self.assertEqual(marked - made, set())
 
+    def test_the_ci_job_finds_every_migration_the_guide_creates(self):
+        # The job picks its migration with `ls ... | grep baseline`.
+        for name in re.findall(r"mkdir -p prisma/migrations/(\S+)", self.text):
+            self.assertIn("baseline", name)
+
     def test_no_successful_migration_is_marked_rolled_back(self):
         # Prisma refuses with P3012: only a failed one can be.
         self.assertNotIn("--rolled-back", self.text)
