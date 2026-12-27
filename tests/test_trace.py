@@ -589,6 +589,29 @@ class TestFileView(Repo):
         self.assertIn("ADR-0006 accepted: Links (it names the file)",
                       self.trace("src/cache.py")[1])
 
+    def test_a_link_names_the_file_it_resolves_to(self):
+        for folder in (".", "docs", "docs/adr"):
+            write(self.root / folder / "README.md", "# R\n")
+        for number, target in ((6, "README.md"), (7, "../README.md"),
+                               (8, "../../README.md#top")):
+            write(self.root / "docs" / "adr" / f"000{number}-l.md",
+                  adr("accepted", "2026-01-08", "L").replace(
+                      "Body.", f"See [it]({target})."))
+        for key, number in (("docs/adr/README.md", 6),
+                            ("docs/README.md", 7), ("README.md", 8)):
+            with self.subTest(key=key):
+                _, out = self.trace(key)
+                self.assertEqual(
+                    [n for n in (6, 7, 8) if f"ADR-000{n} " in out],
+                    [number])
+
+    def test_a_key_that_is_not_utf8_is_one_problem_line(self):
+        code, out = self.trace("caf\udce9.txt")
+        self.assertEqual((code, out.encode("utf-8").decode()), (
+            1, "trace: caf\ufffd.txt is not a run ref, typed id, issue"
+            " number (#N), docs/kb/ page or file git knows\n"
+            "trace: 1 problem(s)\n"))
+
     def test_a_shared_name_does_not_link_an_adr(self):
         write(self.root / "lib" / "cache.py", "")
         commit(self.root, "2026-01-08T10:00:00+00:00", "second cache.py")
