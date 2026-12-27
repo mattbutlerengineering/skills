@@ -1,7 +1,7 @@
 ---
 summary: knip on a real TS repo flagged 83 items, 8% false and ~6% removable; a name-based Python sweep here found 0 orphans. Declined as tool and gate (#2446).
 sources: tools/lint.py#CHECKERS, tools/one_owner.py#groups, docs/on-demand-tools.md, docs/adr/0135-project-goal-and-prioritization.md
-verified: efd414ab
+verified: 5ebe36c6
 related: verification-survey-2026-12
 checked-against: knip 6.55.0 with zero config on a depth-1 clone of eat-sheet.com at 7853f09 (pnpm install, 442 tracked files, every item checked by hand); a throwaway reference sweep over this repo's 1844 tracked files at 1520344; not a repo with a knip config
 ---
@@ -52,9 +52,17 @@ tools, tests-only tools or assets. Its only hits were 4 point-in-time
 caught, so the zero is not a dead sweep. It cannot see an unused
 function, only an unreferenced file.
 
-Overlap: `tools/lint.py` (`named_files`), `kb.py drift` and gates
-detector C already catch the opposite direction, a dangling reference.
-The orphan direction is the only gap, and it measured empty.
+A throwaway function-level pass on 2026-12-27 filled that gap once: a
+reachability walk over every top-level name in `tools/*.py`, with tests
+not counted as callers. ADR-0145 had deleted the callers of 12 helpers,
+which with their private parts came to about 350 lines that only tests
+kept alive; they were removed. Three names it still reports are contracts
+that tests pin on purpose (`fast_path.gate_globs`,
+`protocol.STAGE_STATES`, `protocol.RETRO_POPULATION_FIELDS`). Worth
+repeating by hand after a large removal, not as a gate.
+
+Overlap: `tools/lint.py` (`named_files`) and `kb.py drift` already catch
+the opposite direction, a dangling reference.
 `one_owner.py` is blind to `tests/`; the sweep did not change that.
 
 ## If this is ever built
@@ -63,8 +71,6 @@ The orphan direction is the only gap, and it measured empty.
   (false positives would colour main red).
 - Allowlist: a marker beside the entry point, in the `# one-owner:` style
   (reason required), with `docs/research/` exempt by directory.
-- Payload: a root tool is mirrored only if `factory_init.MIRRORS` lists
-  it, which needs `update-manifest`; keep it root-only to avoid that.
 - For a stamped TS repo, knip belongs in `skills/lean`'s sweep as a hint
   to run with a config that lists hook commands, `scripts/` and dynamic
   `require` paths as entries. Not a factory gate.

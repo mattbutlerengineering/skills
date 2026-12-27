@@ -13,7 +13,7 @@ from knowledge_plane import (ADR_TOKEN, CLOSES_TOKEN, FIELD_LIMIT,
                              active_runs,
                              PRD_TOKEN, ROW, WO_TOKEN, Fence,
                              breakdown_files, breakdown_rows, fenced,
-                             local_link_targets, mirror_map, parse_row,
+                             local_link_targets, parse_row,
                              parse_run, repo_path, repo_root, resolve_link,
                              run_dirs,
                              sanitize, unfenced)
@@ -584,52 +584,6 @@ class TestParseRun(unittest.TestCase):
             adr_names = {path.name for path, _ in parsed["adr_files"]}
             self.assertEqual(adr_names, {"0001-spine.md"})
             self.assertIsNotNone(parsed["adr_readme"])
-
-
-class TestMirrorMap(unittest.TestCase):
-    """The tracker mirror map, asserted at the seam that owns the rest of
-    the mirror grammar. It is built from two knowledge-plane names —
-    breakdown_files and breakdown_rows — and names no
-    gate, which is why it lives here rather than in the digest that
-    happened to need it first.
-
-    ADR-0032: the row is authoritative and the mirror one-way, so the
-    map's two absences are its contract, not its edge cases."""
-
-    BREAKDOWN = (
-        "# Breakdown\n"
-        "\n"
-        "- [ ] **WO-0018** mirrored — size:S, blocked by: —"
-        " (PRD-0001 §User stories) (tracker: #123)\n"
-        "- [x] **WO-0010** also mirrored — size:S, blocked by: —"
-        " (PRD-0001 §Solution) (tracker: #131)\n"
-        "- [ ] **WO-0007** a row with no tracker reference"
-        " (PRD-0001 §Solution)\n"
-    )
-
-    def mapping(self, tmp):
-        root = Path(tmp)
-        (root / "docs/features/demo").mkdir(parents=True)
-        (root / "docs/features/demo/breakdown.md").write_text(
-            self.BREAKDOWN, encoding="utf-8")
-        return mirror_map(root)
-
-    def test_a_row_carrying_both_maps_its_issue_to_its_work_order(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            self.assertEqual(self.mapping(tmp),
-                             {123: "WO-0018", 131: "WO-0010"})
-
-    def test_a_row_with_no_tracker_reference_is_in_no_queue(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            self.assertNotIn("WO-0007", self.mapping(tmp).values())
-
-    def test_an_issue_with_no_row_is_not_a_work_order(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            self.assertNotIn(999, self.mapping(tmp))
-
-    def test_a_tree_with_no_breakdown_mirrors_nothing(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            self.assertEqual(mirror_map(Path(tmp)), {})
 
 
 class TestRepoRoot(unittest.TestCase):
