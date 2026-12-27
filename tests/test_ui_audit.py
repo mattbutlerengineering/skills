@@ -68,6 +68,43 @@ class TestUiAudit(unittest.TestCase):
                              "generic-label", "ternary-plural"):
                 self.assertIn(expected, rules)
 
+    def _polish_rules(self, name, text):
+        with tempfile.TemporaryDirectory() as tmp:
+            write(Path(tmp) / name, text)
+            return [(f["line"], f["rule"]) for f in ui_audit.scan_polish(tmp, [])]
+
+    def test_polish_reads_past_an_arrow_function_or_quoted_gt(self):
+        self.assertEqual(self._polish_rules("ok.tsx", (
+            '<div onClick={() => go()} role="button" tabIndex={0}>x</div>\n'
+            '<img onLoad={() => done({a: "}"})} alt="A chart" />\n'
+            '<input placeholder="Name" onChange={e => set(e)} aria-label="Name" />\n'
+            '<button type="submit" className="disabled:opacity-50" aria-disabled={x}>Go</button>\n'
+            '<span title="a > b" role="button" onclick="go()">y</span>\n')), [])
+        self.assertEqual(self._polish_rules("bad.tsx", (
+            '<div onMouseEnter={() => hi()}\n  onClick={go}>x</div>\n'
+            '<img data-alt="x" src={a > b ? c : d} />\n'
+            '<input onChange={e => set(e)} placeholder="Name" />\n'
+            '<button onClick={() => go()} type="submit" disabled={busy}>Go</button>\n')),
+            [(1, "clickable-non-interactive"), (3, "img-missing-alt"),
+             (4, "placeholder-only-input"), (5, "disabled-submit")])
+
+    def test_polish_accepts_vue_bound_attributes(self):
+        self.assertEqual(self._polish_rules("a.vue", (
+            '<img :alt="label" src="a.png">\n<img v-bind:alt="label" src="a.png">\n'
+            '<input :placeholder="p" :id="x">\n')), [])
+
+    def test_a_missing_path_is_an_error_not_a_clean_scan(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for mode in ("polish", "patterns", "writing"):
+                with self.subTest(mode=mode):
+                    self.assertEqual(
+                        cli_contract.capture(ui_audit.main, ["--mode", mode, tmp, "srcc"]),
+                        (2, "ui-audit: srcc does not exist\n"))
+            self.assertEqual(
+                cli_contract.capture(ui_audit.main,
+                                     ["--mode", "writing", tmp, "--glossary", "no.md"]),
+                (2, "ui-audit: no.md does not exist\n"))
+
     def test_bad_usage_exits_2(self):
         code, out = cli_contract.capture(ui_audit.main, [])
         self.assertEqual(code, 2)
