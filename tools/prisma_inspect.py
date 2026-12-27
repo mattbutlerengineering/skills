@@ -103,27 +103,31 @@ def inspect(root, diff_base=None, git=None):
                     f"{LABEL}: {info['migrations_dir']}/{child.name}: directory name must match YYYYMMDDHHMMSS_snake_case"
                 )
     try:
-        status = git(["-C", str(root), "status", "--porcelain"]).stdout
-        for line in status.splitlines():
-            if len(line) < 4:
-                continue
-            code, rel = line[:2], line[3:].strip()
-            if rel.endswith("migration.sql"):
-                if "??" in code:
-                    problems.append(f"{LABEL}: untracked migration file {rel}")
-                elif "M" in code:
-                    problems.append(f"{LABEL}: committed migration file {rel} has local modifications (never edit applied migrations)")
-        if diff_base:
-            mod = git(["-C", str(root), "diff", "--diff-filter=M", "--name-only",
-                       f"{diff_base}...HEAD"]).stdout
-            for rel in mod.splitlines():
-                rel = rel.strip()
-                if rel.endswith("migration.sql"):
-                    problems.append(
-                        f"{LABEL}: committed migration {rel} modified relative to {diff_base} (add a new migration instead)"
-                    )
+        # -uall: a new migration is a new directory, which git otherwise
+        # collapses to `dir/`; -z: no quoting of non-ASCII or spaced names.
+        status = git(["-C", str(root), "status", "--porcelain", "-z", "-uall",
+                      "--no-renames"]).stdout
     except cli.CLI_FAILURES:
-        pass
+        status = ""  # not a git repo: the filesystem checks still apply
+    for entry in status.split("\0"):
+        code, rel = entry[:2], entry[3:]
+        if rel.endswith("migration.sql"):
+            if code == "??":
+                problems.append(f"{LABEL}: untracked migration file {rel}")
+            elif "M" in code:
+                problems.append(f"{LABEL}: committed migration file {rel} has local modifications (never edit applied migrations)")
+    if diff_base:
+        try:
+            mod = git(["-C", str(root), "diff", "--diff-filter=M", "--name-only", "-z",
+                       f"{diff_base}...HEAD"]).stdout
+        except cli.CLI_FAILURES as err:
+            mod = ""
+            problems.append(f"{LABEL}: cannot compare migrations with {diff_base}: {cli.detail(err)}")
+        for rel in mod.split("\0"):
+            if rel.endswith("migration.sql"):
+                problems.append(
+                    f"{LABEL}: committed migration {rel} modified relative to {diff_base} (add a new migration instead)"
+                )
     wf_dir = root / ".github" / "workflows"
     if wf_dir.is_dir():
         for wf in sorted(wf_dir.glob("*.y*ml")):
