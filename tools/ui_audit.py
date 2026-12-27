@@ -82,16 +82,23 @@ _CONCAT_COUNT_RE = re.compile(r"""["']\s*\+\s*\w*count\w*\s*\+\s*["']""", re.IGN
 # Not after `:`, where Vue holds an expression rather than copy.
 _ATTR_STR_RE = re.compile(
     r"""(?<![\w:])(aria-label|placeholder|title|alt)\s*=\s*\{?\s*(?:"([^"]+)"|'([^']+)')""", re.IGNORECASE)
-_TEMPLATE_CODE = re.compile(r"\{\{|\{%|<%|\$\{")
+# Code inside a string of copy: a template value, or the script around a
+# string of markup (`title="' + name + '"`). Unclosed, it runs to the end.
+_CODE_IN_COPY = re.compile(
+    r"""\{\{(?:.*?\}\}|.*)|\{%(?:.*?%\}|.*)|<%(?:.*?%>|.*)|\$\{(?:[^{}]*\}|.*)"""
+    r"""|(['"])\s*\+(?:.*?\+\s*\1|.*)|(['"])\s*,\s*[\w.()]+\s*,\s*\2""", re.DOTALL)
 _LABEL_OPEN = re.compile(r"<(button|a|h[1-6])(?=[\s/>])", re.IGNORECASE)
-_COMMENT_RE = re.compile(r"<!--.*?-->|(?:^|(?<=[\s{;}]))/\*.*?\*/|^[ \t]*//[^\n]*", re.DOTALL | re.MULTILINE)
+# `/*` opens a comment only at the start of a line, statement or block: one
+# later in a line may be in a string (`'GET /*'`).
+_COMMENT_RE = re.compile(r"<!--.*?-->|(^|[{;}])(?:[ \t]*/\*.*?\*/)+|^[ \t]*//[^\n]*", re.DOTALL | re.MULTILINE)
 _BACKTICK_PATH_RE = re.compile(r"`([A-Za-z0-9_./-]+\.[A-Za-z0-9]+)`")
 _DATED_RE = re.compile(r"\b\d{4}-\d{2}-\d{2}\b")
 
 
 def _without_comments(text):
     """TEXT with each comment blanked, its line breaks kept."""
-    return _COMMENT_RE.sub(lambda m: re.sub(r"[^\n]", " ", m[0]), text)
+    return _COMMENT_RE.sub(
+        lambda m: (m[1] or "") + re.sub(r"[^\n]", " ", m[0][len(m[1] or ""):]), text)
 
 
 def _tags(text, opens=_TAG_OPEN):
@@ -110,6 +117,8 @@ def _tags(text, opens=_TAG_OPEN):
                     quote = ""
                     if not depth:
                         attrs.append('"')
+            elif ch == "/" and text[i + 1:i + 2] == "/" and text[i - 1].isspace():
+                quote = "\n"
             elif ch in "\"'" or (ch == "`" and depth):
                 quote = ch
             elif ch == "{":
@@ -141,19 +150,29 @@ def _lacks_attr(attrs, names):
     return not ("..." in attrs or re.search(r"\sv-bind\s*=", attrs) or _has_attr(attrs, names))
 
 
+def _copy(value):
+    """VALUE with each piece of code in it shown as `{…}`; "" when it holds
+    nothing else."""
+    shown = _CODE_IN_COPY.sub("{…}", value)
+    return shown if shown == value or re.search(r"\w", shown) else ""
+
+
 def _labels(text):
     """Yield (offset, name, label) for each button, link and heading whose
-    whole label is literal text, inline markup aside."""
-    for offset, name, tag, _attrs in _tags(text, _LABEL_OPEN):
+    whole label is literal text, inline markup and script around it aside."""
+    for offset, name, tag, attrs in _tags(text, _LABEL_OPEN):
         start = offset + len(tag)
         inner, close, _rest = text[start:start + _TAG_LIMIT].partition("</" + tag[1:1 + len(name)] + ">")
-        if tag.endswith("/>") or not close or re.search(r"<(?:button|a|h[1-6]|p|div|ul|li)\b", inner, re.I):
+        # `<a href=/docs/>` is open: its slash ends an unquoted value.
+        closed = tag.endswith("/>") and not re.search(r"=[^\s\"]+/>$", attrs)
+        if closed or not close or re.search(r"<(?:%|\?|(?:button|a|h[1-6]|p|div|ul|li)\b)", inner, re.I):
             continue
         inner = re.sub(r"""\{\s*(["'])\s*\1\s*\}""", " ", inner)
         inner = re.sub(r"<(?:[^<>{}]|\{[^{}]*\})*>", " ", inner)
-        label = " ".join(inner.split())
-        if label and not re.search(r"[<>{}]", label):
-            yield offset, name, label
+        if not re.search(r"[<>{}]", inner):
+            label = _copy(" ".join(inner.replace("\\n", " ").split()))
+            if label:
+                yield offset, name, label
 
 
 def _missing_paths(root, extra_paths):
@@ -375,8 +394,8 @@ def scan_writing(root, paths, glossary_path=None):
         else:
             text = _without_comments(text)
             for m in _ATTR_STR_RE.finditer(text):
-                value = m.group(2) or m.group(3)
-                if not _TEMPLATE_CODE.search(value):
+                value = _copy(m.group(2) or m.group(3))
+                if value:
                     inventory.append({"file": rel, "line": _line_of(text, m.start()),
                                       "kind": m.group(1).lower(), "key": "", "text": value})
             for offset, name, label in _labels(text):
