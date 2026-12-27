@@ -185,6 +185,67 @@ class TestCheckArtifactAndHelpers(unittest.TestCase):
             self.assertIn("breakdown.md", plan["remove"])
             self.assertEqual(len(plan["inbound_links"]), 1)
 
+    def _ready(self, *rows):
+        with tempfile.TemporaryDirectory() as tmp:
+            rdir = Path(tmp) / "docs/features/x"
+            write(rdir / "breakdown.md", "---\nstage: decompose\nrun: feature:x\n"
+                  "date: 2026-12-01\n---\n\n## Items\n\n" + "\n".join(rows) + "\n")
+            return [i["label"] for i in pipeline.next_item(rdir)[0]["ready"]]
+
+    def test_next_item_never_unblocks_on_a_similar_name(self):
+        for done, undone in (("Item 1", "Item 10"), ("API", "API routes")):
+            with self.subTest(undone=undone):
+                self.assertEqual(self._ready(
+                    f"- [x] **{done}** — a", f"- [ ] **{undone}** — b",
+                    f"- [ ] **Last** — c\n  - Blocked by: {undone}"), [undone])
+
+    def test_next_item_unblocks_on_the_named_item(self):
+        for label, blocker in (("Parse, then load", "Parse, then load"),
+                               ("Add `cache` layer", "Add `cache` layer (merged)"),
+                               ("Item 1: schema", "Item 1")):
+            with self.subTest(blocker=blocker):
+                self.assertEqual(self._ready(
+                    f"- [x] **{label}** — a", f"- [ ] **Last** — c\n  - Blocked by: {blocker}"),
+                    ["Last"])
+
+    def _artifact_problems(self, name, stage, body, extra=""):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "docs/features/x" / name
+            write(path, f"---\nstage: {stage}\nrun: feature:x\ndate: 2026-12-01\n{extra}---\n\n# T\n\n{body}")
+            return [p.split(f"{name}: ", 1)[1] for p in pipeline.check_artifact(path)[0]]
+
+    def test_verification_summary_cannot_deny_a_failure(self):
+        body = "## Summary\n\n{}\n\n## Criteria & evidence\n\n- Result: {}\n"
+        for summary in ("5 PASS, 0 FAIL.", "All pass, no failures.", "Passed without any failure."):
+            with self.subTest(summary=summary):
+                self.assertEqual(
+                    self._artifact_problems("verification.md", "verify", body.format(summary, "FAIL")),
+                    ["## Summary does not disclose 1 Result: FAIL item(s)"])
+        for summary, result in (("4 PASS, 1 FAIL.", "FAIL"), ("4 PASS, 10 FAIL.", "FAIL"),
+                                ("AC-2 failed; no failures elsewhere.", "FAIL"),
+                                ("5 PASS, 0 FAIL.", "PASS"), ("1 PASS, 10 NOT RUN.", "NOT RUN")):
+            with self.subTest(summary=summary):
+                self.assertEqual(self._artifact_problems(
+                    "verification.md", "verify", body.format(summary, result)), [])
+
+    def test_review_critical_needs_a_recorded_fix(self):
+        lenses = f"lenses-ran: {', '.join(pipeline._REVIEW_LENSES)}\n"
+        body = "## Findings\n\n{}\n\n## Verdict\n\nReady.\n"
+        for finding in ("### Critical: X (not fixed)", "### Critical: X must be fixed before ship",
+                        "### Critical: fixed-width column overflows",
+                        "### Critical: X\n\n- Decision: deferred — not fixed yet",
+                        "### Critical: X\n\n### Minor: Y\n\n- Decision: fixed"):
+            with self.subTest(finding=finding):
+                self.assertEqual(
+                    self._artifact_problems("review.md", "review", body.format(finding), lenses),
+                    [f"unresolved critical finding heading: {finding.splitlines()[0]}"])
+        for finding in ("### Critical: X (fixed)", "### Critical (FIXED in `9670deb`): X",
+                        "### Critical: X — resolved in abc123",
+                        "### Critical: X\n\n- Scenario: y\n- **Decision:** fixed in abc123"):
+            with self.subTest(finding=finding):
+                self.assertEqual(self._artifact_problems(
+                    "review.md", "review", body.format(finding), lenses), [])
+
     def test_in_flight_reports_status_honestly(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
