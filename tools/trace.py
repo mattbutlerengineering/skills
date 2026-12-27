@@ -68,7 +68,6 @@ NO_DATE = "-" * 10
 # REST, never `gh issue view` or `list`: those use GraphQL, which Claude
 # Code cloud sessions refuse. gh fills in the braces from the checkout.
 REPO = "repos/{owner}/{repo}"
-ISSUE_FIELDS = ("number", "created_at")
 NAMED_OTHERS = 5
 SECTIONS = ("tickets", "requirements", "meetings", "decisions", "feedback")
 # A file view answers "why" first: the byte cap cuts from the bottom.
@@ -248,13 +247,21 @@ def _gh(state, args, operation, run, **kwargs):
     return read.value
 
 
+def _is_issue(value):
+    """True for a REST issue whose dates can be ordered."""
+    return (isinstance(value, dict) and isinstance(value.get("number"), int)
+            and _is_timestamp(value.get("created_at"))
+            and (value.get("closed_at") is None
+                 or _is_timestamp(value["closed_at"])))
+
+
 def view_issue(number, state, run):
     if number not in state["cache"]:
         value = _gh(state, ["api", f"{REPO}/issues/{number}"],
                     f"gh api issue #{number}", run, expect=dict)
         if value is None:
             return None
-        if not all(value.get(field) for field in ISSUE_FIELDS):
+        if not _is_issue(value):
             state["skipped"] = f"gh api issue #{number} returned no issue"
             return None
         state["cache"][number] = value
@@ -552,12 +559,21 @@ def citing_events(record, tickets, state, run):
                         f"q=repo:{repo.get('full_name')} is:issue "
                         + " OR ".join(f'"{t}"' for t in terms),
                         "-f", f"per_page={ISSUE_WINDOW}"],
-                "gh api search/issues", run, expect=dict) or {}
-    items = [i for i in found.get("items") or []
-             if all(i.get(field) for field in ISSUE_FIELDS)]
-    if found.get("total_count", 0) > len(items):
-        state["notes"].append(f"{found['total_count']} issues cite the run;"
-                              f" only the first {len(items)} are listed")
+                "gh api search/issues", run, expect=dict)
+    if found is None:
+        return []
+    total, items = found.get("total_count"), found.get("items")
+    if not isinstance(total, int) or not isinstance(items, list):
+        state["notes"].append("issues citing the run were not read (gh api"
+                              " search/issues returned no result list)")
+        return []
+    if found.get("incomplete_results"):
+        state["notes"].append("GitHub's issue search timed out, so issues"
+                              " citing the run may be missing")
+    items = [i for i in items if _is_issue(i)]
+    if total > len(items):
+        state["notes"].append(f"{total} issues cite the run; only the first"
+                              f" {len(items)} were read")
     return [event(i["created_at"], i["created_at"][:10],
                   f"#{i['number']} cites the run"
                   f" ({str(i.get('state', '')).lower()}):"
@@ -585,9 +601,10 @@ def file_key(root, key):
 
 
 def file_commits(root, rel, git):
-    """[{sha, when, parents, subject, body, files}] for one file, oldest
-    first, following renames. `files` is every path the commit touched,
-    and is empty for a commit with no parent."""
+    """[{sha, when, parents, subject, message, files}] for one file,
+    oldest first, following renames. `files` is every path the commit
+    touched. A commit with no parent links nothing, so its message and
+    files are empty; its subject is still listed as a change."""
     base = ["-C", str(root), "--literal-pathspecs", "-c",
             "core.quotePath=false", "-c", "log.showSignature=false"]
     out = git([*base, "log", "--follow",
@@ -596,7 +613,8 @@ def file_commits(root, rel, git):
     for chunk in out.split("\0")[1:]:
         sha, when, parents, subject, body = chunk.split("\x1f", 4)
         commits.append({"sha": sha, "when": when, "parents": parents,
-                        "subject": subject, "body": body, "files": []})
+                        "subject": subject, "files": [],
+                        "message": f"{subject}\n{body}" if parents else ""})
     linked = {c["sha"]: c for c in commits if c["parents"]}
     if linked:
         out = git([*base, "show", "--no-color", "--no-renames",
@@ -609,16 +627,18 @@ def file_commits(root, rel, git):
 
 
 def names_file(root, rel, git):
-    """A pattern matching text that names the file: its path, or its
-    bare name when that has an extension and no other tracked file
-    shares it (`SKILL.md` names no one file)."""
+    """A pattern matching text that names the file: its path (a relative
+    link's leading ../ allowed), or its bare name when that has an
+    extension and no other tracked file shares it (`SKILL.md` names no
+    one file)."""
     forms, name = [re.escape(rel)], rel.rsplit("/", 1)[-1]
     tracked = git(["-C", str(root), "-c", "core.quotePath=false",
                    "ls-files"]).splitlines()
     if "." in name[1:] and sum(
             t.rsplit("/", 1)[-1] == name for t in tracked) <= 1:
         forms.append(re.escape(name))
-    return re.compile(rf"(?<![\w./-])(?:{'|'.join(forms)})(?![\w-]|\.\w)")
+    return re.compile(rf"(?<![\w./-])(?:\.\.?/)*(?:{'|'.join(forms)})"
+                      r"(?![\w-]|\.\w)")
 
 
 def file_decisions(records, own, cited, names, commits):
@@ -631,7 +651,7 @@ def file_decisions(records, own, cited, names, commits):
                     if f.startswith("docs/adr/")
                     and (n := adr_file_number(f.rsplit("/", 1)[-1]))}
         messages |= {f"ADR-{n}" for n in
-                     ADR_TOKEN.findall(f"{c['subject']}\n{c['body']}")}
+                     ADR_TOKEN.findall(c["message"])}
     ranked = []
     for key, record in records.items():
         text = "\n".join(line for _, line in unfenced(record["lines"]))
@@ -704,7 +724,7 @@ def file_tickets(commits):
     seen, events = set(), []
     for c in commits:
         new = [n for n in dict.fromkeys(CLOSES_TOKEN.findall(
-            f"{c['subject']}\n{c['body']}")) if n not in seen]
+            c["message"])) if n not in seen]
         seen.update(new)
         if new:
             issues = ", ".join(f"#{n}" for n in new)
@@ -793,8 +813,9 @@ def file_for(root, key, runs):
     if (key.startswith((*SCALES, "#")) or key == "product"
             or PRD_TOKEN.fullmatch(key) or WO_TOKEN.fullmatch(key)):
         return None
-    rel = file_key(root, key)
-    return None if rel and rel.startswith("docs/kb/") else rel
+    if key.startswith("docs/kb/") and key.endswith(".md"):
+        return None
+    return file_key(root, key)
 
 
 def build(root, key, record, notes, state, run, since, git):
@@ -861,7 +882,8 @@ def cap(lines, budget):
 
 
 def _git(args):
-    return runner("git")(args).stdout
+    # A path or message in another encoding must not stop the trace.
+    return runner("git", errors="replace")(args).stdout
 
 
 def parse_args(argv):

@@ -283,9 +283,9 @@ class TestGhRoot(Repo):
 
         real = trace_view.runner
 
-        def fake_runner(binary):
+        def fake_runner(binary, **options):
             if binary != "gh":
-                return real(binary)
+                return real(binary, **options)
 
             def run(args, input=None, cwd=None):
                 seen.append((binary, cwd))
@@ -366,16 +366,40 @@ class TestIssueHistory(Repo):
         gh.answers[SEARCH] = search_page([rest_issue(
             20, "Retro", "2026-01-06T00:00:00Z")], total=140)
         _, out = self.trace("feature:demo", run=gh, environ={})
-        self.assertIn("note: 140 issues cite the run; only the first 1 are"
-                      " listed\n", out)
+        self.assertIn("note: 140 issues cite the run; only the first 1"
+                      " were read\n", out)
+
+    def test_a_search_reply_that_is_not_a_full_result_says_so(self):
+        unread = "note: issues citing the run were not read (gh api" \
+                 " search/issues returned no result list)\n"
+        partial = "note: GitHub's issue search timed out, so issues citing" \
+                  " the run may be missing\n"
+        cases = {
+            '{"message": "x"}': unread,
+            '{"total_count": null, "items": []}': unread,
+            '{"total_count": 1, "items": [null]}': "note: 1 issues cite the"
+            " run; only the first 0 were read\n",
+            '{"total_count": 0, "incomplete_results": true, "items": []}':
+            partial,
+        }
+        for reply, note in cases.items():
+            with self.subTest(reply=reply):
+                gh = self.online_gh()
+                gh.answers[SEARCH] = reply
+                code, out = self.trace("feature:demo", run=gh, environ={})
+                self.assertEqual(code, 0)
+                self.assertIn(note, out)
 
     def test_an_answer_with_no_issue_fields_is_not_read_as_history(self):
-        gh = self.online_gh()
-        gh.answers[("api", f"{ISSUES}/12")] = '{"message": "odd"}'
-        code, out = self.trace("feature:demo", run=gh, environ={})
-        self.assertEqual(code, 0)
-        self.assertIn("note: issue history not read (gh api issue #12"
-                      " returned no issue)\n", out)
+        for reply in ('{"message": "odd"}',
+                      '{"number": 12, "created_at": 5}'):
+            with self.subTest(reply=reply):
+                gh = self.online_gh()
+                gh.answers[("api", f"{ISSUES}/12")] = reply
+                code, out = self.trace("feature:demo", run=gh, environ={})
+                self.assertEqual(code, 0)
+                self.assertIn("note: issue history not read (gh api issue"
+                              " #12 returned no issue)\n", out)
 
     def test_the_product_run_never_searches_for_the_bare_word(self):
         gh = FakeGh()
@@ -526,6 +550,44 @@ class TestFileView(Repo):
         self.assertIn("note: the clone is shallow, so older commits are not"
                       " read (git fetch --unshallow)\n", out)
         self.assertNotIn("changed in the same commit", out)
+
+    def test_the_edge_commits_message_links_nothing(self):
+        write(self.root / "other.txt", "x\n")
+        commit(self.root, "2026-01-08T10:00:00+00:00",
+               "unrelated ADR-0003\n\nCloses #99")
+        with tempfile.TemporaryDirectory() as tmp:
+            clone = Path(tmp) / "c"
+            git_repo.clone(f"file://{self.root}", clone, "--depth", "1")
+            self.root = clone
+            _, out = self.trace("src/cache.py")
+        self.assertNotIn("a commit message cites it", out)
+        self.assertNotIn("#99", out)
+
+    def test_a_file_name_that_is_not_utf8_elsewhere_does_no_harm(self):
+        try:
+            with open(os.fsencode(self.root) + b"/caf\xe9.txt", "w"):
+                pass
+        except OSError:
+            self.skipTest("this filesystem takes only UTF-8 names")
+        write(self.root / "src" / "cache.py", "# changed\n")
+        commit(self.root, "2026-01-08T10:00:00+00:00", "both")
+        code, out = self.trace("src/cache.py")
+        self.assertEqual(code, 0, out)
+        self.assertIn("2026-01-08  both", out)
+
+    def test_a_kb_file_that_is_no_page_is_traced_as_a_file(self):
+        write(self.root / "docs" / "kb" / "map.svg", "<svg/>\n")
+        for key in ("docs/kb/map.svg", "./docs/kb/page.md"):
+            with self.subTest(key=key):
+                code, out = self.trace(key)
+                self.assertEqual(code, 0, out)
+
+    def test_a_relative_link_names_the_file(self):
+        write(self.root / "docs" / "adr" / "0006-link.md",
+              adr("accepted", "2026-01-08", "Links").replace(
+                  "Body.", "See [it](../../src/cache.py)."))
+        self.assertIn("ADR-0006 accepted: Links (it names the file)",
+                      self.trace("src/cache.py")[1])
 
     def test_a_shared_name_does_not_link_an_adr(self):
         write(self.root / "lib" / "cache.py", "")
