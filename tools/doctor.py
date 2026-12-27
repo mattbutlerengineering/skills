@@ -5,6 +5,7 @@ Reuses protocol.py, knowledge_plane.py, reap_worktrees.py, spec_lint.py, and cli
 Never writes a file, commits, or opens an issue. Stdlib only, portable.
 """
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -107,7 +108,7 @@ def _check_plugin(plugin_root, problems):
     return version
 
 
-def _check_artifact_frontmatter(path, rel, problems):
+def _check_artifact_frontmatter(path, rel, ref, problems):
     fm = protocol.read_frontmatter(path)
     if fm is None:
         problems.append(
@@ -124,9 +125,17 @@ def _check_artifact_frontmatter(path, rel, problems):
         problems.append(
             f"DOCTOR [tier 0]: {rel} has invalid or missing run: {run_val!r} — set product, feature:<slug>, or maintenance:<slug>"
         )
+    elif ref and run_val != ref and protocol._BACKLOG_RUN_REF.fullmatch(ref):
+        problems.append(
+            f"DOCTOR [tier 0]: {rel} has run: {run_val!r}, expected {ref!r} — fix frontmatter"
+        )
     if not fm.get("date"):
         problems.append(
             f"DOCTOR [tier 0]: {rel} has no date: field — add YYYY-MM-DD date"
+        )
+    elif not pipeline._is_iso_date(fm["date"]):
+        problems.append(
+            f"DOCTOR [tier 0]: {rel} has date: {fm['date']!r} — write a real day as YYYY-MM-DD"
         )
     if path.name == "prd.md":
         ux = fm.get("ux")
@@ -170,16 +179,39 @@ def _check_runs(repo_root, all_runs, problems):
             continue
         rel = rdir.relative_to(repo_root).as_posix()
         orient_lines.append(f"orient: {rel} -> {nxt}")
+        # A symlinked run's artifacts name the directory it points at.
+        ref = None if rdir.is_symlink() else protocol.run_ref(repo_root, rdir)
         for name in protocol.RUN_ARTIFACTS:
             art = rdir / name
             if art.is_file():
                 try:
-                    _check_artifact_frontmatter(art, f"{rel}/{name}", problems)
+                    _check_artifact_frontmatter(
+                        art, f"{rel}/{name}", ref, problems)
                 except (OSError, UnicodeDecodeError) as err:
                     problems.append(f"DOCTOR [tier 0]: cannot read {rel}/{name}: {err} — fix file encoding")
     if not orient_lines:
         orient_lines.append("orient: no active runs -> idea")
     return orient_lines, skipped
+
+
+def _check_typed_ids(repo_root, problems):
+    """Flag an id two prd.md files declare: a citation of it names neither.
+    Complete runs count too, since their ids stay cited."""
+    holders = {}
+    for rdir in kp.run_dirs(repo_root):
+        path = rdir / "prd.md"
+        try:
+            fm = protocol.read_frontmatter(path) if path.is_file() else None
+        except (OSError, UnicodeDecodeError):
+            continue  # _check_runs reports it
+        typed_id = (fm or {}).get("id")
+        if isinstance(typed_id, str) and re.fullmatch(r"[A-Z]+-\d+", typed_id) and not rdir.is_symlink():
+            holders.setdefault(typed_id, []).append(path.relative_to(repo_root).as_posix())
+    for typed_id, paths in holders.items():
+        if len(paths) > 1:
+            problems.append(
+                f"DOCTOR [tier 0]: {typed_id} is the id of {' and '.join(paths)} — give the newer one an unused id"
+            )
 
 
 def _check_backlog(repo_root, problems):
@@ -243,6 +275,7 @@ def run_check(repo_root, plugin_root=None, all_runs=False, git=None):
     info_lines, skipped = _check_runs(repo_root, all_runs, problems)
     if skipped:
         info_lines.append(f"skipped {skipped} complete run(s) (pass --all-runs to check them)")
+    _check_typed_ids(repo_root, problems)
     _check_backlog(repo_root, problems)
     _check_specs(repo_root, problems)
     _check_worktree_hooks(repo_root, problems, git=git)
