@@ -432,7 +432,8 @@ def _check_command(root, rel, cmd, which, problems, kind="hook", base=...):
     head = next((t for t in tokens if "=" not in t), None)
     if not head or head in _SHELL_BUILTINS:
         return
-    path = _project_path(root, head, base)
+    # A bare name is looked up on PATH, wherever the command runs.
+    path = _project_path(root, head, base if "/" in head else root)
     if path is None:
         return
     if "/" in head:

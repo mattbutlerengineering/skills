@@ -163,6 +163,14 @@ class TestAutomateScan(cli_contract.ReportContract,
         self.assertEqual(len(problems), 1, problems)
         self.assertIn(".claude/agents/a.md", problems[0])
 
+    def test_a_missing_program_is_reported_whatever_the_cwd(self):
+        for cwd in ("$HOME/x", "${workspaceFolder}", "sub"):
+            with self.subTest(cwd=cwd):
+                self.assertEqual(self._problems({".mcp.json": json.dumps(
+                    {"mcpServers": {"a": {"command": "absent", "cwd": cwd},
+                                    "b": {"command": "$TOOL", "cwd": cwd}}})}), [
+                    "automate-scan: .mcp.json MCP 'a' command binary 'absent' not found on PATH"])
+
     def test_an_mcp_servers_script_must_exist_where_it_runs(self):
         servers = {"a": {"command": "node", "args": ["gone.js"]},
                    "b": {"command": "node", "args": ["here.js"], "cwd": "sub"},
