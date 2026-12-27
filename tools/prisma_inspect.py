@@ -125,16 +125,32 @@ def _in_base(git, root, base, rel):
         return True
 
 
+def _scope(git, root, migrations_dir):
+    """What git looks at: ROOT, and the migrations directory when the schema
+    puts it elsewhere in the same repository."""
+    if migrations_dir:
+        placed = (root / migrations_dir).resolve()
+        if not placed.is_relative_to(root):
+            try:
+                top = git(["-C", str(root), "rev-parse", "--show-toplevel"]).stdout.strip()
+            except cli.CLI_FAILURES:
+                return ["."]
+            if placed.is_relative_to(Path(top).resolve()):
+                return [".", str(placed)]
+    return ["."]
+
+
 def inspect(root, diff_base=None, git=None):
     root = Path(root).resolve()
     git = git or cli.runner("git")
     info = _detect_prisma(root)
     problems = []
+    scope = _scope(git, root, info["migrations_dir"])
     try:
         # -uall: a new migration is a new directory, which git otherwise
         # collapses to `dir/`; -z: no quoting of non-ASCII or spaced names.
         status = git(["-C", str(root), "status", "--porcelain", "-z", "-uall",
-                      "--no-renames", "--", "."]).stdout
+                      "--no-renames", "--", *scope]).stdout
     except cli.CLI_FAILURES:
         status = ""  # not a git repo: the filesystem checks still apply
     gone = set()
@@ -146,9 +162,9 @@ def inspect(root, diff_base=None, git=None):
             elif code in ("UU", "AA", "AU", "UA"):
                 problems.append(f"{LABEL}: migration file {rel} has a merge conflict")
             elif "D" in code and "A" not in code:
-                gone.add(Path(rel).parent.name)
                 if diff_base and not _in_base(git, root, diff_base, rel):
                     continue
+                gone.add(Path(rel).parent.name)
                 problems.append(f"{LABEL}: committed migration file {rel} is deleted (restore it; a database may have applied it)")
             elif "M" in code and "A" not in code:
                 problems.append(f"{LABEL}: committed migration file {rel} has local modifications (never edit applied migrations)")
@@ -165,7 +181,7 @@ def inspect(root, diff_base=None, git=None):
     if diff_base:
         try:
             mod = git(["-C", str(root), "diff", "--diff-filter=MD", "--no-renames",
-                       "--name-status", "-z", f"{diff_base}...HEAD", "--", "."]).stdout
+                       "--name-status", "-z", f"{diff_base}...HEAD", "--", *scope]).stdout
         except cli.CLI_FAILURES as err:
             mod = ""
             problems.append(f"{LABEL}: cannot compare migrations with {diff_base}: {cli.detail(err)}")

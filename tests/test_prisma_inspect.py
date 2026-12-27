@@ -1,5 +1,6 @@
 """Unit tests for tools/prisma_inspect.py."""
 import json
+import re
 import subprocess
 import sys
 import tempfile
@@ -131,6 +132,33 @@ class TestPrismaInspect(unittest.TestCase):
             prisma_inspect.inspect(root, diff_base="HEAD~1")[1], [])
         self.assertEqual(len(prisma_inspect.inspect(root)[1]), 1)
 
+    def test_a_new_migration_that_lost_its_sql_is_a_problem(self):
+        root = self._repo()
+        new = root / "prisma/migrations/20250102000000_next"
+        write(new / "migration.sql", "b\n")
+        self._git(root, "add", ".")
+        self._git(root, "commit", "-m", "next")
+        (new / "migration.sql").unlink()
+        problems = prisma_inspect.inspect(root, diff_base="HEAD~1")[1]
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("20250102000000_next: no migration.sql", problems[0])
+
+    def test_migrations_outside_the_given_root_are_judged(self):
+        root = self._repo()
+        rel = "db/migrations/20250101000000_a/migration.sql"
+        write(root / rel, "a\n")
+        write(root / "app/package.json", json.dumps(
+            {"prisma": {"schema": "../db/schema.prisma"}}))
+        self._git(root, "add", ".")
+        self._git(root, "commit", "-m", "shared")
+        write(root / rel, "edited\n")
+        self.assertEqual(prisma_inspect.inspect(root / "app")[1], [
+            f"prisma-inspect: committed migration file {rel} has local"
+            " modifications (never edit applied migrations)"])
+        self._git(root, "commit", "-am", "edit")
+        self.assertEqual(len(prisma_inspect.inspect(
+            root / "app", diff_base="HEAD~1")[1]), 1)
+
     def test_a_migration_in_conflict_is_a_problem(self):
         root = self._repo()
         rel = "prisma/migrations/20250102000000_next/migration.sql"
@@ -220,6 +248,30 @@ class TestPrismaInspect(unittest.TestCase):
         self.assertTrue(problems[0].startswith(
             "prisma-inspect: cannot compare migrations with no-such-ref: "), problems)
         self.assertEqual(prisma_inspect.inspect(root)[1], [])
+
+
+class TestBaseliningGuide(unittest.TestCase):
+    """The guide's commands are pasted against production databases."""
+
+    def setUp(self):
+        self.text = (Path(__file__).resolve().parent.parent / "skills"
+                     / "prisma-migrations" / "references"
+                     / "baselining-guide.md").read_text(encoding="utf-8")
+
+    def test_every_migration_marked_applied_is_one_the_guide_creates(self):
+        made = set(re.findall(r"mkdir -p prisma/migrations/(\S+)", self.text))
+        marked = set(re.findall(r"resolve --applied (\w+)", self.text))
+        self.assertTrue(marked)
+        self.assertEqual(marked - made, set())
+
+    def test_the_ci_job_finds_every_migration_the_guide_creates(self):
+        # The job picks its migration with `ls ... | grep baseline`.
+        for name in re.findall(r"mkdir -p prisma/migrations/(\S+)", self.text):
+            self.assertIn("baseline", name)
+
+    def test_no_successful_migration_is_marked_rolled_back(self):
+        # Prisma refuses with P3012: only a failed one can be.
+        self.assertNotIn("--rolled-back", self.text)
 
 
 if __name__ == "__main__":
