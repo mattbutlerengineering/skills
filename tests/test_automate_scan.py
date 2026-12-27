@@ -203,9 +203,12 @@ class TestAutomateScan(cli_contract.ReportContract,
     def test_an_antigravity_event_needs_a_hook_name_above_it(self):
         handler = [{"type": "command", "command": "true"}]
         self.assertEqual(self._problems({".agents/hooks.json": json.dumps(
-            {"Stop": handler, "mine": {"enabled": True, "Stop": handler}})}), [
-            "automate-scan: .agents/hooks.json has event 'Stop' at the top level"
-            " (Antigravity reads a hook name there, with its events inside)"])
+            {"Stop": handler, "SessionStart": handler[0],
+             "PreToolUse": {"matcher": "x", "hooks": handler},
+             "mine": {"enabled": True, "Stop": handler}})}), [
+            f"automate-scan: .agents/hooks.json has handlers directly under '{key}'"
+            " (Antigravity reads a hook name there, with its events inside)"
+            for key in ("Stop", "SessionStart", "PreToolUse")])
 
     def test_every_snippet_in_the_guide_passes_the_scan(self):
         guide = Path("skills/automate/references/cli-surfaces.md").read_text(encoding="utf-8")
@@ -228,6 +231,23 @@ class TestAutomateScan(cli_contract.ReportContract,
                 self.assertEqual(self._problems({
                     "opencode.json": "// local\n" + json.dumps({"mcp": mcp})}), [
                     "automate-scan: opencode.json MCP 'a' command binary 'absent' not found on PATH"])
+
+    def test_opencode_mixes_old_and_new_servers(self):
+        mcp = {"timeout": 5, "context7": {"command": ["gone"]},
+               "off": {"command": ["gone"], "enabled": False},
+               "servers": {"b": {"command": ["absent"]},
+                           "c": {"command": ["absent"], "disabled": True}}}
+        with tempfile.TemporaryDirectory() as tmp:
+            write(Path(tmp) / "opencode.json", json.dumps({"mcp": mcp}))
+            model, problems = automate_scan.scan(tmp, which=lambda _name: None)
+            self.assertEqual(problems, [
+                f"automate-scan: opencode.json MCP '{name}' command binary '{binary}' not found on PATH"
+                for name, binary in (("context7", "gone"), ("b", "absent"))])
+            self.assertIn("context7", json.dumps(model["companion_tools"]))
+            for odd in (None, [], "x", {"servers": None}, {"servers": []},
+                        {"servers": {"command": ["true"]}}):
+                write(Path(tmp) / "opencode.json", json.dumps({"mcp": odd}))
+                automate_scan.scan(tmp, which=lambda name: name)
 
     def test_agents_a_reference_can_name(self):
         names = ("deep", "my-plugin:review:security", "claude-code-guide",

@@ -446,7 +446,8 @@ def _check_mcp_servers(root, rel, servers, which, problems):
     if not isinstance(servers, dict):
         return
     for name, cfg in servers.items():
-        if not isinstance(cfg, dict):
+        if (not isinstance(cfg, dict) or cfg.get("disabled") is True
+                or cfg.get("enabled") is False):
             continue
         cmd = cfg.get("command")
         if not cmd:
@@ -570,9 +571,9 @@ def _check_agy(root, which, add_problem):
                         "(Antigravity treats every top-level key as a hook spec)"
                     )
                 else:
-                    if isinstance(val, list):
+                    if isinstance(val, list) or val.keys() & {"type", "matcher", "hooks"}:
                         add_problem(
-                            f"{LABEL}: {hooks_rel} has event '{key}' at the top level "
+                            f"{LABEL}: {hooks_rel} has handlers directly under '{key}' "
                             "(Antigravity reads a hook name there, with its events inside)"
                         )
                     probs = []
@@ -650,12 +651,15 @@ def _check_codex(root, surfaces, which, add_problem):
 
 
 def _opencode_servers(data):
-    """OpenCode's servers: under `mcp.servers`, or in V1 under `mcp`."""
+    """OpenCode's server tables: V1 names servers under `mcp`, V2 under
+    `mcp.servers`, and one file may use both."""
     mcp = data.get("mcp")
-    nested = mcp.get("servers") if isinstance(mcp, dict) else None
-    if isinstance(nested, dict) and "command" not in nested and "url" not in nested:
-        return nested
-    return mcp
+    if not isinstance(mcp, dict):
+        return []
+    nested = mcp.get("servers")
+    if not isinstance(nested, dict) or "command" in nested or "url" in nested:
+        return [mcp]
+    return [{name: cfg for name, cfg in mcp.items() if name != "servers"}, nested]
 
 
 def _check_opencode(root, surfaces, which, add_problem):
@@ -664,9 +668,10 @@ def _check_opencode(root, surfaces, which, add_problem):
             data, prob = _read_jsonc(root, rel)
             if prob:
                 add_problem(prob)
-            elif "mcp" in data:
+            else:
                 probs = []
-                _check_mcp_servers(root, rel, _opencode_servers(data), which, probs)
+                for servers in _opencode_servers(data):
+                    _check_mcp_servers(root, rel, servers, which, probs)
                 for p in probs:
                     add_problem(p)
 
@@ -858,8 +863,7 @@ def _detect_companion_tools(root, which):
             data = _parse_jsonc(path.read_text(encoding="utf-8"))
         except (OSError, UnicodeDecodeError, ValueError, RecursionError):
             data = None
-        servers = _opencode_servers(data) if isinstance(data, dict) else None
-        if isinstance(servers, dict):
+        for servers in _opencode_servers(data) if isinstance(data, dict) else ():
             mcp_keys.update(str(k) for k in servers)
     configured_mcp = sorted({
         name for name, tokens in COMPANION_MCP_KEYS

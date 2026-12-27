@@ -40,7 +40,7 @@ env var names; never put token values in config files.
     "PostToolUse": [
       {
         "matcher": "Edit|Write",
-        "hooks": [{ "type": "command", "command": "FILE=$(jq -r .tool_input.file_path) && make lint-file FILE=\"$FILE\" >&2 || exit 2" }]
+        "hooks": [{ "type": "command", "command": "FILE=$(jq -r .tool_input.file_path) || exit 2; case \"$FILE\" in *.py) ruff check -- \"$FILE\" >&2 || exit 2 ;; esac" }]
       }
     ]
   }
@@ -49,6 +49,8 @@ env var names; never put token values in config files.
 
 The edited file's path arrives as JSON on stdin, never as an argument.
 Exit code 2 shows stderr to Claude; any other failure does not reach it.
+Do not pass the path through a `make` variable: `make` expands `$(…)` in a
+file name and runs it.
 
 ```json
 {
@@ -76,15 +78,16 @@ env_vars = ["EXAMPLE_TOKEN"]
   "hooks": {
     "Stop": [
       {
-        "hooks": [{ "type": "command", "command": "make check >&2 && echo '{}' || exit 2" }]
+        "hooks": [{ "type": "command", "command": "make -C \"$(git rev-parse --show-toplevel)\" check >&2 && echo '{}' || exit 2" }]
       }
     ]
   }
 }
 ```
 
-A Codex Stop hook that exits 0 must print JSON, so plain `make check`
-output is invalid. Exit code 2 makes Codex continue, with stderr as the
+A Codex Stop hook that exits 0 may print only JSON, so plain `make check`
+output is invalid. It runs in the session's directory, which may not be the
+repository root. Exit code 2 makes Codex continue, with stderr as the
 reason; a check that can never pass keeps it going, so read
 `stop_hook_active` from stdin where that is possible. Codex loads a
 project's `.codex/` files only after the project is trusted.
@@ -108,7 +111,7 @@ its events inside:
 `Stop` takes its commands directly; `PreToolUse` and `PostToolUse` need a
 `matcher` and a nested `hooks` list. A command runs from `.agents/`, hence
 `make -C ..`, and must exit 0 and print JSON: a failing exit code is logged
-and ignored.
+and ignored. A check that can never pass keeps the agent going here too.
 
 ```json
 {
@@ -165,7 +168,7 @@ locally reproduced in this repo):
 
 | CLI | Trap / quirk | Source | Fallback / fix |
 | --- | --- | --- | --- |
-| `claude` | Agent `.md` without frontmatter `name:` is silently inert | Repo fact (`catalog.md`, `automate_scan.py`) | Add `name:` in frontmatter; no restart is needed, except under an `--add-dir` directory |
+| `claude` | Agent `.md` without frontmatter `name:` is silently inert | Repo fact (`catalog.md`, `automate_scan.py`) | Add `name:` in frontmatter; no restart is needed, except under an `--add-dir` directory or after `--disable-slash-commands` |
 | `claude` | `mcpServers` in `.claude/settings.json` is never read | Claude Code docs (`automate_scan.py` flags it) | Move the servers to `.mcp.json` |
 | `claude` | Interactive trust / `CLAUDE.md` imports / bypass dialogs are not suppressed by `--dangerously-skip-permissions` in TTY mode; `skillListingBudgetFraction` defaults to `0.01` | Upstream-reported (`firstmate-evaluation.md`) | Keep `SKILL.md` descriptions under 300 chars; document non-interactive CI flags |
 | `codex` | `/<skill>` rejected in favor of `$<skill>`; hook-trust modal requires interactive review; Stop hooks run at project root without `CODEX_PROJECT_DIR` / `CODEX_WORKSPACE_ROOT` / `CODEX_CWD` | Upstream-reported (`firstmate-evaluation.md`) | Use `$<skill>` in prose; resolve paths relative to repo root in hooks |
