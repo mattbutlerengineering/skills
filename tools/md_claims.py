@@ -16,7 +16,11 @@ Three claim kinds, each checked against the tree and never executed:
   command  a line in a sh/bash/shell/zsh/console fence: the script it runs
            exists, every --flag it passes appears in that script's
            source, a make target is defined, an npm/pnpm/yarn `run`
-           script is in package.json. Other programs are not judged.
+           script is in package.json. Other programs are not judged,
+           nor is what the file read cannot settle: the flags of a script
+           that names none or hands its arguments on, a script run in
+           another workspace, a target an unreadable include may define.
+           A `cd` holds for the rest of its block.
 
 A line carrying `<!-- md-claims: ignore -->`, and the line after it, are
 skipped; on the line before a fence it skips the whole block.
@@ -59,12 +63,29 @@ MAKE_VALUES = {"-I", "-o", "-W", "-l"}
 FD_PREFIX = re.compile(r"(?<!\S)\d+(?=[<>])")
 PACKAGE_RUNNERS = {"npm", "pnpm", "yarn"}
 MAKEFILES = ("GNUmakefile", "makefile", "Makefile")
+OPEN, CLOSE = ["("], [")"]
 SEPARATORS = {"&&", "||", ";", "|", "&"}
 REDIRECTS = {">", ">>", "<", "<<", "<<<", ">&", "<&", "&>"}
 INLINE_CODE = re.compile(r"(`+)([^`\n]+?)\1")
 PLACEHOLDER = re.compile(r"[<>{}$*?\[\]~|\s]|\.\.\.")
 TEMPLATE = re.compile(r"<[A-Za-z][^<>]*>")
 HEREDOC = re.compile(r"(?<!<)<<(?!<)-?\s*['\"]?(\w+)['\"]?")
+REFERENCE = re.compile(r"^ {0,3}\[(?!\^)[^\]]+\]:\s*(<[^>]+>|\S+)(.*)$")
+LINK_TITLE = re.compile(r"\s*(?:\"[^\"]*\"|'[^']*'|\([^)]*\))?\s*$")
+SAMPLE_PATH = re.compile(r"(?:^|/)path/to/")
+LONG_FLAG = re.compile(r"(?<![\w-])--[A-Za-z]")
+# A shell command given the script's own arguments, and the words before
+# them that only print, loop over or parse them.
+ARGUMENTS_ON = re.compile(r"([\w./-]+)[^;&|{}]*\$\{?@")
+SHELL_FUNCTION = re.compile(r"^\s*(?:function\s+)?([\w-]+)\s*\(\)", re.M)
+READS_ARGUMENTS = {"echo", "printf", "for", "set", "getopt", "getopts",
+                   "case", "if", "while"}
+# Options under which the script is another package's, or optional.
+ELSEWHERE = re.compile(
+    r"^(?:-w|-ws|-r|-F|-C|--(?:workspaces?|recursive|filter|dir|prefix|cwd"
+    r"|if-present)(?:=.*)?)$")
+MAKE_VARIABLE = re.compile(r"\$(?:\([^)]*\)|\{[^}]*\}|.)")
+MAKE_INCLUDE = re.compile(r"^\s*[-s]?include\s+([^#]+)")
 MAKE_RULE = re.compile(r"^([^\s:=#][^:=#]*?)\s*::?(?!=)")
 
 
@@ -103,8 +124,9 @@ def _walk_md(root, top):
 
 
 def claims_in(text):
-    """[(line, kind, text)] for one doc's text. A command's claim text
-    is the command as one line; the checker re-splits its tokens."""
+    """[(line, kind, text, block)] for one doc's text. A command's claim
+    text is the command as one line; the checker re-splits its tokens.
+    BLOCK is the line its fence opens on, None in prose."""
     lines = text.splitlines()
     ignored = {n for n, line in enumerate(lines, 1) if IGNORE in line}
     ignored |= {n + 1 for n in ignored}
@@ -127,33 +149,49 @@ def _fence_claims(fence, ignored, block):
     if fence is None:
         return []
     lang = fence.info.lower().split()[0] if fence.info else ""
-    return _block_claims(lang, fence.lineno in ignored, block)
+    return [(*claim, fence.lineno) for claim in
+            _block_claims(lang, fence.lineno in ignored, block)]
 
 
 def _prose_claims(number, line):
-    found = [(number, "path", path) for path in
+    found = [(number, "path", path, None) for path in
              (_is_path(span) for _, span in INLINE_CODE.findall(line))
              if path]
     bare = INLINE_CODE.sub(lambda m: " " * len(m.group(0)), line)
-    links = [(number, "link", target)
+    reference = REFERENCE.match(bare)
+    if reference and _is_definition(*reference.groups()):
+        bare = f"[]({reference.group(1)})"
+    links = [(number, "link", target, None)
              for target in local_link_targets(bare)]
     return links + found
+
+
+def _is_definition(target, rest):
+    """True when a line `[label]: TARGET REST` defines a link to a file,
+    rather than labelling prose or naming a site."""
+    named = target.split("#", 1)[0]
+    return bool(LINK_TITLE.match(rest)) and not target.startswith("www.") \
+        and (target.startswith("<") or "/" in named
+             or repo_path(named) is not None)
 
 
 def _is_path(span):
     """The repo path an inline-code span names, or None
     (knowledge_plane.repo_path). A bare top-level prefix (`routine/`) is
     not a path here: prose names directories below the top level."""
-    return repo_path(span, top_level_dirs=False)
+    return None if SAMPLE_PATH.search(span) else \
+        repo_path(span, top_level_dirs=False)
 
 
 def _block_claims(lang, skipped, block):
     """Commands in one fenced block: `$ ` prompts stripped (and required,
-    in a console block), backslash continuations and open quotes joined
+    in a console block or once any line has one), backslash continuations and open quotes joined
     onto the line that started them, comments and heredoc bodies
     skipped."""
     if skipped or lang not in SHELL_LANGS | PROMPT_LANGS:
         return []
+    prompted = lang in PROMPT_LANGS or any(
+        raw.strip().startswith("$ ") for _, raw in block)
     found, pending, heredoc = [], None, None
     for number, raw in block:
         line = raw.strip()
@@ -163,11 +201,9 @@ def _block_claims(lang, skipped, block):
         if pending:
             number, head, joint = pending
             line, pending = f"{head}{joint}{line}", None
-        elif lang in PROMPT_LANGS:
+        elif prompted:
             if not line.startswith("$ "):
                 continue
-            line = line[2:].strip()
-        elif line.startswith("$ "):
             line = line[2:].strip()
         if line.endswith("\\"):
             pending = (number, line[:-1].strip(), " ")
@@ -197,7 +233,7 @@ def extract(root, paths=None):
     docs, _ = doc_set(root, paths)
     return [{"file": doc, "line": line, "kind": kind, "text": text}
             for doc in docs
-            for line, kind, text in claims_in(_read(root, doc)[0] or "")]
+            for line, kind, text, _ in claims_in(_read(root, doc)[0] or "")]
 
 
 def _read(root, doc):
@@ -216,9 +252,21 @@ def check(root, paths=None):
         if unreadable:
             problems.append(unreadable)
             continue
-        for line, kind, claim in claims_in(text or ""):
-            problems += [f"{LABEL}: {doc}:{line}: {found}"
-                         for found in _verify(root, index, doc, kind, claim)]
+        block, cwd = None, root
+        for line, kind, claim, fence in claims_in(text or ""):
+            if kind == "command":
+                if fence != block:
+                    block, cwd = fence, root
+                if cwd is None:  # moved somewhere the doc does not say
+                    continue
+                found, after = _verify_command(root, cwd, doc, claim)
+                # Prose may run each line from the root all the same.
+                if found and cwd != root:
+                    found = _verify_command(root, root, doc, claim)[0]
+                cwd = _settle(root, after)
+            else:
+                found = _verify(root, index, doc, kind, claim)
+            problems += [f"{LABEL}: {doc}:{line}: {each}" for each in found]
     return problems
 
 
@@ -239,19 +287,26 @@ def _verify(root, index, doc, kind, text):
     doc_dir = (root / doc).parent
     if kind == "link":
         resolved = resolve_link(root, root / doc, text)
-        if resolved is not None and not resolved.exists():
+        if resolved is not None and not os.path.exists(resolved):
             return [f"link target {text.split('#', 1)[0]!r} does not exist"]
         return []
-    if kind == "path":
-        return [] if _path_exists(root, index, doc_dir, text) else [
-            f"path {text!r} does not exist"]
-    return _verify_command(root, doc_dir, text)
+    return [] if _path_exists(root, index, doc_dir, text) else [
+        f"path {text!r} does not exist"]
+
+
+def _settle(root, after):
+    """Where a block's next line runs, given the directory a line left:
+    None when that is unknown or outside ROOT."""
+    if after is None:
+        return None
+    rel = os.path.relpath(after, root)
+    return None if rel.split(os.sep)[0] == ".." else root / rel
 
 
 def _path_exists(root, index, doc_dir, span):
     span = span.rstrip("/")
     rels, names = index
-    if (root / span).exists() or (doc_dir / span).exists():
+    if os.path.exists(root / span) or os.path.exists(doc_dir / span):
         return True
     if "/" not in span:
         return span in names
@@ -259,32 +314,53 @@ def _path_exists(root, index, doc_dir, span):
     return any(rel == tail or rel.endswith("/" + tail) for rel in rels)
 
 
-def _verify_command(root, doc_dir, line):
+def _verify_command(root, cwd, doc, line):
+    """(problems, the directory LINE ends in or None), run from CWD."""
+    doc_dir = (root / doc).parent
     if TEMPLATE.search(line):
-        return []
+        return [], cwd
     line = FD_PREFIX.sub("", line)
     try:
         lexer = shlex.shlex(line, posix=True, punctuation_chars=True)
         lexer.whitespace_split = True
         tokens = list(lexer)
     except ValueError:
-        return []
-    problems, cwd = [], root
+        return [], cwd
+    problems, outer = [], []
     for segment in _segments(tokens):
-        if cwd is None:
-            break
-        if segment[0] == "cd":
-            cwd = _cd(cwd, segment)
+        if segment is OPEN:
+            outer.append(cwd)
+        elif segment is CLOSE:
+            cwd = outer.pop()
+        elif cwd is None:
             continue
-        problems += _verify_segment(root, cwd, doc_dir, segment)
-    return problems
+        elif segment[0] == "cd":
+            after = _cd(cwd, segment)
+            # A directory not in the tree is taken for the clone of this
+            # repo, so entering it moves nothing.
+            if after is None or os.path.isdir(after):
+                cwd = after
+        else:
+            problems += _verify_segment(root, cwd, doc_dir, segment)
+    return problems, cwd
 
 
 def _segments(tokens):
-    segment, skip = [], False
+    """Each command's words; OPEN and CLOSE around a subshell's."""
+    # The lexer runs punctuation together: `);` is two tokens here.
+    tokens = [part for token in tokens for part in (
+        re.findall(r"[()]|[^()]+", token)
+        if re.fullmatch(r"[();&|]+", token) else [token])]
+    segment, skip, depth = [], False, 0
     for token in tokens:
         if skip:
             skip = False
+        elif token == "(" and not segment or token == ")" and depth:
+            depth += 1 if token == "(" else -1
+            if segment:
+                yield segment
+            segment = []
+            yield OPEN if token == "(" else CLOSE
         elif token in SEPARATORS:
             if segment:
                 yield segment
@@ -330,31 +406,57 @@ def _verify_segment(root, cwd, doc_dir, segment):
 
 
 def _verify_script(root, cwd, doc_dir, script, args):
-    if PLACEHOLDER.search(script) or script.startswith("/"):
+    if (PLACEHOLDER.search(script) or script.startswith("/")
+            or SAMPLE_PATH.search(script)):
         return []
     found = next((base / script for base in (cwd, doc_dir)
-                  if (base / script).is_file()), None)
+                  if os.path.isfile(base / script)), None)
     if found is None:
         return [f"command runs {script.removeprefix('./')!r}, which does"
                 " not exist"]
     source, _ = cli.read_file(found, script, str)
-    if source is None:
+    if source is None or not LONG_FLAG.search(source) \
+            or _passes_on(source):
         return []
     shown = found.relative_to(root).as_posix()
     return [f"flag {flag!r} does not appear in {shown}"
             for flag in _long_flags(args)
-            if not re.search(rf"(?<![\w-]){re.escape(flag)}(?![\w-])",
-                             source)]
+            if not _takes(source, flag)]
+
+
+def _passes_on(source):
+    """True when the script hands arguments it did not read to another
+    program, whose flags its source need not name."""
+    if "parse_known_args" in source:
+        return True
+    own = READS_ARGUMENTS | set(SHELL_FUNCTION.findall(source))
+    return any(match and match[1] not in own
+               for line in source.splitlines()
+               if re.search(r"\$\{?@", line) and len(line) < 1000
+               for match in [ARGUMENTS_ON.search(line.split("#", 1)[0])])
+
+
+def _takes(source, flag):
+    """True when SOURCE names FLAG, or its parser would supply it."""
+    if flag == "--help" or flag == "--version" and "version" in source:
+        return True
+    return any(re.search(rf"(?<![\w-]){re.escape(name)}(?![\w-])", source)
+               for name in {flag, re.sub("^--no-", "--", flag)})
+
+
+def _own(args):
+    """ARGS up to a bare `--`; what follows is for another program."""
+    return args[:args.index("--")] if "--" in args else args
 
 
 def _long_flags(args):
-    return [arg.split("=", 1)[0] for arg in args
-            if arg.startswith("--") and len(arg) > 2
-            and not PLACEHOLDER.search(arg.split("=", 1)[0])]
+    return [arg.split("=", 1)[0] for arg in _own(args)
+            if arg.startswith("--") and not PLACEHOLDER.search(arg.split("=", 1)[0])]
 
 
 def _verify_make(root, cwd, args):
     targets, at, named = [], 0, None
+    args = [part for arg in args for part in _make_option(arg)]
     while at < len(args):
         arg = args[at]
         if arg == "-C" and at + 1 < len(args):
@@ -374,27 +476,63 @@ def _verify_make(root, cwd, args):
         else str(cwd)
     # Listed, not probed: a case-insensitive filesystem answers is_file()
     # for every spelling, and the message names the one on disk.
-    present = set(os.listdir(cwd)) if cwd.is_dir() else set()
+    present = set(os.listdir(cwd)) if os.path.isdir(cwd) else set()
     makefile = next((cwd / n for n in MAKEFILES if n in present), None)
     if named is not None:
         makefile = cwd / named
-        if PLACEHOLDER.search(named) or not makefile.is_file():
+        if PLACEHOLDER.search(named) or not os.path.isfile(makefile):
             return []
     if makefile is None:
         return [f"command runs make, but no Makefile exists in {where}"]
-    text, _ = cli.read_file(makefile, where, str)
-    rules = {name for line in (text or "").splitlines()
-             for match in [MAKE_RULE.match(line)] if match
-             for name in match.group(1).split()}
+    rules = _make_rules(makefile, cwd, set())
     shown = makefile.relative_to(root).as_posix() \
         if makefile.is_relative_to(root) else str(makefile)
     return [f"make target {target!r} is not defined in {shown}"
             for target in targets
-            if target not in rules and not PLACEHOLDER.search(target)]
+            if not PLACEHOLDER.search(target)
+            and not any(rule.fullmatch(target) for rule in rules)]
+
+
+def _make_option(arg):
+    """ARG with an attached -C or -f value split off, long names short."""
+    match = re.match(r"^(-C|-f|--directory|--file|--makefile)(?:=|$)?(.*)$",
+                     arg)
+    if not match:
+        return [arg]
+    name = "-C" if match[1] in ("-C", "--directory") else "-f"
+    return [name, match[2]] if match[2] else [name]
+
+
+def _make_rules(makefile, cwd, seen):
+    """A pattern for each target MAKEFILE and what it includes define: `%`
+    and a variable match anything, as does an include not read here."""
+    if makefile in seen:
+        return []
+    if len(seen) > 100:
+        return [re.compile(".*")]
+    seen.add(makefile)
+    text, _ = cli.read_file(makefile, makefile.name, str)
+    if text is None:
+        return [re.compile(".*")]
+    rules = []
+    for line in text.splitlines():
+        include, rule = MAKE_INCLUDE.match(line), MAKE_RULE.match(line)
+        if include:
+            for name in include[1].split():
+                if not Path(name).name.startswith(".env"):
+                    rules += _make_rules(cwd / name, cwd, seen)
+        elif rule:
+            for name in MAKE_VARIABLE.sub("\0", rule[1]).split():
+                rules.append(re.compile(
+                    re.sub("[%\0]", ".*", re.escape(name))))
+    return rules
 
 
 def _verify_package(root, cwd, program, args):
     if not args or args[0] not in ("run", "run-script"):
+        return []
+    args = _own(args)
+    if any(ELSEWHERE.match(arg) for arg in args):
         return []
     rest = [arg for arg in args[1:] if not arg.startswith("-")]
     if not rest:
@@ -412,6 +550,10 @@ def _verify_package(root, cwd, program, args):
     if problem:
         return [problem]
     scripts = data.get("scripts")
+    if program == "yarn" and {"tsc": "typescript"}.get(name, name) in {
+            dep for key in ("dependencies", "devDependencies")
+            if isinstance(data.get(key), dict) for dep in data[key]}:
+        return []  # yarn runs an installed program too
     if not isinstance(scripts, dict) or name not in scripts:
         return [f"script {name!r} is not defined in {shown}"]
     return []

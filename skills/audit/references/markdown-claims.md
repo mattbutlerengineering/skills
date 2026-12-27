@@ -20,6 +20,11 @@ the plugin checkout's path in place of the placeholder:
     python3 <this skill's directory>/../../tools/md_claims.py check [root] [path ...]
     python3 <this skill's directory>/../../tools/md_claims.py extract [root] [path ...]
 
+It stays silent where the file it reads cannot settle the claim, so these
+are this mode's to judge: the flags of a script that names none or hands
+its arguments on (`manage.py`, `"$@"`), a package script run in another
+workspace, and a make target an unread include may define.
+
 `check` prints one problem per contradicted claim and
 `md-claims: N problem(s) across M doc(s)`, exiting 1 when N > 0.
 `extract` prints every claim it found as JSON — the inventory this mode
