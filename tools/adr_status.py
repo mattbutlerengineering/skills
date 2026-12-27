@@ -23,6 +23,7 @@ real files under it, tested against tempfile fixture trees.
 """
 import json
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -92,53 +93,71 @@ def check_index(root):
     return problems
 
 
-def _adr_refs_in_repo(root, token):
-    """Repo-relative paths containing TOKEN (excluding .git and binary)."""
-    pattern = re.compile(rf"\b{re.escape(token)}\b")
-    hits = []
-    for path in sorted(Path(root).rglob("*.md")):
-        rel = path.relative_to(root).as_posix()
-        if rel.startswith(".git/"):
-            continue
-        text, problem = cli.read_file(path, rel, str)
-        if not problem and text and pattern.search(text):
-            hits.append(rel)
-    return hits
+REFS_SHOWN = 10
+
+
+def _cited_in(root, token, git):
+    """` (cited in: ...)` for the files here that hold TOKEN, code
+    included: a renumber changes them all together. "" when none does."""
+    try:
+        out = git(["-C", str(root), "grep", "-lzIwF", "--untracked",
+                   "-e", token]).stdout
+    except subprocess.CalledProcessError as err:
+        if err.returncode == 1:  # git grep's "no match"
+            return ""
+        raise
+    refs = sorted(p for p in out.split("\0") if p)
+    more = len(refs) - REFS_SHOWN
+    return (f" (cited in: {', '.join(refs[:REFS_SHOWN])}"
+            + (f" and {more} more" if more > 0 else "") + ")")
 
 
 def check_collisions(root, base, git=None):
-    """(problems, exit_code): compare ADRs added on HEAD vs BASE."""
+    """(problems, exit_code): each ADR number this branch adds, against
+    BASE's ADRs and against each other. The working tree counts, so an
+    ADR not yet committed is checked too."""
     root = Path(root)
     if not root.is_dir():
         return [f"adr-status: {root} is not a directory"], 2
-    git = git or cli.runner("git")
+    run = git or cli.runner("git")
+
+    def names(*args):
+        out = run(["-C", str(root), *args, "--", "docs/adr/"]).stdout
+        return sorted(p for p in out.split("\0") if p)
+
+    def by_number(paths):
+        found = {}
+        for rel in paths:
+            parsed = adr_file_number(Path(rel).name)
+            if parsed is not None:
+                found.setdefault(int(parsed[0]), []).append(rel)
+        return found
+
     try:
-        added_out = git(
-            ["-C", str(root), "diff", "--name-only", "-z",
-             "--diff-filter=A", f"{base}...HEAD", "--", "docs/adr/"]).stdout
-        base_out = git(
-            ["-C", str(root), "ls-tree", "-r", "--name-only", "-z",
-             base, "--", "docs/adr/"]).stdout
+        fork = run(["-C", str(root), "merge-base", base,
+                    "HEAD"]).stdout.strip()
+        # --no-renames: a renumbered ADR is an added file, not a rename.
+        diff = ("diff", "--name-only", "--relative", "-z", "--no-renames")
+        added = by_number(
+            names(*diff, "--diff-filter=A", fork)
+            + names("ls-files", "--others", "--exclude-standard", "-z"))
+        # A base ADR this branch removed or renamed frees its number.
+        gone = set(names(*diff, "--diff-filter=D", fork))
+        taken = by_number(p for p in names("ls-tree", "-r", "--name-only",
+                                           "-z", base) if p not in gone)
+        problems = []
+        for number, paths in sorted(added.items()):
+            token = f"ADR-{number:04d}"
+            clashes = [(rel, taken[number], base) for rel in paths
+                       if number in taken]
+            clashes += [(rel, paths[:1], "this branch") for rel in paths[1:]]
+            note = _cited_in(root, token, run) if clashes else ""
+            problems += [
+                f"adr-status: collision on {token}: {rel} conflicts with"
+                f" {', '.join(others)} on {where}{note}"
+                for rel, others, where in clashes]
     except cli.CLI_FAILURES as err:
         return [f"adr-status: git check failed: {cli.detail(err, every_line=True)}"], 2
-    base_by_num = {}
-    for rel in (p for p in base_out.split("\0") if p):
-        parsed = adr_file_number(Path(rel).name)
-        if parsed is not None:
-            base_by_num.setdefault(int(parsed[0]), []).append(rel)
-    problems = []
-    for rel in sorted(p for p in added_out.split("\0") if p):
-        parsed = adr_file_number(Path(rel).name)
-        if parsed is None:
-            continue
-        existing = base_by_num.get(int(parsed[0]), [])
-        if existing:
-            token = f"ADR-{parsed[0]}"
-            refs = _adr_refs_in_repo(root, token)
-            ref_note = f" (cited in: {', '.join(refs[:10])})" if refs else ""
-            problems.append(
-                f"adr-status: collision on {token}: {rel} conflicts with"
-                f" {', '.join(sorted(existing))} on {base}{ref_note}")
     return problems, (1 if problems else 0)
 
 
