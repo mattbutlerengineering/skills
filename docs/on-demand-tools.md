@@ -210,8 +210,9 @@ pre-pass only, like the free tools above:
     on `prisma-migrations`, whose SKILL.md lists all three `assets/`
     files.
   - "missing-reference" caveats (info): they mean only that link targets
-    outside the skill folder were not inspected; detector I checks that
-    every markdown link target exists.
+    outside the skill folder were not inspected. `lint.py` covers
+    cross-skill references; open any other target, since nothing checks
+    it (ADR-0145).
   - "Description contains vague words" (`factory-init`) and "uses
     first/second person" (`house-voice`, whose "my" sits inside quoted
     user phrases): keyword hits on specific, third-person descriptions.

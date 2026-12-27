@@ -82,10 +82,9 @@ from stacking conflicts. Unmerged pull requests left to pile up get merged
 one at a time later, and a pair that each passed CI alone breaks together.
 
 So every skill that starts new work runs this pre-flight first: `next`
-before it hands off to a stage, `autorun` before its first stage, `conduct`
-before it asks the Owner to approve a batch's spend, and the queue skill,
-`implement-queue`, in its own preflight, which adds its mechanics
-(labels, checks) to it.
+before it hands off to a stage, `autorun` before its first stage, and
+the queue skill, `implement-queue`, in its own preflight, which adds its
+mechanics (labels, checks) to it.
 
 1. **List** the repo's open pull requests, oldest first. The concrete
    command is packaging's, like the tracker CLI's (`gh pr list --state
@@ -425,12 +424,10 @@ criterion that was not run, skipped, deferred or otherwise not examined,
 and never read as an unqualified pass over them. The claim kinds this
 rule rests on are defined in [CONTEXT.md](../CONTEXT.md) (Claims).
 
-Detector H enforces the verification half (ADR-0107): a `## Summary` must
-name the unknown kind when another section discloses NOT RUN under a
-labelled verdict. It judges artifacts whose frontmatter `date:` is on or
-after `ROLLUP_ADOPTED` in `gates.py`, and ones whose `date:` is missing,
-empty or not an ISO date; earlier artifacts are grandfathered. Nothing gates `review.md`; its template carries the
-rule.
+Nothing checks this mechanically (ADR-0145 retired the detector that
+did), so the stage writing the artifact holds it: a `## Summary` names
+the unknown kind whenever another section discloses NOT RUN, and the
+`review.md` template carries the same rule.
 
 ## When to write an ADR
 
@@ -473,10 +470,10 @@ renumbers — file name, index row, and every in-repo citation together.
 
 A pull request body tells the reviewer at the merge gate (ADR-0033 gate 3)
 what the merge risks, not only what the branch did. Traceability comes
-first and is unchanged: the `Closes #N` line for the issue the change
-closes, and either the work-order id the change implements or a
-`No work order:` line giving the reason. Detector B checks those lines
-alone; this section changes the body, not the check.
+first: the `Closes #N` line for the issue the change closes. A repo that
+still runs the stamped factory (retired here, ADR-0145) also carries the
+work-order id, or a `No work order:` line giving the reason, because its
+own checks read those lines.
 
 Below them, three parts:
 
