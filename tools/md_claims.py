@@ -33,6 +33,7 @@ relative to root) replace the default set: README and the other root
 *.md except the agent-instruction files, plus docs/**/*.md, minus
 date-prefixed snapshots, which record what was true on their date.
 """
+import itertools
 import json
 import os
 import re
@@ -82,7 +83,7 @@ COMMAND_PREFIX = re.compile(r"^(?:if|while|until|then|else|do|!|exec|command"
                             r"|time|env|\w+=\S*)$")
 SHELL_FUNCTION = re.compile(
     r"^[ \t]*(?:function[ \t]+([\w-]+)[ \t]*(?:\(\))?|([\w-]+)[ \t]*\(\))"
-    r"\s*\{(?:[ \t]*\n(.*?)^[ \t]*\}|([^\n]*)\})", re.M | re.S)
+    r"\s*\{(?:[ \t]*(?:#[^\n]*)?\n(.*?)^[ \t]*\}|([^\n]*)\})", re.M | re.S)
 READS_ARGUMENTS = {"echo", "printf", "logger", "for", "set", "getopt", "getopts",
                    "case", "[", "[[", "test"}
 SUBSTITUTION = re.compile(r"\$\(\([^()]*\)\)|\$\([^()]*\)|`[^`]*`")
@@ -176,7 +177,8 @@ def _is_definition(target, rest):
     """True when a line `[label]: TARGET REST` defines a link to a file,
     rather than labelling prose or naming a site."""
     named = unquote(re.split("[#?]", target.strip("<>"))[0])
-    return bool(LINK_TITLE.match(rest)) and not named.startswith("//") and (
+    return bool(LINK_TITLE.match(rest)) and not re.match(
+        r"//|www\.|.*[*]", named) and (
         named.startswith(("./", "../"))
         or repo_path(re.sub(r"[^\w.@+/-]", "_", named).lstrip("/"))
         is not None)
@@ -447,15 +449,22 @@ def _passes_on(source):
     return _shell_passes_on(SHELL_FUNCTION.sub("", source), bodies)
 
 
+def _before_arguments(script):
+    """What comes before each `$@` or `$*` on its line, comments left out
+    and the text of strings with it: a `;` in one separates nothing."""
+    for line in script.replace("\\\n", " ").splitlines():
+        for given in itertools.islice(ARGUMENTS.finditer(line), 20):
+            before = re.sub(r'"[^"]*(?:"|$)', '"', line[:given.start()])
+            if not re.search(r"(?:^|\s)#", before):
+                yield before
+
+
 def _shell_passes_on(script, bodies):
     """True when SCRIPT gives its arguments to a program, keeps them for
     later, or gives them to one of BODIES ({function: its text}) that
     does. A function's `$@` is its own, so it counts only when called."""
-    for line in script.replace("\\\n", " ").splitlines():
-        given = ARGUMENTS.search(line)
-        if not given or re.search(r"(?:^|\s)#", line[:given.start()]):
-            continue
-        words = re.split(r"[;|&]+|(?<!\$)\{", line[:given.start()])[-1].split()
+    for before in _before_arguments(script):
+        words = re.split(r"[;|&]+|(?<!\$)\{", before)[-1].split()
         program = next((word for word in words
                         if not COMMAND_PREFIX.match(word)), "").strip("\"'")
         if program in bodies:
@@ -492,6 +501,8 @@ def _verify_make(root, cwd, args):
     while at < len(args):
         arg = args[at]
         if arg == "-C" and at + 1 < len(args):
+            if re.search(r"[$<{*]", args[at + 1]):
+                return []
             cwd, at = cwd / args[at + 1], at + 2
             continue
         if arg == "-f" and at + 1 < len(args):
@@ -504,8 +515,6 @@ def _verify_make(root, cwd, args):
         if not arg.startswith("-") and "=" not in arg:
             targets.append(arg)
         at += 1
-    if PLACEHOLDER.search(cwd.as_posix()):
-        return []
     where = cwd.relative_to(root).as_posix() if cwd.is_relative_to(root) \
         else str(cwd)
     # Listed, not probed: a case-insensitive filesystem answers is_file()

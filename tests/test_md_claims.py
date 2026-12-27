@@ -86,7 +86,7 @@ class PathClaims(Tree):
     def test_a_label_before_prose_is_not_a_link(self):
         self.readme("[Note]: etc.\n[Example]: e.g.\n[a]: www.example.com\n"
                     "[b]: www.example.com/x\n[c]: gone.md\n[d]: and/or\n"
-                    "[e]: example.com/x\n[f]: //cdn.x/y\n[g]: data:image/"
+                    "[e]: example.com/x\n[h]: *.py\n[i]: www.a.example/x.html\n[f]: //cdn.x/y\n[g]: data:image/"
                     + "a/" * 60000 + " =100x20\n")
         self.assertEqual(self.check(), [
             "md-claims: README.md:5: link target 'gone.md' does not exist"])
@@ -208,7 +208,7 @@ class CommandClaims(Tree):
                      'if ! pytest "$@"; then', 'npm run x -- $*',
                      '[ $# -gt 0 ] && exec pytest "$@"', 'exec "$BIN" "$@"',
                      'args=("$@")', 'FOO=1 time pytest "${@:2}"',
-                     'exec "$@"', '"$@"', 'time "$@"', 'env A=1 "$@"',
+                     'echo "+ $*"; exec "$@"', 'exec "$@"', '"$@"', 'time "$@"', 'env A=1 "$@"',
                      'ARGS=( "$@" )', 'ARGS="$@"', 'ARGS=$@',
                      'run() {\n  docker run x "$@"\n}\nrun "$@"',
                      'main() { run "$@"; }\nrun() { "$@"; }\nmain "$@"'):
@@ -229,6 +229,8 @@ class CommandClaims(Tree):
         for helper in ('die() { echo "$*" >&2; exit 1; }',
                        'log() { printf "%s" "$@"; }',
                        'main() {\n  x\n}\nmain "$@"',
+                       'main() { # note\n  x\n}\nmain "$@"',
+                       'echo "args; $@"', 'echo "a | b $*"',
                        'run() { "$@"; }\nrun ls',
                        'log() {\n  local msg="$*"\n  logger "$*"\n'
                        '  printf "%s | %s" x "$*"\n}\nlog hi',
@@ -281,6 +283,16 @@ class CommandClaims(Tree):
         write(self.root / "Makefile", "include $(TOP)/rules.mk\nall:\n")
         self.readme(shell("make lint"))
         self.assertEqual(self.check(), [])
+
+    def test_a_root_with_odd_characters_is_still_checked(self):
+        for name in ("My Project", "repo[1]", "proj~1"):
+            with self.subTest(name=name):
+                root = self.root / name
+                write(root / "Makefile", "build:\n")
+                write(root / "my dir" / "Makefile", "all:\n")
+                write(root / "README.md",
+                      shell("make gone", 'make -C "my dir" gone'))
+                self.assertEqual(len(md_claims.check(root)), 2)
 
     def test_make_without_a_makefile_is_a_problem(self):
         self.readme(shell("make check"))
