@@ -64,7 +64,7 @@ exists is the fastest way to be ignored:
 | Hooks and settings | `.claude/settings.json`, `settings.local.json`, `~/.claude/settings.json`, `.codex/hooks.json`, `.codex/config.toml`, `.agents/hooks.json`, `~/.gemini/config/hooks.json`, `.opencode/plugins/*`, `.pi/*`, `.omp/*` |
 | Subagents | `.claude/agents/*.md`, `.codex/agents/*`, `.opencode/agents/*.md`, dynamic subagent tools (`agy`), `task`/`bash` fallback (`omp`) |
 | Skills and plugins | `skills/*/SKILL.md`, `.claude/skills/`, `.agents/skills/`, `.codex/skills/`, `.opencode/skills/`, `.pi/skills/`, `.omp/skills/`, `.claude-plugin/`, `.antigravity-plugin/`, `.codex-plugin/`, `.agents/plugins/marketplace.json`, `package.json` (`pi.skills`), `.opencode/plugins/*` |
-| MCP servers | `.mcp.json`, `.claude/settings*.json` `mcpServers`, `.codex/config.toml` `mcp_servers`, `.agents/mcp_config.json`, `opencode.json`, `opencode.jsonc` |
+| MCP servers | `.mcp.json`, `.codex/config.toml` `mcp_servers`, `.agents/mcp_config.json`, `opencode.json`, `opencode.jsonc` |
 | The real command set | `Makefile`, `package.json` scripts, `justfile`, CI workflow files |
 | Decisions already taken | `docs/adr/`, design notes, `CONTRIBUTING` |
 | Environment retrospectives | the `## Environment` section of every `docs/**/retro.md` — a mistake the run recorded, its evidence, its class (`mechanical` or `judgement`) and the carrier that would have caught it |

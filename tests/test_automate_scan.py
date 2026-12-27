@@ -1,5 +1,6 @@
 """Unit tests for tools/automate_scan.py."""
 import json
+import re
 import sys
 import tempfile
 import unittest
@@ -184,6 +185,70 @@ class TestAutomateScan(cli_contract.ReportContract,
                 f"automate-scan: .mcp.json MCP '{name}' command targets missing path '{path}'"
                 for name, path in (("a", "gone.js"), ("c", "gone.js"), ("e", "/no/such/bin"))])
 
+    def test_mcp_servers_in_claude_settings_are_never_read(self):
+        self.assertEqual(self._problems({".claude/settings.json": json.dumps(
+            {"mcpServers": {"a": {"command": "absent"}}})}), [
+            "automate-scan: .claude/settings.json has 'mcpServers', which"
+            " Claude Code does not read there (move it to .mcp.json)"])
+
+    def test_servers_claude_never_reads_are_not_configured(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            write(Path(tmp) / ".claude/settings.json",
+                  json.dumps({"mcpServers": {"context7": {"command": "true"}}}))
+            model, _problems = automate_scan.scan(tmp, which=lambda name: name)
+        self.assertEqual(model["surfaces"]["mcp_configs"], [])
+        self.assertEqual(model["clis"]["claude"]["surfaces"]["mcp"], [])
+        self.assertNotIn("context7", json.dumps(model))
+
+    def test_an_antigravity_event_needs_a_hook_name_above_it(self):
+        handler = [{"type": "command", "command": "true"}]
+        self.assertEqual(self._problems({".agents/hooks.json": json.dumps(
+            {"Stop": handler, "SessionStart": handler[0],
+             "PreToolUse": {"matcher": "x", "hooks": handler},
+             "mine": {"enabled": True, "Stop": handler}})}), [
+            f"automate-scan: .agents/hooks.json has handlers directly under '{key}'"
+            " (Antigravity reads a hook name there, with its events inside)"
+            for key in ("Stop", "SessionStart", "PreToolUse")])
+
+    def test_every_snippet_in_the_guide_passes_the_scan(self):
+        guide = Path("skills/automate/references/cli-surfaces.md").read_text(encoding="utf-8")
+        blocks = re.findall(r"^```(jsonc?|toml)\n(.*?)^```", guide, re.S | re.M)
+        targets = [".claude/settings.json", ".mcp.json", ".codex/config.toml",
+                   ".codex/hooks.json", ".agents/hooks.json",
+                   ".agents/mcp_config.json", "opencode.jsonc", "package.json"]
+        self.assertEqual(len(blocks), len(targets))
+        files = {rel: body for rel, (_kind, body) in zip(targets, blocks)}
+        with tempfile.TemporaryDirectory() as tmp:
+            write(Path(tmp) / "skills/a/SKILL.md", "---\nname: a\ndescription: d\n---\n")
+            for rel, body in files.items():
+                write(Path(tmp) / rel, body)
+            self.assertEqual(automate_scan.scan(tmp, which=lambda name: name)[1], [])
+
+    def test_opencode_servers_and_comments(self):
+        for mcp in ({"a": {"command": ["absent"]}},
+                    {"timeout": 5, "servers": {"a": {"command": ["absent"]}}}):
+            with self.subTest(mcp=mcp):
+                self.assertEqual(self._problems({
+                    "opencode.json": "// local\n" + json.dumps({"mcp": mcp})}), [
+                    "automate-scan: opencode.json MCP 'a' command binary 'absent' not found on PATH"])
+
+    def test_opencode_mixes_old_and_new_servers(self):
+        mcp = {"timeout": 5, "context7": {"command": ["gone"]},
+               "off": {"command": ["gone"], "enabled": False},
+               "servers": {"b": {"command": ["absent"]},
+                           "c": {"command": ["absent"], "disabled": True}}}
+        with tempfile.TemporaryDirectory() as tmp:
+            write(Path(tmp) / "opencode.json", json.dumps({"mcp": mcp}))
+            model, problems = automate_scan.scan(tmp, which=lambda _name: None)
+            self.assertEqual(problems, [
+                f"automate-scan: opencode.json MCP '{name}' command binary '{binary}' not found on PATH"
+                for name, binary in (("context7", "gone"), ("b", "absent"))])
+            self.assertIn("context7", json.dumps(model["companion_tools"]))
+            for odd in (None, [], "x", {"servers": None}, {"servers": []},
+                        {"servers": {"command": ["true"]}}):
+                write(Path(tmp) / "opencode.json", json.dumps({"mcp": odd}))
+                automate_scan.scan(tmp, which=lambda name: name)
+
     def test_agents_a_reference_can_name(self):
         names = ("deep", "my-plugin:review:security", "claude-code-guide",
                  "statusline-setup", "web-fetch", "claude", "typo")
@@ -270,7 +335,7 @@ class TestAutomateScan(cli_contract.ReportContract,
             write(root / ".claude/agents/a.md", "---\nname: a\n---\n")
             write(root / ".codex/agents/reviewer.toml", 'name = "reviewer"\n')
             write(root / ".opencode/agents/op.md", "# op\n")
-            write(root / ".claude/settings.json", json.dumps({"mcpServers": {"s": {"command": "python3"}}}))
+            write(root / ".claude/settings.json", json.dumps({"hooks": {}}))
             write(root / ".agents/hooks.json", "{}\n")
             write(root / ".codex/hooks.json", "{}\n")
             write(root / ".codex/config.toml", 'model = "gpt-5"\n')
@@ -299,7 +364,7 @@ class TestAutomateScan(cli_contract.ReportContract,
                          ".codex/config.toml", ".opencode/plugins/lint.ts"):
                 self.assertIn(hook, s["hook_configs"])
             for mcp in (".mcp.json", ".agents/mcp_config.json", ".codex/config.toml",
-                        "opencode.json", "opencode.jsonc", ".claude/settings.json"):
+                        "opencode.json", "opencode.jsonc"):
                 self.assertIn(mcp, s["mcp_configs"])
             for skill in ("skills/alpha/SKILL.md", ".opencode/skills/beta/SKILL.md",
                           ".pi/skills/gamma/SKILL.md", ".omp/skills/delta/SKILL.md"):
@@ -328,8 +393,8 @@ class TestAutomateScan(cli_contract.ReportContract,
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             write(root / ".agents/hooks.json", json.dumps({
-                "PreToolUse": [{"hooks": [{"type": "command", "command": "python3 -V"}]}],
-                "Stop": {"type": "command", "command": "echo done"},
+                "mine": {"PreToolUse": [{"hooks": [{"type": "command", "command": "python3 -V"}]}],
+                         "Stop": [{"type": "command", "command": "echo done"}]},
             }))
             _model, problems = automate_scan.scan(root, which=lambda name: f"/bin/{name}")
             self.assertEqual(problems, [])
@@ -424,9 +489,6 @@ command = "$MCP_BIN"
                     "env": {"command": "$ENV_MCP"},
                 }
             }))
-            write(root / ".claude/settings.json", json.dumps({
-                "mcpServers": {"bad2": {"command": "no_such_claude_mcp"}}
-            }))
             write(root / ".agents/mcp_config.json", json.dumps({
                 "mcpServers": {"bad3": {"command": "no_such_agy_mcp"}}
             }))
@@ -439,7 +501,7 @@ command = "$MCP_BIN"
             }))
             _model, problems = automate_scan.scan(root, which=lambda _name: None)
             joined = "\n".join(problems)
-            for bin_name in ("no_such_dot_mcp", "no_such_claude_mcp", "no_such_agy_mcp",
+            for bin_name in ("no_such_dot_mcp", "no_such_agy_mcp",
                              "no_such_oc_list", "no_such_oc_str"):
                 self.assertIn(bin_name, joined)
             self.assertNotIn("example.com", joined)

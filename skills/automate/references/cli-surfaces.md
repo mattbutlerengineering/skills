@@ -17,13 +17,13 @@ environment variable and the store it comes from.
 
 | Category | Claude Code (`claude`) | Codex (`codex`) | Antigravity (`agy`) | OpenCode (`opencode`) | oh-my-pi (`omp`) | Grok (`grok`) |
 | --- | --- | --- | --- | --- | --- | --- |
-| **Instructions** | `CLAUDE.md`, `.claude/rules/*.md` | `AGENTS.md` | `GEMINI.md`, `.agents/rules/*.md` | `AGENTS.md` | `AGENTS.md` | `AGENTS.md`, `CLAUDE.md` |
+| **Instructions** | `CLAUDE.md`, `.claude/rules/*.md` | `AGENTS.md` | `AGENTS.md`, `GEMINI.md`, `.agents/rules/*.md` | `AGENTS.md` | `AGENTS.md` | `AGENTS.md`, `CLAUDE.md` |
 | **Invocation** | `/<skill>`, `/idea-to-prod:<skill>` | `$<skill>` (pick from `/skills`) | `/<skill>` | `/<skill>` or skill name (no plugin prefix) | `/skill:<skill>` | `/<skill>`, `/idea-to-prod:<skill>` |
-| **Hooks** | `.claude/settings.json`, `settings.local.json`, `~/.claude/settings.json` | `.codex/hooks.json`, `.codex/config.toml` (`notify` / hooks) | `.agents/hooks.json`, plugin root `hooks.json`, `~/.gemini/config/hooks.json` | `.opencode/plugins/*` (TS/JS plugin hooks) | `.pi/*`, `.omp/*` (no Claude-style `settings.json` hooks) | Inherits `.claude-plugin/` surface; verify hook support on installed CLI |
+| **Hooks** | `.claude/settings.json`, `settings.local.json`, `~/.claude/settings.json` | `.codex/hooks.json`, `.codex/config.toml` `[hooks]` (`notify` works only in `~/.codex/config.toml`) | `.agents/hooks.json`, plugin root `hooks.json`, `~/.gemini/config/hooks.json` | `.opencode/plugins/*` (TS/JS plugin hooks) | `.pi/*`, `.omp/*` (no Claude-style `settings.json` hooks) | Inherits `.claude-plugin/` surface; verify hook support on installed CLI |
 | **Subagents** | `.claude/agents/*.md` (frontmatter `name:` required) | `.codex/agents/*.toml` (or `codex exec` in a worktree) | Dynamic via `invoke_subagent` (`Workspace: "share"` / `"branch"`) | `.opencode/agents/*.md` | `task` / `todo` / `bash` tools (fallback, no `.claude/agents/`) | Verify subagent file discovery before recommending |
-| **Skills** | `skills/*/SKILL.md`, `.claude/skills/*/SKILL.md` | `skills/*/SKILL.md`, `.codex/skills/*/SKILL.md` | `skills/*/SKILL.md`, `.agents/skills/*/SKILL.md` | `.opencode/skills/*/SKILL.md`, `.agents/skills/*/SKILL.md` (via `npx` bundle) | `package.json` `pi.skills`, `.pi/skills/`, `.omp/skills/` | `skills/*/SKILL.md` via `.claude-plugin/` |
+| **Skills** | `skills/*/SKILL.md`, `.claude/skills/*/SKILL.md` | `skills/*/SKILL.md` (through a plugin), `.agents/skills/*/SKILL.md` | `skills/*/SKILL.md`, `.agents/skills/*/SKILL.md` | `.opencode/skills/*/SKILL.md`, `.agents/skills/*/SKILL.md` (via `npx` bundle) | `package.json` `pi.skills`, `.pi/skills/`, `.omp/skills/` | `skills/*/SKILL.md` via `.claude-plugin/` |
 | **Plugins** | `.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json` | `.codex-plugin/plugin.json`, `.agents/plugins/marketplace.json` | `.antigravity-plugin/plugin.json` (no `experimental` key) | Standalone `npx` bundle (`idea-to-prod-runtime`), `.opencode/plugins/*` | Root `package.json` (`private: true`, keyword `pi-package`, `pi.skills`) | `.claude-plugin/plugin.json` and `marketplace.json` (no `.grok-plugin/`) |
-| **MCP servers** | `.mcp.json`, `.claude/settings.json` `mcpServers` | `.codex/config.toml` `[mcp_servers.<name>]` | `.agents/mcp_config.json` `mcpServers` | `opencode.json` / `opencode.jsonc` `mcp` | Verify MCP config surface on installed `omp` version | Verify MCP config surface on installed `grok` version |
+| **MCP servers** | `.mcp.json` (project), `~/.claude.json` (yours); never `.claude/settings.json` | `.codex/config.toml` `[mcp_servers.<name>]` | `.agents/mcp_config.json` `mcpServers` | `opencode.json` / `opencode.jsonc` `mcp.servers` (V1: `mcp`) | `.omp/mcp.json`, or a root `mcp.json` / `.mcp.json` | Verify MCP config surface on installed `grok` version |
 | **Drift detectors** | CI / `Makefile` / `scripts/` (CLI-neutral) | CI / `Makefile` / `scripts/` (CLI-neutral) | CI / `Makefile` / `scripts/` (CLI-neutral) | CI / `Makefile` / `scripts/` (CLI-neutral) | CI / `Makefile` / `scripts/` (CLI-neutral) | CI / `Makefile` / `scripts/` (CLI-neutral) |
 
 ## Minimal config snippets (copy-pasteable, zero secrets)
@@ -40,12 +40,17 @@ env var names; never put token values in config files.
     "PostToolUse": [
       {
         "matcher": "Edit|Write",
-        "hooks": [{ "type": "command", "command": "make lint-file" }]
+        "hooks": [{ "type": "command", "command": "FILE=$(jq -r .tool_input.file_path) || exit 2; case \"$FILE\" in *.py) ruff check -- \"$FILE\" >&2 || exit 2 ;; esac" }]
       }
     ]
   }
 }
 ```
+
+The edited file's path arrives as JSON on stdin, never as an argument.
+Exit code 2 shows stderr to Claude; any other failure does not reach it.
+Do not pass the path through a `make` variable: `make` expands `$(…)` in a
+file name and runs it.
 
 ```json
 {
@@ -73,27 +78,40 @@ env_vars = ["EXAMPLE_TOKEN"]
   "hooks": {
     "Stop": [
       {
-        "hooks": [{ "type": "command", "command": "make check" }]
+        "hooks": [{ "type": "command", "command": "make -C \"$(git rev-parse --show-toplevel)\" check >&2 && echo '{}' || exit 2" }]
       }
     ]
   }
 }
 ```
 
+A Codex Stop hook that exits 0 may print only JSON, so plain `make check`
+output is invalid. It runs in the session's directory, which may not be the
+repository root. Exit code 2 makes Codex continue, with stderr as the
+reason; a check that can never pass keeps it going, so read
+`stop_hook_active` from stdin where that is possible. Codex loads a
+project's `.codex/` files only after the project is trusted.
+
 ### Antigravity (`.agents/hooks.json` / `.agents/mcp_config.json`)
 
 Do **not** include a top-level `version`, `$schema`, or `hooks` wrapper in
-`.agents/hooks.json` — every top-level key is parsed as a hook spec:
+`.agents/hooks.json` — every top-level key is a hook name you choose, with
+its events inside:
 
 ```json
 {
-  "Stop": [
-    {
-      "hooks": [{ "type": "command", "command": "make check" }]
-    }
-  ]
+  "check": {
+    "Stop": [
+      { "type": "command", "command": "make -C .. check >&2 && echo '{}' || echo '{\"decision\": \"continue\", \"reason\": \"make check fails\"}'" }
+    ]
+  }
 }
 ```
+
+`Stop` takes its commands directly; `PreToolUse` and `PostToolUse` need a
+`matcher` and a nested `hooks` list. A command runs from `.agents/`, hence
+`make -C ..`, and must exit 0 and print JSON: a failing exit code is logged
+and ignored. A check that can never pass keeps the agent going here too.
 
 ```json
 {
@@ -113,15 +131,18 @@ Do **not** include a top-level `version`, `$schema`, or `hooks` wrapper in
 {
   // Local stdio MCP server — keep secret values in the shell environment.
   "mcp": {
-    "example": {
-      "type": "local",
-      "command": ["uvx", "example-mcp"],
-      "enabled": true,
-      "environment": { "EXAMPLE_TOKEN": "{env:EXAMPLE_TOKEN}" }
+    "servers": {
+      "example": {
+        "type": "local",
+        "command": ["uvx", "example-mcp"],
+        "environment": { "EXAMPLE_TOKEN": "{env:EXAMPLE_TOKEN}" }
+      }
     }
   }
 }
 ```
+
+This is the V2 layout. On V1, put `example` directly under `mcp`.
 
 ### oh-my-pi (`package.json`)
 
@@ -147,10 +168,11 @@ locally reproduced in this repo):
 
 | CLI | Trap / quirk | Source | Fallback / fix |
 | --- | --- | --- | --- |
-| `claude` | Agent `.md` without frontmatter `name:` is silently inert; registry snapshots at session start | Repo fact (`catalog.md`, `automate_scan.py`) | Add `name:` in frontmatter; restart session after adding |
+| `claude` | Agent `.md` without frontmatter `name:` is silently inert | Repo fact (`catalog.md`, `automate_scan.py`) | Add `name:` in frontmatter; no restart is needed, except under an `--add-dir` directory or after `--disable-slash-commands` |
+| `claude` | `mcpServers` in `.claude/settings.json` is never read | Claude Code docs (`automate_scan.py` flags it) | Move the servers to `.mcp.json` |
 | `claude` | Interactive trust / `CLAUDE.md` imports / bypass dialogs are not suppressed by `--dangerously-skip-permissions` in TTY mode; `skillListingBudgetFraction` defaults to `0.01` | Upstream-reported (`firstmate-evaluation.md`) | Keep `SKILL.md` descriptions under 300 chars; document non-interactive CI flags |
 | `codex` | `/<skill>` rejected in favor of `$<skill>`; hook-trust modal requires interactive review; Stop hooks run at project root without `CODEX_PROJECT_DIR` / `CODEX_WORKSPACE_ROOT` / `CODEX_CWD` | Upstream-reported (`firstmate-evaluation.md`) | Use `$<skill>` in prose; resolve paths relative to repo root in hooks |
-| `agy` | `.agents/hooks.json` treats every top-level key as a hook spec (extra `version` key disables the file) | Upstream-reported (`firstmate-evaluation.md`) | Remove `version` / `$schema` / `hooks` wrapper keys (`automate_scan.py` flags these) |
+| `agy` | `.agents/hooks.json` treats every top-level key as a hook spec (extra `version` key disables the file); an event such as `Stop` at the top level is read as a hook name | Upstream-reported (`firstmate-evaluation.md`) | Remove `version` / `$schema` / `hooks` wrapper keys and put events under a hook name (`automate_scan.py` flags these) |
 | `agy` | `.antigravity-plugin/plugin.json` forbids Claude Code's `experimental` key | Repo fact (ADR-0144, `check_antigravity_plugin`) | Omit `experimental`; keep metadata in lockstep |
 | `opencode` | No `/idea-to-prod:<skill>` plugin prefix; standalone `npx` bundle needs sibling `idea-to-prod-runtime` | Repo fact (ADR-0120, `docs/harnesses.md`) | Use bare skill names; keep runtime skill beside installed skills; put hooks in `.opencode/plugins/` or CI |
 | `omp` | Description limit is **1,024 UTF-8 bytes** (not just chars); `skill://` links fail outside `omp` | Repo fact (ADR-0027, `check_harness_portability`) | Check byte length; never emit `skill://` in shared skill prose |

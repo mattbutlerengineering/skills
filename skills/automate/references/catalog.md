@@ -43,8 +43,8 @@ prefer a CI / `Makefile` check — see [`cli-surfaces.md`](cli-surfaces.md).
 **Inert when:** the matcher names a tool the repo's work never touches;
 the command depends on a binary the environment does not have; an
 Antigravity `.agents/hooks.json` carries a top-level `version` key that
-disables the file; a Codex hook assumes `CODEX_PROJECT_DIR` /
-`CODEX_WORKSPACE_ROOT` / `CODEX_CWD`; or a `PreToolUse` hook blocks on a
+disables the file, or an event with no hook name above it; a Codex hook
+assumes `CODEX_PROJECT_DIR` / `CODEX_WORKSPACE_ROOT` / `CODEX_CWD`; or a `PreToolUse` hook blocks on a
 substring that legitimate code contains, so the real outcome is that
 contributors learn to route around it.
 
@@ -79,14 +79,11 @@ a skill driving `task` / `todo` / `bash` — see
   value; a subagent that just "does the task in another context" is
   usually a skill instead.
 
-**Inert when:** nothing dispatches it. Two specific traps in Claude Code,
-both silent:
+**Inert when:** nothing dispatches it. One silent trap in Claude
+Code:
 
 - the agent file has no frontmatter `name:` — the registry keys on that
-  field, not the filename, so the type resolves as not found;
-- the registry is snapshotted at session start, so an agent added
-  mid-session is undispatchable until a fresh session. A recommendation
-  that ends "and then use it" is wrong about when.
+  field, not the filename, so the type resolves as not found.
 
 **Costs:** tokens per dispatch, and the loss of the parent's context — a
 subagent inherits none of the calling skill, so every fact it needs must
@@ -94,7 +91,7 @@ be in its prompt. That prompt is a maintenance surface.
 
 **Kept honest by:** a check that every `subagent_type` named in the repo
 resolves to an agent file with a matching `name:`. Cheap, and catches the
-first trap above.
+trap above.
 
 ---
 
@@ -173,8 +170,8 @@ matching friction in the repo.
 ## 5. MCP servers
 
 External tool surfaces the agent can call: databases, APIs, browsers,
-issue trackers. Configured in `.mcp.json` / `.claude/settings.json`
-(Claude Code), `.codex/config.toml` `mcp_servers` (Codex),
+issue trackers. Configured in `.mcp.json` (Claude Code; never
+`.claude/settings.json`), `.codex/config.toml` `mcp_servers` (Codex),
 `.agents/mcp_config.json` (Antigravity), or `opencode.json[c]` `mcp`
 (OpenCode) — see [`cli-surfaces.md`](cli-surfaces.md).
 

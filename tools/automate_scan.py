@@ -236,10 +236,6 @@ def _surfaces(root):
                 "opencode.json", "opencode.jsonc"):
         if (root / rel).is_file():
             mcp_configs.append(rel)
-    for rel in found["settings"]:
-        data = _peek_json_dict(root / rel)
-        if data is not None and "mcpServers" in data:
-            mcp_configs.append(rel)
     found["mcp_configs"] = sorted(set(mcp_configs))
 
     pkg = root / "package.json"
@@ -264,7 +260,7 @@ def _cli_surfaces(surfaces, files_set):
         "agents": pick(surfaces["agents"], (".claude/agents/",)),
         "skills": pick(surfaces["skills"], (".claude/skills/",)),
         "plugins": existing([".claude-plugin/plugin.json", ".claude-plugin/marketplace.json"]),
-        "mcp": existing([".mcp.json"]) + [s for s in surfaces["settings"] if s in surfaces["mcp_configs"]],
+        "mcp": existing([".mcp.json"]),
     }
     codex_s = {
         "instructions": existing(["AGENTS.md"]),
@@ -450,7 +446,8 @@ def _check_mcp_servers(root, rel, servers, which, problems):
     if not isinstance(servers, dict):
         return
     for name, cfg in servers.items():
-        if not isinstance(cfg, dict):
+        if (not isinstance(cfg, dict) or cfg.get("disabled") is True
+                or cfg.get("enabled") is False):
             continue
         cmd = cfg.get("command")
         if not cmd:
@@ -530,8 +527,9 @@ def _check_claude(root, surfaces, which, add_problem):
         probs = []
         for cmd in _extract_hook_commands(data):
             _check_command(root, rel, cmd, which, probs, kind="hook")
-        if "mcpServers" in data:
-            _check_mcp_servers(root, rel, data["mcpServers"], which, probs)
+        if data.get("mcpServers"):
+            probs.append(f"{LABEL}: {rel} has 'mcpServers', which Claude Code does"
+                         " not read there (move it to .mcp.json)")
         for p in probs:
             add_problem(p)
 
@@ -573,6 +571,11 @@ def _check_agy(root, which, add_problem):
                         "(Antigravity treats every top-level key as a hook spec)"
                     )
                 else:
+                    if isinstance(val, list) or val.keys() & {"type", "matcher", "hooks"}:
+                        add_problem(
+                            f"{LABEL}: {hooks_rel} has handlers directly under '{key}' "
+                            "(Antigravity reads a hook name there, with its events inside)"
+                        )
                     probs = []
                     for cmd in _extract_hook_commands(val):
                         # Antigravity runs a hook from the file's own directory.
@@ -647,15 +650,28 @@ def _check_codex(root, surfaces, which, add_problem):
                 add_problem(prob)
 
 
+def _opencode_servers(data):
+    """OpenCode's server tables: V1 names servers under `mcp`, V2 under
+    `mcp.servers`, and one file may use both."""
+    mcp = data.get("mcp")
+    if not isinstance(mcp, dict):
+        return []
+    nested = mcp.get("servers")
+    if not isinstance(nested, dict) or "command" in nested or "url" in nested:
+        return [mcp]
+    return [{name: cfg for name, cfg in mcp.items() if name != "servers"}, nested]
+
+
 def _check_opencode(root, surfaces, which, add_problem):
-    for rel, reader in (("opencode.json", _read_json), ("opencode.jsonc", _read_jsonc)):
+    for rel in ("opencode.json", "opencode.jsonc"):
         if (root / rel).is_file():
-            data, prob = reader(root, rel)
+            data, prob = _read_jsonc(root, rel)
             if prob:
                 add_problem(prob)
-            elif "mcp" in data:
+            else:
                 probs = []
-                _check_mcp_servers(root, rel, data["mcp"], which, probs)
+                for servers in _opencode_servers(data):
+                    _check_mcp_servers(root, rel, servers, which, probs)
                 for p in probs:
                     add_problem(p)
 
@@ -822,7 +838,7 @@ _COMPANION_SKILL_DIRS = (
 def _detect_companion_tools(root, which):
     installed_cli = sorted({name for name, binary in COMPANION_CLI_BINS if which(binary)})
     mcp_keys = set()
-    for rel in (".mcp.json", ".claude/settings.json", ".claude/settings.local.json", ".agents/mcp_config.json"):
+    for rel in (".mcp.json", ".agents/mcp_config.json"):
         path = root / rel
         if not path.is_file():
             continue
@@ -847,8 +863,7 @@ def _detect_companion_tools(root, which):
             data = _parse_jsonc(path.read_text(encoding="utf-8"))
         except (OSError, UnicodeDecodeError, ValueError, RecursionError):
             data = None
-        servers = data.get("mcp") if isinstance(data, dict) else None
-        if isinstance(servers, dict):
+        for servers in _opencode_servers(data) if isinstance(data, dict) else ():
             mcp_keys.update(str(k) for k in servers)
     configured_mcp = sorted({
         name for name, tokens in COMPANION_MCP_KEYS
