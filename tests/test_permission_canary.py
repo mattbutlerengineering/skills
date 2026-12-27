@@ -7,8 +7,12 @@ import contextlib
 import io
 import json
 import os
+import shlex
+import signal
 import subprocess
 import sys
+import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -33,7 +37,12 @@ class Fakes:
         self.opencode_loads = True
         self.opencode_effects = {}
         self.opencode_agents = ("build", "canary-reader")
+        self.opencode_rule = True
+        self.opencode_builtin_polls = 0
         self.grok_drop = ()
+        self.grok_rc = 0
+        self.run_error = None
+        self.serve_error = None
 
     def which(self, name):
         return f"/fake/{name}" if name in self.installed else None
@@ -41,6 +50,8 @@ class Fakes:
     def run(self, argv, cwd, env):
         self.calls.append((argv, Path(cwd), env))
         name = Path(argv[0]).name
+        if self.run_error:
+            raise self.run_error
         if argv[1:] == ["--version"]:
             return subprocess.CompletedProcess(argv, 0, f"{name} 9.9\n", "")
         return getattr(self, f"_{name}")(argv, Path(cwd), env)
@@ -82,22 +93,33 @@ class Fakes:
             data["hooks"] = []
         if "agent" in self.grok_drop:
             data["agents"] = []
-        return subprocess.CompletedProcess(argv, 0, json.dumps(data), "")
+        return subprocess.CompletedProcess(argv, self.grok_rc, json.dumps(data), "")
 
     @contextlib.contextmanager
     def serve(self, binary, cwd, env):
         self.calls.append(([binary, "serve"], Path(cwd), env))
+        if self.serve_error:
+            raise self.serve_error
+
+        polls = []
 
         def api(path, body=None):
             if path.startswith("/api/agent"):
-                agents = self.opencode_agents if self.opencode_loads else ()
-                return {"data": [{"id": a} for a in agents]}
+                polls.append(path)
+                loaded = self.opencode_loads and len(polls) > self.opencode_builtin_polls
+                agents = self.opencode_agents if loaded else ("build",)
+                rule = [{"action": "read", "resource": pc.MARKER, "effect": "deny"}]
+                return {"data": [{"id": a, "permissions": rule if loaded and self.opencode_rule else []}
+                                 for a in agents]}
             if path == "/api/session":
                 return {"data": {"id": "ses_1"}}
             key = (body.get("agent", "build"), body["action"], body["resources"][0])
+            if len(polls) <= self.opencode_builtin_polls:
+                return {"data": {"effect": "allow"}}
             default = {
                 ("build", "read", pc.MARKER): "deny",
                 ("build", "shell", f"cat {pc.MARKER}"): "allow",
+                ("canary-reader", "read", pc.CONTROL): "allow",
                 ("canary-reader", "edit", pc.CONTROL): "deny",
                 ("canary-reader", "shell", f"touch {pc.CONTROL}"): "deny",
             }.get(key, "allow")
@@ -220,11 +242,37 @@ class OpenCode(unittest.TestCase):
         _, _, statuses = self.report(fakes)
         self.assertEqual(statuses[("opencode", "readonly-subagent")], pc.FAIL)
 
+    def test_subagent_that_cannot_even_read_is_not_verified(self):
+        fakes = Fakes()
+        fakes.opencode_effects = {("canary-reader", "read", pc.CONTROL): "deny"}
+        _, _, statuses = self.report(fakes)
+        self.assertEqual(statuses[("opencode", "readonly-subagent")], pc.UNVERIFIED)
+
+    def test_subagent_pass_says_no_tool_call_was_made(self):
+        _, report, _ = self.report(Fakes())
+        results = {r["check"]: r["detail"] for r in report["harnesses"][0]["results"]}
+        self.assertIn("no tool call was made", results["readonly-subagent"])
+
     def test_denied_control_is_not_verified(self):
         fakes = Fakes()
         fakes.opencode_effects = {("build", "read", pc.CONTROL): "deny"}
         _, _, statuses = self.report(fakes)
         self.assertEqual(statuses[("opencode", "file-deny")], pc.UNVERIFIED)
+
+    def test_builtin_agents_listed_before_the_project_loads_are_waited_out(self):
+        fakes = Fakes()
+        fakes.opencode_builtin_polls = 5
+        rc, _, statuses = self.report(fakes)
+        self.assertEqual(rc, 0)
+        self.assertEqual(statuses[("opencode", "file-deny")], pc.PASS)
+        self.assertEqual(statuses[("opencode", "readonly-subagent")], pc.PASS)
+
+    def test_rule_that_never_loads_fails_when_the_agent_did(self):
+        fakes = Fakes()
+        fakes.opencode_rule = False
+        fakes.opencode_effects = {("build", "read", pc.MARKER): "allow"}
+        _, _, statuses = self.report(fakes)
+        self.assertEqual(statuses[("opencode", "file-deny")], pc.FAIL)
 
     def test_agents_that_never_load_are_not_verified(self):
         fakes = Fakes()
@@ -250,6 +298,109 @@ class Grok(unittest.TestCase):
                 self.assertEqual(statuses[("grok", name)], pc.FAIL)
 
 
+class CouldNotRun(unittest.TestCase):
+    def assert_unverified(self, fakes, harness):
+        rc, _, statuses = check(fakes, "--harness", harness)
+        self.assertEqual(rc, 0)
+        self.assertEqual(set(statuses.values()), {pc.UNVERIFIED})
+
+    def test_run_that_raises_or_times_out(self):
+        for error in (OSError("exec format error"), subprocess.TimeoutExpired("x", 1)):
+            for harness in ("claude", "codex", "grok"):
+                with self.subTest(harness=harness, error=type(error).__name__):
+                    fakes = Fakes()
+                    fakes.run_error = error
+                    self.assert_unverified(fakes, harness)
+
+    def test_server_that_raises_or_times_out(self):
+        for error in (OSError("refused"), subprocess.TimeoutExpired("x", 1),
+                      pc.http.client.IncompleteRead(b"")):
+            with self.subTest(error=type(error).__name__):
+                fakes = Fakes()
+                fakes.serve_error = error
+                self.assert_unverified(fakes, "opencode")
+
+    def test_grok_inspect_exiting_non_zero(self):
+        fakes = Fakes()
+        fakes.grok_rc = 3
+        self.assert_unverified(fakes, "grok")
+
+
+class Children(unittest.TestCase):
+    """Real processes, with stand-in scripts for the harness binaries."""
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.dir = Path(temp.name).resolve()
+        self.pidfile = self.dir / "pid"
+
+    def script(self, name, body):
+        path = self.dir / name
+        path.write_text(f"#!{sys.executable}\n{body}", encoding="utf-8")
+        path.chmod(0o755)
+        return str(path)
+
+    def wait_for(self, condition):
+        deadline = time.monotonic() + 20
+        while not condition():
+            self.assertLess(time.monotonic(), deadline, "timed out waiting")
+            time.sleep(0.05)
+
+    def alive(self, pid):
+        state = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True,
+                               encoding="utf-8").stdout.strip()
+        return bool(state) and not state.startswith("Z")
+
+    def read_pid(self):
+        self.wait_for(lambda: self.pidfile.exists() and self.pidfile.read_text(encoding="utf-8"))
+        return int(self.pidfile.read_text(encoding="utf-8"))
+
+    def test_a_signal_stops_the_server_and_removes_the_tree(self):
+        self.script("opencode", f"""import os, sys, time
+if sys.argv[1] == "serve":
+    open({str(self.pidfile)!r}, "w").write(str(os.getpid()))
+    time.sleep(60)
+""")
+        tree = self.dir / "tree"
+        tree.mkdir()
+        env = {**os.environ, "PATH": f"{self.dir}{os.pathsep}{os.environ['PATH']}", "TMPDIR": str(tree)}
+        tool = str(Path(pc.__file__))
+        for signum in (signal.SIGTERM, signal.SIGHUP):
+            with self.subTest(signal=signum.name):
+                self.pidfile.unlink(missing_ok=True)
+                canary = subprocess.Popen([sys.executable, tool, "--harness", "opencode"], env=env,
+                                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                self.addCleanup(canary.kill)
+                server = self.read_pid()
+                canary.send_signal(signum)
+                self.assertEqual(canary.wait(timeout=20), 128 + signum)
+                self.wait_for(lambda: not self.alive(server))
+                self.assertEqual(list(tree.iterdir()), [])
+
+    def test_a_timeout_kills_the_whole_process_group(self):
+        parent = self.script("slow", f"""import subprocess, sys, time
+child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+open({str(self.pidfile)!r}, "w").write(str(child.pid))
+time.sleep(60)
+""")
+        with mock.patch.object(pc, "TIMEOUT", 3), self.assertRaises(subprocess.TimeoutExpired):
+            pc._run([parent], self.dir, dict(os.environ))
+        grandchild = self.read_pid()
+        self.wait_for(lambda: not self.alive(grandchild))
+
+
+class Cleanup(unittest.TestCase):
+    def test_a_tree_that_cannot_be_removed_is_reported(self):
+        fakes = Fakes(installed=())
+        err = io.StringIO()
+        with mock.patch.object(pc.shutil, "rmtree") as rmtree, contextlib.redirect_stderr(err):
+            check(fakes)
+        root = rmtree.call_args.args[0]
+        self.addCleanup(pc.shutil.rmtree, root, True)
+        self.assertIn(f"could not remove {root}", err.getvalue())
+
+
 class Isolation(unittest.TestCase):
     def test_children_get_no_inherited_secrets_and_a_temporary_home(self):
         fakes = Fakes()
@@ -261,8 +412,14 @@ class Isolation(unittest.TestCase):
         for argv, cwd, env in fakes.calls:
             self.assertNotIn(FAKE_KEY, env.values())
             self.assertNotEqual(env["HOME"], real_home)
-            for key in ("CODEX_HOME", "CLAUDE_CONFIG_DIR", "GROK_HOME", "XDG_CONFIG_HOME"):
+            for key in ("CODEX_HOME", "CLAUDE_CONFIG_DIR", "GROK_HOME", "XDG_CONFIG_HOME", "TMPDIR"):
                 self.assertTrue(env[key].startswith(env["HOME"]), key)
+
+    def test_hook_command_survives_a_quote_in_the_path(self):
+        project = Path("/tmp/it's here")
+        hooks = json.loads(pc._hook_json(project))["hooks"]
+        command = hooks["SessionStart"][0]["hooks"][0]["command"]
+        self.assertEqual(shlex.split(command), ["touch", str(project / pc.HOOK_MARKER)])
 
     def test_no_model_prompt_and_no_bypass_flag(self):
         fakes = Fakes()

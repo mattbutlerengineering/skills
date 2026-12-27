@@ -104,9 +104,9 @@ pre-pass, deliberately **not** a gate:
   prompt. `python3 tools/factory.py voice-grade` is the same tool.
 - `python3 tools/permission_canary.py [--harness NAME]... [--json] [--keep]`
   — permission parity across the installed harnesses (#2603,
-  `docs/harnesses.md`): a deny rule, a read-only subagent and a hook, each
-  in a temporary project in that harness's format, reported `pass`, `fail`
-  or `not verified`. Exit 0 when nothing failed (not a parity claim), 1 on
+  `docs/harnesses.md`): a deny rule, a read-only subagent and a hook,
+  reported `pass`, `fail` or `not verified`. Temporary projects are built
+  only for installed Claude Code, Codex, OpenCode (no hook) and Grok. Exit 0 when nothing failed (not a parity claim), 1 on
   a fail, 2 on bad usage. No model call; it runs the installed harness
   binaries, which may make their own network requests. With `--keep` the
   temporary tree stays and is yours to delete. Never evidence that a

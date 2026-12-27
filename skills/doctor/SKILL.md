@@ -104,7 +104,7 @@ move to another harness, run
 
 and surface its output verbatim. It writes only to a temporary directory and
 makes no model call. `not verified` is never a pass, and it tests each
-harness's own config format, not this repo's rules.
+harness's own config format, not your project's rules.
 
 ## Optional companion tools
 

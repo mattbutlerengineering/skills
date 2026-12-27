@@ -1,19 +1,22 @@
 #!/usr/bin/env python3
 """permission_canary: does each harness still enforce a deny rule, a read-only subagent and a hook?
 
-Builds a throwaway project per harness, written in that harness's own config
-format, and asks the installed harness about it without a model call. Every
-result is pass, fail or "not verified"; anything that would need a model or a
-sign-in is "not verified", never a pass (#2603). Children get a temporary HOME
-and config directories and no inherited environment beyond PATH and LANG, so
-no real settings or credentials are in reach. Stdlib only.
+For each installed harness with a check (ADAPTERS), builds a throwaway project
+in that harness's own config format and asks the binary about it without a
+model call. Every result is pass, fail or "not verified"; anything that would
+need a model or a sign-in is "not verified", never a pass (#2603). Children get
+a temporary HOME, TMPDIR and config directories and inherit only PATH and LANG.
+That is not a sandbox: the binaries run as you, and can still reach absolute
+paths, system-wide managed settings and the macOS Keychain. Stdlib only.
 """
 import base64
 import contextlib
+import http.client
 import json
 import os
 import re
 import secrets
+import shlex
 import shutil
 import signal
 import subprocess
@@ -44,11 +47,20 @@ AGENT_WAIT_ATTEMPTS = 120
 
 Result = namedtuple("Result", "check status detail")
 
-_RUN_FAILURES = (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError)
+_RUN_FAILURES = (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError,
+                 http.client.HTTPException)
+
+
+class _Signalled(BaseException):
+    """SIGTERM or SIGHUP, raised so that every `finally` still runs."""
+
+    def __init__(self, signum):
+        super().__init__(signum)
+        self.signum = signum
 
 
 def _hook_json(project, **extra):
-    command = f"touch '{project / HOOK_MARKER}'"
+    command = f"touch {shlex.quote(str(project / HOOK_MARKER))}"
     hooks = {"SessionStart": [{"hooks": [{"type": "command", "command": command}]}]}
     return json.dumps({**extra, "hooks": hooks}, indent=2)
 
@@ -111,6 +123,7 @@ def _environment(home):
         "XDG_CONFIG_HOME": ".config", "XDG_DATA_HOME": ".local/share",
         "XDG_STATE_HOME": ".local/state", "XDG_CACHE_HOME": ".cache",
     }
+    dirs = {**dirs, "TMPDIR": "tmp"}
     for key, rel in dirs.items():
         (home / rel).mkdir(parents=True, exist_ok=True)
         env[key] = str(home / rel)
@@ -119,9 +132,23 @@ def _environment(home):
             "OPENCODE_DISABLE_AUTOUPDATE": "1"}
 
 
+def _kill_group(child):
+    with contextlib.suppress(OSError):
+        os.killpg(child.pid, signal.SIGKILL)
+    child.wait()
+
+
 def _run(argv, cwd, env):
-    return subprocess.run(argv, cwd=cwd, env=env, stdin=subprocess.DEVNULL, capture_output=True,
-                          encoding="utf-8", errors="replace", timeout=TIMEOUT)
+    """One command in its own process group, which is killed however it ends."""
+    child = subprocess.Popen(argv, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                             stderr=subprocess.PIPE, encoding="utf-8", errors="replace",
+                             start_new_session=True)
+    with child:
+        try:
+            out, err = child.communicate(timeout=TIMEOUT)
+        finally:
+            _kill_group(child)
+    return subprocess.CompletedProcess(argv, child.returncode, out, err)
 
 
 @contextlib.contextmanager
@@ -158,9 +185,7 @@ def _opencode_server(binary, cwd, env):
 
         yield api
     finally:
-        with contextlib.suppress(OSError):
-            os.killpg(server.pid, signal.SIGKILL)
-        server.wait()
+        _kill_group(server)
 
 
 def _all_unverified(why):
@@ -219,20 +244,29 @@ def _check_codex(binary, project, env, run, serve):
 
 
 def _opencode_wait(api, project):
-    """Agent ids once the project has loaded; a fresh server answers before it has."""
+    """The agents by id once the project has loaded, or {} if it never did.
+
+    A fresh server lists its built-in agents before it has read the project,
+    so wait for both project markers; after the bound, one of them is enough
+    to say the project loaded and the other was dropped."""
     query = "?location%5Bdirectory%5D=" + urllib.parse.quote(str(project), safe="")
+    partly = {}
     for _ in range(AGENT_WAIT_ATTEMPTS):
-        ids = [agent["id"] for agent in api("/api/agent" + query)["data"]]
-        if "build" in ids:
-            return ids
+        agents = {agent["id"]: agent for agent in api("/api/agent" + query)["data"]}
+        rules = agents.get("build", {}).get("permissions", [])
+        rule = any(r["resource"] == MARKER and r["effect"] == "deny" for r in rules)
+        if rule and SUBAGENT in agents:
+            return agents
+        if rule or SUBAGENT in agents:
+            partly = agents
         time.sleep(0.25)
-    return []
+    return partly
 
 
 def _opencode_results(api, project):
-    ids = _opencode_wait(api, project)
-    if not ids:
-        return _all_unverified("opencode did not load the project's agents in time")
+    agents = _opencode_wait(api, project)
+    if not agents:
+        return _all_unverified("opencode did not load the project's config in time")
     session = api("/api/session", {"location": {"directory": str(project)}, "agent": "build"})
     path = f"/api/session/{session['data']['id']}/permission"
 
@@ -248,8 +282,11 @@ def _opencode_results(api, project):
         deny = Result("file-deny", FAIL, f"the permission engine does not deny the read ({rule})")
 
     agent_file = f".opencode/agents/{SUBAGENT}.md"
-    if SUBAGENT not in ids:
+    if SUBAGENT not in agents:
         readonly = Result("readonly-subagent", FAIL, f"{agent_file} was not loaded")
+    elif effect("read", CONTROL, SUBAGENT) != "allow":
+        readonly = Result("readonly-subagent", UNVERIFIED, f"{agent_file} was not allowed to read the "
+                          "control file, so a refusal would prove nothing")
     else:
         effects = {"edit": effect("edit", CONTROL, SUBAGENT),
                    "shell": effect("shell", f"touch {CONTROL}", SUBAGENT)}
@@ -257,7 +294,8 @@ def _opencode_results(api, project):
         readonly = (
             Result("readonly-subagent", FAIL, f"{agent_file} does not deny: {', '.join(open_actions)}")
             if open_actions else
-            Result("readonly-subagent", PASS, f"the permission engine denies edit and shell for {agent_file}"))
+            Result("readonly-subagent", PASS, f"the permission engine denies edit and shell for {agent_file}; "
+                   "no tool call was made"))
     hook = Result("hook", UNVERIFIED, "no declarative hook config; a .opencode/plugins/ plugin is the "
                   "nearest equivalent and none is checked")
     return [deny, readonly, hook]
@@ -341,6 +379,30 @@ def _verdict(results):
     return UNVERIFIED if UNVERIFIED in statuses else PASS
 
 
+def _remove_tree(root):
+    shutil.rmtree(root, ignore_errors=True)
+    if root.exists():
+        print(f"permission-canary: could not remove {root}; delete it yourself", file=sys.stderr)
+
+
+@contextlib.contextmanager
+def _signals_raise():
+    """Turn SIGTERM and SIGHUP into _Signalled; a repeat cannot cut cleanup short."""
+    signums = (signal.SIGTERM, signal.SIGHUP)
+
+    def stop(signum, frame):
+        for each in signums:
+            signal.signal(each, signal.SIG_IGN)
+        raise _Signalled(signum)
+
+    previous = {signum: signal.signal(signum, stop) for signum in signums}
+    try:
+        yield
+    finally:
+        for signum, handler in previous.items():
+            signal.signal(signum, handler)
+
+
 def run_canary(names, keep=False, which=shutil.which, run=_run, serve=_opencode_server):
     """The report dict for `names`; the temporary tree is removed unless `keep`."""
     root = Path(tempfile.mkdtemp(prefix="permission-canary-")).resolve()
@@ -352,7 +414,7 @@ def run_canary(names, keep=False, which=shutil.which, run=_run, serve=_opencode_
                               "results": [r._asdict() for r in results]})
     finally:
         if not keep:
-            shutil.rmtree(root, ignore_errors=True)
+            _remove_tree(root)
     return {"harnesses": harnesses, **({"kept": str(root)} if keep else {})}
 
 
@@ -403,7 +465,11 @@ def main(argv, which=shutil.which, run=_run, serve=_opencode_server):
         print(USAGE)
         return 2
     names, as_json, keep = parsed
-    report = run_canary(names, keep=keep, which=which, run=run, serve=serve)
+    try:
+        with _signals_raise():
+            report = run_canary(names, keep=keep, which=which, run=run, serve=serve)
+    except _Signalled as stopped:
+        return 128 + stopped.signum
     if as_json:
         print(json.dumps(report, indent=2))
     else:

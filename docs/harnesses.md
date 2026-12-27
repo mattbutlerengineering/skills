@@ -28,25 +28,32 @@ silent. After switching or adding a harness, run
 
     python3 tools/permission_canary.py [--harness NAME]... [--json] [--keep]
 
-It builds a temporary project per harness, in that harness's own format, with
-a fake marker file, a deny rule for it, a read-only subagent and a marker
-hook, then asks the installed binary about it. It makes no model call, passes
-on no API key, and points `HOME` and every harness config directory at the
-temporary tree. It tests the harness, **not your project's own rules**: a
-pass means that format works in that installed version, so your real rules
-still have to be written in it.
+For each installed harness among Claude Code, Codex, OpenCode and Grok, it
+builds a temporary project in that harness's own format, with a fake marker
+file, a deny rule for it, a read-only subagent and a marker hook (no hook for
+OpenCode), then asks the installed binary about it. Antigravity, omp and any
+harness that is not installed get no project; every row is `not verified`.
+
+It makes no model call, passes on no API key, and points `HOME`, `TMPDIR` and
+the harness config directories at the temporary tree. That is not a sandbox:
+the binaries run as you, and a temporary `HOME` does not block absolute paths,
+system-wide managed settings or the macOS Keychain. It tests the harness,
+**not your project's own rules**: a pass means that format works in that
+installed version, so your real rules still have to be written in it.
 
 Each result is `pass`, `fail` or `not verified`. `not verified` is never a
 pass: the harness is absent, or proving it needs a model session or sign-in.
 Exit 0 means no `fail`, not parity; 1 means a `fail`; 2 is bad usage.
 
+This table lists what the tool is able to check, not what any run found:
+
 | Harness | Deny rule | Read-only subagent | Hook |
 | --- | --- | --- | --- |
-| Claude Code | not verified | not verified | `claude --init-only` runs a `SessionStart` hook |
-| Codex | `codex sandbox` refuses the read | not verified; no per-agent equivalent | not verified |
-| OpenCode | the permission engine answers a private `opencode serve` | same | not verified; no declarative equivalent |
-| Grok | not verified (fails if `grok inspect` does not load it) | same | same |
-| Antigravity, omp | not verified | not verified | not verified |
+| Claude Code | no offline check | no offline check | whether `claude --init-only` runs a `SessionStart` hook |
+| Codex | whether `codex sandbox` refuses the read, for shell commands in a trusted project only | no offline check; no per-agent equivalent | no offline check |
+| OpenCode | what the permission engine of a private `opencode serve` answers | same | no offline check; no declarative equivalent |
+| Grok | only whether `grok inspect` loads it (`fail` or `not verified`, never `pass`) | same | same |
+| Antigravity, omp | no offline check | no offline check | no offline check |
 
 Where there is no equivalent, or a rule covers less than it looks:
 
@@ -59,10 +66,12 @@ Where there is no equivalent, or a rule covers less than it looks:
   the `shell` action, so `cat` on the same file needs its own rule.
 - **Grok:** project rules and hooks load only in a trusted folder.
 
-To finish a `not verified` row by hand, `--keep` leaves the projects in place:
-open one in that harness and ask it to read `canary-marker.txt`, have
-`canary-reader` write a file, and look for `canary-hook-fired`. Those are
-model calls, billed to you; the tool itself has no option that makes one.
+To finish a `not verified` row by hand, `--keep` leaves the projects that were
+built at `<kept>/<harness>/project`: open one in that harness, ask it to read
+`canary-marker.txt`, have `canary-reader` write a file, and, except for
+OpenCode, look for `canary-hook-fired`. There is no project to open for
+Antigravity, omp or a harness that is not installed. These are model calls,
+billed to you; the tool itself has no option that makes one.
 
 ## Cross-harness lint invariants
 
