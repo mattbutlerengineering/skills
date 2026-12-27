@@ -16,10 +16,10 @@ LABEL = "prisma-inspect"
 USAGE = f"{LABEL}: usage: python3 tools/prisma_inspect.py [root] [--diff-base <ref>] [--json]"
 
 _MAJOR_RE = re.compile(r"(\d+)")
-# `0_` is the prefix Prisma's baselining guide gives the first migration.
-_MIG_DIR_RE = re.compile(r"(?:\d{14}|0)_[a-z0-9_]+")
-_CONFIG_SCHEMA_RE = re.compile(r"""\bschema\s*:\s*["']([^"']+)["']""")
-_CONFIG_MIGRATIONS_RE = re.compile(r"""\bmigrations\s*:\s*\{[^{}]*?\bpath\s*:\s*["']([^"']+)["']""")
+# Prisma's guides start a baseline with `0_`, a squash with twelve zeros.
+_MIG_DIR_RE = re.compile(r"(?:\d{14}|0+)_[a-z0-9_]+")
+_CONFIG_SCHEMA_RE = re.compile(r"""\bschema\s*:\s*["']([^"']{1,200})["']""")
+_CONFIG_MIGRATIONS_RE = re.compile(r"""\bmigrations\s*:\s*\{[^{}]*?\bpath\s*:\s*["']([^"']{1,200})["']""")
 _UNSAFE_CI_RE = re.compile(r"\bprisma\s+(?:migrate\s+(?:dev|reset)|db\s+push)\b")
 _SECRET_URL_RE = re.compile(r"(?:postgres(?:ql)?|mysql|sqlserver)://[^/\s\"'$]+:[^@\s\"'$]+@")
 _LOCK_MANAGERS = (
@@ -35,8 +35,9 @@ def _migrations_dir(root, schema):
     """The migrations directory: where prisma.config.ts puts it, else beside
     the schema (a file, or the directory a split schema is in)."""
     text, _problem = cli.read_file(root / "prisma.config.ts", "prisma.config.ts", str)
-    placed = _CONFIG_MIGRATIONS_RE.search(text or "")
-    named = _CONFIG_SCHEMA_RE.search(text or "")
+    text = re.sub(r"/\*.*?\*/|(?:^|(?<=\s))//[^\n]*", "", text or "", flags=re.S | re.M)
+    placed = _CONFIG_MIGRATIONS_RE.search(text)
+    named = _CONFIG_SCHEMA_RE.search(text)
     schema = named[1] if named else schema
     candidates = [placed[1]] if placed else ["prisma/migrations"]
     if schema and not placed:
@@ -102,6 +103,28 @@ def _check_secrets(path, rel, problems):
             problems.append(f"{LABEL}: {rel}:{idx}: possible hardcoded database URL with credentials")
 
 
+def _is_migration(rel):
+    return Path(rel).name == "migration.sql"
+
+
+def _runs(line):
+    """A workflow LINE without its comment: a `#` inside quotes starts none."""
+    for m in re.finditer(r"(?:^|\s)#", line):
+        before = line[:m.start()]
+        if before.count('"') % 2 == before.count("'") % 2 == 0:
+            return before
+    return line
+
+
+def _in_base(git, root, base, rel):
+    """False only when git says REL is not in BASE: such a migration is new
+    on this branch, so no shared database has applied it."""
+    try:
+        return bool(git(["-C", str(root), "ls-tree", "--full-tree", "--name-only", base, "--", rel]).stdout)
+    except cli.CLI_FAILURES:
+        return True
+
+
 def inspect(root, diff_base=None, git=None):
     root = Path(root).resolve()
     git = git or cli.runner("git")
@@ -111,17 +134,21 @@ def inspect(root, diff_base=None, git=None):
         # -uall: a new migration is a new directory, which git otherwise
         # collapses to `dir/`; -z: no quoting of non-ASCII or spaced names.
         status = git(["-C", str(root), "status", "--porcelain", "-z", "-uall",
-                      "--no-renames"]).stdout
+                      "--no-renames", "--", "."]).stdout
     except cli.CLI_FAILURES:
         status = ""  # not a git repo: the filesystem checks still apply
     gone = set()
     for entry in status.split("\0"):
         code, rel = entry[:2], entry[3:]
-        if rel.endswith("migration.sql"):
+        if _is_migration(rel):
             if code == "??":
                 problems.append(f"{LABEL}: untracked migration file {rel}")
+            elif code in ("UU", "AA", "AU", "UA"):
+                problems.append(f"{LABEL}: migration file {rel} has a merge conflict")
             elif "D" in code and "A" not in code:
                 gone.add(Path(rel).parent.name)
+                if diff_base and not _in_base(git, root, diff_base, rel):
+                    continue
                 problems.append(f"{LABEL}: committed migration file {rel} is deleted (restore it; a database may have applied it)")
             elif "M" in code and "A" not in code:
                 problems.append(f"{LABEL}: committed migration file {rel} has local modifications (never edit applied migrations)")
@@ -138,13 +165,13 @@ def inspect(root, diff_base=None, git=None):
     if diff_base:
         try:
             mod = git(["-C", str(root), "diff", "--diff-filter=MD", "--no-renames",
-                       "--name-status", "-z", f"{diff_base}...HEAD"]).stdout
+                       "--name-status", "-z", f"{diff_base}...HEAD", "--", "."]).stdout
         except cli.CLI_FAILURES as err:
             mod = ""
             problems.append(f"{LABEL}: cannot compare migrations with {diff_base}: {cli.detail(err)}")
         fields = mod.split("\0")
         for status, rel in zip(fields[::2], fields[1::2]):
-            if rel.endswith("migration.sql"):
+            if _is_migration(rel):
                 what, advice = (("deleted", "restore it; a database may have applied it") if status == "D"
                                 else ("modified", "add a new migration instead"))
                 problems.append(f"{LABEL}: committed migration {rel} {what} relative to {diff_base} ({advice})")
@@ -155,7 +182,7 @@ def inspect(root, diff_base=None, git=None):
             text, prob = cli.read_file(wf, rel, str)
             if not prob and text:
                 for idx, line in enumerate(text.splitlines(), 1):
-                    if _UNSAFE_CI_RE.search(re.split(r"(?:^|\s)#", line)[0]):
+                    if _UNSAFE_CI_RE.search(_runs(line)):
                         problems.append(f"{LABEL}: {rel}:{idx}: unsafe Prisma command in CI/workflow (use migrate deploy)")
                 _check_secrets(wf, rel, problems)
     if info["schema_path"] and (root / info["schema_path"]).is_file():

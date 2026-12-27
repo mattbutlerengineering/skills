@@ -106,6 +106,44 @@ class TestPrismaInspect(unittest.TestCase):
         self.assertEqual(len(problems), 1, problems)
         self.assertIn("is deleted (restore it", problems[0])
 
+    def test_only_this_projects_migrations_are_judged(self):
+        root = self._repo()
+        for rel in ("apps/a/package.json", "apps/a/how_to_migration.sql",
+                    "apps/b/prisma/migrations/20250101000000_b/migration.sql"):
+            write(root / rel, "{}")
+        self._git(root, "add", ".")
+        self._git(root, "commit", "-m", "apps")
+        self._git(root, "rm", "-rq", "apps/b", "apps/a/how_to_migration.sql")
+        app = root / "apps/a"
+        self.assertEqual(prisma_inspect.inspect(app)[1], [])
+        self._git(root, "commit", "-m", "drop")
+        self.assertEqual(
+            prisma_inspect.inspect(app, diff_base="HEAD~1")[1], [])
+
+    def test_a_migration_new_on_the_branch_may_be_renamed(self):
+        root = self._repo()
+        old = "prisma/migrations/20250102000000_next"
+        write(root / old / "migration.sql", "b\n")
+        self._git(root, "add", ".")
+        self._git(root, "commit", "-m", "next")
+        self._git(root, "mv", old, "prisma/migrations/20250103000000_next")
+        self.assertEqual(
+            prisma_inspect.inspect(root, diff_base="HEAD~1")[1], [])
+        self.assertEqual(len(prisma_inspect.inspect(root)[1]), 1)
+
+    def test_a_migration_in_conflict_is_a_problem(self):
+        root = self._repo()
+        rel = "prisma/migrations/20250102000000_next/migration.sql"
+        for branch in ("one", "two"):
+            self._git(root, "checkout", "-q", "-b", branch, "main")
+            write(root / rel, f"{branch}\n")
+            self._git(root, "add", ".")
+            self._git(root, "commit", "-m", branch)
+        subprocess.run(["git", "-C", str(root), "merge", "one"],
+                       capture_output=True)
+        self.assertEqual(prisma_inspect.inspect(root)[1], [
+            f"prisma-inspect: migration file {rel} has a merge conflict"])
+
     def test_renamed_migration_reads_as_deleted(self):
         root = self._repo()
         old = "db caf\u00e9/prisma/migrations/20250101000000_init"
@@ -133,7 +171,8 @@ class TestPrismaInspect(unittest.TestCase):
     def test_a_baseline_directory_is_well_named(self):
         root = self._plain(*(
             (f"prisma/migrations/{name}/migration.sql", "a\n")
-            for name in ("0_init", "0_initial_baseline")))
+            for name in ("0_init", "0_initial_baseline",
+                         "000000000000_squashed_migrations")))
         self.assertEqual(prisma_inspect.inspect(root)[1], [])
 
     def test_a_directory_without_its_sql_is_a_problem(self):
@@ -146,10 +185,11 @@ class TestPrismaInspect(unittest.TestCase):
     def test_a_commented_command_does_not_run(self):
         root = self._plain((".github/workflows/ci.yml", (
             "# prisma migrate dev\n- run: x # not prisma db push\n"
-            "- run: a#b && prisma migrate reset\n")))
+            "- run: a#b && prisma migrate reset\n"
+            "- run: echo \"a # b\" && npx prisma migrate dev # why\n")))
         self.assertEqual(prisma_inspect.inspect(root)[1], [
-            "prisma-inspect: .github/workflows/ci.yml:3: unsafe Prisma"
-            " command in CI/workflow (use migrate deploy)"])
+            f"prisma-inspect: .github/workflows/ci.yml:{line}: unsafe Prisma"
+            " command in CI/workflow (use migrate deploy)" for line in (3, 4)])
 
     def test_finds_the_migrations_directory(self):
         sql = "20250101000000_a/migration.sql"
@@ -158,6 +198,11 @@ class TestPrismaInspect(unittest.TestCase):
                     "export default defineConfig({\n  schema: 'db/',\n"
                     "  migrations: {\n    seed: 'x',\n"
                     "    path: './db/moves',\n  },\n})\n")),)),
+                ("prisma/migrations", (("prisma.config.ts", (
+                    "// migrations: { path: 'db/other' }\n"
+                    "/* schema: 'x/' */ y({ url: 'http://a' })\n")),)),
+                ("prisma/migrations", (("prisma.config.ts", (
+                    f"y({{ schema: '{'x' * 300}' }})\n")),)),
                 ("db/migrations", (("prisma.config.ts",
                                     'x({ schema: "db/main.prisma" })\n'),)),
                 ("db/migrations", (("package.json", json.dumps(
