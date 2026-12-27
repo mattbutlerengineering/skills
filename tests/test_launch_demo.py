@@ -1561,6 +1561,13 @@ class TestCheckLeg(unittest.TestCase):
             code, out = cli_contract.capture(launch_demo.main, ["check", "demo"], root=root)
             self.assertEqual(code, 0, out)
             self.assertIn("OK", out)
+            config = root / launch_demo.CONFIG
+            config.write_text("{bad", encoding="utf-8")
+            code, out = cli_contract.capture(launch_demo.main, ["check", "demo"], root=root)
+            self.assertEqual(code, 1, out)
+            self.assertIn(launch_demo.CONFIG, out)
+            self.assertNotIn("OK", out)
+            config.unlink()
             (slug_dir / "launch.md").write_text("# Missing everything\n", encoding="utf-8")
             code, out = cli_contract.capture(launch_demo.main, ["check", "demo"], root=root)
             self.assertEqual(code, 1, out)

@@ -685,7 +685,9 @@ def check_copy(root, slug, platform=sys.platform):
     root = Path(root)
     if not (_plain_relative(slug) and len(Path(slug).parts) == 1):
         return [f"{LABEL}: slug must be a plain directory name"]
-    config, config_problems = _read_config(root, platform)
+    config, problems = _read_config(root, platform)
+    if problems:  # the defaults below are for no config, not a broken one
+        return problems
     publish = config["publish"] if config else "docs/launches"
     recorder = config["recorder"] if config else "terminal"
     shown_dir = f"{publish}/{slug}"
