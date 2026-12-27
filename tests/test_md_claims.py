@@ -13,6 +13,7 @@ import io
 import json
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -84,10 +85,18 @@ class PathClaims(Tree):
 
     def test_a_label_before_prose_is_not_a_link(self):
         self.readme("[Note]: etc.\n[Example]: e.g.\n[a]: www.example.com\n"
-                    "[b]: www.example.com/x\n[c]: gone.md\n[d]: data:image/"
+                    "[b]: www.example.com/x\n[c]: gone.md\n[d]: and/or\n"
+                    "[e]: example.com/x\n[h]: *.py\n[i]: www.a.example/x.html\n[f]: //cdn.x/y\n[g]: data:image/"
                     + "a/" * 60000 + " =100x20\n")
         self.assertEqual(self.check(), [
             "md-claims: README.md:5: link target 'gone.md' does not exist"])
+
+    def test_a_reference_link_is_read_as_an_inline_one_is(self):
+        targets = ("docs/my%20gone.md", "docs/gone(1).md",
+                   "docs/gone.md?raw=1", "<./no file>", "<docs/no file.md>")
+        self.readme("".join(f"[a]: {target}\n" for target in targets))
+        self.assertEqual([p.split(":")[2] for p in self.check()],
+                         ["1", "2", "3", "4", "5"])
 
     def test_path_to_is_a_placeholder(self):
         self.readme("Edit `path/to/file.py`.\n"
@@ -194,10 +203,38 @@ class CommandClaims(Tree):
             f"md-claims: README.md:{line}: command runs 'a.py', which does"
             " not exist" for line in (11, 14)])
 
+    def test_every_way_a_script_hands_its_arguments_on(self):
+        for call in ('docker run --rm x \\\n  "$@"', '"${BIN}" "$@"',
+                     'if ! pytest "$@"; then', 'npm run x -- $*',
+                     '[ $# -gt 0 ] && exec pytest "$@"', 'exec "$BIN" "$@"',
+                     'args=("$@")', 'FOO=1 time pytest "${@:2}"',
+                     'echo "+ $*"; exec "$@"', 'exec "$@"', '"$@"', 'time "$@"', 'env A=1 "$@"',
+                     'ARGS=( "$@" )', 'ARGS="$@"', 'ARGS=$@',
+                     'run() {\n  docker run x "$@"\n}\nrun "$@"',
+                     'main() { run "$@"; }\nrun() { "$@"; }\nmain "$@"'):
+            with self.subTest(call=call):
+                write(self.root / "run.sh",
+                      "case $1 in --foo) ;; esac\n" + call + "\n")
+                self.readme(shell("bash run.sh --slow"))
+                self.assertEqual(self.check(), [])
+
+    def test_a_long_word_before_the_arguments_is_read_quickly(self):
+        write(self.root / "run.sh", "--foo\n" + ("x" * 900 + '; echo "$@"\n') * 200)
+        self.readme(shell("bash run.sh --slow"))
+        started = time.monotonic()
+        self.assertEqual(len(self.check()), 1)
+        self.assertLess(time.monotonic() - started, 5)
+
     def test_a_message_helper_does_not_pass_arguments_on(self):
         for helper in ('die() { echo "$*" >&2; exit 1; }',
                        'log() { printf "%s" "$@"; }',
-                       'main() {\n  x\n}\nmain "$@"'):
+                       'main() {\n  x\n}\nmain "$@"',
+                       'main() { # note\n  x\n}\nmain "$@"',
+                       'echo "args; $@"', 'echo "a | b $*"',
+                       'run() { "$@"; }\nrun ls',
+                       'log() {\n  local msg="$*"\n  logger "$*"\n'
+                       '  printf "%s | %s" x "$*"\n}\nlog hi',
+                       'f() { f "$@"; }\nf "$@"', 'logger "$*"'):
             with self.subTest(helper=helper):
                 write(self.root / "run.sh", helper + "\n# --go\n")
                 self.readme(shell("bash run.sh --slow"))
@@ -246,6 +283,16 @@ class CommandClaims(Tree):
         write(self.root / "Makefile", "include $(TOP)/rules.mk\nall:\n")
         self.readme(shell("make lint"))
         self.assertEqual(self.check(), [])
+
+    def test_a_root_with_odd_characters_is_still_checked(self):
+        for name in ("My Project", "repo[1]", "proj~1"):
+            with self.subTest(name=name):
+                root = self.root / name
+                write(root / "Makefile", "build:\n")
+                write(root / "my dir" / "Makefile", "all:\n")
+                write(root / "README.md",
+                      shell("make gone", 'make -C "my dir" gone'))
+                self.assertEqual(len(md_claims.check(root)), 2)
 
     def test_make_without_a_makefile_is_a_problem(self):
         self.readme(shell("make check"))
@@ -318,6 +365,23 @@ class CommandClaims(Tree):
         self.assertEqual(self.check(), [
             "md-claims: README.md:3: command runs 'gone.py', which does"
             " not exist"])
+
+    def test_a_command_substitution_is_a_placeholder(self):
+        write(self.root / "Makefile", "build:\n")
+        write(self.root / "web" / "package.json", '{"scripts": {"dev": ""}}')
+        self.readme(shell(
+            "make -C $(top) nope", "make -j$(nproc)", "make -j`nproc` build", "make -j$((2 + 1))",
+            "make $(basename $(pwd)) build",
+            "(cd web && echo $(date) && npm run dev)", "make -j$(nproc) gone"))
+        self.assertEqual(self.check(), [
+            "md-claims: README.md:8: make target 'gone' is not defined in"
+            " Makefile"])
+
+    def test_a_missing_directory_outside_the_root_is_not_a_clone(self):
+        write(self.root / "Makefile", "build:\n")
+        self.readme(shell("cd ../other", "make other")
+                    + shell("cd ../other && make other"))
+        self.assertEqual(self.check(), [])
 
     def test_an_unmatched_parenthesis_is_no_crash(self):
         self.readme(shell("make x &&)", ")", "(cd web", ") ; ("))

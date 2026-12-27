@@ -33,12 +33,14 @@ relative to root) replace the default set: README and the other root
 *.md except the agent-instruction files, plus docs/**/*.md, minus
 date-prefixed snapshots, which record what was true on their date.
 """
+import itertools
 import json
 import os
 import re
 import shlex
 import sys
 from pathlib import Path
+from urllib.parse import unquote
 
 import cli
 from knowledge_plane import fenced, local_link_targets, repo_path, resolve_link
@@ -74,12 +76,17 @@ REFERENCE = re.compile(r"^ {0,3}\[(?!\^)[^\]]+\]:\s*(<[^>]+>|\S+)(.*)$")
 LINK_TITLE = re.compile(r"\s*(?:\"[^\"]*\"|'[^']*'|\([^)]*\))?\s*$")
 SAMPLE_PATH = re.compile(r"(?:^|/)path/to/")
 LONG_FLAG = re.compile(r"(?<![\w-])--[A-Za-z]")
-# A shell command given the script's own arguments, and the words before
-# them that only print, loop over or parse them.
-ARGUMENTS_ON = re.compile(r"([\w./-]+)[^;&|{}]*\$\{?@")
-SHELL_FUNCTION = re.compile(r"^\s*(?:function\s+)?([\w-]+)\s*\(\)", re.M)
-READS_ARGUMENTS = {"echo", "printf", "for", "set", "getopt", "getopts",
-                   "case", "if", "while"}
+# The script's own arguments, in shell; the words that may come before the
+# program given them; and the ones that only print, test or read them.
+ARGUMENTS = re.compile(r"\$\{?[@*]")
+COMMAND_PREFIX = re.compile(r"^(?:if|while|until|then|else|do|!|exec|command"
+                            r"|time|env|\w+=\S*)$")
+SHELL_FUNCTION = re.compile(
+    r"^[ \t]*(?:function[ \t]+([\w-]+)[ \t]*(?:\(\))?|([\w-]+)[ \t]*\(\))"
+    r"\s*\{(?:[ \t]*(?:#[^\n]*)?\n(.*?)^[ \t]*\}|([^\n]*)\})", re.M | re.S)
+READS_ARGUMENTS = {"echo", "printf", "logger", "for", "set", "getopt", "getopts",
+                   "case", "[", "[[", "test"}
+SUBSTITUTION = re.compile(r"\$\(\([^()]*\)\)|\$\([^()]*\)|`[^`]*`")
 # Options under which the script is another package's, or optional.
 ELSEWHERE = re.compile(
     r"^(?:-w|-ws|-r|-F|-C|--(?:workspaces?|recursive|filter|dir|prefix|cwd"
@@ -169,10 +176,12 @@ def _prose_claims(number, line):
 def _is_definition(target, rest):
     """True when a line `[label]: TARGET REST` defines a link to a file,
     rather than labelling prose or naming a site."""
-    named = target.split("#", 1)[0]
-    return bool(LINK_TITLE.match(rest)) and not target.startswith("www.") \
-        and (target.startswith("<") or "/" in named
-             or repo_path(named) is not None)
+    named = unquote(re.split("[#?]", target.strip("<>"))[0])
+    return bool(LINK_TITLE.match(rest)) and not re.match(
+        r"//|www\.|.*[*]", named) and (
+        named.startswith(("./", "../"))
+        or repo_path(re.sub(r"[^\w.@+/-]", "_", named).lstrip("/"))
+        is not None)
 
 
 def _is_path(span):
@@ -320,6 +329,8 @@ def _verify_command(root, cwd, doc, line):
     if TEMPLATE.search(line):
         return [], cwd
     line = FD_PREFIX.sub("", line)
+    while SUBSTITUTION.search(line):  # innermost first
+        line = SUBSTITUTION.sub("$_", line)
     try:
         lexer = shlex.shlex(line, posix=True, punctuation_chars=True)
         lexer.whitespace_split = True
@@ -340,6 +351,8 @@ def _verify_command(root, cwd, doc, line):
             # repo, so entering it moves nothing.
             if after is None or os.path.isdir(after):
                 cwd = after
+            elif _settle(root, after) is None:
+                cwd = None
         else:
             problems += _verify_segment(root, cwd, doc_dir, segment)
     return problems, cwd
@@ -429,11 +442,39 @@ def _passes_on(source):
     program, whose flags its source need not name."""
     if "parse_known_args" in source:
         return True
-    own = READS_ARGUMENTS | set(SHELL_FUNCTION.findall(source))
-    return any(match and match[1] not in own
-               for line in source.splitlines()
-               if re.search(r"\$\{?@", line) and len(line) < 1000
-               for match in [ARGUMENTS_ON.search(line.split("#", 1)[0])])
+    if not ARGUMENTS.search(source):
+        return False
+    bodies = {match[1] or match[2]: match[3] or match[4] or ""
+              for match in SHELL_FUNCTION.finditer(source)}
+    return _shell_passes_on(SHELL_FUNCTION.sub("", source), bodies)
+
+
+def _before_arguments(script):
+    """What comes before each `$@` or `$*` on its line, comments left out
+    and the text of strings with it: a `;` in one separates nothing."""
+    for line in script.replace("\\\n", " ").splitlines():
+        for given in itertools.islice(ARGUMENTS.finditer(line), 20):
+            before = re.sub(r'"[^"]*(?:"|$)', '"', line[:given.start()])
+            if not re.search(r"(?:^|\s)#", before):
+                yield before
+
+
+def _shell_passes_on(script, bodies):
+    """True when SCRIPT gives its arguments to a program, keeps them for
+    later, or gives them to one of BODIES ({function: its text}) that
+    does. A function's `$@` is its own, so it counts only when called."""
+    for before in _before_arguments(script):
+        words = re.split(r"[;|&]+|(?<!\$)\{", before)[-1].split()
+        program = next((word for word in words
+                        if not COMMAND_PREFIX.match(word)), "").strip("\"'")
+        if program in bodies:
+            # Read once: a second call, or one to itself, adds nothing.
+            body, bodies[program] = bodies[program], ""
+            if _shell_passes_on(body, bodies):
+                return True
+        elif program not in READS_ARGUMENTS:
+            return True
+    return False
 
 
 def _takes(source, flag):
@@ -460,6 +501,8 @@ def _verify_make(root, cwd, args):
     while at < len(args):
         arg = args[at]
         if arg == "-C" and at + 1 < len(args):
+            if re.search(r"[$<{*]", args[at + 1]):
+                return []
             cwd, at = cwd / args[at + 1], at + 2
             continue
         if arg == "-f" and at + 1 < len(args):
