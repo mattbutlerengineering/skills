@@ -91,7 +91,8 @@ _LABEL_OPEN = re.compile(r"<(button|a|h[1-6])(?=[\s/>])", re.IGNORECASE)
 # `/*` opens a comment only at the start of a line, statement or block: one
 # later in a line may be in a string (`'GET /*'`, or `${base}/*`).
 _COMMENT_RE = re.compile(r"<!--.*?-->|(^|[{;]|\}(?=\s))(?:[ \t]*/\*.*?\*/)+|^[ \t]*//[^\n]*", re.DOTALL | re.MULTILINE)
-_STRINGS_ENTRY = re.compile(r'''^[ \t]*(?:"((?:\\.|[^"\\])*)"|([\w.-]+))\s*=\s*"((?:\\.|[^"\\])*)"\s*;''', re.M)
+_JSON_STRING = re.compile(r'''"(?:[^"\\]|\\.)*"(\s*:)?''')
+_STRINGS_ENTRY = re.compile(r'''(?:^|(?<=;))[ \t]*(?:"((?:\\.|[^"\\])*)"|([\w.-]+))\s*=\s*"((?:\\.|[^"\\])*)"\s*;''', re.M)
 _PO_LINE = re.compile(r'''(?:(msgid|msgid_plural|msgstr|msgctxt)(?:\[\d+\])?\s+)?"((?:\\.|[^"\\])*)"\s*$''')
 _FTL_LINE = re.compile(r"(-?[A-Za-z][\w-]*)\s*=\s*(.*)|\s+(?:\.([\w-]+)\s*=\s*|\*?\[[^\]]*\]\s*)?(.*)")
 _BACKTICK_PATH_RE = re.compile(r"`([A-Za-z0-9_./-]+\.[A-Za-z0-9]+)`")
@@ -362,31 +363,39 @@ def _parse_glossary(glossary_path):
     return pairs
 
 
+class _Pairs(list):
+    """A JSON object as its pairs in document order, a repeated key kept."""
+
+
 def _flatten_json_strings(obj, prefix=""):
     if isinstance(obj, str):
         return [(prefix, obj)]
-    pairs = obj.items() if isinstance(obj, dict) else enumerate(obj) if isinstance(obj, list) else ()
+    pairs = obj if isinstance(obj, _Pairs) else enumerate(obj) if isinstance(obj, list) else ()
     return [found for k, v in pairs for found in _flatten_json_strings(v, f"{prefix}.{k}" if prefix else str(k))]
 
 
 def _unescape(value):
     """A quoted catalogue value as it reads, its line breaks as spaces."""
-    return re.sub(r"\\(.)", lambda m: " " if m[1] in "nrt" else m[1], value).strip()
+    def char(m):
+        if m[1]:  # .po: the octal bytes of UTF-8 text
+            return bytes(int(o, 8) & 255 for o in m[1].split("\\")[1:]).decode("utf-8", "replace")
+        return chr(int(m[2], 16)) if m[2] else " " if m[3] in "nrt" else m[3]
+    shown = re.sub(r"((?:\\[0-7]{3})+)|\\[uU]([0-9a-fA-F]{4})|\\(.)", char, value)
+    return shown.encode("utf-16", "surrogatepass").decode("utf-16", "replace").strip()
 
 
 def _json_catalogue(text, is_arb):
     try:
-        data = json.loads(text)
+        found = _flatten_json_strings(json.loads(text, object_pairs_hook=_Pairs))
     except (ValueError, RecursionError):
         return
-    if is_arb and isinstance(data, dict):  # "@key" describes a message
-        data = {k: v for k, v in data.items() if not k.startswith("@")}
-    at = 0
-    for key, value in _flatten_json_strings(data):
-        # In document order, so each search starts where the last one ended.
-        hits = [h for h in (text.find(json.dumps(value, ensure_ascii=a), at) for a in (False, True)) if h >= 0]
-        at = min(hits, default=at)
-        yield _line_of(text, at), key, value
+    # The strings that are not keys, in the same order as FOUND.
+    values = (m for m in _JSON_STRING.finditer(text) if not m[1])
+    line, at = 1, 0
+    for (key, value), m in zip(found, values):
+        line, at = line + text.count("\n", at, m.start()), m.start()
+        if not (is_arb and key.startswith("@")):  # "@key" describes a message
+            yield line, key, value
 
 
 def _po_catalogue(text, rel):
@@ -429,7 +438,7 @@ def _ftl_catalogue(text):
         elif m[3]:
             key = f"{message}.{m[3]}"
         value = m[2] if m[1] else m[4]
-        if key and value and not re.fullmatch(r"\}|\{[^{}]*->", value):
+        if key and value and not re.fullmatch(r"[{}]|\{[^{}]*->|\$[\w-]+\s*->", value):
             yield lineno, key, value
 
 
@@ -463,7 +472,7 @@ def scan_writing(root, paths, glossary_path=None):
         if suffix in _I18N_SUFFIXES:
             if suffix == ".json" and not any(seg in rel.lower() for seg in ("i18n", "locale", "locales", "lang", "messages", "strings")):
                 continue
-            for line, key, val in _catalogue(suffix, text, rel):
+            for line, key, val in _catalogue(suffix, text.removeprefix("\ufeff"), rel):
                 inventory.append({"file": rel, "line": line, "kind": "i18n", "key": key, "text": val})
         else:
             text = _without_comments(text)

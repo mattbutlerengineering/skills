@@ -167,7 +167,31 @@ class TestUiAudit(unittest.TestCase):
             ' "b": "One",\n "c": "\\u00e9t\\u00e9"\n}\n')), [
             (2, "a.steps.0", "One"), (2, "a.steps.1", "Caf\u00e9"),
             (4, "b", "One"), (5, "c", "\u00e9t\u00e9")])
-        self.assertEqual(self.catalogue("locales/en.json", "[" * 9000), [])
+        self.assertEqual(self.catalogue("locales/en.json", (
+            '{"a": "",\n"b": "",\n"go": "go",\n"c": "go",\n'
+            '"d": "a\\/b \\"go\\": ",\n"c": "go"}')), [
+            (1, "a", ""), (2, "b", ""), (3, "go", "go"), (4, "c", "go"),
+            (5, "d", 'a/b "go": '), (6, "c", "go")])
+        for depth in (1500, 9000):
+            self.assertEqual(self.catalogue(
+                "locales/en.json", "[" * depth + "]" * depth), [])
+
+    def test_a_byte_order_mark_hides_no_entry(self):
+        for name, text in (("locales/a.json", '{"k": "V"}'),
+                           ("a.strings", '"k" = "V";'),
+                           ("a.po", 'msgid ""\nmsgstr "Language: en"\n\n'
+                            'msgid "k"\nmsgstr "V"\n')):
+            with self.subTest(name=name):
+                self.assertEqual([row[1:] for row in self.catalogue(
+                    name, "\ufeff" + text)], [("k", "V")])
+
+    def test_catalogue_escapes_read_as_their_characters(self):
+        self.assertEqual(self.catalogue(
+            "a.strings", '"a" = "\\U00e9 \\Ud83d\\Ude00"; "b" = "\\\\303";'),
+            [(1, "a", "\u00e9 \U0001f600"), (1, "b", "\\303")])
+        self.assertEqual(self.catalogue(
+            "a.po", 'msgid "k"\nmsgstr "caf\\303\\251"\n'),
+            [(2, "k", "caf\u00e9")])
 
     def test_arb_catalogue_without_its_metadata(self):
         self.assertEqual(self.catalogue("lib/app_en.arb", (
@@ -218,10 +242,11 @@ class TestUiAudit(unittest.TestCase):
             "# just = a comment\nwait = Please wait\nlogin =\n"
             "    Just sign in\n    .title = Sign in\n"
             "n = { $n ->\n    [one] One item\n   *[other] { $n } items\n"
-            "}\n")), [
+            "}\nw = Next ->\nm =\n    {\n        $n ->\n       *[other] Many\n    }\n")), [
             (2, "wait", "Please wait"), (4, "login", "Just sign in"),
             (5, "login.title", "Sign in"), (7, "n", "One item"),
-            (8, "n", "{ $n } items")])
+            (8, "n", "{ $n } items"), (10, "w", "Next ->"),
+            (14, "m", "Many")])
 
     def test_a_label_inside_a_link_is_read_once(self):
         self.assertEqual(self.texts(
