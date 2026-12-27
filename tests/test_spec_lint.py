@@ -100,6 +100,10 @@ class TestRequirementEntries(unittest.TestCase):
                 "`tests/test_[ab].py`",
                 "`packages/{web,api}/src/__tests__/a.test.ts`",
                 "`cd packages/web && npx vitest src/__tests__/a.test.ts`",
+                "`(cd packages/web && npx vitest src/__tests__/a.test.ts)`",
+                "`npm --prefix=packages/web test -- src/__tests__/a.test.ts`",
+                "`pnpm --filter web test src/__tests__/a.test.ts`",
+                "`tests/test_a.py:test_x`",
                 "`spec/models/user_spec.rb`"):
             with self.subTest(cited=cited):
                 self.assertEqual(self.check(f"- REQ-001: a — {cited}\n"), [])
@@ -114,6 +118,33 @@ class TestRequirementEntries(unittest.TestCase):
             "- REQ-002: b\n  - REQ-001 must hold first\n"
             "  - Test: `tests/test_b.py`\n"
             "- REQ-001: a — `tests/test_a.py`\n"), [])
+
+    def test_a_sub_bullet_in_prose_is_a_reference_wherever_its_id_is(self):
+        for said in ("REQ-BILL-003 in billing.md must hold first",
+                     "REQ-000 was replaced by this"):
+            for spec in (f"- REQ-001: a\n  - {said}\n"
+                         "  - Test: `tests/test_a.py`\n",
+                         f"- REQ-001: a — `tests/test_a.py`\n  - {said}\n"):
+                with self.subTest(spec=spec):
+                    self.assertEqual(self.check(spec), [])
+
+    def test_a_repeated_id_in_a_nested_group_is_a_duplicate(self):
+        self.assertEqual(self.check(
+            "- Cart\n  - REQ-001: a — `tests/test_a.py`\n"
+            "  - REQ-001: b — `tests/test_b.py`\n"), [
+            "spec-lint: docs/spec/app/c.md:15: duplicate requirement ID"
+            " 'REQ-001'"])
+
+    def test_a_word_too_long_for_a_file_name_is_no_crash(self):
+        long = "x" * 5000
+        self.assertEqual(self.check(
+            f"- REQ-001: a `run {long} tests/{long}.py` —"
+            " `tests/test_a.py`\n"), [])
+
+    def test_a_deleted_test_in_a_bracketed_folder_is_gone(self):
+        self.assertEqual(self.check(
+            "- REQ-001: a — `app/[id]/gone.test.tsx`\n"),
+            [self.NONE + "app/[id]/gone.test.tsx"])
 
     def test_a_subheading_stays_inside_its_requirement(self):
         self.assertEqual(self.check(

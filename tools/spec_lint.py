@@ -7,14 +7,14 @@ no docs/spec/ directory reports zero problems and exits 0.
 
   python3 tools/spec_lint.py [root]
 """
+import glob
 import re
 import sys
 from pathlib import Path
 from urllib.parse import unquote
 
 import cli
-from knowledge_plane import (LINE_SUFFIX, URL_TARGET, link_target_problem,
-                             unfenced)
+from knowledge_plane import link_target_problem, unfenced
 
 LABEL = "spec-lint"
 BYTE_BUDGET = 16384
@@ -28,6 +28,9 @@ REQ_LINE = re.compile(
     r"^(?:(?P<indent>\s*)(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?|(?P<heading>#{3,6})\s+)"
     r"[*_`]*(?P<id>REQ-(?:[A-Za-z0-9-]|_(?!_))*)[*_`]*(?=$|[\s:.,;—–-])"
 )
+# After its id, a sub-bullet that defines a requirement has a colon or a
+# dash, or nothing; one that refers to a requirement goes on in prose.
+DEFINES = re.compile(r"[*_`]*\s*(?:$|[:—–-])")
 VALID_REQ_ID = re.compile(r"^REQ-(?:[A-Z][A-Z0-9]*-)*\d+$")
 CODE_OR_LINK = re.compile(r"`([^`\n]+)`|\[[^\]]*\]\(([^)\s]+)\)")
 TEST_PATH = re.compile(
@@ -37,34 +40,57 @@ TEST_PATH = re.compile(
     r"|(?:^|/)test_[^/\s]+\.[A-Za-z0-9]+$"
 )
 # What separates the words of a quoted command or a list of paths.
-WORD_BREAK = re.compile(r"[\s,;'\"]+")
+WORD_BREAK = re.compile(r"[\s,;'\"()=]+")
 WILDCARD = re.compile(r"[*?\[{]")
 HEADING = re.compile(r"^(#{1,6})\s")
 USAGE = "spec-lint: usage: python3 tools/spec_lint.py [root]"
 
 
 def _test_path(cited):
-    """The safe repo-relative test path CITED names, its test id, anchor
-    and line number dropped, or None."""
-    target = LINE_SUFFIX.sub("", cited.split("::", 1)[0].split("#", 1)[0])
-    if not target or target.startswith("/") or URL_TARGET.match(target) \
+    """The safe repo-relative test path CITED names, without its anchor,
+    line number or test id, or None. No test path holds a colon, so a URL
+    is cut to its scheme and is none."""
+    target = cited.split("#", 1)[0].split(":", 1)[0]
+    if not target or target.startswith("/") \
             or ".." in Path(target).parts or not TEST_PATH.search(target):
         return None
     return target
 
 
+def _is_dir(path):
+    try:
+        return path.is_dir()
+    except OSError:  # a word too long to be a file name
+        return False
+
+
 def _exists(root, target):
     """True when TARGET names something under ROOT, case included. A
-    pattern no file is named after is judged by the directory before its
-    first wildcard: runners disagree on what a pattern matches."""
-    if link_target_problem(root, root / target) is None \
-            and (root / target).exists():
-        return True
-    wildcard = WILDCARD.search(target)
-    if not wildcard:
+    pattern is judged by the directory before its first wildcard, since
+    runners disagree on what one matches; brackets in a folder that is
+    there (`app/[id]/`) are its name, not a pattern."""
+    path = root / target
+    try:
+        if link_target_problem(root, path) is None and path.exists():
+            return True
+    except OSError:
         return False
-    folder = target[:wildcard.start()].rpartition("/")[0]
-    return (root / folder).is_dir()
+    wildcard = WILDCARD.search(target)
+    if not wildcard or (_is_dir(path.parent)
+                        and not WILDCARD.search(path.name)):
+        return False
+    return _is_dir(root / target[:wildcard.start()].rpartition("/")[0])
+
+
+def _in_a_package(root, target):
+    """True when TARGET exists one or two directories down: a workspace
+    command (`pnpm --filter web test ...`) names its package, not the
+    package's directory."""
+    try:
+        return any(any(root.glob(f"{down}{glob.escape(target)}"))
+                   for down in ("*/", "*/*/"))
+    except (OSError, ValueError):
+        return False
 
 
 def _cited_tests(root, entry_text):
@@ -81,9 +107,10 @@ def _cited_tests(root, entry_text):
         words = [word for word in WORD_BREAK.split(span) if word]
         bases = [root] + [
             root / word for word in words if not word.startswith("/")
-            and ".." not in Path(word).parts and (root / word).is_dir()]
+            and ".." not in Path(word).parts and _is_dir(root / word)]
         for target in filter(None, map(_test_path, words)):
-            if any(_exists(base, target) for base in bases):
+            if any(_exists(base, target) for base in bases) or (
+                    len(words) > 1 and _in_a_package(root, target)):
                 return [target], True
             cited.append(target)
     return list(dict.fromkeys(cited)), False
@@ -92,18 +119,21 @@ def _cited_tests(root, entry_text):
 def _entries(lines):
     """[[lineno, id, text]] for each requirement. A list item runs on
     through blank and indented lines; a heading runs to the next heading
-    of its level or requirement. A sub-bullet that opens with an id the
-    section lists elsewhere refers to it and stays in its parent."""
+    of its level or requirement. A bullet nested in a requirement is a
+    requirement of its own only when it defines an id not listed
+    elsewhere; otherwise it refers to one and stays in its parent."""
     listed = {match["id"] for _, line in lines
               if (match := REQ_LINE.match(line)) and not match["indent"]}
-    entries, active, level = [], None, 0
+    entries, active, level, depth = [], None, 0, 0
     for lineno, line in lines:
         match = REQ_LINE.match(line)
-        if match and not (active and match["indent"]
-                          and match["id"] in listed):
+        indent = len((match["indent"] or "").expandtabs(4)) if match else 0
+        if match and (active is None or indent <= depth or (
+                match["id"] not in listed
+                and DEFINES.match(line, match.end("id")))):
             listed.add(match["id"])
-            active, level = [lineno, match["id"], line], len(
-                match["heading"] or "")
+            active, level, depth = [lineno, match["id"], line], len(
+                match["heading"] or ""), indent
             entries.append(active)
             continue
         if active is None or not line.strip():
