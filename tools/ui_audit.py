@@ -79,31 +79,49 @@ _CLAIM_ADJ_RE = re.compile(r"\b(?:seamless|powerful|revolutionary|effortless)\b"
 _ALT_FILENAME_RE = re.compile(r"\.(?:png|jpe?g|svg|webp|gif)\b|\b(?:image|picture|photo) of\b", re.IGNORECASE)
 _TERNARY_PLURAL_RE = re.compile(r"===\s*1\s*\?")
 _CONCAT_COUNT_RE = re.compile(r"""["']\s*\+\s*\w*count\w*\s*\+\s*["']""", re.IGNORECASE)
-_ATTR_STR_RE = re.compile(r"""\b(aria-label|placeholder|title|alt)\s*=\s*["']([^"']+)["']""", re.IGNORECASE)
-_TAG_TEXT_RE = re.compile(r"<(button|a|h[1-6])\b[^>]*>([^<>{}\n]+)</\1>", re.IGNORECASE)
+# Not after `:`, where Vue holds an expression rather than copy.
+_ATTR_STR_RE = re.compile(
+    r"""(?<![\w:])(aria-label|placeholder|title|alt)\s*=\s*\{?\s*(?:"([^"]+)"|'([^']+)')""", re.IGNORECASE)
+_TEMPLATE_CODE = re.compile(r"\{\{|\{%|<%|\$\{")
+_LABEL_OPEN = re.compile(r"<(button|a|h[1-6])(?=[\s/>])", re.IGNORECASE)
+_COMMENT_RE = re.compile(r"<!--.*?-->|(?:^|(?<=[\s{;}]))/\*.*?\*/|^[ \t]*//[^\n]*", re.DOTALL | re.MULTILINE)
 _BACKTICK_PATH_RE = re.compile(r"`([A-Za-z0-9_./-]+\.[A-Za-z0-9]+)`")
 _DATED_RE = re.compile(r"\b\d{4}-\d{2}-\d{2}\b")
 
 
-def _tags(text):
-    """Yield (offset, name, tag, attrs) for each opening tag the polish rules
-    read. TAG is the source text; ATTRS is the tag with every quoted value
-    and `{...}` expression blanked, so an attribute name is matched as one.
+def _without_comments(text):
+    """TEXT with each comment blanked, its line breaks kept."""
+    return _COMMENT_RE.sub(lambda m: re.sub(r"[^\n]", " ", m[0]), text)
+
+
+def _tags(text, opens=_TAG_OPEN):
+    """Yield (offset, name, tag, attrs) for each opening tag OPENS finds. TAG
+    is the source text; ATTRS is the tag with every quoted value and `{...}`
+    expression cut to a `"`, so an attribute name is matched as one. Svelte's
+    `{alt}` is kept as the name `alt`, and a spread (`{...props}`) as `...`.
     The tag ends at the first `>` outside both: a JSX arrow function
     (`onClick={() => go()}`) or a quoted `a > b` does not end it."""
-    for m in _TAG_OPEN.finditer(text):
-        attrs, quote, depth, end = [], "", 0, None
+    for m in opens.finditer(text):
+        attrs, quote, depth, start, end = [], "", 0, 0, None
         for i in range(m.end(), min(len(text), m.end() + _TAG_LIMIT)):
             ch = text[i]
             if quote:
                 if ch == quote:
                     quote = ""
+                    if not depth:
+                        attrs.append('"')
             elif ch in "\"'" or (ch == "`" and depth):
                 quote = ch
             elif ch == "{":
+                if not depth:
+                    start = i + 1
                 depth += 1
             elif ch == "}":
                 depth = max(depth - 1, 0)
+                if not depth:
+                    bare = re.match(r"\s*(\.\.\.|[\w-]+\s*$)", text[start:i])
+                    value = "".join(attrs[-20:]).rstrip().endswith("=")
+                    attrs.append(f" {bare[1]} " if bare and not value else '"')
             elif not depth:
                 attrs.append(ch)
                 if ch == ">":
@@ -115,6 +133,27 @@ def _tags(text):
 
 def _has_attr(attrs, names):
     return re.search(rf"(?<![\w-])(?:{names})(?=[\s=/>])", attrs, re.IGNORECASE) is not None
+
+
+def _lacks_attr(attrs, names):
+    """True when the tag surely has none of NAMES: a spread or Vue's
+    `v-bind="object"` may carry any attribute."""
+    return not ("..." in attrs or re.search(r"\sv-bind\s*=", attrs) or _has_attr(attrs, names))
+
+
+def _labels(text):
+    """Yield (offset, name, label) for each button, link and heading whose
+    whole label is literal text, inline markup aside."""
+    for offset, name, tag, _attrs in _tags(text, _LABEL_OPEN):
+        start = offset + len(tag)
+        inner, close, _rest = text[start:start + _TAG_LIMIT].partition("</" + tag[1:1 + len(name)] + ">")
+        if tag.endswith("/>") or not close or re.search(r"<(?:button|a|h[1-6]|p|div|ul|li)\b", inner, re.I):
+            continue
+        inner = re.sub(r"""\{\s*(["'])\s*\1\s*\}""", " ", inner)
+        inner = re.sub(r"<(?:[^<>{}]|\{[^{}]*\})*>", " ", inner)
+        label = " ".join(inner.split())
+        if label and not re.search(r"[<>{}]", label):
+            yield offset, name, label
 
 
 def _missing_paths(root, extra_paths):
@@ -157,6 +196,7 @@ def scan_polish(root, paths):
         text, prob = cli.read_file(path, rel, str)
         if prob or not text:
             continue
+        text = _without_comments(text)
         is_css = path.suffix.lower() in {".css", ".scss", ".sass", ".less"}
         has_focus_vis = ":focus-visible" in text
         if not has_focus_vis:
@@ -176,7 +216,7 @@ def scan_polish(root, paths):
             for offset, name, tag, attrs in _tags(text):
                 line = _line_of(text, offset)
                 if name in ("div", "span"):
-                    if (_has_attr(attrs, "onclick") and not _has_attr(
+                    if (_has_attr(attrs, "onclick") and _lacks_attr(
                             attrs, "role|tabindex|onkeydown|onkeyup|onkeypress")):
                         findings.append({"file": rel, "line": line,
                                          "rule": "clickable-non-interactive", "wcag": "2.1.1",
@@ -194,12 +234,12 @@ def scan_polish(root, paths):
                                          "rule": "disabled-submit", "wcag": "3.3.1",
                                          "detail": "disabled submit button hides validation feedback"})
                 elif name == "img":
-                    if not _has_attr(attrs, "(?:v-bind)?:?alt"):
+                    if _lacks_attr(attrs, "(?:v-bind)?:?alt"):
                         findings.append({"file": rel, "line": line,
                                          "rule": "img-missing-alt", "wcag": "1.1.1",
                                          "detail": "<img> element lacks alt attribute"})
                 elif name == "input":
-                    if (_has_attr(attrs, "(?:v-bind)?:?placeholder") and not _has_attr(
+                    if (_has_attr(attrs, "(?:v-bind)?:?placeholder") and _lacks_attr(
                             attrs, "(?:v-bind)?:?(?:aria-label|aria-labelledby|id)")):
                         findings.append({"file": rel, "line": line,
                                          "rule": "placeholder-only-input", "wcag": "3.3.2",
@@ -333,14 +373,15 @@ def scan_writing(root, paths, glossary_path=None):
             for key, val in _flatten_json_strings(data):
                 inventory.append({"file": rel, "line": 1, "kind": "i18n", "key": key, "text": val})
         else:
+            text = _without_comments(text)
             for m in _ATTR_STR_RE.finditer(text):
-                inventory.append({"file": rel, "line": _line_of(text, m.start()),
-                                  "kind": m.group(1).lower(), "key": "", "text": m.group(2)})
-            for m in _TAG_TEXT_RE.finditer(text):
-                s = " ".join(m.group(2).split())
-                if s:
+                value = m.group(2) or m.group(3)
+                if not _TEMPLATE_CODE.search(value):
                     inventory.append({"file": rel, "line": _line_of(text, m.start()),
-                                      "kind": m.group(1).lower(), "key": "", "text": s})
+                                      "kind": m.group(1).lower(), "key": "", "text": value})
+            for offset, name, label in _labels(text):
+                inventory.append({"file": rel, "line": _line_of(text, offset),
+                                  "kind": name, "key": "", "text": label})
             for m in _TERNARY_PLURAL_RE.finditer(text):
                 findings.append({"file": rel, "line": _line_of(text, m.start()),
                                  "rule": "ternary-plural", "wcag": "-",
