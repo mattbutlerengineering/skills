@@ -185,6 +185,9 @@ AGENTS.md, GEMINI.md, .claude/CLAUDE.md or .claude/rules/**:
 - **names path X, which does not exist** — the path moved or went.
   Propose the corrected path or removing the sentence. A path a session
   will *run* (in a command) is worse than one in prose; rank it first.
+- **imports X, which does not exist, so nothing loads** — every session
+  is missing those instructions and nobody was told. Rank it above all
+  others; an import resolves beside the file that holds it.
 - **references /X, which resolves to no skill or command** — an
   instruction a checked-in file gives that a cloud session or worktree
   agent cannot follow. Before proposing a fix, check whether X moved to

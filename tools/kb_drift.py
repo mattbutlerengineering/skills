@@ -6,7 +6,7 @@ checked against what is on disk, as label-prefixed problem strings.
 Read-only: the knowledge-base skill turns each into a proposed fix a
 human promotes.
 
-Four checks, each kept conservative so a finding is a claim that is
+Five checks, each kept conservative so a finding is a claim that is
 false, never a matter of style:
 
 - **dangling paths** — a backticked path, a markdown link target, or
@@ -16,6 +16,9 @@ false, never a matter of style:
   slash, ends in `/`; placeholders, globs, URLs, `~` and absolute paths
   are skipped, a bare filename resolves anywhere in the repo, and a
   path the root .gitignore covers is generated output, not drift.
+- **imports** — an `@path` outside code whose file does not exist beside
+  the importing file: Claude Code skips it without a word. A name with
+  no known extension may be a handle or an alias, and is not judged.
 - **table drift** — a markdown table whose first header cell says
   "skill" or "agent": a listed name not on disk, and, once such a table
   exists, an on-disk entry no table of that kind lists. Agents are
@@ -24,7 +27,8 @@ false, never a matter of style:
   in-repo skill or command, no Claude Code built-in, and (for a
   plugin-qualified one) no plugin enabled in .claude/settings.json
   resolves. A user-level install does not count: a checked-in file is
-  read by cloud sessions and worktree agents that do not have it.
+  read by cloud sessions and worktree agents that do not have it. One
+  the text calls an endpoint, route or URL is not a command.
 - **undocumented surfaces** — .claude/agents, .claude/commands,
   .claude/skills, .claude/hooks or plugins holding two or more entries
   while no instruction file names the directory or any entry in it.
@@ -40,7 +44,8 @@ import re
 from pathlib import Path
 
 import cli
-from knowledge_plane import fenced, local_link_targets, repo_path, resolve_link
+from knowledge_plane import (PATH_EXTENSIONS, fenced, local_link_targets,
+                             repo_path, resolve_link)
 from protocol import parse_frontmatter
 
 LABEL = "drift"
@@ -50,17 +55,31 @@ RULES_DIRS = (RULES_DIR, Path(".agents") / "rules")
 SURFACES = (".claude/agents", ".claude/commands", ".claude/skills",
             ".claude/hooks", "plugins")
 SURFACE_MIN = 2
-BUILTINS = frozenset((
-    "add-dir", "agents", "bug", "clear", "compact", "config", "context",
-    "cost", "doctor", "exit", "export", "help", "hooks", "ide", "init",
-    "install-github-app", "login", "logout", "mcp", "memory", "model",
-    "output-style", "permissions", "plugin", "plugins", "pr-comments",
-    "privacy-settings", "release-notes", "resume", "review", "rewind",
-    "security-review", "skills", "status", "statusline", "tasks",
-    "terminal-setup", "todos", "upgrade", "usage", "vim",
-    # Claude Code's bundled unprefixed skills and newer built-ins.
-    "loop", "schedule", "simplify", "code-review", "theme",
-    "fewer-permission-prompts"))
+# Claude Code's commands, bundled skills and aliases, from
+# code.claude.com/docs/en/commands (read 2026-12-27); retired ones stay.
+BUILTINS = frozenset("""
+    access add-dir advisor agents allowed-tools android app
+    artifact-capabilities artifact-diagramming artifacts auto-mode-setup
+    autocompact autofix-pr background batch bg big-bets branch btw buddy bug
+    cd changelog checkpoint checkup chrome claude-api claude-approvals
+    claude-in-chrome clear code-review color compact config context continue
+    copy cost dataviz debug deep-research design design-sync desktop diff
+    doctor effort eval-builder exit export fast feedback
+    fewer-permission-prompts focus fork goal heapdump help hooks ide import
+    init insights install-github-app install-slack-app ios keybindings
+    list-agents login logout loop mcp memory mobile model new notifications
+    output-style passes permissions plan plugin plugin-authoring plugins
+    powerup pr-comments privacy-settings proactive project quit radio
+    rate-limit-options rc recap release-notes reload-plugins reload-skills
+    remote-control remote-env rename reset restart resume review rewind
+    routines run run-skill-generator sandbox schedule scroll-speed
+    security-review settings setup-bedrock setup-vertex share ship simplify
+    skill-doctor skills slides stats status statusline steward stickers stop
+    subtask tags tasks team-onboarding teleport terminal-setup theme todos tui
+    ultraplan ultrareview undo update update-config upgrade usage
+    usage-credits verify vim voice web-setup whiteboard workflow-authoring
+    workflows
+""".split())
 # A bare span naming a filesystem root (`/tmp`) is a path, not a command.
 FS_ROOTS = frozenset(("tmp", "usr", "etc", "var", "dev", "opt", "home",
                       "bin", "private", "Users"))
@@ -68,6 +87,22 @@ SKIP_DIRS = frozenset((".git", "node_modules", ".venv", "venv",
                        "__pycache__", "dist", "build"))
 KEPT_HIDDEN = frozenset((".claude", ".github", ".claude-plugin",
                          ".antigravity-plugin", ".codex-plugin", ".agents"))
+# `@path`, its spaces escaped by a backslash; and what an import is not
+# read from: a comment, or a code span, which may wrap within a paragraph.
+IMPORT = re.compile(r"(?:^|(?<=\s))@((?:\\ |[^\s`])+)")
+NOT_READ = re.compile(r"<!--.*?-->|(?<!`)(`+)(?!`)(?:(?!\n[ \t]*\n).)*?"
+                      r"(?<!`)\1(?!`)", re.S)
+# Files written to be read. Of any other kind, `@a/b.js` may be a package,
+# so it is judged only when its first directory is here.
+IMPORT_DOCS = frozenset(("md", "mdx", "mdc", "txt"))
+IMPORT_DATA = frozenset(("json", "yaml", "yml", "toml"))
+# A span the text itself calls a URL path: "GET `/a`", "routes: `/a`, `/b`",
+# "the `/a` and `/b` endpoints".
+ROUTE_BEFORE = re.compile(
+    r"\b(?:(?i:endpoints?|routes?|urls?)|GET|POST|PUT|PATCH|DELETE|HEAD):?\s+"
+    r"(?:`[^`]*`(?:,|\s|and\b|or\b)+)*$")
+ROUTE_AFTER = re.compile(
+    r"(?:(?:,|\s|and\b|or\b)+`[^`]*`)*\s+(?:endpoints?|route|url)\b", re.I)
 # one-owner: automate_scan._CODE_SPAN (ADR-0061) — independent tool; sharing a one-line code-span regex adds unnecessary coupling
 SPAN = re.compile(r"`([^`\n]+)`")
 COMMAND = re.compile(r"(?:^|\s)(?:python3?|node|bash|sh|zsh|bun|deno|"
@@ -92,8 +127,10 @@ def instruction_files(root):
 
 def path_token(token):
     """The repo path a token names, or None when it is not one: the one
-    rule knowledge_plane.repo_path owns, top-level directories included."""
-    return repo_path(token)
+    rule knowledge_plane.repo_path owns, top-level directories included.
+    `path/to/` is a placeholder."""
+    named = repo_path(token)
+    return None if named and "path/to/" in named else named
 
 
 def _basenames(root):
@@ -172,9 +209,10 @@ class Disk:
         if gitignored(self.ignore, token):
             return True
         if "/" not in token.rstrip("/"):
-            return (self.root / token).exists() or token.rstrip(
+            return os.path.exists(self.root / token) or token.rstrip(
                 "/") in self.names()
-        return (self.root / token).exists() or (base / token).exists()
+        return os.path.exists(self.root / token) \
+            or os.path.exists(base / token)
 
     def _manifest_name(self, plugin_root):
         for rel in (".claude-plugin/plugin.json",
@@ -274,6 +312,46 @@ def _link_problems(disk, rel, number, line, doc, ignored):
     return problems
 
 
+def _import_problems(disk, doc, lines, ignored):
+    """Each `@path` import in LINES (a fenced one given as "") of a file
+    that is not there. The harness resolves one against the importing file
+    alone and skips a missing one in silence. A path outside the repo is
+    the reader's own."""
+    rel, problems = doc.relative_to(disk.root).as_posix(), []
+    text = NOT_READ.sub(lambda m: "`" + "\n" * m[0].count("\n"),
+                        "\n".join(lines))
+    for number, line in enumerate(text.split("\n"), 1):
+        for match in IMPORT.finditer(line):
+            written = match[1].split("#")[0].rstrip(".,;:!?)").replace(
+                "\\ ", " ")
+            token = Path(os.path.relpath(doc.parent / written,
+                                         disk.root)).as_posix()
+            if (not _names_a_file(written, doc.parent)
+                    or token.startswith("../")
+                    or ignored & {written, "@" + written, token}
+                    or gitignored(disk.ignore, token)
+                    or os.path.exists(disk.root / token)):
+                continue
+            problems.append(f"{LABEL}: {rel}:{number} imports {token!r},"
+                            " which does not exist, so nothing loads")
+    return problems
+
+
+def _names_a_file(written, folder):
+    """True when `@WRITTEN` is an import rather than a package, a handle or
+    a path alias."""
+    if written.startswith(("/", "~")) or "path/to/" in written:
+        return False
+    first, slash, _ = written.partition("/")
+    stem, _, ext = written.rpartition(".")
+    if not stem.rsplit("/", 1)[-1]:
+        return False
+    return ext in IMPORT_DOCS or (
+        ext in IMPORT_DATA and not slash
+        or bool(slash) and ext in PATH_EXTENSIONS
+        and os.path.isdir(folder / first))
+
+
 def _path_problems(disk, rel, number, line, in_fence, doc, ignored):
     problems = []
     for written in _candidates(line, in_fence):
@@ -295,7 +373,11 @@ def _slash_problems(disk, settings, rel, number, line, ignored):
         plugin, name = match.groups() if match.group(2) else (None,
                                                               match.group(1))
         ref = f"/{plugin}:{name}" if plugin else f"/{name}"
-        if plugin is None and name in FS_ROOTS:
+        if plugin is None and (
+                name in FS_ROOTS
+                or ROUTE_BEFORE.search(
+                    line[max(0, span.start() - 200):span.start()])
+                or ROUTE_AFTER.match(line, span.end(), span.end() + 200)):
             continue
         if plugin is None:
             every = set(disk.skills) | disk.commands() | BUILTINS
@@ -395,16 +477,20 @@ def _file_problems(disk, settings, path, text):
     rel = path.relative_to(disk.root).as_posix()
     ignored = {token for match in IGNORE.finditer(text)
                for token in match.group(1).split()}
-    lines, problems = text.splitlines(), []
+    lines, problems, prose = text.splitlines(), [], {}
     for number, line, fence in fenced(lines):
         if line is None:  # the unclosed event; its lines were read above
             continue
         in_fence = fence is not None
+        if not in_fence:
+            prose[number] = line
         problems += _path_problems(disk, rel, number, line, in_fence,
                                    path, ignored)
         if not in_fence:
             problems += _slash_problems(disk, settings, rel, number, line,
                                         ignored)
+    problems += _import_problems(disk, path, [
+        prose.get(n, "") for n in range(1, len(lines) + 1)], ignored)
     tables = [(rel, kind, number, name)
               for kind, number, name in _table_rows(lines)
               if name not in ignored]
