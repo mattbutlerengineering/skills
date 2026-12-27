@@ -543,6 +543,63 @@ class TestStale(unittest.TestCase):
             f"kb: docs/kb/cache.md is stale: src/a.py changed since"
             f" verified {self.sha[:7]} — re-verify it"])
 
+    def test_a_cited_directory_goes_stale_with_the_files_in_it(self):
+        write(self.root / "srcs" / "x.py", "x\n")
+        self.indexed(sources="src/, src/b.py", verified=self.sha)
+        git(self.root, "add", "-A")
+        git(self.root, "commit", "-qm", "beside it")
+        self.assertEqual(kb.lint(self.root), [])
+        write(self.root / "src" / "a.py", "x = 2\n")
+        git(self.root, "commit", "-qam", "two")
+        self.assertEqual(kb.lint(self.root), [
+            "kb: docs/kb/cache.md is stale: src/ (src/a.py) changed since"
+            f" verified {self.sha[:7]} — re-verify it"])
+        write(self.root / "src" / "b.py", "y = 2\n")
+        write(self.root / "src" / "sub" / "c.py", "z\n")
+        git(self.root, "add", "-A")
+        git(self.root, "commit", "-qm", "three")
+        self.assertEqual(kb.lint(self.root), [
+            "kb: docs/kb/cache.md is stale: src/ (src/a.py and 2 more),"
+            f" src/b.py changed since verified {self.sha[:7]} — re-verify"
+            " it"])
+
+    def test_a_source_written_with_a_leading_dot_goes_stale(self):
+        self.indexed(sources="./src/a.py", verified=self.sha)
+        write(self.root / "src" / "a.py", "x = 2\n")
+        git(self.root, "commit", "-qam", "two")
+        self.assertEqual(kb.lint(self.root), [
+            f"kb: docs/kb/cache.md is stale: src/a.py changed since"
+            f" verified {self.sha[:7]} — re-verify it"])
+
+    def test_a_project_below_the_repo_root_goes_stale(self):
+        root = self.root / "app"
+        write(root / "CLAUDE.md", "# App\n")
+        write(root / "a.py", "x = 1\n")
+        write(root / "b.py", "def f():\n    return 1\n\n\ny = 1\n")
+        git(self.root, "add", "-A")
+        git(self.root, "commit", "-qm", "app")
+        sha = git(self.root, "rev-parse", "HEAD")
+        write(root / "docs" / "kb" / "cache.md",
+              page(sources="a.py, b.py#f", verified=sha))
+        self.assertEqual(kb.index(root), [])
+        write(root / "b.py", "def f():\n    return 1\n\n\ny = 2\n")
+        git(self.root, "commit", "-qam", "outside f")
+        self.assertEqual(kb.lint(root), [])
+        git(self.root, "mv", "app/a.py", "app/c.py")
+        write(root / "b.py", "def f():\n    return 2\n")
+        git(self.root, "commit", "-qam", "both")
+        self.assertEqual(kb.lint(root)[1:], [
+            "kb: docs/kb/cache.md is stale: a.py (renamed to c.py), b.py#f"
+            f" changed since verified {sha[:7]} — re-verify it"])
+
+    def test_a_page_in_a_subdirectory_is_reported(self):
+        self.indexed(sources="src/a.py", verified=self.sha)
+        write(self.root / "docs" / "kb" / "api" / "auth.md", page())
+        write(self.root / "docs" / "kb" / "api" / "raw.md", "# Notes\n")
+        self.assertEqual(kb.lint(self.root), [
+            "kb: docs/kb/api/auth.md is in a subdirectory, which the index"
+            " does not read — move it to docs/kb/"])
+
     def test_sources_with_spaces_and_non_ascii_keep_their_names(self):
         # Issue #1882: split() broke "my notes.md" in two and git
         # C-quotes a non-ASCII path unless asked for -z.
