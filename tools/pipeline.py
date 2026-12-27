@@ -242,6 +242,19 @@ def _print_orient(model):
             print(f"  L{s['line']}: {s['text']} (from: {s['origin']})")
 
 
+def _re_entry_problems(run_dir):
+    """defect.md's `re-entry:` when it is set to neither known depth. The
+    ladder reads any such value as implement, which would skip Architect."""
+    defect = run_dir / "defect.md"
+    if not protocol.is_maintenance_run(run_dir) or not defect.is_file():
+        return []
+    value = (protocol.read_frontmatter(defect) or {}).get("re-entry")
+    if value in (None, "implement", "architect"):
+        return []
+    return [f"{LABEL}: defect.md re-entry: {value!r} is neither"
+            " 'implement' nor 'architect'"]
+
+
 def gate(run_dir, stage):
     """(model, problems): soft-gate predecessor check for STAGE in RUN_DIR."""
     rdir = Path(run_dir).resolve()
@@ -251,7 +264,7 @@ def gate(run_dir, stage):
     names = [s for s, _ in states]
     if stage not in names:
         return None, [f"{LABEL}: stage {stage!r} is not on this run's ladder ({', '.join(names)})"]
-    problems = []
+    problems = [] if stage == "capture" else _re_entry_problems(rdir)
     if stage == "ux-design" and protocol._ux_skipped(rdir):
         problems.append(f"{LABEL}: ux-design is skipped (ux: not-applicable) — route to architect")
         return {"run_dir": str(rdir), "stage": stage, "ok": False, "missing": []}, problems
@@ -319,6 +332,8 @@ def boundary(run_dir, stage, git=None):
     if not art_path.is_file():
         problems.append(f"{LABEL}: {rel_art} does not exist")
         return {"stage": stage, "artifact": rel_art, "status": "missing", "ok": False}, problems
+    if stage == "capture":
+        problems.extend(_re_entry_problems(rdir))
     if stage == "ship":
         fm = protocol.read_frontmatter(art_path) or {}
         if fm.get("outcome") == "prepared":

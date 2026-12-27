@@ -128,8 +128,9 @@ def parse_frontmatter(text, raw=False):
     """read_frontmatter's parse of text a caller already read (ADR-0094:
     parse_run reads prd.md once, guarded, and parses its frontmatter
     from that text). A plain scalar loses one matching pair of
-    surrounding quotes (#1954) unless `raw`, which the skill-description
-    check needs: a quoted description is the defect it reports."""
+    surrounding quotes (#1954) and a trailing `# comment` unless `raw`,
+    which the skill-description check needs: a quoted description is the
+    defect it reports."""
     lines = text.splitlines()
     end = frontmatter_end(lines)
     if end is None:
@@ -155,6 +156,8 @@ def parse_frontmatter(text, raw=False):
         if ":" not in line:
             continue
         key, value = (part.strip() for part in line.split(":", 1))
+        if not raw:
+            value = _uncomment(value)
         if value == "|":
             block_lines = []
         else:
@@ -166,6 +169,25 @@ def parse_frontmatter(text, raw=False):
     if key is not None and nested_lines is not None:
         fields[key] = _nested_map(nested_lines)
     return fields
+
+
+# A YAML comment: `#` at the start or after a space. It must also be
+# followed by one, so a value naming an issue (`#419`) is kept whole.
+_COMMENT = re.compile(r"(?:^|\s+)#(?:\s.*)?$")
+_QUOTED = re.compile(r"""("(?:[^"\\]|\\.)*"|'(?:[^']|'')*')(.*)$""")
+
+
+def _uncomment(value):
+    """VALUE without a trailing `# comment`. A `#` inside quotes is text,
+    and a flow list, a block marker or a quote that never closes is left
+    as written."""
+    if value[:1] in ("[", "{", "|", ">"):
+        return value
+    if value[:1] in ("'", '"'):
+        quoted = _QUOTED.match(value)
+        rest = _COMMENT.match(quoted[2]) if quoted else None
+        return quoted[1] if rest else value
+    return _COMMENT.split(value, maxsplit=1)[0]
 
 
 def _unquote(value):
@@ -194,7 +216,7 @@ def _nested_map(lines):
     for line in body:
         if len(line) - len(line.lstrip()) == indent and ":" in line:
             name, value = (part.strip() for part in line.split(":", 1))
-            entries[name] = value
+            entries[name] = _uncomment(value)
     return entries
 
 

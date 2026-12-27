@@ -60,6 +60,39 @@ class TestOrientAndGate(unittest.TestCase):
             self.assertEqual(code, 0, out)
 
 
+    def test_a_comment_after_a_value_does_not_reroute_the_run(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            fix = Path(tmp) / "docs/fixes/y"
+            write(fix / "defect.md", "---\nstage: capture\nre-entry: architect  # needs a design\n---\n")
+            feature = Path(tmp) / "docs/features/x"
+            write(feature / "idea.md", "---\nstage: idea\n---\n")
+            write(feature / "prd.md", "---\nstage: prd\nux: not-applicable # CLI only\n---\n")
+            _code, out = cli_contract.capture(pipeline.main, ["orient", tmp, "--json"])
+            self.assertEqual({run["ref"]: run["next_stage"] for run in json.loads(out)["runs"]},
+                             {"maintenance:y": "architect", "feature:x": "architect"})
+
+    def test_an_unknown_re_entry_never_passes_the_gate(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            init_git(root)
+            fix = root / "docs/fixes/y"
+            for value in ("Architect", "implement | architect", "architect - needs design"):
+                write(fix / "defect.md", f"---\nstage: capture\nre-entry: {value}\n---\n- [ ] a\n")
+                subprocess.run(["git", "-C", tmp, "add", "."], check=True, capture_output=True)
+                subprocess.run(["git", "-C", tmp, "commit", "-m", "x"], check=True, capture_output=True)
+                problem = (f"pipeline: defect.md re-entry: {value!r} is neither"
+                           " 'implement' nor 'architect'")
+                for command in (["gate", str(fix), "implement"], ["boundary", str(fix), "capture"]):
+                    with self.subTest(value=value, command=command[0]):
+                        code, out = cli_contract.capture(pipeline.main, command)
+                        self.assertEqual(code, 1, out)
+                        self.assertIn(problem, out)
+            for text in ("---\nstage: capture\n---\n", "---\nre-entry: implement\n---\n"):
+                write(fix / "defect.md", text)
+                code, out = cli_contract.capture(pipeline.main, ["gate", str(fix), "implement"])
+                self.assertEqual(code, 0, out)
+
+
 class TestBoundaryAndBacklog(unittest.TestCase):
     def test_boundary_requires_committed_artifact_and_handles_prepared_ship(self):
         with tempfile.TemporaryDirectory() as tmp:
