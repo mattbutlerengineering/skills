@@ -196,6 +196,86 @@ class TestCheckArtifactAndHelpers(unittest.TestCase):
             self.assertEqual(res["status"], "check-incomplete")
             self.assertTrue(res["prs_status"].startswith("unavailable:"))
 
+    def _repo_with_a_merged_run(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name).resolve() / "repo"
+        root.mkdir()
+        init_git(root)
+        write(root / "docs/features/merged/idea.md", "one\n")
+        self._commit(root)
+        return root
+
+    def _git(self, root, *args):
+        subprocess.run(["git", "-C", str(root), *args], check=True, capture_output=True)
+
+    def _commit(self, root):
+        self._git(root, "add", ".")
+        self._git(root, "commit", "-m", "change")
+
+    def _in_flight(self, root, **kwargs):
+        return pipeline.in_flight(
+            root, gh=lambda args: subprocess.CompletedProcess(args, 0, "[]", ""), **kwargs)
+
+    def test_in_flight_sees_unmerged_runs_in_worktrees_only(self):
+        root = self._repo_with_a_merged_run()
+        wt = root.parent / "wt"
+        self._git(root, "worktree", "add", "--detach", str(wt))
+        res = self._in_flight(root)
+        self.assertEqual((res["status"], res["worktrees"]), ("nothing-matched", []))
+        write(wt / "docs/features/committed/idea.md", "x\n")
+        self._commit(wt)
+        write(wt / "docs/fixes/caf\u00e9 bug/defect.md", "x\n")
+        res = self._in_flight(root)
+        self.assertEqual(res["status"], "matches-found")
+        self.assertEqual(res["worktrees"], [{
+            "path": str(wt), "branch": None,
+            "runs": ["docs/features/committed", "docs/fixes/caf\u00e9 bug"]}])
+
+    def test_in_flight_ignores_a_deleted_worktree(self):
+        root = self._repo_with_a_merged_run()
+        wt = root.parent / "wt"
+        self._git(root, "worktree", "add", "--detach", str(wt))
+        wt.rename(root.parent / "gone")
+        res = self._in_flight(root)
+        self.assertEqual((res["status"], res["worktrees_status"]), ("nothing-matched", "ok"))
+
+    def test_in_flight_finds_a_branch_run_without_a_merge_base(self):
+        root = self._repo_with_a_merged_run()
+        self._git(root, "checkout", "-b", "feat")
+        write(root / "docs/features/pay/idea.md", "x\n")
+        self._commit(root)
+        self._git(root, "checkout", "main")
+        write(root / "docs/features/merged/idea.md", "two\n")
+        self._commit(root)
+        shallow = git_repo.clone(root.as_uri(), root.parent / "shallow",
+                                 "--depth", "1", "--no-single-branch")
+        res = self._in_flight(shallow)
+        self.assertEqual(res["branches_status"], "ok")
+        self.assertEqual([b["branch"] for b in res["branches"]], ["origin/feat"])
+        self.assertIn("docs/features/pay/idea.md", res["branches"][0]["paths"])
+
+    def test_in_flight_reports_a_check_that_could_not_run(self):
+        root = self._repo_with_a_merged_run()
+        self._git(root, "worktree", "add", "--detach", str(root.parent / "wt"))
+        self._git(root, "commit", "--allow-empty", "-m", "ahead")
+        real = pipeline.cli.runner("git")
+
+        def failing(verb):
+            def git(args):
+                if verb in args:
+                    raise subprocess.CalledProcessError(1, "git", stderr="boom")
+                return real(args)
+            return git
+
+        for verb, key, reason in (("diff", "branches_status", "unavailable: main: boom"),
+                                  ("status", "worktrees_status",
+                                   f"unavailable: {root.parent / 'wt'}: boom"),
+                                  ("list", "worktrees_status", "unavailable: boom")):
+            with self.subTest(verb=verb):
+                res = self._in_flight(root, base="HEAD~1", git=failing(verb))
+                self.assertEqual((res["status"], res[key]), ("check-incomplete", reason))
+
     def test_usage_and_bad_args(self):
         code, out = cli_contract.capture(pipeline.main, [])
         self.assertEqual(code, 2)
