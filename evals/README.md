@@ -19,8 +19,8 @@ Both cost real model runs and run on demand — CI never invokes them.
 - [`results/`](results/) — dated, append-only run records: trigger runs as
   `trigger-<date>[-N].json` (claude harness, the default) or
   `trigger-omp-<date>[-N].json` (`--harness omp`, ADR-0031), output gradings
-  under `output/<slug>-<date>[-N]/`, and charter-regression replays
-  (`charter_replay.py`) as `charter-<date>[-N].json`, and Decompose
+  under `output/<slug>-<date>[-N]/`, charter-regression replays (historic:
+  the runner was retired by ADR-0145) as `charter-<date>[-N].json`, and Decompose
   outcome-signal records (`decompose_signals.py --record`) as
   `decompose-signals-<date>[-N].json`; `-2`, `-3`… suffixes
   distinguish same-day runs. LEDGER.md links the trigger and output records
@@ -56,9 +56,10 @@ with skipped judge graders is never cited.
 ## Honesty policy
 
 - Results files are snapshots pinned to a model and CLI version — dated,
-  append-only, never rewritten. A new run gets a new file. Gates
-  detector P fails a PR that rewrites, deletes or renames a file under
-  `evals/results/` or `plugin-evals/records/` (ADR-0139).
+  append-only, never rewritten. A new run gets a new file. This
+  covers `evals/results/` and `plugin-evals/records/`. No check enforces
+  it since ADR-0145 retired ADR-0139's detector, so a reviewer refuses a
+  diff that rewrites, deletes or renames a record.
 - A failing trigger case gets one 5-run rerun (`--only <id>
   --runs-per-query 5`) before being treated as real; sampling noise at three
   runs is common.

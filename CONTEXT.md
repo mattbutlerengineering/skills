@@ -52,10 +52,9 @@ _Avoid_: platform, runtime, agent (bare)
 A directly-invoked skill that owns no stage artifact, has no template, and
 is never routed to by /next. It acts on the work surrounding the pipeline —
 a run in flight or the repo the pipeline serves. Examples: autorun
-orchestrates a full run without owning an artifact itself; factory-init
-stamps a product repo with the factory scaffold; animated-diagram turns a
-flow or system into a self-contained diagram that moves on its own. The
-living roster is `protocol.py`'s `UTILITY_SKILLS` (ADR-0023).
+orchestrates a full run without owning an artifact itself;
+animated-diagram turns a flow or system into a self-contained diagram
+that moves on its own. The living roster is `protocol.py`'s `UTILITY_SKILLS` (ADR-0023).
 _Avoid_: helper skill, tool skill
 
 **House voice**:
@@ -109,13 +108,6 @@ boundaries it read (ADR-0109); a run history cannot answer is
 unmeasurable, never zero.
 _Avoid_: plan quality score
 
-**Size-band error interval**:
-A size band's nearest-rank P10, P50 and P90 of Balanced Relative Error
-against the band's budget, one sample per work order, printed by
-`size_band_calibration.py` only at or above the calibrate floor and
-otherwise refused with the band's n.
-_Avoid_: estimate range, confidence interval
-
 **Decompose lesson**:
 A derived, sourced, voted line in the Decompose lessons file, describing a
 contrast between a hit run and a clean run of the same kind. Its importance
@@ -155,8 +147,7 @@ _Avoid_: confidence level
 **Fail-closed roll-up**:
 Unknown, unsupported, truncated and skipped never aggregate to pass. A
 Summary or Verdict counts or names every such item, and never reads as an
-unqualified pass over them. Detector H enforces it on a `verification.md`
-Summary dated on or after `ROLLUP_ADOPTED`.
+unqualified pass over them.
 _Avoid_: rounding up, all green
 
 ### Factory (ADR-0032, ADR-0033, ADR-0034)
@@ -169,7 +160,7 @@ _Avoid_: ticket, task
 
 **Knowledge plane**:
 The run artifacts as source of truth (ADR-0004, restated for the factory).
-Offline detectors gate it; orientation reads only this plane.
+Orientation reads only this plane.
 _Avoid_: docs, wiki
 
 **Knowledge base**:
@@ -203,8 +194,7 @@ _Avoid_: backlog (reserved for the seed inbox), tracker state
 **Cost ledger**:
 The append-only spend record (docs/factory/costs.jsonl): one line per
 dispatched run or gate passage, the factory's measurement substrate
-(ADR-0034, ADR-0041). Shape owned by cost_ledger.py; gated by detector
-G; never rewritten.
+(ADR-0034, ADR-0041). Historic here since ADR-0145; never rewritten.
 _Avoid_: billing log, spend history
 
 **Gate**:
@@ -212,67 +202,6 @@ One of exactly three human decision points (PRD approval, blueprint/ADR
 approval, PR merge), each physically enforced. Everything between gates
 runs unattended.
 _Avoid_: checkpoint, sign-off, approval step
-
-**Charter**:
-The definition of one agent role: mission, owned stages, entry/exit
-criteria, actions, tool grants, escalation rules. Encoded as a charter
-(`factory/charters/<role>/CHARTER.md`) plus a subagent stub
-(`factory/agents/factory-<role>.md`); the roster is `factory/CHARTERS.md`.
-_Avoid_: persona, job description
-
-### Conductor (PRD-0013, ADR-0084)
-
-**Conductor**:
-The role the Owner's own session takes while it runs the `conduct`
-utility skill: it opens a batch, launches Workers, presents the decision
-queue, records the Owner's answers and drives the merge turns they
-cover. It never writes or reviews an item's code; `conductor.py` holds
-every rule. A role name, not the skill's name.
-_Avoid_: orchestrator (the run's working title), dispatcher, scheduler
-
-**Worker**:
-One headless harness process running one step of one batch item in that
-item's own worktree, on the model, effort and dollar ceiling the Owner's
-policy names, metered into the cost ledger. It cannot ask mid-run; it
-stops, and the Conductor queues the question.
-_Avoid_: subagent (an in-session agent, unmetered in dollars), agent (bare)
-
-**Batch**:
-A set of the Owner's issues the Conductor takes from a priced plan to
-every item merged or blocked, under one slug, on one batch branch
-(`conductor/<batch>`), closed with one scorecard.
-_Avoid_: round (implement-queue's), sprint
-
-**Batch ledger**:
-The append-only JSONL record of one batch
-(`docs/factory/batches/<batch>/ledger.jsonl`): its plan, reservations,
-every item state change, every Worker run, every ask and answer, and its
-close. `conductor.py` owns the row grammar; a line that breaks it fails
-every reader. Not the cost ledger, which holds the batch's spend.
-_Avoid_: log, journal
-
-**Item view**:
-One item's read-only reading of the batch ledger (state, launches, asks,
-reservations), computed by `conductor.py` from the rows. Capability
-modules ask it; they never filter rows.
-
-**Decision queue**:
-The batch ledger's unanswered asks, presented to the Owner oldest first,
-one at a time, recommended option first. An answer row written straight
-after the Owner picks an option in the Conductor's session is the only
-Owner write, and the only consent the tool acts on except standing
-consent.
-_Avoid_: inbox, approval queue, gate (one of the three human gates)
-
-**Standing consent**:
-The Owner's merge consent given in advance through `factory.json`'s
-opt-in `conductor.standing_consent` policy, off by default (ADR-0086).
-`next` records it as a `consent` row for a shipped item that no merge ask
-covers, when the item changes no gate-path file and, if tier labels are
-configured, its issue carries one. The merge still needs a reviewed pass
-from a distinct Worker and green checks. It is not an answer, and the
-scorecard never counts it as an Owner touch.
-_Avoid_: auto-merge, pre-approval, blanket consent
 
 **Merge train**:
 An ordered list of batch items one merge answer covers: each merges, in
