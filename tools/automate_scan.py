@@ -4,11 +4,13 @@
 Reports git churn, instruction/hook/agent/skill/plugin/MCP/workflow surfaces
 across all 6 supported CLIs (claude, codex, agy, opencode, omp, grok),
 configured/installed CLI detection, inert agent files, broken subagent_type
-refs, missing hook/MCP binaries, malformed JSON/JSONC/TOML configs,
+refs, missing hook/MCP binaries and scripts, hook scripts that are not
+executable, malformed JSON/JSONC/TOML configs,
 Antigravity hooks.json/plugin.json traps, missing pi.skills paths, and
 Makefile/README target drift. Stdlib only, portable.
 """
 import json
+import os
 import re
 import shlex
 import shutil
@@ -24,14 +26,21 @@ LABEL = "automate-scan"
 SUPPORTED_CLIS = ("claude", "codex", "agy", "opencode", "omp", "grok")
 USAGE = f"{LABEL}: usage: python3 tools/automate_scan.py [root] [--cli <name|all>] [--json]"
 
-_BUILTIN_SUBAGENTS = {"explore", "plan", "general-purpose", "research", "self", "image-generator"}
+_BUILTIN_SUBAGENTS = {"explore", "plan", "general-purpose", "research", "self", "image-generator",
+                      "claude", "claude-code-guide", "statusline-setup", "web-fetch"}
 _SUBAGENT_RE = re.compile(r"""subagent_type["']?\s*[:=]\s*["']([A-Za-z0-9_:-]+)["']""")
 _MAKE_RULE = re.compile(r"^([^\s:=#][^:=#\n]*?)\s*::?(?!=)", re.MULTILINE)
 _MAKE_INCLUDE = re.compile(r"^\s*[-s]?include\s", re.MULTILINE)
 _MAKE_CALL = re.compile(r"(?:^|&&|\|\||[;|])\s*(?:\$\s+)?make((?:[ \t]+[^\s&;|#`]+)+)")
 # one-owner: kb_drift.SPAN (ADR-0061) — independent tool; sharing a one-line code-span regex adds unnecessary coupling
 _CODE_SPAN = re.compile(r"`([^`\n]+)`")
-_PROJECT_DIR = re.compile(r"\$(?:CLAUDE_PROJECT_DIR\b|\{CLAUDE_PROJECT_DIR\})/")
+_PROJECT_DIR = re.compile(r"\$(?:CLAUDE_PROJECT_DIR\b|\{CLAUDE_PROJECT_DIR(?::-[^}]*)?\})/")
+# What runs the script named after it, and the options after which the next
+# word is code, a module or a value rather than that script.
+_INTERPRETERS = re.compile(r"(?:python[\d.]*|node|bash|sh|zsh|ruby|perl|tsx|bun|deno|uv)")
+_NEEDS_RUN = {"uv", "deno"}
+_SCRIPT = re.compile(r"[^\s;&|<>()*?]*[\w-]\.(?:py|js|mjs|cjs|ts|mts|sh|bash|zsh|rb|pl)")
+_NOT_A_SCRIPT_NEXT = re.compile(r"-[A-Za-z]*[cmepr]|--(?:eval|print|require|import|loader)")
 _SHELL_BUILTINS = {"if", "then", "else", "fi", "for", "do", "done", "case", "esac",
                    "echo", "printf", "test", "true", "false", "cd", "export", "set",
                    "exit", "exec", "command", "sh", "bash", "zsh",
@@ -335,13 +344,51 @@ def _extract_hook_commands(obj):
     cmds = []
     if isinstance(obj, dict):
         if obj.get("type") == "command" and isinstance(obj.get("command"), str):
-            cmds.append(obj["command"])
+            args = obj.get("args")  # exec form: no shell splits the command
+            cmds.append([obj["command"], *args] if isinstance(args, list) else obj["command"])
         for v in obj.values():
             cmds.extend(_extract_hook_commands(v))
     elif isinstance(obj, list):
         for item in obj:
             cmds.extend(_extract_hook_commands(item))
     return cmds
+
+
+def _project_path(root, word):
+    """The file WORD names from the project, or None when only a shell or
+    another machine could say (another variable, another user's home)."""
+    in_project = _PROJECT_DIR.match(word)
+    if in_project:
+        word = word[in_project.end():]
+    elif word.startswith("~/"):
+        word = str(Path.home() / word[2:])
+    if "$" in word or word.startswith("~"):
+        return None
+    return root / word  # an absolute path replaces root
+
+
+def _script_of(tokens):
+    """The script an interpreter command runs (`python3 -u x.py`), or None."""
+    words = [t for t in tokens if t != "env" and not t.endswith("/env")]
+    while words and re.match(r"\w+=", words[0]):
+        words = words[1:]
+    if not words:
+        return None
+    program, rest = words[0].rsplit("/", 1)[-1], words[1:]
+    if not _INTERPRETERS.fullmatch(program):
+        return None
+    if program in _NEEDS_RUN and rest[:1] != ["run"]:
+        return None
+    if rest[:1] == ["run"]:
+        rest = rest[1:]
+    for word in rest:
+        if _NOT_A_SCRIPT_NEXT.fullmatch(word):
+            return None
+        if not word.startswith("-"):
+            if "://" in word:
+                return None
+            return word if _SCRIPT.fullmatch(word.rsplit("/", 1)[-1]) else None
+    return None
 
 
 def _check_command(root, rel, cmd, which, problems, kind="hook"):
@@ -354,22 +401,23 @@ def _check_command(root, rel, cmd, which, problems, kind="hook"):
             return
     else:
         return
+    script = _script_of(tokens)
+    if script:
+        path = _project_path(root, script)
+        if path and not path.exists():
+            problems.append(f"{LABEL}: {rel} {kind} command targets missing path '{script}'")
     head = next((t for t in tokens if "=" not in t), None)
     if not head or head in _SHELL_BUILTINS:
         return
-    in_project = _PROJECT_DIR.match(head)
-    if in_project:
-        path = head[in_project.end():]
-    elif head.startswith("~/"):
-        path = str(Path.home() / head[2:])
-    else:
-        path = head
-    if "$" in path or path.startswith("~"):
-        return  # another variable or user: not resolvable here
-    if in_project or "/" in path:
-        candidate = root / path  # an absolute path replaces root
-        if not candidate.exists():
+    path = _project_path(root, head)
+    if path is None:
+        return
+    if "/" in head:
+        if not path.exists():
             problems.append(f"{LABEL}: {rel} {kind} command targets missing path '{head}'")
+        elif path.is_file() and not os.access(path, os.X_OK):
+            problems.append(f"{LABEL}: {rel} {kind} command '{head}' is not executable"
+                            " (chmod +x it, or name its interpreter)")
     elif not which(head):
         problems.append(f"{LABEL}: {rel} {kind} command binary '{head}' not found on PATH")
 
@@ -381,7 +429,7 @@ def _check_mcp_servers(root, rel, servers, which, problems):
         if not isinstance(cfg, dict):
             continue
         cmd = cfg.get("command")
-        if not cmd:
+        if not cmd or cfg.get("cwd"):  # paths there are not from the root
             continue
         if isinstance(cmd, list):
             _check_command(root, rel, cmd, which, problems, kind=f"MCP '{name}'")
@@ -402,6 +450,11 @@ def _check_agents(root, agent_files, problems):
             problems.append(f"{LABEL}: {rel} lacks frontmatter 'name:' (agent is inert in Claude Code)")
         else:
             declared.add(str(fm["name"]).strip().lower())
+    # Claude Code reads subfolders too; a file there may be plain notes.
+    for path in sorted((root / ".claude/agents").glob("*/**/*.md")):
+        fm = protocol.read_frontmatter(path)
+        if fm and fm.get("name"):
+            declared.add(str(fm["name"]).strip().lower())
     return declared
 
 
@@ -420,6 +473,8 @@ def _check_subagent_refs(root, declared, problems):
             for m in _SUBAGENT_RE.finditer(text):
                 name = m.group(1)
                 low = name.lower()
+                if ":" in low:
+                    continue  # a plugin's agent
                 if low not in declared and low not in _BUILTIN_SUBAGENTS:
                     problems.append(
                         f"{LABEL}: {rel} references unknown subagent_type {name!r}"

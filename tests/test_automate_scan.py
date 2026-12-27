@@ -54,6 +54,8 @@ class TestAutomateScan(cli_contract.ReportContract,
         with tempfile.TemporaryDirectory() as tmp:
             for rel, text in files.items():
                 write(Path(tmp) / rel, text)
+                if rel.endswith("here.sh"):
+                    (Path(tmp) / rel).chmod(0o755)
             return automate_scan.scan(tmp, which=lambda name: None)[1]
 
     def test_readme_make_calls_are_read_from_code_only(self):
@@ -82,6 +84,67 @@ class TestAutomateScan(cli_contract.ReportContract,
             prefix + "'$CLAUDE_PROJECT_DIR/.claude/hooks/gone.sh'",
             prefix + "'$CLAUDE_PROJECT_DIR/gone2.sh'",
             prefix + "'~/no-such-hook-file.sh'"])
+
+    def _hook_problems(self, hooks, files=()):
+        settings = json.dumps({"hooks": {"Stop": [{"hooks": [
+            {"type": "command", **h} for h in hooks]}]}})
+        with tempfile.TemporaryDirectory() as tmp:
+            for rel, text in {".claude/settings.json": settings, **dict(files)}.items():
+                write(Path(tmp) / rel, text)
+            problems = automate_scan.scan(tmp, which=lambda name: name)[1]
+        return [p.removeprefix("automate-scan: .claude/settings.json hook command ")
+                for p in problems]
+
+    def test_the_script_an_interpreter_runs_must_exist(self):
+        for command, named in (
+                ('python3 "$CLAUDE_PROJECT_DIR"/hooks/gone.py', "$CLAUDE_PROJECT_DIR/hooks/gone.py"),
+                ("bash hooks/gone.sh", "hooks/gone.sh"),
+                ("sh -x hooks/gone.sh", "hooks/gone.sh"),
+                ("uv run hooks/gone.py", "hooks/gone.py"),
+                ("X=1 /usr/bin/env python3 -u hooks/gone.py", "hooks/gone.py"),
+                ("node ${CLAUDE_PROJECT_DIR:-.}/gone.mjs --x", "${CLAUDE_PROJECT_DIR:-.}/gone.mjs")):
+            with self.subTest(command=command):
+                self.assertEqual(self._hook_problems([{"command": command}]),
+                                 [f"targets missing path '{named}'"])
+        self.assertEqual(self._hook_problems([
+            {"command": "node", "args": ["${CLAUDE_PROJECT_DIR}/my hooks/gone.js"]}]),
+            ["targets missing path '${CLAUDE_PROJECT_DIR}/my hooks/gone.js'"])
+
+    def test_an_interpreter_with_no_missing_script_is_fine(self):
+        commands = ("python3 hooks/there.py gone.py", "python3 -m pytest gone.py",
+                    "python3 -c 'x' gone.py", "bash -lc 'a' gone.sh", "node -e 1 gone.js",
+                    "python3 $OTHER/gone.py", "uv run pytest", "uv run --with x gone.py",
+                    "bun run build", "bash", "npx tool gone.js",
+                    "deno run -A https://deno.land/x/gone.ts", "python3 hooks/")
+        self.assertEqual(self._hook_problems(
+            [{"command": c} for c in commands], {"hooks/there.py": ""}), [])
+
+    def test_a_hook_script_run_by_path_must_be_executable(self):
+        files = {"hooks/a.sh": "true\n"}
+        self.assertEqual(
+            self._hook_problems([{"command": '"$CLAUDE_PROJECT_DIR"/hooks/a.sh'}], files),
+            ["'$CLAUDE_PROJECT_DIR/hooks/a.sh' is not executable"
+             " (chmod +x it, or name its interpreter)"])
+        self.assertEqual(
+            self._hook_problems([{"command": "bash hooks/a.sh"}], files), [])
+
+    def test_an_mcp_servers_script_must_exist_where_it_runs(self):
+        servers = {"a": {"command": "node", "args": ["gone.js"]},
+                   "b": {"command": "node", "args": ["gone.js"], "cwd": "elsewhere"}}
+        with tempfile.TemporaryDirectory() as tmp:
+            write(Path(tmp) / ".mcp.json", json.dumps({"mcpServers": servers}))
+            self.assertEqual(automate_scan.scan(tmp, which=lambda name: name)[1], [
+                "automate-scan: .mcp.json MCP 'a' command targets missing path 'gone.js'"])
+
+    def test_agents_a_reference_can_name(self):
+        names = ("deep", "my-plugin:review:security", "claude-code-guide",
+                 "statusline-setup", "web-fetch", "claude", "typo")
+        self.assertEqual(self._problems({
+            ".claude/agents/rev.md": "---\nname: rev\n---\n",
+            ".claude/agents/team/deep.md": "---\nname: deep\n---\n",
+            ".claude/agents/team/notes.md": "# Notes\n",
+            ".claude/commands/x.md": "".join(f'subagent_type: "{n}"\n' for n in names)}),
+            ["automate-scan: .claude/commands/x.md references unknown subagent_type 'typo'"])
 
     def test_clean_empty_dir(self):
         with tempfile.TemporaryDirectory() as tmp:
