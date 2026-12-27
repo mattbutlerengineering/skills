@@ -1109,18 +1109,26 @@ def criteria(run_dir):
     rdir = Path(run_dir).resolve()
     if not rdir.is_dir():
         return None, [f"{LABEL}: run directory {run_dir} does not exist"]
+    problems = []
+
+    def read(path):
+        text, problem = cli.read_file(path, path.name, str)
+        if problem:
+            problems.append(f"{LABEL}: {problem}")
+        return text
+
     prd_criteria = []
     ux_required = False
     prd = rdir / "prd.md"
     defect = rdir / "defect.md"
     if prd.is_file():
-        text, _ = cli.read_file(prd, "prd.md", str)
+        text = read(prd)
         if text:
             fm = protocol.parse_frontmatter(text) or {}
             ux_required = fm.get("ux") == "required"
             prd_criteria.extend(_criteria_items(text))
     elif defect.is_file():
-        text, _ = cli.read_file(defect, "defect.md", str)
+        text = read(defect)
         if text:
             sec = _section_text(text, "Reproduction") or ""
             for _, ln in kp.unfenced(sec.splitlines()):
@@ -1130,7 +1138,7 @@ def criteria(run_dir):
     accept_items = []
     bpath = protocol.breakdown_path(rdir)
     if bpath.is_file():
-        text, _ = cli.read_file(bpath, bpath.name, str)
+        text = read(bpath)
         if text:
             for row in kp.breakdown_rows(text.splitlines()):
                 acc = decompose_grade.accept_text(row["block"])
@@ -1138,6 +1146,8 @@ def criteria(run_dir):
                     head = row["block"].splitlines()[0]
                     title = kp.row_title(head) or head.strip()
                     accept_items.append({"item": title, "accept": acc})
+    if problems:
+        return None, list(dict.fromkeys(problems))
     return {
         "run_dir": str(rdir),
         "ux_required": ux_required,
@@ -1186,18 +1196,28 @@ def compact_plan(run_dir, git=None):
     ok_git, git_probs = _git_clean_artifact(repo_root, f"{rel_dir}/retro.md", git=git)
     if not ok_git:
         return None, git_probs
+    nxt = protocol.next_stage(rdir)
+    if nxt != "complete":
+        return None, [f"{LABEL}: {rel_dir} is not complete (next stage: {nxt}) — finish it before compacting"]
     keep = {protocol.COMPACTED_SUMMARY}
     prd = rdir / "prd.md"
     if prd.is_file() and (protocol.read_frontmatter(prd) or {}).get("id"):
         keep.add("prd.md")
     bd = rdir / "breakdown.md"
     if bd.is_file():
-        text, _ = cli.read_file(bd, f"{rel_dir}/breakdown.md", str)
+        text, problem = cli.read_file(bd, f"{rel_dir}/breakdown.md", str)
+        if problem:
+            return None, [f"{LABEL}: {problem}"]
         if text and any(kp.row_work_order(row["block"].splitlines()[0])
                         for row in kp.breakdown_rows(text.splitlines())):
             keep.add("breakdown.md")
     present = sorted(p.name for p in rdir.iterdir() if p.is_file())
     remove = [name for name in present if name not in keep]
+    # Deleting is safe only because git history restores the file.
+    unsaved = [p for name in remove if name != "retro.md"
+               for p in _git_clean_artifact(repo_root, f"{rel_dir}/{name}", git=git)[1]]
+    if unsaved:
+        return None, unsaved
     inbound = []
     for doc in sorted(repo_root.rglob("*.md")):
         if rdir in doc.parents or doc.parent == rdir or ".git" in doc.parts:

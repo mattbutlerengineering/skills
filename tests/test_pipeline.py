@@ -185,6 +185,44 @@ class TestCheckArtifactAndHelpers(unittest.TestCase):
             self.assertIn("breakdown.md", plan["remove"])
             self.assertEqual(len(plan["inbound_links"]), 1)
 
+    _RETRO = ("---\nstage: operate\nrun: feature:demo\ndate: 2026-12-20\n"
+              "users-observed: {}\nsignal-source: day-0\n---\n")
+
+    def test_compact_plan_refuses_to_delete_what_git_cannot_restore(self):
+        root = self._repo_with_a_merged_run()
+        rdir = root / "docs/features/demo"
+        write(rdir / "retro.md", self._RETRO.format(0))
+        write(rdir / "review.md", "a\n")
+        self._commit(root)
+        self.assertEqual(pipeline.compact_plan(rdir)[0]["remove"], ["retro.md", "review.md"])
+        write(rdir / "review.md", "edited\n")
+        write(rdir / "verification.md", "new\n")
+        self.assertEqual(pipeline.compact_plan(rdir), (None, [
+            "pipeline: docs/features/demo/review.md has uncommitted changes"
+            " (M docs/features/demo/review.md)",
+            "pipeline: docs/features/demo/verification.md is not tracked in git"
+            " (commit at the stage boundary)"]))
+
+    def test_compact_plan_refuses_an_unfinished_run(self):
+        root = self._repo_with_a_merged_run()
+        rdir = root / "docs/features/demo"
+        write(rdir / "retro.md", self._RETRO.format("<n>"))
+        self._commit(root)
+        self.assertEqual(pipeline.compact_plan(rdir), (None, [
+            "pipeline: docs/features/demo is not complete (next stage: operate)"
+            " — finish it before compacting"]))
+
+    def test_criteria_reports_an_unreadable_artifact(self):
+        for name in ("prd.md", "breakdown.md"):
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as tmp:
+                rdir = Path(tmp) / "docs/features/x"
+                rdir.mkdir(parents=True)
+                (rdir / name).write_bytes(b"\xff")
+                model, problems = pipeline.criteria(rdir)
+                self.assertIsNone(model)
+                self.assertEqual(len(problems), 1, problems)
+                self.assertIn(name, problems[0])
+
     def _ready(self, *rows):
         with tempfile.TemporaryDirectory() as tmp:
             rdir = Path(tmp) / "docs/features/x"
