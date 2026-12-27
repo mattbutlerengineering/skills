@@ -35,7 +35,10 @@ USAGE = """pipeline: usage:
   python3 tools/pipeline.py compact-plan <run-dir> [--json]"""
 
 _NEEDS_CLAR = re.compile(r"\[NEEDS CLARIFICATION[^\]]*\]", re.IGNORECASE)
-_SLOT = re.compile(r"<[A-Za-z][A-Za-z0-9 _/:.,|()-]*>")
+# A slot someone wrote by hand: `<name>`. Not a type (`List<User>`) or a link.
+_SLOT = re.compile(r"(?<!\w)<(?!https?://)[A-Za-z][A-Za-z0-9 _/:.,|()-]*>")
+_ANY_SLOT = re.compile(r"<[^<>]+>")
+_VOID_TAG = re.compile(r"<(?:br|hr|wbr)\s*/?>", re.IGNORECASE)
 _CODE_SPAN = decompose_grade._CODE_SPAN
 _AS_A_ACTOR = re.compile(r"\bAs\s+(?:an?|the)\s+([^,\n.;:]+)", re.IGNORECASE)
 _RESULT_LINE = re.compile(r"\bResult:\s*(PASS|FAIL|NOT RUN)\b", re.IGNORECASE)
@@ -123,6 +126,17 @@ def _unreadable(run_dir, shown):
     found = [cli.read_file(Path(run_dir) / name, f"{shown}/{name}", str)[1]
              for name in protocol.RUN_ARTIFACTS]
     return [f"{LABEL}: {problem}" for problem in found if problem]
+
+
+def _unreadable_near(args):
+    """_unreadable for each folder ARGS name: a folder, a file's folder, or
+    one argument inside another (`orient <root> --run docs/fixes/x`)."""
+    folders = {}
+    for arg in [*args, *(os.path.join(a, b) for a in args for b in args)]:
+        folder = os.path.dirname(arg) or "." if os.path.isfile(arg) else arg
+        if os.path.isdir(folder):
+            folders.setdefault(os.path.realpath(folder), folder.rstrip("/"))
+    return [problem for real, shown in folders.items() for problem in _unreadable(real, shown)]
 
 
 def _orient_one(root, run_dir):
@@ -1075,6 +1089,36 @@ def _check_architecture(path, rel, fm, text, problems):
             "cut it, or add over-budget: <reason> to the frontmatter")
 
 
+def _template_slots(stage, root=Path(__file__).resolve().parent.parent):
+    """Every `<slot>` in the stage's TEMPLATE.md, on one line each. An npx
+    install keeps the skills beside the runtime folder, not inside it."""
+    for folder in (root / "skills", root.parent):
+        text, _problem = cli.read_file(folder / stage / "TEMPLATE.md", "TEMPLATE.md", str)
+        if text is not None:
+            return {" ".join(slot.split())
+                    for slot in _ANY_SLOT.findall(_strip_code(_COMMENT.sub("", text)))}
+    return set()
+
+
+def _unfilled_slots(name, text):
+    """The template's own slots still in TEXT, and any other `<slot>` that is
+    not HTML: a tag is void (`<br>`) or has its closing tag in TEXT."""
+    lines = text.splitlines()
+    end = protocol.frontmatter_end(lines) or 0
+    lines[:end] = ["" if line.lstrip().startswith("#") else line for line in lines[:end]]
+    body = _strip_code(_COMMENT.sub("", "\n".join(lines)))
+    known = _template_slots(_FILE_STAGE[name]) if name in _FILE_STAGE else set()
+    found = []
+    for match in _ANY_SLOT.finditer(body):
+        slot = " ".join(match[0].split())
+        tag = re.match(r"<(\w+)", slot)
+        if _VOID_TAG.fullmatch(slot) or (tag and f"</{tag[1]}>" in body):
+            continue
+        if slot in known or _SLOT.match(body, match.start()):
+            found.append(slot)
+    return found
+
+
 def check_artifact(path):
     """(problems, exit_code) validating a single stage artifact or autorun-brief.md."""
     p = Path(path)
@@ -1104,8 +1148,7 @@ def check_artifact(path):
         problems.append(f"{LABEL}: {rel}: frontmatter stage: is {fm['stage']!r}, expected {_FILE_STAGE[name]!r}")
     if fm.get("run") and isinstance(fm["run"], str) and not protocol._BACKLOG_RUN_REF.fullmatch(fm["run"]):
         problems.append(f"{LABEL}: {rel}: frontmatter run: {fm['run']!r} is not product | feature:<slug> | maintenance:<slug>")
-    body = _strip_code(text)
-    slots = _SLOT.findall(body)
+    slots = _unfilled_slots(name, text)
     if slots:
         problems.append(f"{LABEL}: {rel}: {len(slots)} unfilled template placeholder(s) (first: {slots[0]})")
     if name == "prd.md":
@@ -1276,8 +1319,7 @@ def main(argv):
     try:
         return _run(argv)
     except (OSError, UnicodeDecodeError) as err:
-        problems = [problem for arg in argv[1:] if os.path.isdir(arg)
-                    for problem in _unreadable(arg, arg.rstrip("/"))]
+        problems = _unreadable_near(argv[1:])
         return cli.report(LABEL, problems or [f"{LABEL}: {err}"])
 
 
