@@ -282,6 +282,70 @@ class TestCheckCollisions(unittest.TestCase):
             "adr-status: collision on ADR-0001: docs/adr/0001-feat.md"
             " conflicts with docs/adr/0001-main.md on main"], 1))
 
+    def test_only_the_adr_files_themselves_are_compared(self):
+        self.adr("0004-feat.md")
+        for name in ("0004-feat.png", "assets/0004-flow.svg",
+                     "drafts/0004-old.md", "0004-feat.md.orig"):
+            write(self.root / "docs" / "adr" / name, "x")
+        self.assertEqual(self.check(), ([], 0))
+        self.commit()
+        self.assertEqual(self.check(), ([], 0))
+
+    def test_an_adr_the_base_also_holds_is_not_its_own_collision(self):
+        self.adr("0004-feat.md")
+        self.commit()
+        self.git("checkout", "-q", "main")
+        self.adr("0004-feat.md")  # as a squash merge leaves it
+        self.commit()
+        self.git("checkout", "-q", "feat")
+        self.assertEqual(self.check(), ([], 0))
+        self.git("checkout", "main", "--", "docs/adr/0003-main.md")
+        self.assertEqual(self.check(), ([], 0))
+
+    def test_a_collision_deleted_only_in_the_working_tree_still_counts(self):
+        self.adr("0003-feat.md")
+        self.commit()
+        (self.root / "docs" / "adr" / "0003-feat.md").unlink()
+        self.assertEqual(self.check()[1], 1)
+
+    def test_a_slug_renamed_but_not_committed_is_one_adr(self):
+        self.adr("0004-a.md")
+        self.commit()
+        self.git("mv", "docs/adr/0004-a.md", "docs/adr/0004-b.md")
+        self.assertEqual(self.check(), ([], 0))
+
+    def test_the_users_git_config_changes_nothing(self):
+        project = self.root / "app"
+        self.git("checkout", "-q", "main")
+        adr(project, "0001-main.md", "T", "- Status: accepted")
+        self.commit()
+        self.git("checkout", "-q", "feat")
+        adr(project, "0001-feat.md", "T", "- Status: accepted")
+        write(project / "c.md", "ADR-0001\n")
+        for key, value in (("color.ui", "always"), ("color.grep", "always"),
+                           ("grep.fullName", "true"),
+                           ("submodule.recurse", "true")):
+            self.git("config", key, value)
+        self.assertEqual(self.check(project), ([
+            "adr-status: collision on ADR-0001: docs/adr/0001-feat.md"
+            " conflicts with docs/adr/0001-main.md on main"
+            " (cited in: c.md)"], 1))
+
+    def test_a_citation_is_found_at_any_digit_width(self):
+        self.adr("003-feat.md")
+        write(self.root / "a.py", "# ADR-003\n")
+        write(self.root / "b.py", "# ADR-0003\n")
+        write(self.root / "c.py", "# ADR-0030\n")
+        self.assertIn("(cited in: a.py, b.py)", self.check()[0][0])
+
+    def test_no_shared_history_is_named(self):
+        self.git("checkout", "-q", "--orphan", "alone")
+        self.adr("0009-alone.md")
+        self.commit()
+        self.assertEqual(self.check(), ([
+            "adr-status: git check failed: main and HEAD have no merge base"
+            " here (a shallow clone needs git fetch --unshallow)"], 2))
+
     def test_an_unknown_base_is_a_problem_not_a_pass(self):
         problems, code = adr_status.check_collisions(self.root, "nope")
         self.assertEqual(code, 2)

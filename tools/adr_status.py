@@ -96,12 +96,15 @@ def check_index(root):
 REFS_SHOWN = 10
 
 
-def _cited_in(root, token, git):
-    """` (cited in: ...)` for the files here that hold TOKEN, code
-    included: a renumber changes them all together. "" when none does."""
+def _cited_in(root, number, git):
+    """` (cited in: ...)` for the files here that cite ADR NUMBER at any
+    digit width, code included: a renumber changes them all together. ""
+    when none does."""
     try:
-        out = git(["-C", str(root), "grep", "-lzIwF", "--untracked",
-                   "-e", token]).stdout
+        out = git(["-C", str(root), "-c", "submodule.recurse=false",
+                   "-c", "grep.fullName=false", "grep", "--no-color",
+                   "-lzIwE", "--untracked", "-e",
+                   f"ADR-0*{number}"]).stdout
     except subprocess.CalledProcessError as err:
         if err.returncode == 1:  # git grep's "no match"
             return ""
@@ -112,10 +115,24 @@ def _cited_in(root, token, git):
             + (f" and {more} more" if more > 0 else "") + ")")
 
 
+def _by_number(paths):
+    """{ADR number: [path]} for the ADR files in PATHS: the .md files
+    directly in docs/adr/, as knowledge_plane.adr_paths reads them. An
+    ADR's own diagram or draft is not another ADR."""
+    found = {}
+    for rel in sorted(set(paths)):
+        path = Path(rel)
+        parsed = adr_file_number(path.name)
+        if parsed and path.suffix == ".md" \
+                and path.parent.as_posix() == "docs/adr":
+            found.setdefault(int(parsed[0]), []).append(rel)
+    return found
+
+
 def check_collisions(root, base, git=None):
     """(problems, exit_code): each ADR number this branch adds, against
-    BASE's ADRs and against each other. The working tree counts, so an
-    ADR not yet committed is checked too."""
+    BASE's ADRs and against each other, as committed and as the working
+    tree has them."""
     root = Path(root)
     if not root.is_dir():
         return [f"adr-status: {root} is not a directory"], 2
@@ -123,39 +140,49 @@ def check_collisions(root, base, git=None):
 
     def names(*args):
         out = run(["-C", str(root), *args, "--", "docs/adr/"]).stdout
-        return sorted(p for p in out.split("\0") if p)
+        return {p for p in out.split("\0") if p}
 
-    def by_number(paths):
-        found = {}
-        for rel in paths:
-            parsed = adr_file_number(Path(rel).name)
-            if parsed is not None:
-                found.setdefault(int(parsed[0]), []).append(rel)
-        return found
+    def changed(kind, *commits):
+        # --no-renames: a renumbered ADR is an added file, not a rename.
+        return names("diff", "--name-only", "--relative", "-z",
+                     "--no-renames", f"--diff-filter={kind}", *commits)
 
     try:
-        fork = run(["-C", str(root), "merge-base", base,
-                    "HEAD"]).stdout.strip()
-        # --no-renames: a renumbered ADR is an added file, not a rename.
-        diff = ("diff", "--name-only", "--relative", "-z", "--no-renames")
-        added = by_number(
-            names(*diff, "--diff-filter=A", fork)
-            + names("ls-files", "--others", "--exclude-standard", "-z"))
-        # A base ADR this branch removed or renamed frees its number.
-        gone = set(names(*diff, "--diff-filter=D", fork))
-        taken = by_number(p for p in names("ls-tree", "-r", "--name-only",
-                                           "-z", base) if p not in gone)
-        problems = []
-        for number, paths in sorted(added.items()):
-            token = f"ADR-{number:04d}"
-            clashes = [(rel, taken[number], base) for rel in paths
-                       if number in taken]
-            clashes += [(rel, paths[:1], "this branch") for rel in paths[1:]]
-            note = _cited_in(root, token, run) if clashes else ""
-            problems += [
-                f"adr-status: collision on {token}: {rel} conflicts with"
-                f" {', '.join(others)} on {where}{note}"
-                for rel, others, where in clashes]
+        try:
+            fork = run(["-C", str(root), "merge-base", base,
+                        "HEAD"]).stdout.strip()
+        except subprocess.CalledProcessError as err:
+            if err.returncode != 1:
+                raise
+            return [f"adr-status: git check failed: {base} and HEAD have no"
+                    " merge base here (a shallow clone needs git fetch"
+                    " --unshallow)"], 2
+        on_base = names("ls-tree", "-r", "--name-only", "-z", base)
+        untracked = names("ls-files", "--others", "--exclude-standard", "-z")
+        found = {}  # (number, path, others, where), an ordered set
+        # HEAD is what ships, the working tree what is about to; judged
+        # apart, so an uncommitted rename is not two ADRs.
+        for added, gone in (
+                (changed("A", fork, "HEAD"), changed("D", fork, "HEAD")),
+                (changed("A", fork) | untracked, changed("D", fork))):
+            # A base ADR this branch removed or renamed frees its number.
+            taken = _by_number(on_base - gone)
+            # A path the base holds too is the same ADR, not a second one.
+            for number, paths in _by_number(added - on_base).items():
+                if number in taken:
+                    found.update(dict.fromkeys(
+                        (number, rel, ", ".join(taken[number]), base)
+                        for rel in paths))
+                found.update(dict.fromkeys(
+                    (number, rel, paths[0], "this branch")
+                    for rel in paths[1:]))
+        notes = {number: _cited_in(root, number, run)
+                 for number in {clash[0] for clash in found}}
+        problems = [
+            f"adr-status: collision on ADR-{number:04d}: {rel} conflicts"
+            f" with {others} on {where}{notes[number]}"
+            for number, rel, others, where in sorted(
+                found, key=lambda clash: clash[0])]
     except cli.CLI_FAILURES as err:
         return [f"adr-status: git check failed: {cli.detail(err, every_line=True)}"], 2
     return problems, (1 if problems else 0)
