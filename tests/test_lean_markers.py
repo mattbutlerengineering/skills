@@ -1,5 +1,6 @@
 """Unit tests for tools/lean_markers.py."""
 import json
+import os
 import sys
 import tempfile
 import unittest
@@ -7,6 +8,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import cli_contract  # noqa: E402
+import git_repo  # noqa: E402
 import lean_markers  # noqa: E402
 
 
@@ -35,6 +37,121 @@ class TestLeanMarkers(unittest.TestCase):
             code, out = cli_contract.capture(lean_markers.main, [tmp])
             self.assertEqual(code, 0, out)
             self.assertIn("0 marker(s), 0 problem(s)", out)
+
+    def found(self, name, text):
+        """[(line, text, has_trigger)] for one file holding TEXT."""
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / name).write_text(text, encoding="utf-8")
+            markers, _ = lean_markers.scan(tmp)
+        return [(m["line"], m["text"], m["has_trigger"]) for m in markers]
+
+    def test_the_skills_own_example_names_a_trigger(self):
+        skill = Path(lean_markers.__file__).parents[1] / "skills/lean/SKILL.md"
+        lines = skill.read_text(encoding="utf-8").splitlines()
+        start = next(i for i, line in enumerate(lines)
+                     if line.startswith("    # lean:"))
+        example = "\n".join(line[4:] for line in lines[start:start + 2])
+        self.assertEqual([m[2] for m in self.found("a.py", example)], [True])
+
+    def test_a_marker_is_read_in_every_comment_style(self):
+        for name, text in (
+                ("a.py", "x = f()  # lean: sync read"),
+                ("a.ts", "foo(); // lean: sync read"),
+                ("a.ts", "foo() /* lean: sync read */"),
+                ("a.ts", "/** lean: sync read */"),
+                ("a.tsx", "  {/* lean: sync read */}"),
+                ("a.sql", "-- lean: sync read"),
+                ("a.vue", "<!-- lean: sync read -->"),
+                ("a.html", "<div><!-- lean: sync read -->"),
+                ("a.py", "\ufeff# lean: sync read"),
+                ("a.py", "## lean: sync read"),
+                ("a.rs", "/// lean: sync read"),
+                ("a.ts", "f(/* lean: sync read */ 3)"),
+                ("a.ts", "if (c == '\"') // lean: sync read"),
+                ("a.ts", "select 1`; // lean: sync read"),
+                ("a.py", 'b"""  # lean: sync read'),
+                ("a.ts", '"say \\"hi"; // lean: sync read')):
+            with self.subTest(text=text):
+                self.assertEqual(self.found(name, text + "\n"),
+                                 [(1, "sync read", False)])
+
+    def test_a_marker_quoted_in_a_string_or_prose_is_not_one(self):
+        for text in ('s = "# lean: x"', 's = "a # lean: x"',
+                     "s = 'a # lean: x'", r"s = 'it\'s # lean: x'",
+                     'see http://lean: x',
+                     '"""Collects `# lean:` comments."""',
+                     "u = 'http://lean: x'"):
+            with self.subTest(text=text):
+                self.assertEqual(self.found("a.py", text + "\n"), [])
+
+    def test_only_its_own_comment_supplies_the_trigger(self):
+        for text in (
+                "/* lean: x */\n// remove when done\n",
+                "a()  # lean: x\n# when b is ready, call it\n",
+                "/* lean: x */ if (a > b) {}\n",
+                "# lean: x\n\n# when b is ready\n",
+                "# lean: maps a -> b\n"):
+            with self.subTest(text=text):
+                self.assertEqual([m[2] for m in self.found("a.ts", text)],
+                                 [False])
+
+    def test_a_marker_runs_on_through_its_own_comment(self):
+        for text in (
+                "# lean: x\n# until y\n",
+                "a()  # lean: x\n     # until y\n",
+                "/* lean: x\n * until y\n */\nb()\n",
+                "/* lean: x\n   until y */\nb()\n",
+                "<!-- lean: x\n until y -->\n"):
+            with self.subTest(text=text):
+                self.assertEqual(self.found("a.ts", text),
+                                 [(1, "x until y", True)])
+
+    def test_an_apostrophe_is_not_a_quote(self):
+        for before in ("""raise E("can't open")  # """,
+                       """x = "can't connect"; // """,
+                       "impl Foo<'_> { // ", "<p>don't</p> {/* ",
+                       "foo// ", '"a"// ', "case 1:# "):
+            with self.subTest(before=before):
+                self.assertEqual(
+                    self.found("a.ts", before + "lean: isn't kept\n"),
+                    [(1, "isn't kept", False)])
+
+    def test_a_string_closed_above_the_marker_does_not_hide_it(self):
+        for before in ("select 1`; ", '"""  ', "'''  "):
+            with self.subTest(before=before):
+                self.assertEqual(self.found(
+                    "a.ts", before + "// lean: the \"x\" `y` 'z' map\n"),
+                    [(1, "the \"x\" `y` 'z' map", False)])
+
+    def test_a_byte_order_mark_or_form_feed_moves_no_comment(self):
+        for mark in ("\ufeff", "\x0c"):
+            with self.subTest(mark=mark):
+                self.assertEqual(
+                    self.found("a.ts", mark + "// lean: x\n// until y\n"),
+                    [(1, "x until y", True)])
+
+    def test_an_unclosed_block_is_its_first_line(self):
+        self.assertEqual(self.found("a.ts", "/* lean: x\nwhen(b)\n"),
+                         [(1, "x", False)])
+
+    def test_a_file_name_that_is_not_utf8_hides_nothing_else(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            git_repo.init(tmp)
+            (Path(tmp) / ".gitignore").write_text("out.py\n")
+            for name in (b"a.py", b"out.py", b"\xff.py"):
+                with open(os.path.join(os.fsencode(tmp), name), "w") as f:
+                    f.write("# lean: x\n")
+            markers, _ = lean_markers.scan(tmp)
+        self.assertEqual([m["file"] for m in markers], ["a.py"])
+
+    def test_a_file_not_yet_added_to_git_is_read(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            git_repo.init(tmp)
+            (Path(tmp) / ".gitignore").write_text("out.py\n")
+            for name in ("new.py", "out.py"):
+                (Path(tmp) / name).write_text("# lean: x\n")
+            markers, _ = lean_markers.scan(tmp)
+        self.assertEqual([m["file"] for m in markers], ["new.py"])
 
 
 if __name__ == "__main__":

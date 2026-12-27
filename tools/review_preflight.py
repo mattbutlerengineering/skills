@@ -63,8 +63,6 @@ _SECRET_PATTERNS = (
     (re.compile(r"-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP )?PRIVATE KEY-----"), "private key block"),
     (re.compile(r"\bxox[baprs]-[A-Za-z0-9-]{10,}\b"), "Slack token"),
 )
-_LEAN_COMMENT = re.compile(r"(?:#|//|/\*)\s*lean:\s*(.*)", re.IGNORECASE)
-_LEAN_TRIGGER = lean_markers._TRIGGER_WORDS
 _INTERFACE_DROPPED = (
     "aria-label", "alt=", ":focus-visible", "outline", "tabindex",
     "prefers-reduced-motion", "margin-inline", "padding-inline",
@@ -236,7 +234,8 @@ def _header_path(field):
     """The path in a `--- `/`+++ ` header field, without its a/ or b/ prefix.
 
     git C-quotes a name holding non-ASCII, quote or control bytes, and ends
-    an unquoted name that holds a space with a tab."""
+    a name that holds a space with a tab."""
+    field = field.removesuffix("\t")
     if field.startswith('"'):
         def unescape(match):
             code = match.group(1)
@@ -244,8 +243,6 @@ def _header_path(field):
                 return bytes([int(code, 8)])
             return _C_ESCAPE_CHARS.get(code, code)
         field = _C_ESCAPE.sub(unescape, field[1:-1].encode("utf-8")).decode("utf-8", "replace")
-    else:
-        field = field.removesuffix("\t")
     return field[2:]
 
 
@@ -278,8 +275,37 @@ def _iter_added_lines(root, diff_text, untracked):
             text = p.read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError):
             continue
-        for line in text.splitlines():
+        for line in text.split("\n"):  # as _scan_diff splits a diff
             yield rel, line
+
+
+def _check_lean_markers(root, head, include_worktree, untracked, lean_lines, git):
+    """A problem for each `lean:` marker opened on one of LEAN_LINES, {file:
+    added lines}, that names no trigger. Read from the whole file, since a
+    marker can run on into lines the diff did not add."""
+    if not lean_lines:
+        return []
+    try:
+        # A diff names files from the repo root, ls-files from ROOT.
+        top = Path(git(["-C", str(root), "rev-parse", "--show-toplevel"]).stdout.rstrip("\n"))
+    except cli.CLI_FAILURES:
+        top = Path(root)
+    problems = []
+    for rel, added in sorted(lean_lines.items()):
+        try:
+            if include_worktree:
+                text = ((Path(root) if rel in untracked else top) / rel).read_text(encoding="utf-8")
+            else:
+                text = git(["-C", str(root), "show", f"{head}:{rel}"]).stdout
+        except (OSError, UnicodeDecodeError, *cli.CLI_FAILURES):
+            text = "\n".join(added)
+        lines = text.split("\n")
+        for lineno, marker, has_trigger in lean_markers.markers_in(text):
+            if not has_trigger and lines[lineno - 1] in added:
+                added.remove(lines[lineno - 1])
+                problems.append(
+                    f"{LABEL}: lean: marker in {rel} lacks trigger/upgrade clause: {marker[:80]}")
+    return problems
 
 
 def _check_stale_verification(root, run_dir, head, include_worktree, untracked, git):
@@ -337,6 +363,7 @@ def run(base, head="HEAD", root=".", run_dir=None, committed_only=False, git=Non
     silent_failures = []
     seen_silent_leads = set()
     pending_bare_except = None
+    lean_lines = {}
 
     def _add_lead(target, seen, fpath, kind, snippet):
         key = (fpath, kind)
@@ -347,10 +374,8 @@ def run(base, head="HEAD", root=".", run_dir=None, committed_only=False, git=Non
     for fpath, text in _iter_added_lines(root, full_diff, untracked):
         if fpath and _TEST_FILE.search(fpath) and _SKIP_TEST.search(text):
             problems.append(f"{LABEL}: broken-verification gap in {fpath}: {text.strip()[:80]}")
-        lm = _LEAN_COMMENT.search(text)
-        if lm and fpath and not fpath.endswith(".md"):
-            if not _LEAN_TRIGGER.search(lm.group(1)):
-                problems.append(f"{LABEL}: lean: marker in {fpath} lacks trigger/upgrade clause: {lm.group(1).strip()[:80]}")
+        if fpath and not fpath.endswith(".md") and "lean:" in text.lower():
+            lean_lines.setdefault(fpath, []).append(text)
         if fpath:
             for pat, kind in _SECRET_PATTERNS:
                 if pat.search(text) and (fpath, kind) not in seen_secrets:
@@ -395,6 +420,9 @@ def run(base, head="HEAD", root=".", run_dir=None, committed_only=False, git=Non
                 problems.append(f"{LABEL}: migration hazard in {fpath}: DELETE FROM without WHERE")
     if pending_bare_except is not None:
         _add_lead(silent_failures, seen_silent_leads, pending_bare_except[0], "bare except:", pending_bare_except[1])
+
+    problems.extend(_check_lean_markers(
+        root, head, include_worktree, untracked, lean_lines, git))
 
     if ui_set:
         diff_target = merge_base if include_worktree else f"{base}...{head}"
