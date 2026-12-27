@@ -57,6 +57,7 @@ VERBS = {
     "md-claims": ("md_claims", "argv"),
     "npx-bundle": ("npx_bundle", "argv"),
     "one-owner": ("one_owner", "argv"),
+    "permission-canary": ("permission_canary", "argv"),
     "pipeline": ("pipeline", "argv"),
     "prisma-inspect": ("prisma_inspect", "argv"),
     "queue-helper": ("queue_helper", "argv"),

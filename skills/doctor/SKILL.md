@@ -95,6 +95,17 @@ without editing files.
 
    A check that could not run is reported as not run, never as clean.
 
+## Permission parity (only on request)
+
+When the user asks whether deny rules, subagent limits or hooks survive a
+move to another harness, run
+
+    python3 <this skill's directory>/../../tools/permission_canary.py
+
+and surface its output verbatim. It writes only to a temporary directory and
+makes no model call. `not verified` is never a pass, and it tests each
+harness's own config format, not this repo's rules.
+
 ## Optional companion tools
 
 `doctor` works fully on a bare install — nothing below is required. When
