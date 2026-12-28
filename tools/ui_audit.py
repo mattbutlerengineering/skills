@@ -7,9 +7,11 @@ Modes:
   writing  - UI string inventory, glossary synonym check, copy/i18n/a11y lint
 Stdlib only, portable across any target repo.
 """
+import codecs
 import json
 import os
 import re
+import stat
 import sys
 from collections import Counter
 from pathlib import Path
@@ -299,45 +301,81 @@ def _labels(text):
                 yield offset, name, label
 
 
+def _is_there(path):
+    """Whether something stands at PATH, or may: a locked folder hides it."""
+    try:
+        os.stat(path)
+    except (OSError, ValueError) as err:
+        return isinstance(err, PermissionError)
+    return True
+
+
 def _missing_paths(root, extra_paths):
-    return [p for p in extra_paths if not (Path(root) / p).exists()]
+    return [p for p in extra_paths if not _is_there(Path(root) / p)]
 
 
 def _line_of(text, offset):
     return text.count("\n", 0, offset) + 1
 
 
-def _collect_files(root, extra_paths, suffixes):
+def _shown(root, path):
+    return path.relative_to(root).as_posix() if path.is_relative_to(root) else str(path)
+
+
+def _collect_files(root, extra_paths, suffixes, unread):
+    """The files of SUFFIXES under ROOT or EXTRA_PATHS, sorted. A folder that
+    cannot be listed is a problem in UNREAD."""
+    def locked(err, path=None):
+        unread.append(f"cannot read {_shown(root, Path(path or err.filename))}: {err}")
+
     files = []
-    if extra_paths:
-        targets = [Path(p) if Path(p).is_absolute() else root / p for p in extra_paths]
-        for t in targets:
-            if t.is_file():
-                files.append(t)
-            elif t.is_dir():
-                for dp, dns, fns in os.walk(t):
-                    dns[:] = sorted(d for d in dns if d not in _IGNORE_DIRS)
-                    for fn in sorted(fns):
-                        p = Path(dp) / fn
-                        if p.suffix.lower() in suffixes:
-                            files.append(p)
-        return sorted(files)
-    for dp, dns, fns in os.walk(root):
-        dns[:] = sorted(d for d in dns if d not in _IGNORE_DIRS)
-        for fn in sorted(fns):
-            p = Path(dp) / fn
-            if p.suffix.lower() in suffixes and not fn.lower().endswith(".min.css"):
-                files.append(p)
+    for t in [root / p for p in extra_paths] or [root]:
+        try:
+            is_dir = stat.S_ISDIR(os.stat(t).st_mode)
+        except OSError as err:
+            locked(err, t)
+            continue
+        if not is_dir:
+            files.append(t)
+        for dp, dns, fns in os.walk(t, onerror=locked) if is_dir else ():
+            dns[:] = sorted(d for d in dns if d not in _IGNORE_DIRS)
+            files += [Path(dp) / fn for fn in fns if Path(fn).suffix.lower() in suffixes
+                      and (extra_paths or not fn.lower().endswith(".min.css"))]
     return sorted(files)
 
 
-def scan_polish(root, paths):
+def _read(path, shown, unread):
+    """The text of a file, "" when there is none. One that cannot be read is a
+    problem in UNREAD, never a file with nothing to find."""
+    try:
+        if not stat.S_ISREG(os.stat(path).st_mode):
+            return ""
+        with open(path, "rb") as f:
+            start = f.read(4)
+        # UTF-32 first: its mark can begin with the one of UTF-16.
+        for wide, marks in (("utf-32", (codecs.BOM_UTF32_LE, codecs.BOM_UTF32_BE)),
+                            ("utf-16", (codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE))):
+            if start.startswith(marks):
+                return Path(path).read_text(encoding=wide)
+    except (FileNotFoundError, NotADirectoryError):
+        return ""
+    except (OSError, UnicodeError) as err:
+        unread.append(f"cannot read {shown}: {err}")
+        return ""
+    text, prob = cli.read_file(path, shown, str)
+    if prob:
+        unread.append(prob)
+    return text or ""
+
+
+def scan_polish(root, paths, unread=None):
     root = Path(root).resolve()
+    unread = [] if unread is None else unread
     findings = []
-    for path in _collect_files(root, paths, _UI_SUFFIXES):
-        rel = path.relative_to(root).as_posix() if path.is_relative_to(root) else str(path)
-        text, prob = cli.read_file(path, rel, str)
-        if prob or not text:
+    for path in _collect_files(root, paths, _UI_SUFFIXES, unread):
+        rel = _shown(root, path)
+        text = _read(path, rel, unread)
+        if not text:
             continue
         text = _without_comments(text)
         is_css = path.suffix.lower() in {".css", ".scss", ".sass", ".less"}
@@ -408,14 +446,13 @@ def scan_polish(root, paths):
     return findings
 
 
-def scan_patterns(root, paths):
+def scan_patterns(root, paths, unread=None):
     root = Path(root).resolve()
+    unread = [] if unread is None else unread
     counts = {cat: Counter() for cat in _PATTERN_PROBES}
-    for path in _collect_files(root, paths, _CODE_SUFFIXES):
-        rel = path.relative_to(root).as_posix() if path.is_relative_to(root) else str(path)
-        text, prob = cli.read_file(path, rel, str)
-        if prob or not text:
-            continue
+    for path in _collect_files(root, paths, _CODE_SUFFIXES, unread):
+        rel = _shown(root, path)
+        text = _read(path, rel, unread)
         for cat, probes in _PATTERN_PROBES.items():
             for name, regex in probes:
                 n = len(regex.findall(text))
@@ -423,43 +460,37 @@ def scan_patterns(root, paths):
                     counts[cat][name] += n
     doc_problems = []
     ux_doc = root / "docs" / "ux-patterns.md"
-    if ux_doc.is_file():
-        text, prob = cli.read_file(ux_doc, "docs/ux-patterns.md", str)
-        if not prob and text:
-            for m in _BACKTICK_PATH_RE.finditer(text):
-                cand = m.group(1)
-                if "/" in cand and not cand.startswith(("http", "<", "docs/ux-patterns.md")):
-                    if not (root / cand).exists():
-                        doc_problems.append({
-                            "file": "docs/ux-patterns.md",
-                            "line": _line_of(text, m.start()),
-                            "rule": "dangling-evidence-path",
-                            "wcag": "-",
-                            "detail": f"cited path '{cand}' does not exist",
-                        })
-            in_log = False
-            for idx, line in enumerate(text.splitlines(), 1):
-                if line.startswith("## "):
-                    in_log = "decision" in line.lower() and "log" in line.lower()
-                    continue
-                if in_log and line.lstrip().startswith("- ") and not _DATED_RE.search(line):
-                    doc_problems.append({
-                        "file": "docs/ux-patterns.md",
-                        "line": idx,
-                        "rule": "undated-decision",
-                        "wcag": "-",
-                        "detail": "decision log entry lacks YYYY-MM-DD date",
-                    })
+    text = _read(ux_doc, "docs/ux-patterns.md", unread)
+    for m in _BACKTICK_PATH_RE.finditer(text):
+        cand = m.group(1)
+        if "/" in cand and not cand.startswith(("http", "<", "docs/ux-patterns.md")):
+            if not _is_there(root / cand):
+                doc_problems.append({
+                    "file": "docs/ux-patterns.md",
+                    "line": _line_of(text, m.start()),
+                    "rule": "dangling-evidence-path",
+                    "wcag": "-",
+                    "detail": f"cited path '{cand}' does not exist",
+                })
+    in_log = False
+    for idx, line in enumerate(text.splitlines(), 1):
+        if line.startswith("## "):
+            in_log = "decision" in line.lower() and "log" in line.lower()
+            continue
+        if in_log and line.lstrip().startswith("- ") and not _DATED_RE.search(line):
+            doc_problems.append({
+                "file": "docs/ux-patterns.md",
+                "line": idx,
+                "rule": "undated-decision",
+                "wcag": "-",
+                "detail": "decision log entry lacks YYYY-MM-DD date",
+            })
     return {k: dict(v) for k, v in counts.items()}, doc_problems
 
 
-def _parse_glossary(glossary_path):
+def _parse_glossary(glossary_path, shown, unread):
     """Return [(preferred, avoid_term)] from a `## Voice & terms` table."""
-    if not glossary_path or not Path(glossary_path).is_file():
-        return []
-    text, prob = cli.read_file(glossary_path, str(glossary_path), str)
-    if prob or not text:
-        return []
+    text = _read(glossary_path, shown, unread)
     pairs = []
     in_table = False
     for line in text.splitlines():
@@ -577,23 +608,24 @@ def _catalogue(suffix, text, rel):
             for m in _STRINGS_ENTRY.finditer(text))
 
 
-def scan_writing(root, paths, glossary_path=None):
+def scan_writing(root, paths, glossary_path=None, unread=None):
     root = Path(root).resolve()
+    unread = [] if unread is None else unread
     gpath = Path(glossary_path) if glossary_path else (root / "docs" / "ux-patterns.md")
-    glossary = _parse_glossary(gpath)
+    glossary = _parse_glossary(gpath, str(glossary_path or "docs/ux-patterns.md"), unread)
     inventory = []
     findings = []
-    for path in _collect_files(root, paths, _CODE_SUFFIXES | _I18N_SUFFIXES):
-        rel = path.relative_to(root).as_posix() if path.is_relative_to(root) else str(path)
+    for path in _collect_files(root, paths, _CODE_SUFFIXES | _I18N_SUFFIXES, unread):
+        rel = _shown(root, path)
         if path.name in ("package.json", "package-lock.json", "tsconfig.json"):
             continue
-        text, prob = cli.read_file(path, rel, str)
-        if prob or not text:
-            continue
         suffix = path.suffix.lower()
+        if suffix == ".json" and not any(seg in rel.lower() for seg in ("i18n", "locale", "locales", "lang", "messages", "strings")):
+            continue
+        text = _read(path, rel, unread)
+        if not text:
+            continue
         if suffix in _I18N_SUFFIXES:
-            if suffix == ".json" and not any(seg in rel.lower() for seg in ("i18n", "locale", "locales", "lang", "messages", "strings")):
-                continue
             for line, key, val in _catalogue(suffix, text.removeprefix("\ufeff"), rel):
                 inventory.append({"file": rel, "line": line, "kind": "i18n", "key": key, "text": val})
         else:
@@ -644,6 +676,10 @@ def scan_writing(root, paths, glossary_path=None):
     return inventory, findings
 
 
+def _once(problems):
+    return list(dict.fromkeys(problems))
+
+
 def main(argv):
     """`python3 tools/ui_audit.py --mode <polish|patterns|writing> [root] [paths...] [--json]`."""
     if not argv or argv[0] in ("-h", "--help"):
@@ -678,38 +714,40 @@ def main(argv):
         print(f"{LABEL}: {root} is not a directory")
         return 2
     missing = _missing_paths(root, extra)
-    if glossary is not None and not Path(glossary).is_file():
+    if glossary is not None and (
+            not _is_there(glossary) or os.path.exists(glossary) and not os.path.isfile(glossary)):
         missing.append(glossary)
     if missing:
         for path in missing:
             print(f"{LABEL}: {path} does not exist")
         return 2
+    unread = []
     if mode == "polish":
-        findings = scan_polish(root, extra)
+        findings = scan_polish(root, extra, unread)
         if as_json:
-            print(json.dumps({"mode": mode, "findings": findings}, indent=2))
-            return 1 if findings else 0
+            print(json.dumps({"mode": mode, "findings": findings, "unread": _once(unread)}, indent=2))
+            return 1 if findings or unread else 0
         problems = [f"{LABEL}: {f['file']}:{f['line']}: [{f['rule']}] {f['detail']} (WCAG {f['wcag']})"
                     for f in findings]
-        return cli.report(LABEL, problems)
+        return cli.report(LABEL, problems + [f"{LABEL}: {p}" for p in _once(unread)])
     if mode == "patterns":
-        counts, doc_probs = scan_patterns(root, extra)
+        counts, doc_probs = scan_patterns(root, extra, unread)
         if as_json:
-            print(json.dumps({"mode": mode, "counts": counts, "findings": doc_probs}, indent=2))
-            return 1 if doc_probs else 0
+            print(json.dumps({"mode": mode, "counts": counts, "findings": doc_probs, "unread": _once(unread)}, indent=2))
+            return 1 if doc_probs or unread else 0
         for cat, cmap in counts.items():
             if cmap:
                 print(f"{cat}: " + ", ".join(f"{k}={v}" for k, v in sorted(cmap.items())))
         problems = [f"{LABEL}: {f['file']}:{f['line']}: [{f['rule']}] {f['detail']}"
                     for f in doc_probs]
-        return cli.report(LABEL, problems)
-    inventory, findings = scan_writing(root, extra, glossary_path=glossary)
+        return cli.report(LABEL, problems + [f"{LABEL}: {p}" for p in _once(unread)])
+    inventory, findings = scan_writing(root, extra, glossary_path=glossary, unread=unread)
     if as_json:
-        print(json.dumps({"mode": mode, "strings": len(inventory), "inventory": inventory, "findings": findings}, indent=2))
-        return 1 if findings else 0
+        print(json.dumps({"mode": mode, "strings": len(inventory), "inventory": inventory, "findings": findings, "unread": _once(unread)}, indent=2))
+        return 1 if findings or unread else 0
     problems = [f"{LABEL}: {f['file']}:{f['line']}: [{f['rule']}] {f['detail']}"
                 for f in findings]
-    return cli.report(LABEL, problems, prefix=f"{len(inventory)} string(s), ")
+    return cli.report(LABEL, problems + [f"{LABEL}: {p}" for p in _once(unread)], prefix=f"{len(inventory)} string(s), ")
 
 
 if __name__ == "__main__":

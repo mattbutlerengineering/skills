@@ -1,5 +1,6 @@
 """Unit tests for tools/ui_audit.py."""
 import json
+import os
 import sys
 import tempfile
 import time
@@ -8,6 +9,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import cli_contract  # noqa: E402
+import locked  # noqa: E402
 import ui_audit  # noqa: E402
 
 
@@ -93,6 +95,92 @@ class TestUiAudit(unittest.TestCase):
         self.assertEqual(self._polish_rules("a.vue", (
             '<img :alt="label" src="a.png">\n<img v-bind:alt="label" src="a.png">\n'
             '<input :placeholder="p" :id="x">\n')), [])
+
+    MODES = ("polish", "patterns", "writing")
+
+    def audit(self, mode, tmp, *args):
+        code, out = cli_contract.capture(ui_audit.main, ["--mode", mode, str(tmp), *map(str, args)])
+        code_json, found = cli_contract.capture(ui_audit.main, ["--mode", mode, str(tmp), *map(str, args), "--json"])
+        self.assertEqual(code, code_json)
+        unread = json.loads(found)["unread"]
+        for problem in unread:
+            self.assertIn(f"ui-audit: {problem}\n", out)
+        return code, [p.split(":")[0] for p in unread], out
+
+    def test_a_file_that_is_not_text_is_a_problem_in_every_mode(self):
+        for mode in self.MODES:
+            with self.subTest(mode), tempfile.TemporaryDirectory() as tmp:
+                write(Path(tmp) / "src/a.html", "<p>Hi</p>")
+                self.assertEqual(self.audit(mode, tmp)[:2], (0, []))
+                (Path(tmp) / "src/b.html").write_bytes(b"<p>caf\xe9</p>")
+                code, unread, out = self.audit(mode, tmp)
+                self.assertEqual((code, unread), (1, ["cannot read src/b.html"]))
+                self.assertIn("1 problem(s)", out)
+                self.assertEqual(self.audit(mode, tmp, "src/b.html", "src")[1], ["cannot read src/b.html"])
+
+    def test_a_locked_folder_is_a_problem_in_every_mode(self):
+        for mode in self.MODES:
+            for args in ((), ("src",), ("src/a.html",)):
+                with tempfile.TemporaryDirectory() as tmp:
+                    write(Path(tmp) / "src/a.html", "<p>Hi</p>")
+                    for silent, lock in locked.both(Path(tmp) / "src"):
+                        with self.subTest(mode=mode, args=args, silent=silent), lock:
+                            self.assertEqual(self.audit(mode, tmp, *args)[:2], (1, [f"cannot read {args[0] if args else 'src'}"]))
+
+    def test_a_file_no_mode_needs_may_be_unreadable(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for name in ("logo.png", "data/table.json", "package.json", "node_modules/a.html"):
+                write(Path(tmp) / name, "")
+                (Path(tmp) / name).write_bytes(b"\xff\x00\xe9")
+            (Path(tmp) / "gone.html").symlink_to("nowhere.html")
+            (Path(tmp) / "folder.html").mkdir()
+            write(Path(tmp) / "docs", "a file")
+            for mode in self.MODES:
+                self.assertEqual(self.audit(mode, tmp)[:2], (0, []), mode)
+
+    def test_an_unreadable_glossary_or_patterns_page_is_a_problem(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            write(Path(tmp) / "docs/ux-patterns.md", "")
+            for name in ("docs/ux-patterns.md", "terms.md"):
+                (Path(tmp) / name).write_bytes(b"\xe9")
+            for mode, unread in (("polish", []), ("patterns", ["cannot read docs/ux-patterns.md"]), ("writing", ["cannot read docs/ux-patterns.md"])):
+                self.assertEqual(self.audit(mode, tmp)[:2], (bool(unread), unread), mode)
+            self.assertEqual(self.audit("writing", tmp, "--glossary", Path(tmp) / "terms.md")[1], [f"cannot read {tmp}/terms.md"])
+            os.mkfifo(Path(tmp) / "pipe")
+            for given in (tmp, f"{tmp}/pipe", f"{tmp}/gone.md", "/dev/null"):
+                self.assertEqual(cli_contract.capture(ui_audit.main, ["--mode", "writing", tmp, "--glossary", given]),
+                                 (2, f"ui-audit: {given} does not exist\n"))
+            for silent, lock in locked.both(Path(tmp) / "docs"):
+                with self.subTest(silent=silent), lock:
+                    self.assertEqual(self.audit("patterns", tmp)[1], ["cannot read docs", "cannot read docs/ux-patterns.md"])
+                    self.assertIn(f"cannot read {tmp}/docs/terms.md", self.audit("writing", tmp, "--glossary", f"{tmp}/docs/terms.md")[1])
+
+    def test_a_cited_path_in_a_locked_folder_is_not_called_missing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            write(Path(tmp) / "docs/ux-patterns.md", "`src/a.tsx` `lib/b.tsx`")
+            write(Path(tmp) / "src/a.tsx", "")
+            for silent, lock in locked.both(Path(tmp) / "src"):
+                with self.subTest(silent=silent), lock:
+                    self.assertEqual([p["detail"] for p in ui_audit.scan_patterns(tmp, [])[1]], ["cited path 'lib/b.tsx' does not exist"])
+
+    def test_which_files_are_read_and_in_what_order(self):
+        with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as other:
+            for name in ("b.css", "a/z.css", "a.min.css", "c.txt"):
+                write(Path(tmp) / name, "a{outline:none}")
+            write(Path(other) / "o.css", "a{outline:none}")
+            for paths, names in (([], ["a/z.css", "b.css"]), (["c.txt", "a.min.css"], ["a.min.css", "c.txt"]),
+                                 (["."], ["a/z.css", "a.min.css", "b.css"]), ([other], [f"{other}/o.css"])):
+                self.assertEqual([f["file"] for f in ui_audit.scan_polish(tmp, paths)], [str(n) for n in names], paths)
+
+    def test_utf_16_and_utf_32_text_is_read(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for name, how in (("a.strings", "utf-16"), ("b.strings", "utf-16-be"), ("bb.strings", "utf-32")):
+                bom = b"" if how != "utf-16-be" else b"\xfe\xff"
+                (Path(tmp) / name).write_bytes(bom + '"k" = "Caf\u00e9";'.encode(how))
+            inventory, _ = ui_audit.scan_writing(tmp, [])
+            self.assertEqual([i["text"] for i in inventory], ["Caf\u00e9"] * 3)
+            (Path(tmp) / "c.strings").write_bytes(b"\xff\xfea")
+            self.assertEqual(self.audit("writing", tmp)[1], ["cannot read c.strings"])
 
     def scan(self, scanner, name, text):
         with tempfile.TemporaryDirectory() as tmp:
