@@ -9,7 +9,8 @@ registered (module, attribute, test_modules) entry, spawns a Python child
 that imports the target module, empties the collection in memory before
 loading the tests, and runs the named test modules:
 
-  - test failure/error -> KILLED (the suite detects an empty collection)
+  - test failure/error -> KILLED (the suite detects an empty collection),
+    if the same tests pass in a second child that leaves it as it is
   - all tests pass     -> SURVIVED (vacuous coverage: a problem string)
   - zero tests / error -> ERROR (fail-closed: a problem string)
 
@@ -60,7 +61,7 @@ COLLECTIONS = (
 _CHILD = r"""
 import importlib, io, json, sys, unittest
 
-root, mod_name, attr, tests_json = sys.argv[1:5]
+root, mod_name, attr, tests_json, intact = sys.argv[1:6]
 test_modules = json.loads(tests_json)
 sys.path.insert(0, root)
 sys.path.insert(0, root + "/tools")
@@ -85,15 +86,16 @@ if len(original) == 0:
     sys.exit(2)
 
 empty = empties[kind]() if callable(empties[kind]) else empties[kind]
-if hasattr(original, "clear"):
-    original.clear()
-setattr(mod, attr, empty)
+if not intact:
+    if hasattr(original, "clear"):
+        original.clear()
+    setattr(mod, attr, empty)
 
 try:
     suite = unittest.defaultTestLoader.loadTestsFromNames(test_modules)
 except Exception as err:
     emit("killed", tests_run=0, failures=0, errors=1,
-         detail=f"import/load failed under empty collection: {err}")
+         reason=f"{type(err).__name__}: {err}")
     sys.exit(1)
 
 stream = io.StringIO()
@@ -104,18 +106,34 @@ if result.testsRun == 0:
 if result.wasSuccessful():
     emit("survived", tests_run=result.testsRun, failures=0, errors=0)
     sys.exit(0)
-emit("killed", tests_run=result.testsRun,
-     failures=len(result.failures), errors=len(result.errors))
+reasons = [text.strip().splitlines()[-1] for _, text in result.errors + result.failures]
+emit("killed", tests_run=result.testsRun, failures=len(result.failures),
+     errors=len(result.errors), reason=(reasons or ["an unexpected success"])[0])
 sys.exit(1)
 """
 
 
 def probe_subprocess(root, module, attr, test_modules, timeout=TIMEOUT):
+    """The outcome of the tests with the collection empty. Tests that fail
+    with it intact too, or do not load, prove nothing: an error."""
+    outcome = _run_child(root, module, attr, test_modules, timeout)
+    if outcome["status"] != "killed":
+        return outcome
+    intact = _run_child(root, module, attr, test_modules, timeout, intact=True)
+    if intact["status"] == "survived":
+        return outcome
+    if intact["status"] == "killed":
+        intact["detail"] = (f"the tests fail with the collection intact too: {intact['failures']} failure(s),"
+                            f" {intact['errors']} error(s) — {intact['reason']}")
+    return {**intact, "status": "error"}
+
+
+def _run_child(root, module, attr, test_modules, timeout, intact=False):
     """Run _CHILD in an isolated Python process and parse its JSON line."""
     try:
         completed = subprocess.run(
             [sys.executable, "-c", _CHILD, str(root), module, attr,
-             json.dumps(list(test_modules))],
+             json.dumps(list(test_modules)), "intact" if intact else ""],
             cwd=str(root), capture_output=True, text=True,
             encoding="utf-8", timeout=timeout)
     except subprocess.TimeoutExpired:

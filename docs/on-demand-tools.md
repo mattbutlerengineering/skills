@@ -28,9 +28,10 @@ pre-pass, deliberately **not** a gate:
   collection (`lint.CHECKERS`, `protocol.STAGES`, `factory.VERBS`, etc.)
   in an isolated child process without mutating source files on disk,
   runs its owning test modules, and reports any collection that still
-  passes when empty (`SURVIVED`). Exit 0 when every target is killed, 1
-  on any survivor or probe error, 2 on bad usage. Free, offline, and
-  outside `make check`. `python3 tools/factory.py test-canary` is the
+  passes when empty (`SURVIVED`). Tests that fail with the collection
+  intact too are a probe error, not a kill. Exit 0 when every target is
+  killed, 1 on any survivor or probe error, 2 on bad usage. Free,
+  offline, and outside `make check`. `python3 tools/factory.py test-canary` is the
   same tool.
 - `python3 tools/one_owner.py` — which facts this repo's own Python modules
   state twice (the same value in two modules, or two functions reading

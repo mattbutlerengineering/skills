@@ -152,6 +152,32 @@ class TestSubprocessIsolation(unittest.TestCase):
         self.assertIn("not a collection", bad["detail"])
 
 
+    def error(self, *test_modules):
+        found = test_canary.probe_subprocess(self.root, "sample", "REAL", test_modules)
+        self.assertEqual(found["status"], "error", found)
+        return found["detail"]
+
+    def test_tests_that_fail_anyway_prove_nothing(self):
+        path = self.root / "tests" / "test_sample.py"
+        path.write_text(path.read_text(encoding="utf-8") + "    def test_broken(self):\n        self.assertEqual(sample.SCALAR, 41)\n",
+                        encoding="utf-8")
+        self.assertEqual(self.error("tests.test_sample"),
+                         "the tests fail with the collection intact too: 1 failure(s), 0 error(s) — AssertionError: 42 != 41")
+
+    def test_a_test_module_that_does_not_load_proves_nothing(self):
+        for modules in (("tests.test_gone",), ("tests.test_sample", "tests.test_gone"), ("gone.test_x",)):
+            with self.subTest(modules):
+                self.assertRegex(self.error(*modules), r"^the tests fail with the collection intact too: 0 failure\(s\), 1 error\(s\) — .*(gone|test_gone)")
+        (self.root / "tests" / "test_early.py").write_text("import sample\nFIRST = sample.REAL[5]\n", encoding="utf-8")
+        self.assertIn("IndexError: tuple index out of range", self.error("tests.test_early"))
+
+    def test_a_module_that_only_loads_with_the_collection_is_killed(self):
+        (self.root / "tests" / "test_first.py").write_text(
+            "import unittest\nimport sample\nFIRST = sample.REAL[0]\nclass T(unittest.TestCase):\n    def test_a(self):\n        pass\n",
+            encoding="utf-8")
+        self.assertEqual(test_canary.probe_subprocess(self.root, "sample", "REAL", ("tests.test_first",))["status"], "killed")
+
+
 class TestRegistryIntegrity(unittest.TestCase):
     """Every registered collection in test_canary.COLLECTIONS names a real
     collection and real test modules."""
