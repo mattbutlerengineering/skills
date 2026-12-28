@@ -313,7 +313,7 @@ def _load_standards(root, paths):
         closed = kp.refused(Path(root) / "docs", listing=False)
         return [], problem or (f"cannot read {rel}: {closed}" if closed else None)
     try:
-        data = json.loads(text)
+        data = json.loads(text.removeprefix("\ufeff"))
     except (ValueError, RecursionError) as err:
         return [], f"{rel} is not valid JSON: {err}"
     if isinstance(data, dict):
@@ -510,6 +510,15 @@ def _iter_added_lines(root, diff_text, untracked, unread):
             yield rel, line
 
 
+def _lines_on_disk(path):
+    """The lines of the text file at PATH, without the space around them;
+    none when it cannot be read, which _iter_added_lines reports."""
+    try:
+        return {line.strip() for line in (_text(path.read_bytes()) or "").split("\n")}
+    except OSError:
+        return set()
+
+
 def _check_lean_markers(root, head, include_worktree, untracked, lean_lines, git):
     """A problem for each `lean:` marker opened on one of LEAN_LINES, {file:
     added lines}, that names no trigger. Read from the whole file, since a
@@ -608,6 +617,8 @@ def run(base, head="HEAD", root=".", run_dir=None, committed_only=False, git=Non
 
     try:
         hidden, unread = _hidden_lines(root, base, head, include_worktree, untracked, raw)
+        # Names in a diff start at the top of the repo, those in UNTRACKED at ROOT.
+        prefix = os.fsdecode(raw(["-C", str(root), "rev-parse", "--show-prefix"])).rstrip("\n") if untracked else ""
     except (OSError, *cli.CLI_FAILURES) as err:
         return None, [f"{LABEL}: git diff failed: {cli.detail(err)}"], 2
 
@@ -699,10 +710,12 @@ def run(base, head="HEAD", root=".", run_dir=None, committed_only=False, git=Non
     problems.extend(_check_lean_markers(
         root, head, include_worktree, untracked, lean_lines, git))
 
+    # A UI file taken out of git may still be there, as it was.
+    kept = {prefix + rel: _lines_on_disk(root / rel) for rel in untracked if rel in ui_set}
     for fpath, text in _scan_diff(full_diff, "-") if ui_set else ():
         low = text.lower()
         dropped = next((sig for sig in _INTERFACE_DROPPED if sig in low), None)
-        if fpath in ui_set and dropped:
+        if fpath in ui_set and dropped and text.strip() not in kept.get(fpath, ()):
             problems.append(f"{LABEL}: interface signal removed in {fpath}: '{dropped}'")
 
     model = {

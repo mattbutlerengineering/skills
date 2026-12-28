@@ -870,17 +870,21 @@ class TestReviewPreflight(cli_contract.ReportContract,
                 ("", "docs/standards.json is not valid JSON: "),
                 ('{"standard": []}', 'docs/standards.json is not a list, and has no "standards" list'),
                 ('{"standards": {}}', 'docs/standards.json is not a list, and has no "standards" list'),
+                ("[" * 200000, "docs/standards.json is not valid JSON: "),
                 ('"a"', 'docs/standards.json is not a list, and has no "standards" list')):
             with self.subTest(text=text):
                 write(root / "docs/standards.json", text)
                 model, problems, code = rp.run("HEAD", root=root)
                 self.assertEqual((model["standards"], len(problems), code), ([], 1, 1))
                 self.assertTrue(problems[0].startswith(f"review-preflight: standards not checked: {said}"), problems)
-        for text, count in (("[]", 0), ('{"standards": []}', 0), ('{"standards": [{"id": "S1", "status": "advisory"}]}', 1)):
+        for text, count in (("[]", 0), ('{"standards": []}', 0), ('{"standards": [{"id": "S1", "status": "advisory"}]}', 1),
+                            ('\ufeff[{"id": "S1", "status": "enforced"}]', 1)):
             with self.subTest(text=text):
                 write(root / "docs/standards.json", text)
                 model, problems, _ = rp.run("HEAD", root=root)
                 self.assertEqual((len(model["standards"]), problems), (count, []))
+        (root / "docs/standards.json").write_bytes(b'["\xff"]')
+        self.assertTrue(rp.run("HEAD", root=root)[1][0].startswith("review-preflight: standards not checked: cannot read docs/standards.json: "))
         (root / "docs/standards.json").unlink()
         self.assertEqual(rp.run("HEAD", root=root)[1], [])
 
@@ -902,6 +906,23 @@ class TestReviewPreflight(cli_contract.ReportContract,
         git(root, "commit", "-am", "drop")
         self.assertEqual(rp.run("HEAD~1", root=root / "app", committed_only=True)[1], [found])
 
+    def test_a_ui_file_taken_out_of_git_keeps_what_is_on_disk(self):
+        for name in ("app/web/a.tsx", "app/web/é a.tsx"):
+            for start in (".", "app"):
+                with self.subTest(name=name, start=start):
+                    root = self._repo()
+                    found = f"review-preflight: interface signal removed in {name}: 'aria-label'"
+                    write(root / name, '<a Aria-Label="x">\r\n<b/>\r\n')
+                    write(root / "app/b.py", "x = 'aria-label'\n")
+                    git(root, "add", ".")
+                    git(root, "commit", "--allow-empty", "-m", "a")
+                    git(root, "rm", "-q", "--cached", name, "app/b.py")
+                    self.assertEqual(rp.run("HEAD", root=root / start)[1], [])
+                    write(root / name, "<b/>\n")
+                    self.assertEqual(rp.run("HEAD", root=root / start)[1], [found])
+                    (root / name).unlink()
+                    self.assertEqual(rp.run("HEAD", root=root / start)[1], [found])
+
     def test_a_ui_signal_dropped_in_a_renamed_file_is_found_once(self):
         root = self._repo()
         write(root / "app/web/a.tsx", '<a aria-label="x">\n' + "<b/>\n" * 20)
@@ -913,16 +934,17 @@ class TestReviewPreflight(cli_contract.ReportContract,
     def test_an_added_file_that_cannot_be_read_is_named(self):
         root = self._repo()
         write(root / "a.py", "x = 1\n")
+        write(root / "b.py", "x = 1\n")
         real = Path.read_bytes
 
         def read_bytes(path):
-            if path.name == "a.py":
+            if path.suffix == ".py":
                 raise PermissionError(13, "Permission denied", str(path))
             return real(path)
         with mock.patch.object(Path, "read_bytes", read_bytes):
             model, problems, code = rp.run("HEAD", root=root)
         self.assertEqual((problems, code), ([], 0))
-        self.assertEqual([line.split(": [")[0] for line in model["not_checked"]], ["not scanned: a.py cannot be read"])
+        self.assertEqual([line.split(": [")[0] for line in model["not_checked"]], ["not scanned: a.py cannot be read", "not scanned: b.py cannot be read"])
 
     def _gaps(self, files):
         """The skipped tests reported when FILES, {path: lines}, are added."""
