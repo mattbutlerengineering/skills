@@ -198,8 +198,8 @@ USAGE = ("adr-status: usage: python3 tools/adr_status.py"
 
 
 def main(argv):
-    """`python3 tools/adr_status.py [root]` — root defaults to the working
-    directory, the way the review skill invokes it from a target repo."""
+    """`python3 tools/adr_status.py [root]` — root defaults to the
+    project around the working directory, the way the review skill invokes it."""
     if argv and argv[0] in ("-h", "--help"):
         print(USAGE)
         return 0
@@ -208,7 +208,7 @@ def main(argv):
         if len(args) > 2:
             print(USAGE)
             return 2
-        root = args[1] if len(args) == 2 else "."
+        root = args[1] if len(args) == 2 else cli.project_root("docs/adr")
         num, problems = next_number(root)
         if problems:
             return cli.report("adr-status", problems)
@@ -218,14 +218,14 @@ def main(argv):
         if len(args) > 2:
             print(USAGE)
             return 2
-        root = args[1] if len(args) == 2 else "."
+        root = args[1] if len(args) == 2 else cli.project_root("docs/adr")
         return cli.report("adr-status", check_index(root))
     if args and args[0] == "--check-collisions":
         if len(args) not in (2, 3):
             print(USAGE)
             return 2
         base = args[1]
-        root = args[2] if len(args) == 3 else "."
+        root = args[2] if len(args) == 3 else cli.project_root("docs/adr")
         problems, code = check_collisions(root, base)
         if code == 2:
             for problem in problems:
@@ -238,7 +238,7 @@ def main(argv):
     if len(args) > 1:
         print(USAGE)
         return 2
-    root = args[0] if args else "."
+    root = args[0] if args else cli.project_root("docs/adr")
     model, problems = gather(root)
     if problems:
         return cli.report("adr-status", problems)

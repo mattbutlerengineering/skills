@@ -306,7 +306,7 @@ def _parse_args(argv):
         i += 1
     if len(positional) > 1:
         return None
-    return (positional[0] if positional else ".", plugin_root, all_runs, as_json)
+    return (positional[0] if positional else cli.project_root("docs"), plugin_root, all_runs, as_json)
 
 
 def main(argv):

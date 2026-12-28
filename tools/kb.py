@@ -24,7 +24,7 @@ offline, and reports each malformed one (ADR-0125).
                                ingest (JSON, or a ranked digest on
                                --summary; kb_harvest.py)
 
-Root defaults to the working directory, the way the skill invokes it.
+Root defaults to the project around the working directory, the way the skill invokes it.
 Not to be confused with knowledge_plane.py: the knowledge plane is the
 run artifacts; the knowledge base is the project's durable non-inferable
 facts (CONTEXT.md).
@@ -647,7 +647,7 @@ def main(argv):
     if not argv or argv[0] not in ("index", "lint", "stats") or len(argv) > 2:
         print(USAGE)
         return 2
-    verb, root = argv[0], argv[1] if len(argv) > 1 else "."
+    verb, root = argv[0], argv[1] if len(argv) > 1 else cli.project_root("docs/kb")
     if verb == "stats":
         result, problems = stats(root)
         if problems:

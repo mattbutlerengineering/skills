@@ -484,7 +484,7 @@ def _parse_args(argv):
         return None
     base = positional[0]
     head = positional[1] if len(positional) == 2 else "HEAD"
-    return (base, head, root or ".", run_dir, committed_only, as_json)
+    return (base, head, root or cli.project_root("docs"), run_dir, committed_only, as_json)
 
 
 def main(argv):

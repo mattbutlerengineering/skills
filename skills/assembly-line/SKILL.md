@@ -23,7 +23,7 @@ directory in the same checkout:
 
     python3 <this skill's directory>/../../tools/assembly_line.py [repo root] --summary
 
-The repo root defaults to the working directory. The tool writes the
+The repo root defaults to the project around the working directory. The tool writes the
 page to a new file in the system temp directory, outside the repo's
 tracked tree, prints its absolute path on line 1, and (with `--summary`)
 prints a JSON summary (`repo`, `active`, `completed`, `attention`,

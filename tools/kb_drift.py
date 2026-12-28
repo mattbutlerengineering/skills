@@ -533,7 +533,7 @@ def main(argv):
     if len(argv) > 1 or (argv and argv[0].startswith("-")):
         print(USAGE)
         return 2
-    root = argv[0] if argv else "."
+    root = argv[0] if argv else cli.project_root(*INSTRUCTION_FILES, *RULES_DIRS)
     if not Path(root).is_dir():
         return cli.report(LABEL, [f"{LABEL}: {root} is not a directory"])
     return cli.report(LABEL, drift(root))

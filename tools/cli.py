@@ -20,6 +20,7 @@ problems, print `<label>: N problem(s)` with a computed count, return the
 exit code (ADR-0051). read_file is the guarded local-file read (ADR-0075):
 unreadable, undecodable, unparsable, or the wrong top-level shape is an
 unlabelled problem string, and absence is left to the caller.
+project_root is the root a tool reads when it is given none.
 """
 import codecs
 import contextlib
@@ -29,6 +30,7 @@ import os
 import select
 import signal
 import subprocess
+import sys
 import tempfile
 import time
 from collections import namedtuple
@@ -323,6 +325,34 @@ def read_file(path, shown, kind):
     if kind is list and not isinstance(value, list):
         return None, f"{shown} is not a JSON array"
     return value, None
+
+
+def checkout():
+    """The top of the git checkout around the working directory, None
+    outside one. A worktree or a submodule is a checkout of its own."""
+    try:
+        here = Path.cwd()
+    except OSError:  # the working directory is gone
+        return None
+    return next((folder for folder in (here, *here.parents) if (folder / ".git").exists()), None)
+
+
+def project_root(*holds):
+    """The root a tool reads when it is given none: the working directory
+    when it holds one of HOLDS, else the nearest folder above it in the same
+    checkout that does, else the checkout's top. A move is said on stderr, so
+    an empty answer is never about a folder nobody named. A home folder kept
+    in git is not the project of the folders in it."""
+    top = checkout()
+    if top is None or top in (here := Path.cwd(), Path(os.path.realpath(os.path.expanduser("~")))):
+        return "."
+    inside = [here, *here.parents]
+    inside = inside[:inside.index(top) + 1]
+    root = next((folder for folder in inside if any((folder / name).exists() for name in holds)), top)
+    if root == here:
+        return "."
+    print(f"reading {root}, the project around this folder", file=sys.stderr)
+    return str(root)
 
 
 def runner(binary, timeout=None, errors=None):

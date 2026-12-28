@@ -287,13 +287,13 @@ USAGE = "board: usage: python3 tools/board.py [root] [--svg] [--out PATH]"
 
 
 def main(argv):
-    """`python3 tools/board.py [root] [--svg] [--out PATH]` — root defaults to the working
-    directory, the way the skill invokes it from a target repo."""
+    """`python3 tools/board.py [root] [--svg] [--out PATH]` — root defaults to the project
+    around the working directory, the way the skill invokes it."""
     if argv and argv[0] in ("-h", "--help"):
         print(USAGE)
         return 0
     parser = argparse.ArgumentParser(prog="python3 tools/board.py", add_help=False)
-    parser.add_argument("root", nargs="?", default=".")
+    parser.add_argument("root", nargs="?")
     parser.add_argument("--svg", action="store_true")
     parser.add_argument("--out")
     try:
@@ -301,7 +301,7 @@ def main(argv):
     except SystemExit:
         print(USAGE)
         return 2
-    model, problems = gather(args.root)
+    model, problems = gather(args.root or cli.project_root("docs"))
     if problems:
         return cli.report("board", problems)
     if args.svg or args.out:

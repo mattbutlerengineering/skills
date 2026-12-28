@@ -291,14 +291,14 @@ def check_specs(root):
 
 
 def main(argv):
-    """CLI entry: validate docs/spec/ under [root] (default '.')."""
+    """CLI entry: validate docs/spec/ under [root] (default: the project around the working directory)."""
     if argv and argv[0] in ("-h", "--help"):
         print(USAGE)
         return 0
     if len(argv) > 1 or (argv and argv[0].startswith("-")):
         print(USAGE)
         return 2
-    root = argv[0] if argv else "."
+    root = argv[0] if argv else cli.project_root("docs/spec")
     return cli.report(LABEL, check_specs(root))
 
 
