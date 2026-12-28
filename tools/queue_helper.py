@@ -548,10 +548,19 @@ def batch_plan(issues, priorities=(), max_items=3):
     return {"selected": selected, "skipped": skipped}
 
 
-def _read_input(arg):
-    if not arg or arg == "-":
-        return sys.stdin.read(), None
-    return cli.read_file(arg, arg, str)
+def _read_input(arg, errors="strict"):
+    """(text, problem) of the file ARG or, for "-", of stdin. Both are read
+    as UTF-8, which gh and git write: Python's own choice for a pipe on
+    Windows is an older code page, in which no name matches a gate path."""
+    piped = not arg or arg == "-"
+    if not piped and (errors == "strict" or not Path(arg).is_file()):
+        return cli.read_file(arg, arg, str)
+    try:
+        data = sys.stdin.buffer.read() if piped else Path(arg).read_bytes()
+        text = data.decode("utf-8-sig", errors)
+    except (OSError, UnicodeDecodeError) as err:
+        return None, f"cannot read {'stdin' if piped else arg}: {err}"
+    return text.replace("\r\n", "\n").replace("\r", "\n"), None
 
 
 def main(argv):
@@ -614,7 +623,7 @@ def main(argv):
         if len(rest) > 1:
             print(USAGE)
             return 2
-        text, prob = _read_input(rest[0] if rest else "-")
+        text, prob = _read_input(rest[0] if rest else "-", errors="replace")
         if prob or text is None:
             print(f"{LABEL}: {prob or 'no input'}")
             return 2
