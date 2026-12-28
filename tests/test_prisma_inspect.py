@@ -365,6 +365,13 @@ class TestPrismaInspect(unittest.TestCase):
         "mongodb://app:s3cret@localhost,db.example.com/x",
         "sqlserver://db.example.com:1433;user=sa@srv;password=s3cret",
         "sqlserver://${{ env.HOST }};user=sa;password=s3cret",
+        r"sqlserver://SQLPROD01\MAIN:1433;database=x;user=sa;password=s3cret",
+        "sqlserver://db.example.com;password=s3cret",
+        "sqlserver://db.example.com;user=sa;password={$tr0ng;pw}",
+        "sqlserver://db.example.com;user=sa;password={;abc}",
+        "sqlserver://db.example.com;user=sa;password={ my pw}",
+        "mongodb://app:s3cret@localhost:27017,db.example.com/x",
+        "postgresql://a:b@localhost:$PORT,postgres://app:s3cret@db.example.com/x",
         "sqlserver://db.example.com;user=sa; Password = s3cret",
     )
 
@@ -386,10 +393,21 @@ class TestPrismaInspect(unittest.TestCase):
                     "sqlserver://db.example.com:1433;user=sa@srv;password=${PW}", "sqlserver://db.example.com;user=sa;password={${PW}}",
                     "sqlserver://db.example.com;user=sa;password={PASSWORD}", "mongodb+srv://username:password@c0.mongodb.net/x",
                     "postgresql://app:your_password@db.example.com/x", "prisma://accelerate.prisma-data.net/?api_key=your_api_key",
-                    "prisma://accelerate.prisma-data.net/?api_key=...", "postgresql://<user>:<password>@db.example.com/x"):
+                    "prisma://accelerate.prisma-data.net/?api_key=...", "postgresql://<user>:<password>@db.example.com/x",
+                    "sqlserver://db.example.com;user=sa;password={<password>}", "sqlserver://db.example.com;user=sa;password={${PW}};encrypt=true",
+                    "`prisma://accelerate.prisma-data.net/?api_key=<key>`", "(prisma://accelerate.prisma-data.net/?api_key=<key>).",
+                    "prisma://accelerate.prisma-data.net/?api_key=API_KEY.", "(`sqlserver://db.example.com;user=sa;password=<password>`),",
+                    "postgresql://<user>:password@db.example.com/x", "mysql://<username>:pass@db.example.com/x", "postgresql://User:Pass@db.example.com/x",
+                    "postgresql://app:MY_PASSWORD@db.example.com/x", "postgresql://app:my-password@db.example.com/x"):
             for name in (".github/workflows/ci.yml", "prisma/schema.prisma"):
                 with self.subTest(name=name, url=url):
                     self.assertEqual(self.leaks(name, f'url: "{url}"'), [])
+
+    def test_a_flow_map_ends_a_url(self):
+        lines = ("env: { URL: postgres://a:b@localhost:5432, NODE_ENV: test }", "env: {URL: postgres://a:b@postgres}",
+                 "env: {URL: sqlserver://db.example.com;user=sa;password=<password>}",
+                 "env: { URL: postgres://a:s3cret@db.example.com:5432, NODE_ENV: test }")
+        self.assertEqual(self.leaks(".github/workflows/ci.yml", *lines), [4])
 
     def test_the_throwaway_database_of_a_ci_job_is_no_secret(self):
         for url in ("postgresql://postgres:postgres@localhost:5432/test", "postgres://postgres:postgres@postgres:5432/test",
@@ -397,7 +415,8 @@ class TestPrismaInspect(unittest.TestCase):
                     "sqlserver://localhost:1433;user=sa;password=Str0ng!", "mongodb://root:root@mongo/x",
                     "postgresql://a:b@localhost:${{ job.services.postgres.ports[5432] }}/x", "postgresql://a:b@localhost:$PORT/x",
                     "sqlserver://localhost:1433;user=sa;password=P@ssw0rd;trustServerCertificate=true", "mongodb://a:b@0.0.0.0/x",
-                    r"sqlserver://localhost\SQLEXPRESS;user=sa;password=x1", "mongodb://a:b@mongo-1:27017,mongo-2:27017/x"):
+                    r"sqlserver://localhost\SQLEXPRESS;user=sa;password=x1", "mongodb://a:b@mongo-1:27017,mongo-2:27017/x",
+                    r"sqlserver://localhost\\SQLEXPRESS;user=sa;password=x1", "postgres://a:b@localhost:5432,", "mongodb://a:b@mongo}", "`mysql://a:b@db`)"):
             with self.subTest(url):
                 self.assertEqual(self.leaks(".github/workflows/ci.yml", f"URL: {url}", f"A: {self.LEAKS[0]}", f"B: {url} {self.LEAKS[1]}"), [2, 3])
                 # In a schema it is what every deployment connects to.
@@ -425,13 +444,13 @@ class TestPrismaInspect(unittest.TestCase):
 
     def test_an_unsafe_command_may_name_a_version(self):
         lines = ("npx prisma@6 db push", "pnpm dlx prisma@latest migrate dev", "npx 'prisma@^6.1.0' migrate reset --force",
-                 "npx prisma@${{ env.V }} db push", "npx prisma@$V db push",
+                 "npx prisma@${{ env.V }} db push", "npx prisma@$V db push", "npx prisma@6.${{ matrix.v }} db push",
                  "npx prisma@6 migrate deploy", "npx prisma@${{ env.V }} migrate deploy", "npx my-prisma@6 db push", "npx prisma db pull")
         root = self._plain((".github/workflows/ci.yml", "\n".join(lines)))
-        self.assertEqual([p.split(":")[2] for p in prisma_inspect.inspect(root)[1]], ["1", "2", "3", "4", "5"])
+        self.assertEqual([p.split(":")[2] for p in prisma_inspect.inspect(root)[1]], ["1", "2", "3", "4", "5", "6"])
 
     def test_a_hostile_line_is_read_quickly(self):
-        for text in ("sqlserver://", "sqlserver://;", "sqlserver://a;password=", "prisma@", "prisma@${{", "prisma://?api_key", "mongodb://a:", "postgres://a:b@c,"):
+        for text in ("sqlserver://", "sqlserver://;", "sqlserver://a;password=", "prisma@", "prisma@${{", "prisma@" + "${{x}}" * 20, "postgres://a:b@,", "postgres://a:b@::", "prisma://?api_key", "mongodb://a:", "postgres://a:b@c,"):
             start = time.monotonic()
             prisma_inspect.inspect(self._plain((".github/workflows/ci.yml", text * 1500)))
             self.assertLess(time.monotonic() - start, 3, text)
