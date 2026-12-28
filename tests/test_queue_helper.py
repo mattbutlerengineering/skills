@@ -26,6 +26,126 @@ class TestQueueHelper(unittest.TestCase):
             self.assertIn("bogus_hook", data["unknown_hooks"])
             self.assertIn("verdict", data["missing_hooks"])
 
+    def profile_problems(self, text):
+        """What check-profile says of TEXT, missing hooks left out."""
+        with tempfile.TemporaryDirectory() as tmp:
+            prof = Path(tmp) / "implement-queue.md"
+            prof.write_text(text, encoding="utf-8")
+            model, problems = qh.check_profile(prof)
+        self.missing = model["missing_hooks"]
+        return [p.removeprefix("queue-helper: ") for p in problems if ": missing hook" not in p]
+
+    def test_check_profile_reports_a_value_the_skill_does_not_name(self):
+        for line, problem in (
+                ("merge: Auto", "`merge: Auto` is not `off` or `auto` (default `off` applies)"),
+                ("merge: true", "`merge: true` is not `off` or `auto` (default `off` applies)"),
+                ("merge:", "`merge:` is not `off` or `auto` (default `off` applies)"),
+                ("source: issue", "`source: issue` is not `issues` or `work-orders` (default `issues` applies)"),
+                ("max_workers: three", "`max_workers: three` is not a whole number above 0 (default `3` applies)"),
+                ("max_workers: 0", "`max_workers: 0` is not a whole number above 0 (default `3` applies)")):
+            with self.subTest(line=line):
+                self.assertEqual(self.profile_problems(f"---\n{line}\n---\n"), [problem])
+
+    def test_check_profile_accepts_every_way_to_write_a_good_value(self):
+        for text in ("merge: auto", "merge: off  # a human merges", 'merge: "auto"', "source: work-orders",
+                     "max_workers: 5", "gate_paths: docs/**", "required_check: [a, b]",
+                     "hold_labels:\n  - needs-review\n  - merge: x",
+                     "# max_workers: 5\n# merge: auto lands green PRs\nmerge: off", "# Note: a\n# Note: b",
+                     "priority:\n- goal:quality\n- goal:speed",
+                     "hold_labels:\n- priority:high\n- wip: x\n- wip: y"):
+            with self.subTest(text=text):
+                self.assertEqual(self.profile_problems(f"---\n{text}\n---\n"), [])
+
+    def test_check_profile_reports_settings_outside_the_frontmatter(self):
+        said = "`{}` is set outside the frontmatter, so it is ignored: the file must open with `---`" \
+               " and the settings must end with `---`"
+        for name, text in (("unclosed", "---\nhold_labels: [wip]\ngate_paths: [a]\n\n## verdict\nx\n"),
+                           ("none", "hold_labels: [wip]\ngate_paths: [a]\n"),
+                           ("late", "\n---\nhold_labels: [wip]\ngate_paths: [a]\n---\n"),
+                           ("under a title", "# Queue profile\n\n---\nhold_labels: [wip]\ngate_paths: [a]\n---\n"),
+                           ("commented", "---\n# policy\nhold_labels: [wip]\n# paths\ngate_paths: [a]\n\n## verdict\nx\n")):
+            with self.subTest(name):
+                self.assertEqual(self.profile_problems(text),
+                                 [said.format("hold_labels"), said.format("gate_paths")])
+        self.assertEqual(self.profile_problems("# Profile\n\n```\nmerge: auto\n```\n\n## verdict\nx\n"), [])
+        self.assertEqual(self.profile_problems("# Profile\n\nTo turn it on:\n\n    merge: auto\n"), [])
+
+    def test_check_profile_reports_a_key_written_twice(self):
+        self.assertEqual(self.profile_problems("---\nmerge: off\nmerge: auto\n---\n"),
+                         ["`merge` is set more than once: keep one"])
+
+    def test_check_profile_names_the_hook_a_heading_meant(self):
+        for heading in ("## merge command", "## Merge-Command", "## `merge-command`", "## merge_command",
+                        "## merge-command:", "### merge-command", "## merge-command hook",
+                        "## merge-command (required)"):
+            with self.subTest(heading):
+                self.assertEqual(self.profile_problems(f"---\nmerge: off\n---\n{heading}\nx\n"),
+                                 [f"unknown hook section '{heading}' (ignored; write '## merge-command')"])
+                self.assertIn("merge-command", self.missing)
+
+    def test_check_profile_leaves_ordinary_headings_alone(self):
+        text = "---\nmerge: off\n---\n# Queue profile\n## Why this profile\nx\n" \
+               "## worker ##\nx\n### Model\nx\n### Reviewer\nx\n### Lock\nx\n## Why\n### Model\nx\n"
+        self.assertEqual(self.profile_problems(text), [])
+        self.assertNotIn("worker", self.missing)
+
+    def test_check_profile_reads_hooks_grouped_under_one_heading(self):
+        self.assertEqual(self.profile_problems("---\nmerge: off\n---\n## Hooks\n### verdict\nx\n"),
+                         ["unknown hook section '### verdict' (ignored; write '## verdict')"])
+
+    def test_check_profile_is_quick_on_long_headings(self):
+        for name, text in (("spaces", "## a" + " " * 200000 + "b"), ("name", "## " + "a-" * 100000),
+                           ("hashes", "## " + "# " * 100000 + "x"), ("comments", "## verdict\n" + "<!--" * 50000), ("closed", "## verdict\n" + "<!---->" * 30000)):
+            with self.subTest(name):
+                start = time.monotonic()
+                self.profile_problems(f"---\nmerge: off\n---\n{text}\n")
+                self.assertLess(time.monotonic() - start, 2)
+
+    def test_check_profile_counts_only_a_hook_that_is_there(self):
+        for name, body in (("comment", "<!--\n## verdict\nx\n-->\n"),
+                           ("fence", "## worker\n```\n## verdict\n```\n")):
+            with self.subTest(name):
+                self.assertEqual(self.profile_problems(f"---\nmerge: off\n---\n{body}"), [])
+                self.assertIn("verdict", self.missing)
+        self.assertEqual(self.profile_problems("---\nmerge: off\n---\n## verdict\n<!-- how --> python3 x\n"), [])
+        self.assertEqual(self.profile_problems("---\nmerge: off\n---\n## verdict\n<!-- a --> x <!-- b -->\n"), [])
+        self.assertEqual(self.profile_problems("---\nmerge: off\n---\n## verdict\n<!-- a --> <!-- b -->\n"),
+                         ["hook section '## verdict' is empty"])
+        self.assertEqual(self.profile_problems("---\nmerge: off\n---\n## verdict\n\n## lock\nx\n"),
+                         ["hook section '## verdict' is empty"])
+        self.assertEqual(self.profile_problems("---\nmerge: off\n---\n## verdict\nx\n## verdict\ny\n"),
+                         ["hook section '## verdict' is written more than once: keep one"])
+
+    def test_check_profile_names_the_key_a_key_meant(self):
+        for key, meant in (("hold_label", "hold_labels"), ("hold-labels", "hold_labels"), ("Merge", "merge"),
+                           ('"hold_labels"', "hold_labels"), ("'gate_paths'", "gate_paths"), ("**merge**", "merge"),
+                           ("_merge", "merge"), ("{merge", "merge"), ("- merge", "merge")):
+            with self.subTest(key):
+                self.assertEqual(self.profile_problems(f"---\n{key}: x\n---\n"),
+                                 [f"unknown frontmatter key {key!r} (ignored; write {meant!r})"])
+        self.assertEqual(self.profile_problems("---\nnotes: x\n---\n"), ["unknown frontmatter key 'notes' (ignored)"])
+        self.assertEqual(self.profile_problems('---\nmerge: auto\n"merge": off\n---\n'),
+                         ["unknown frontmatter key '\"merge\"' (ignored; write 'merge')"])
+
+    def test_check_profile_still_names_a_line_nobody_can_read(self):
+        # Entries of a list that lost its indent; ignored, and no repeated key.
+        self.assertEqual(self.profile_problems("---\npriority: [\ngoal:quality,\ngoal:speed]\n---\n"),
+                         ["unknown frontmatter key 'goal' (ignored)"])
+        self.assertEqual(self.profile_problems("---\n(merge:x\n---\n"), ["unknown frontmatter key '(merge' (ignored)"])
+
+    def test_check_profile_says_when_the_skill_has_no_tables(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            skill = Path(tmp) / "skills/implement-queue/SKILL.md"
+            skill.parent.mkdir(parents=True)
+            skill.write_text("# Implement queue\n", encoding="utf-8")
+            model, problems = qh.check_profile(skill, skill_root=tmp)
+        self.assertIsNone(model)
+        self.assertEqual(problems, [f"queue-helper: cannot find the key and hook tables in {skill}"])
+
+    def test_check_profile_puts_the_missing_hooks_last(self):
+        code, out = cli_contract.capture(qh.main, ["check-profile", str(ROOT / ".claude/implement-queue.md")])
+        self.assertTrue(all("missing hook" in line for line in out.splitlines()[:-1]), out)
+
     def test_parse_verdict(self):
         body = (
             "Head: abcdef123456\n"

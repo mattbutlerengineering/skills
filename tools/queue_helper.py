@@ -5,12 +5,14 @@ Covers profile validation (deriving canonical keys/hooks from SKILL.md),
 reviewer-comment parsing, update-branch parent checks, CI outcome
 classification, and non-overlapping batch planning. Stdlib only, portable.
 """
+import difflib
 import json
 import re
 import sys
 from pathlib import Path
 
 import cli
+import knowledge_plane
 import protocol
 
 LABEL = "queue-helper"
@@ -22,7 +24,12 @@ USAGE = """queue-helper: usage:
   python3 tools/queue_helper.py batch-plan [file|-] [--priorities p1,p2] [--max N] [--json]"""
 
 _TABLE_ROW = re.compile(r"^\|\s*`([a-z][a-z0-9_-]*)`\s*\|", re.MULTILINE)
-_HOOK_HEADING = re.compile(r"^##\s+([a-z][a-z0-9_-]*)\s*$", re.MULTILINE)
+_SLUG = re.compile(r"[a-z][a-z0-9_-]*")
+# SKILL.md's two profile tables, a key's row, and a value its meaning names.
+_PROFILE_TABLES = re.compile(r"Frontmatter keys \(all optional\):(.*?)Hooks \(each(.*?)\*\*Cloud sessions\.\*\*", re.S)
+_KEY_ROW = re.compile(r"^\|\s*`([a-z][a-z0-9_-]*)`\s*\|\s*([^|]*?)\s*\|(.*)\|\s*$", re.MULTILINE)
+_COMMENTS = re.compile(r"(?:<!--(?:(?!-->).)*(?:-->|$)\s*)+")
+_NAMED_VALUE = re.compile(r"`([\w-]+)`: ")
 # The comment's header lines, bare or in the Markdown people add: a bullet,
 # bold, code marks.
 _MARKS = r"[*_`]{0,6}"
@@ -106,45 +113,134 @@ _ENDED = re.compile(r"\b(?<!\b0 )(?:failed|exit code 1)\b", re.IGNORECASE)
 
 
 def _canonical_profile_schema(skill_root):
+    """({key: (default, the values its row names)}, [hook], problems)"""
     skill_md = Path(skill_root) / "skills" / "implement-queue" / "SKILL.md"
     text, prob = cli.read_file(skill_md, str(skill_md), str)
     if prob or not text:
         return None, None, [f"{LABEL}: cannot read {skill_md}"]
-    keys_sec = text.split("Frontmatter keys (all optional):", 1)[1].split("Hooks (each", 1)[0]
-    hooks_sec = text.split("Hooks (each", 1)[1].split("**Cloud sessions.**", 1)[0]
-    return _TABLE_ROW.findall(keys_sec), _TABLE_ROW.findall(hooks_sec), []
+    tables = _PROFILE_TABLES.search(text)
+    if not tables:
+        return None, None, [f"{LABEL}: cannot find the key and hook tables in {skill_md}"]
+    keys = {name: (default, _NAMED_VALUE.findall(meaning))
+            for name, default, meaning in _KEY_ROW.findall(tables[1])}
+    return keys, _TABLE_ROW.findall(tables[2]), []
+
+
+def _meant(name, known, likeness=0.88):
+    """The one of KNOWN that NAME was meant as, else None."""
+    if len(name) > _LONG:
+        return None
+    slug = re.sub(r"[\W_]+", "-", name.partition("(")[0].lower()).strip("-").removesuffix("-hook")
+    slugs = {one.replace("_", "-"): one for one in known}
+    near = difflib.get_close_matches(slug, slugs, 1, likeness)
+    return slugs[near[0]] if near else None
+
+
+def _named_keys(text, fields, keys):
+    """Those of FIELDS, read from the profile TEXT, that its writer may have
+    meant as keys, and of these the ones surely meant: a comment is none, nor
+    a list entry unless it is close to one of KEYS; `goal:speed`, with no
+    space, may be an entry that lost its indent."""
+    spaced = {line.split(":", 1)[0].strip() for line in text.splitlines() if re.match(r"[^:]*:(?:\s|$)", line)}
+    named = sorted(key for key in fields if not key.startswith("#")
+                   and (not key.startswith("-") or key in spaced and _meant(key, keys)))
+    return named, [key for key in named if key in spaced or _meant(key, keys)]
+
+
+def _setting_problems(text, body, keys):
+    """What is wrong with the settings of the profile TEXT, whose BODY is
+    the lines after its frontmatter."""
+    fields, problems = protocol.parse_frontmatter(text) or {}, []
+    named, sure = _named_keys(text, fields, keys)
+    for key in (key for key in named if key not in keys):
+        meant = _meant(key, keys)
+        problems.append(f"unknown frontmatter key {key!r} (ignored{f'; write {meant!r}' if meant else ''})")
+    for key in (key for key in protocol.repeated_keys(text) if key in sure):
+        problems.append(f"`{key}` is set more than once: keep one")
+    for key, (default, values) in keys.items():
+        value = fields.get(key)
+        if value is None:
+            continue
+        if values:
+            wanted = None if value in values else " or ".join(f"`{one}`" for one in values)
+        else:
+            wanted = "a whole number above 0" if default.strip("`").isdigit() \
+                and not re.fullmatch(r"0*[1-9]\d*", str(value)) else None
+        if wanted:
+            shown = f"{key}: {value}" if value else f"{key}:"
+            problems.append(f"`{shown}` is not {wanted} (default {default} applies)")
+    for _, line, fence in knowledge_plane.fenced(body):
+        heading = protocol.HEADING.match(line) if fence is None else None
+        if heading and len(heading[1]) > 1:
+            break  # `# ...` may be a title, or a comment among the settings
+        key = line.split(":", 1)[0].rstrip() if fence is None and ":" in line else None
+        if key in keys and key not in fields:
+            problems.append(f"`{key}` is set outside the frontmatter, so it is ignored: the file must open"
+                            " with `---` and the settings must end with `---`")
+    return named, problems
+
+
+def _hook_sections(body):
+    """[(level, title, whether anything is under it, the `##` heading it is
+    under)] for BODY's headings."""
+    found, holding = [], []  # HOLDING: the sections the next line is under
+    for _, line, fence in knowledge_plane.fenced(body):
+        if line is None:
+            break
+        heading = protocol.HEADING.match(line) if fence is None else None
+        if heading:
+            holding = [section for section in holding if section[0] < len(heading[1])]
+        shown = line.strip()
+        if shown and not _COMMENTS.fullmatch(shown):
+            for section in holding:
+                section[2] = True
+        if heading:
+            found.append([len(heading[1]), re.sub(r"(?<!\s)\s+#+\s*$", "", heading[2].rstrip()), False,
+                          next((title for level, title, *_ in holding if level == 2), None)])
+            holding.append(found[-1])
+    return found
 
 
 def check_profile(profile_path, skill_root=None):
+    """(the profile as data, problems). The settings and headings to correct
+    come first, then the hooks it lacks, which only keep their default."""
     skill_root = Path(skill_root) if skill_root else Path(__file__).resolve().parent.parent
-    req_keys, req_hooks, probs = _canonical_profile_schema(skill_root)
+    keys, hooks, probs = _canonical_profile_schema(skill_root)
     if probs:
         return None, probs
     path = Path(profile_path)
     text, prob = cli.read_file(path, str(path), str)
     if prob or text is None:
         return None, [f"{LABEL}: missing or unreadable profile {path}"]
-    fm = protocol.parse_frontmatter(text) or {}
-    found_keys = sorted(fm.keys())
-    found_hooks = _HOOK_HEADING.findall(text)
-    key_set, req_key_set = set(found_keys), set(req_keys)
-    hook_set, req_hook_set = set(found_hooks), set(req_hooks)
-    problems = []
-    for k in sorted(key_set - req_key_set):
-        problems.append(f"{LABEL}: unknown frontmatter key {k!r} (ignored)")
-    for h in sorted(hook_set - req_hook_set):
-        problems.append(f"{LABEL}: unknown hook section '## {h}' (ignored)")
-    missing_hooks = [h for h in req_hooks if h not in hook_set]
-    for h in missing_hooks:
-        problems.append(f"{LABEL}: missing hook section '## {h}'")
+    lines = text.splitlines()
+    end = protocol.frontmatter_end(lines)
+    body = protocol.drop_commented_lines(lines[0 if end is None else end + 1:])
+    found_keys, problems = _setting_problems(text, body, keys)
+    sections = _hook_sections(body)
+    found = list(dict.fromkeys(title for level, title, *_ in sections if level == 2 and _SLUG.fullmatch(title)))
+    for level, title, _, above in sections:
+        apart = above is not None and "hook" not in above.lower()
+        meant = None if (level == 2 and title in hooks) or (level > 2 and apart) else _meant(title, hooks, 0.88 if level == 2 else 1)
+        if meant and (level == 2 or meant not in found):
+            problems.append(f"unknown hook section '{'#' * level} {title}' (ignored; write '## {meant}')")
+        elif level == 2 and _SLUG.fullmatch(title) and title not in hooks:
+            problems.append(f"unknown hook section '## {title}' (ignored)")
+    for hook in (h for h in found if h in hooks):
+        filled = [has for level, title, has, _ in sections if (level, title) == (2, hook)]
+        if len(filled) > 1:
+            problems.append(f"hook section '## {hook}' is written more than once: keep one")
+        elif not filled[0]:
+            problems.append(f"hook section '## {hook}' is empty")
+    missing_hooks = [h for h in hooks if h not in found]
+    problems += [f"missing hook section '## {h}'" for h in missing_hooks]
     return {
         "path": str(path),
         "keys": found_keys,
-        "hooks": found_hooks,
+        "hooks": found,
         "missing_hooks": missing_hooks,
-        "unknown_keys": sorted(key_set - req_key_set),
-        "unknown_hooks": sorted(hook_set - req_hook_set),
-    }, problems
+        "unknown_keys": sorted(set(found_keys) - keys.keys()),
+        "unknown_hooks": sorted(set(found) - set(hooks)),
+    }, [f"{LABEL}: {problem}" for problem in problems]
 
 
 def _header_matches(text):

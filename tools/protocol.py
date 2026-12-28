@@ -426,7 +426,7 @@ def _bare_scalar_problems(label, description):
     )
 
 
-def _repeated_keys(text):
+def repeated_keys(text):
     """The top-level frontmatter keys TEXT writes more than once, in
     first-repeat order. parse_frontmatter keeps the last; a strict YAML
     loader rejects the file, so the plain split and the loader differ."""
@@ -464,7 +464,7 @@ def skill_file_frontmatter_problems(path, slug, label=None):
     description = fields.get("description")
     name = fields.get("name")
     repeats = [f"{label} frontmatter repeats the key {key!r}"
-               for key in _repeated_keys(text)]
+               for key in repeated_keys(text)]
     if isinstance(name, str):
         name = _unquote(name)
     if isinstance(description, dict):

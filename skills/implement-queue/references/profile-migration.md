@@ -56,5 +56,11 @@ skill's Rules section.
 - **A missing key or hook:** the row above, in one line per entry.
 - **A section or key the skill does not name:** ignored, never run. It
   is a typo, a hook this skill version predates, or one retired since.
+- **Something to correct:** a value the key does not take, a key or hook
+  written twice, a hook with nothing under it, a setting outside the
+  frontmatter, or a name close to a real one (`write ...`). The Owner
+  meant something the run would not do, a hold or a human merge perhaps,
+  so the run merges nothing until it is corrected. The closing count
+  (`N problem(s)`) is not one of these.
 - **Neither:** nothing to report. A profile that names every row is
   current as of the skill version being read.
