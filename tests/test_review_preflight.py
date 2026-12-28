@@ -1513,6 +1513,75 @@ class TestReviewPreflight(cli_contract.ReportContract,
             self.assertIn("review-preflight: security leads (5):", out_h)
             self.assertIn("review-preflight: silent-failure leads (3):", out_h)
 
+    def _silent(self, name, text, before=None):
+        """The (kind, snippet) of each silent-failure lead when TEXT is added
+        in NAME, as a new file and as a change."""
+        root = self._repo()
+        if before is None:
+            write(root / name, text)
+            found = rp.run("HEAD", root=root)[0]["silent_failures"]
+            git(root, "add", "-A")
+            self.assertEqual(rp.run("HEAD", root=root)[0]["silent_failures"], found)
+        else:
+            write(root / name, before)
+            git(root, "add", "-A")
+            git(root, "commit", "-m", "before")
+            write(root / name, text)
+            found = rp.run("HEAD", root=root)[0]["silent_failures"]
+        return [(lead["kind"], lead["snippet"]) for lead in found]
+
+    def test_an_error_dropped_over_more_than_one_line_is_a_lead(self):
+        block, passed, promise, rescue = "empty catch block", "except: pass", "empty promise catch", "rescue of any error into nothing"
+        for name, text, found in (
+                ("a.py", "try:\n    f()\nexcept Exception:\n    pass\n", (passed, "except Exception:")),
+                ("a.py", "try:\r\n    f()\r\nexcept Exception:\r\n    pass\r\n", (passed, "except Exception:")),
+                ("a.py", "except BaseException as err:  # noqa\n\n    pass  # fine\n", (passed, "except BaseException as err:  # noqa")),
+                ("a.py", "except Exception as err: pass\n", (passed, "except Exception as err: pass")),
+                ("a.py", "except Exception:\n    ...\n", (passed, "except Exception:")),
+                ("a.py", "with contextlib.suppress(Exception):\n    f()\n", (passed, "with contextlib.suppress(Exception):")),
+                ("a.py", "except FileNotFoundError:\n    pass\n", None),
+                ("a.py", "except Exception:\n    # The cache is optional.\n    pass\n", None),
+                ("a.py", "except Exception:\n    passed = False\n", None),
+                ("a.py", "except Exception:\n    log.exception('x')\n", None),
+                ("A.java", "} catch (IOException e) {\n}\n", (block, "} catch (IOException e) {")),
+                ("a.cs", "    catch (Exception)\n    {\n    }\n", (block, "catch (Exception)")),
+                ("a.cs", "    catch\n    {\n    }\n", (block, "catch")),
+                ("a.php", "} catch (\\Exception $e) {\n\n}\n", (block, "} catch (\\Exception $e) {")),
+                ("a.ts", "} catch {\n  // Not there yet.\n}\n", None),
+                ("a.ts", "} catch (err) {\n  report(err);\n}\n", None),
+                ("a.ts", "send().catch(() => {});\n", (promise, "send().catch(() => {});")),
+                ("a.js", "send().catch(function (err) {\n});\n", (promise, "send().catch(function (err) {")),
+                ("a.ts", "send().catch((_err: unknown) => {})\n", (promise, "send().catch((_err: unknown) => {})")),
+                ("a.ts", "send().catch(() => ({}));\n", None),
+                ("a.rb", "name = user.name rescue nil\n", (rescue, "name = user.name rescue nil")),
+                ("a.rb", "rescue => e\nend\n", (rescue, "rescue => e")),
+                ("a.rb", "rescue StandardError\n  nil\nend\n", (rescue, "rescue StandardError")),
+                ("a.rb", "rescue NotFound\nend\n", None),
+                ("a.rb", "rescue => e\n  log(e)\nend\n", None),
+                ("a.txt", "except Exception:\n    pass\n", None)):
+            with self.subTest(name=name, text=text):
+                self.assertEqual(self._silent(name, text), [found] if found else [])
+
+    def test_a_silent_failure_needs_lines_that_are_next_to_each_other(self):
+        rest = "".join(f"    x{n}()\n" for n in range(5))
+        self.assertEqual(self._silent(
+            "A.java", "} catch (B e) {\n" + rest + "}\n", "} catch (A e) {\n" + rest + "  }\n"), [])
+        self.assertEqual(self._silent("a.py", "except Exception:\n" + rest + "pass\n", "except A:\n" + rest + "x\n"), [])
+        self.assertEqual(self._silent("a.py", "except:\n" + rest + "pass\n", "except A:\n" + rest + "x\n"), [("bare except:", "except:")])
+        # Only the rest of the block is new.
+        self.assertEqual(self._silent("a.py", "except Exception:\n    pass\n", "except Exception:\n    log()\n"), [])
+
+    def test_a_silent_failure_in_a_test_of_any_stack_is_no_lead(self):
+        for name in ("src/test/java/ATest.java", "tests/helper.py", "spec/a_spec.rb", "cypress/a.cy.ts", "ATests.cs", "a/__tests__/b.js"):
+            with self.subTest(name=name):
+                self.assertEqual(self._silent(name, "} catch (E e) {}\neval(x)\n"), [])
+
+    def test_leads_are_found_in_linear_time(self):
+        for line in ("catch" + " " * 100_000, "catch(" * 20_000, ".catch(" * 20_000, "catch\n" * 20_000, "except Exception:" + "\n" * 100_000,
+                     "rescue" + "\n" * 100_000, ".catch((" + "a" * 100_000, ".catch(" + " " * 100_000):
+            with self.subTest(line=line[:20]), linear_time.quick(2):
+                self.assertEqual(self._silent("a.py", line), [])
+
     def test_usage_error(self):
         for argv in ([], ["--unknown"], ["main", "--bogus"], ["main", "--root"],
                      ["main", "--root", ".", "--root", "."], ["main", "--run-dir"]):

@@ -145,10 +145,21 @@ _SECURITY_HAZARDS = (
     (re.compile(r"\bverify\s*=\s*False\b"), "TLS verification disabled (verify=False)"),
 )
 _EVAL_EXEC_RE = re.compile(r"(?<![.\w])(?:eval|exec)\s*\(")
-_SILENT_EXCEPT_PASS_RE = re.compile(r"^\s*except(?:\s+Exception)?\s*:\s*pass\b")
+_SILENT_EXCEPT_PASS_RE = re.compile(r"^\s*except\s*:\s*pass\b")
 _BARE_EXCEPT_RE = re.compile(r"^\s*except\s*:\s*(?:#.*)?$")
 _PASS_ONLY_RE = re.compile(r"^\s*pass\s*(?:#.*)?$")
-_EMPTY_JS_CATCH_RE = re.compile(r"\bcatch\s*(?:\([^)]*\))?\s*\{\s*\}")
+_GAP = r"\s{0,200}"
+# Ways to drop any error, searched in added lines that follow each other. A
+# comment inside says why, so such a block is not one of them.
+_SILENT_BLOCKS = (
+    (re.compile(rf"^[ \t]*except[ \t]+(?:Base)?Exception(?:[ \t]+as[ \t]+\w+)?[ \t]*:(?:[ \t]*#[^\n]*)?{_GAP}(?:pass\b|\.\.\.)"
+                r"|^.*\bsuppress\((?:Base)?Exception\)", re.M), "except: pass", ("py", "pyi", "pyx")),
+    (re.compile(rf"(?<!\.)\bcatch\b{_GAP}(?:\([^()\n]{{0,300}}\){_GAP})?\{{{_GAP}\}}"), "empty catch block", None),
+    (re.compile(rf"\.catch\({_GAP}(?:async\b{_GAP})?(?:function\b[ \w]{{0,80}})?(?:\([^()\n]{{0,200}}\)|\w{{1,80}}){_GAP}(?:=>{_GAP})?"
+                rf"\{{{_GAP}\}}{_GAP}\)"), "empty promise catch", None),
+    (re.compile(rf"\brescue[ \t]+nil\b|^[ \t]*rescue(?:[ \t]+(?:StandardError|Exception))?(?:[ \t]*=>[ \t]*\w+)?[ \t]*\n{_GAP}(?:nil{_GAP})?end\b", re.M),
+     "rescue of any error into nothing", ("rb", "rake")),
+)
 
 
 def _shown(text):
@@ -385,19 +396,20 @@ def _header_path(field):
 
 
 def _scan_diff(diff_text, sign):
-    """Yield (current_file, line_text) for each hunk line starting with sign ("+" or "-").
+    """Yield (current_file, line_text, hunk number) for each hunk line starting with sign ("+" or "-").
 
     Headers are read only outside hunks, so a content line that looks like
     one (`++ b/x` added) stays content."""
-    cur, in_hunk, header = None, False, sign * 3 + " "
+    cur, in_hunk, header, hunk = None, False, sign * 3 + " ", 0
     for line in diff_text.split("\n"):
         if line.startswith("diff --git "):
             cur, in_hunk = None, False
         elif line.startswith("@@ "):
             in_hunk = True
+            hunk += 1
         elif in_hunk:
             if line.startswith(sign):
-                yield cur, line[1:]
+                yield cur, line[1:], hunk
         elif line.startswith(header):
             cur = _header_path(line[4:])
 
@@ -516,8 +528,10 @@ def _skips_a_test(path, line):
 
 
 def _iter_added_lines(root, diff_text, untracked, unread):
-    """Yield (file_path, line_text) across tracked diff additions and
-    untracked text files. Why one was not read is added to UNREAD."""
+    """Yield (file_path, line_text, hunk number) across tracked diff
+    additions and untracked text files, whose number is 0: the lines of one
+    number in a file follow each other. Why one was not read is added to
+    UNREAD."""
     yield from _scan_diff(diff_text, "+")
     for rel in untracked:
         p = Path(root) / rel
@@ -531,7 +545,7 @@ def _iter_added_lines(root, diff_text, untracked, unread):
         if text is None:
             continue
         for line in text.split("\n"):  # as _scan_diff splits a diff
-            yield rel, line
+            yield rel, line, 0
 
 
 def _bare(line):
@@ -543,7 +557,7 @@ def _dropped_signals(root, diff_text, ui_set, include_worktree, unread, raw):
     file taken out of git may still be on disk, as it was: there, the line
     must be gone from the file. Why one was not compared is added to UNREAD."""
     found = []
-    for fpath, text in _scan_diff(diff_text, "-") if ui_set else ():
+    for fpath, text, _ in _scan_diff(diff_text, "-") if ui_set else ():
         low = text.lower()
         dropped = next((sig for sig in _INTERFACE_DROPPED if sig in low), None)
         if fpath in ui_set and dropped:
@@ -690,6 +704,7 @@ def run(base, head="HEAD", root=".", run_dir=None, committed_only=False, git=Non
     silent_failures = []
     seen_silent_leads = set()
     pending_bare_except = None
+    lead_blocks = {}
     lean_lines = {}
 
     def _add_lead(target, seen, fpath, kind, snippet):
@@ -709,7 +724,7 @@ def run(base, head="HEAD", root=".", run_dir=None, committed_only=False, git=Non
     for fpath, text in hidden:
         _scan_secrets(fpath, text)
 
-    for fpath, text in _iter_added_lines(root, full_diff, untracked, unread):
+    for fpath, text, hunk in _iter_added_lines(root, full_diff, untracked, unread):
         if fpath and _skips_a_test(fpath, text):
             problems.append(f"{LABEL}: broken-verification gap in {fpath}: {_shown(text)}")
         if fpath and not fpath.endswith(".md") and "lean:" in text.lower():
@@ -719,18 +734,20 @@ def run(base, head="HEAD", root=".", run_dir=None, committed_only=False, git=Non
             low_path = fpath.lower()
             is_lead_source = (
                 not _TEST_FILE.search(fpath)
+                and not spec_lint.CODE_TEST_PATH.search(fpath)
                 and not low_path.endswith(_SOURCE_SKIP_EXTS)
             )
             if is_lead_source:
                 stripped = text.strip()
-                if pending_bare_except is not None and pending_bare_except[0] == fpath:
+                lead_blocks.setdefault((fpath, hunk), []).append(text)
+                if pending_bare_except is not None and pending_bare_except[0] == (fpath, hunk):
                     if _PASS_ONLY_RE.match(text):
                         _add_lead(silent_failures, seen_silent_leads, fpath, "bare except: pass", pending_bare_except[1])
                     else:
                         _add_lead(silent_failures, seen_silent_leads, fpath, "bare except:", pending_bare_except[1])
                     pending_bare_except = None
                 elif pending_bare_except is not None:
-                    _add_lead(silent_failures, seen_silent_leads, pending_bare_except[0], "bare except:", pending_bare_except[1])
+                    _add_lead(silent_failures, seen_silent_leads, pending_bare_except[0][0], "bare except:", pending_bare_except[1])
                     pending_bare_except = None
                 for pat, kind in _SECURITY_HAZARDS:
                     if pat.search(text):
@@ -740,9 +757,7 @@ def run(base, head="HEAD", root=".", run_dir=None, committed_only=False, git=Non
                 if _SILENT_EXCEPT_PASS_RE.match(text):
                     _add_lead(silent_failures, seen_silent_leads, fpath, "except: pass", stripped)
                 elif _BARE_EXCEPT_RE.match(text):
-                    pending_bare_except = (fpath, stripped)
-                elif _EMPTY_JS_CATCH_RE.search(text):
-                    _add_lead(silent_failures, seen_silent_leads, fpath, "empty catch block", stripped)
+                    pending_bare_except = ((fpath, hunk), stripped)
         if fpath in ui_set and _INTERFACE_ADDED_BAD.search(text):
             problems.append(f"{LABEL}: interface anti-pattern added in {fpath}: {_shown(text)}")
         if fpath in mig_set:
@@ -754,7 +769,14 @@ def run(base, head="HEAD", root=".", run_dir=None, committed_only=False, git=Non
             if _DELETE_NO_WHERE.search(text):
                 problems.append(f"{LABEL}: migration hazard in {fpath}: DELETE FROM without WHERE")
     if pending_bare_except is not None:
-        _add_lead(silent_failures, seen_silent_leads, pending_bare_except[0], "bare except:", pending_bare_except[1])
+        _add_lead(silent_failures, seen_silent_leads, pending_bare_except[0][0], "bare except:", pending_bare_except[1])
+    for (fpath, _), lines in lead_blocks.items():
+        block = "\n".join(lines)
+        for pat, kind, exts in _SILENT_BLOCKS:
+            found = pat.search(block) if exts is None or fpath.lower().rpartition(".")[2] in exts else None
+            if found:
+                at = block.rfind("\n", 0, found.start()) + 1
+                _add_lead(silent_failures, seen_silent_leads, fpath, kind, block[at:].split("\n", 1)[0])
 
     problems.extend(_check_lean_markers(
         root, head, include_worktree, untracked, lean_lines, git))
