@@ -42,15 +42,21 @@ _MOVES = re.compile(r"@keyframes\b|\btransition\s*:(?!\s*(?:none|0m?s?)(?:\s+0m?
 # A whole <style> tag. A `>` in a quoted value, an arrow function or a
 # template tag does not end it.
 _STRING = r'''"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|`(?:[^`\\]|\\.)*`'''
-_BRACED = r"\{(?!%)(?:[^{}\"'`]|" + _STRING + r"|\{(?:[^{}\"'`]|" + _STRING + r"|\{[^{}]*\})*\})*\}"
+_BRACED = r"\{[^{}\"'`]*\}"
+for _ in range(4):  # braces in braces
+    _BRACED = r"\{(?:[^{}\"'`]|" + _STRING + "|" + _BRACED + r")*\}"
 _STYLE_TAG = re.compile(
-    rf"<style(?![\w-])(?:<%[^%]*%>|<\?[^?]*\?>|\{{%[^%]*%\}}|{_BRACED}|{_STRING}|=>|[^<>{{}}\"'`])*>", re.IGNORECASE | re.DOTALL)
+    rf"<style(?![\w-])(?:<%[^%]*%>|<\?[^?]*\?>|\{{%[^%]*%\}}|(?!\{{%){_BRACED}|{_STRING}|=>|[^<>{{}}\"'`])*>", re.IGNORECASE | re.DOTALL)
 _STYLE_OPEN = re.compile(r"<style(?![\w-])", re.IGNORECASE)
 _STYLE_CLOSED = re.compile(r"(?<!/)(?:=[^\s\"'{}<>=]*)?/>\Z")
 # A page's script or prose may name a <style>, so the next one ends it too.
 _STYLE_END = re.compile(r"</style\s*>|</script\s*>|<style(?![\w-])|\Z", re.IGNORECASE)
 _JS_ESCAPE = re.compile(r"\\(.)")
-_JS_STRING = re.compile(rf"({_STRING})|/\*.*?\*/", re.DOTALL)
+# A template literal may hold others in its `${...}`. A string that is compared
+# with, a key and a comment are no text of the page's.
+_TEMPLATE = (r"`(?:[^`\\$]|\\.|\$(?!\{)|\$" + _BRACED + ")*`")
+_JS_STRING = re.compile(
+    rf"""[=!]=\s*(?:{_STRING})|["']__html["']|({_TEMPLATE}|{_STRING})|/\*.*?\*/|(?<![:\w])//[^\n]*""", re.DOTALL)
 _CSS_ASIDE = re.compile(
     r"""("(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|\burl\([^()"'\n]*\))|/\*.*?(?:\*/|\Z)|(?:(?<=[\s;{}])|\A)//[^\n]*""", re.DOTALL)
 _NOT = re.compile(r"(?<!\\):not\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)", re.IGNORECASE)
@@ -186,15 +192,8 @@ def _clips_text(body):
 
 
 def _strings(text, start, end):
-    """The spans of what stands in the JS strings of TEXT[start:end]. A template
-    literal can hold others, so from the first one all is read as one."""
-    spans = []
-    for m in _JS_STRING.finditer(text, start, end):
-        if m[1] and m[1][0] == "`":
-            return spans + [(m.start() + 1, text.rfind("`", m.end() - 1, end))]
-        if m[1]:
-            spans.append((m.start() + 1, m.end() - 1))
-    return spans
+    """The spans of what stands in the JS strings of TEXT[start:end]."""
+    return [(m.start(1) + 1, m.end(1) - 1) for m in _JS_STRING.finditer(text, start, end) if m[1]]
 
 
 def _css_of(text):
@@ -208,7 +207,7 @@ def _css_of(text):
         at = tag.end() if tag else text.find(">", start) + 1
         if not at:
             break
-        given = re.compile(r"\b(?:dangerouslySetInnerHTML\s*=\s*\{\{\s*[\"']?__html\b[\"']?|children\s*=|set:html\s*=)").search(text, start, at)
+        given = re.compile(r"\b(?:dangerouslySetInnerHTML\s*[=:]|children\s*=|set:html\s*=)").search(text, start, at)
         spans = _strings(text, given.end(), at) if given else []
         closed = _STYLE_CLOSED.search(text[max(start, at - 200):at])
         if not closed or closed[0] != "/>":

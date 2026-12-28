@@ -327,7 +327,12 @@ class TestUiAudit(unittest.TestCase):
                      "useRef<Script>(null)\n<style>%s</style><script></script>", '<p title="<script>">x</p><style>%s</style><script></script>',
                      "// the <style> tag\n<style>%s</style>", "<style onLoad={() => go()} dangerouslySetInnerHTML={{__html: '%s'}}/>",
                      '<style>{dark && "%s"}</style>', '<style>{dark ? "%s" : ""}</style>', "<style>{[\n'%s'].join('')}</style>",
-                     "<style>{/* it's */ '%s'}</style>", "<style media=a/>%s</style>", "<style-guide>it's { </style-guide><style>%s</style>", "<style nonce={a > b ? {c: '}'} : 2}>%s</style>",
+                     "<style>{/* it's */ '%s'}</style>", "<style media=a/>%s</style>", "<style>{`i{x:y}` + '%s'}</style>", "<style>{`i{x:y}`}{\"%s\"}</style>",
+                     "<style>{dark ? `i{x:y}` : '%s'}</style>", "<style>{'i{x:y}' + `%s` + 'i{x:y}'}</style>", "<style>{`i{x:y}` + '%s' + `i{x:y}`}</style>",
+                     "<style dangerouslySetInnerHTML={{__html: `i{x:y}` + '%s'}} />", "<style dangerouslySetInnerHTML={markup(`%s`)} />",
+                     "<style dangerouslySetInnerHTML={a ? {__html: `%s`} : undefined} />", "<style {...{dangerouslySetInnerHTML: {__html: '%s'}}} />",
+                     "<style>{t === 'dark' ? `%s` : ``}</style>", "<style>{`${a ? '}' : `i{${b}}`}%s`}</style>", "<style>{// it's\n`%s`}</style>",
+                     "<script>a = '<style>.q{'</script><style>%s</style>", "<p>a <style> { tag</p><style>%s</style>", "<style-guide>it's { </style-guide><style>%s</style>", "<style nonce={a > b ? {c: '}'} : 2}>%s</style>",
                      "<style>{/* c */}{'%s'}</style>", "<style>{/* c */}%s</style>", "<style>{'i{x:y}\\n%s'}</style>",
                      "<style>{'i{content:\\'}\\'}%s'}</style>", "<style set:html={`%s`}></style>",
                      "<style>{`${a ? `i{}` : ''}%s`}</style>", "<style>{% block a %}%s{% endblock %}</style>".replace("{% ", "{%% ").replace(" %}", " %%}"), "<style title=it's>%s</style>", "<style {%% if a < 1 %%}>%s</style>"):
@@ -344,7 +349,7 @@ class TestUiAudit(unittest.TestCase):
     def test_a_hostile_stylesheet_is_read_quickly(self):
         for text in ("a{overflow:hidden;height:" + "1" * 50000, "a{" * 20000, "&:hover{" * 20000 + "}" * 20000, "a /*" * 20000,
                      "url(" * 20000, "&&{" * 20000 + "}" * 20000, "a:hover," * 20000 + "{}", "<style " * 20000, "<style <%" * 20000, "<style `" * 20001, "<script " * 20000, "<script>" * 20000, "<style>" * 20000,
-                     "<style =>" * 20000, "<style {" + "{}" * 20000, "<style " + "{" * 20000, "<style" + " {% %}" * 20000, "<style>{'" * 20000, "<style a=" * 20000):
+                     "<style =>" * 20000, "<style {" + "{}" * 20000, "<style " + "{" * 20000, "<style" + " {% %}" * 20000, "<style>{'" * 20000, "<style>{" + "`${" * 20000, "<style>{" + "`${`" * 20000, "<style>{" + "`" * 20001, "<style a=" * 20000):
             for name in ("a.scss", "a.html"):
                 start = time.monotonic()
                 self.css(text, name)
