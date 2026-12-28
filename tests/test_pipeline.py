@@ -181,6 +181,45 @@ class TestAssumptions(unittest.TestCase):
                     self.assertEqual(protocol.frontmatter_list(text, "assumptions"), items)
         self.assertEqual(protocol.frontmatter_list("no block\nassumptions: x\n", "assumptions"), [])
 
+    def test_nothing_written_is_dropped(self):
+        for written, items in (
+                # Valid YAML.
+                ("assumptions:\n  # from the brief\n    - a\n    - b\n", ["a", "b"]),
+                ("assumptions:\n  # one\n  - \"a\"\n", ["a"]),
+                ('assumptions: [\n  "a, x", # note\n  "b"\n]\n', ["a, x", "b"]),
+                ('assumptions: [\n  # note, too\n  a #4,\n  b]\n', ["a #4", "b"]),
+                ("assumptions:\n  [a, b]\n", ["a", "b"]),
+                ("assumptions: |\n  # one\n  use C # not D\n", ["# one", "use C # not D"]),
+                ("assumptions: >\n  use C # not D\n  \"x\"\n", ['use C # not D "x"']),
+                ('assumptions:\n  - "a\n    # b"\n  - c\n', ["a # b", "c"]),
+                ("assumptions:\n  - 'a' and 'b'\n", ["'a' and 'b'"]),
+                ("assumptions : a\n", ["a"]),
+                ("assumptions:\n  - 'it''s a\n    # b'\n", ["it's a # b"]),
+                ("assumptions:\n  - >\n    a\n    b\n  - |\n    c\n", ["a b", "c"]),
+                ("assumptions:\n  - a # why\n    more\n  - b\n", ["a more", "b"]),
+                ("assumptions:\n  #todo\n  - a\n  - b\n", ["#todo", "a", "b"]),
+                ("assumptions: see\n  below\n  - a\n", ["see below", "a"]),
+                ("assumptions:\n  # note\n  [a, b]\n", ["a", "b"]),
+                ("assumptions:\n  - >\n    a\n    # b\n", ["a # b"]),
+                # Not valid YAML, but plain what was meant.
+                ("assumptions: [a,\n  b]\n  - c\n  - d\n", ["a", "b", "c", "d"]),
+                ("assumptions: []\nassumptions: [a]\n", ["a"]),
+                ("assumptions: [a]\nrun: x\nassumptions:\n  - b\n", ["a", "b"]),
+                ("assumptions: [P1] users have accounts\n", ["[P1] users have accounts"]),
+                ("assumptions: []\n- a\n", ["a"]),
+                ("assumptions: see below\n  - a\n  - b\n", ["see below", "a", "b"]),
+                ("assumptions:\n  -a\n  -\tb\n", ["a", "b"]),
+                ("assumptions:\n* a\n* b\n", ["a", "b"]),
+                ("assumptions:\n1. a\n2. b\n", ["a", "b"]),
+                ("assumptions:\n  - a long\nwrapped line\n  - b\n", ["a long wrapped line", "b"]),
+                ("assumptions:\n\t- a\n    - b\n", ["a", "b"]),
+                ('assumptions:\n  - "a\n  - b\n', ['"a - b']),
+                ("assumptions: [a, b\n", ["a", "b"]),
+                ("assumptions: null\n", []), ("assumptions: None.\n", []), ("assumptions:\n  - n/a\n", [])):
+            with self.subTest(written=written):
+                text = f"---\nstage: prd\n{written}date: 2026-12-20\n---\n"
+                self.assertEqual(protocol.frontmatter_list(text, "assumptions"), items)
+
     def test_the_command_lists_each_one(self):
         with tempfile.TemporaryDirectory() as tmp:
             write(Path(tmp) / "docs/features/f/prd.md", "---\nassumptions:\n  - a\n  - b\n---\n")
