@@ -7,6 +7,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -896,8 +897,9 @@ class TestReviewPreflight(cli_contract.ReportContract,
         ("GitHub token", "ghs_" + MIXED[:36]), ("GitHub token", "ghu_" + MIXED[:36]), ("GitHub token", "ghr_" + MIXED[:36]),
         ("GitHub token", "ghs_" + "123456_ey" + "JhbGciOiJSUzI1NiJ9.ey" + "JpYXQiOjE3MH0.c2ln-bmF0dXJl_x"),
         ("GitLab token", "glpat-" + "a1B2-c3D4_e5F6g7H8i9"), ("GitLab token", "glpat-" + MIXED[:27] + ".01.0z1abcdef"),
+        ("GitHub token", "gho_" + MIXED[:36]), ("private key block", "-----BEGIN " + "PGP PRIVATE KEY-----"),
         ("npm token", "npm_" + MIXED[:36]), ("PyPI token", "pypi-" + "AgEIcHlwaS5vcmc" + MIXED + MIXED),
-        ("OpenAI project API key", "sk-svcacct-" + MIXED), ("OpenAI project API key", "sk-admin-" + MIXED),
+        ("OpenAI service or admin key", "sk-svcacct-" + MIXED), ("OpenAI service or admin key", "sk-admin-" + MIXED),
         ("Hugging Face token", "hf_" + "abcdefghijklmnopqrstuvwxyzABCDEFGH"),
         ("SendGrid API key", "SG." + MIXED[:22] + "." + MIXED + "u1V"),
         ("DigitalOcean token", "dop_v1_" + HEX), ("Databricks token", "dapi" + HEX[:32]),
@@ -921,10 +923,45 @@ class TestReviewPreflight(cli_contract.ReportContract,
         self.assertEqual(self.secrets_in(lines), [[]] * len(lines))
         self.assertEqual(self.secrets_in(["A=ghp_" + "x" * 36 + " B=ghp_" + self.MIXED[:36]]), [["GitHub token"]])
 
+    def test_a_placeholder_ends_in_eight_equal_characters(self):
+        lines = ["KEY=ghp_" + self.MIXED[:36 - n] + "z" * n for n in (4, 7, 8)]
+        self.assertEqual(self.secrets_in(lines), [["GitHub token"], ["GitHub token"], []])
+
+    def test_one_kind_in_a_file_is_one_problem(self):
+        self.assertEqual(self.secrets_in(["A = 1\nB = 'gho_" + self.MIXED[:36] + "'\nC = 'ghp_" + self.MIXED[:36] + "'"]),
+                         [["GitHub token"]])
+
+    def test_no_other_line_shows_a_secret(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            init_repo(root)
+            write(root / "a.txt", "base\n")
+            git(root, "add", ".")
+            git(root, "commit", "-m", "base")
+            tokens = [token for _, token in self.TOKENS] + ["eyJ" + "a1" * 1500 + ".eyJ" + "b2" * 1500 + "." + "c3" * 60]
+            for n, token in enumerate(tokens):
+                write(root / f"src/a{n}.js", f'eval("{token}")\ntry {{ f("{token}") }} catch (e) {{}}\n// lea' f'n: skip {token}\n')
+                write(root / f"tests/b{n}.test.js", "it.sk" f"ip('{token}')\n")
+                write(root / f"web/c{n}.css", f"a {{ outline: none; /* {token} */ }}\n")
+            for args in ([], ["--json"]):
+                _, out = cli_contract.capture(rp.main, ["main", "HEAD", "--root", str(root), *args])
+                for said in ("eval/exec", "empty catch", "broken-verification", "anti-pattern", "lacks trigger", "[GitHub token]"):
+                    self.assertIn(said, out)
+                for token in tokens:
+                    self.assertNotIn(token[:30] if len(token) > 30 else token, out)
+
+    def test_hostile_lines_are_read_quickly(self):
+        for text in ("ghs_1_eyJa-", "ghs_1_eyJaaaaaaaaaa.a", "glpat-", "sk-admin-", "sk-", "a", "SG.", "xapp-1-A-1"):
+            with self.subTest(text):
+                start = time.monotonic()
+                rp._shown(text * (200000 // len(text)))
+                self.assertLess(time.monotonic() - start, 5)
+
     def test_names_that_only_look_like_tokens(self):
         lines = ["npm_config_registry_and_a_long_variable_name", "npm_lifecycle_event", "hf_hub_download(repo_id)",
                  "dapi_" + self.HEX, "SG.Foo.bar", "ghs_token", "glpat-short", "my_ghs_" + self.MIXED[:36],
-                 "sk-admin-panel", "https://hooks.slack.com/services", "BEGIN PRIVATE KEY"]
+                 "sk-admin-panel", "sk-admin-dashboard-sidebar-toggle", "glpat-your-personal-access-token",
+                 "glpat-xxxx-xxxx-xxxx-xxxx-xxxx", "https://hooks.slack.com/services", "BEGIN PRIVATE KEY"]
         self.assertEqual(self.secrets_in(lines), [[]] * len(lines))
 
     def test_secret_detection_openai_google_stripe_jwt_no_echo(self):
