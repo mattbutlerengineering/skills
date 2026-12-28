@@ -117,6 +117,10 @@ _LABEL_OPEN = re.compile(r"<(button|a|h[1-6])(?=[\s/>])", re.IGNORECASE)
 # later in a line may be in a string (`'GET /*'`, or `${base}/*`).
 _COMMENT_RE = re.compile(r"<!--.*?-->|(^|[{;]|\}(?=\s))(?:[ \t]*/\*.*?\*/)+|^[ \t]*//[^\n]*", re.DOTALL | re.MULTILINE)
 _JSON_STRING = re.compile(r'''"(?:[^"\\]|\\.)*"(\s*:)?''')
+# Some loaders take comments and a comma before a closing bracket. Strings come
+# first in both, so what looks like one inside them stays.
+_JSON_COMMENT = re.compile(r'''"(?:[^"\\\n]|\\.)*"?|//[^\r\n]*|/\*.*?(?:\*/|\Z)''', re.DOTALL)
+_JSON_COMMA = re.compile(r'''"(?:[^"\\\n]|\\.)*"?|[{\[:,]\s*,|,(?=\s*[}\]])''', re.DOTALL)
 _STRINGS_ENTRY = re.compile(r'''(?:^|(?<=;))[ \t]*(?:"((?:\\.|[^"\\])*)"|([\w.-]+))\s*=\s*"((?:\\.|[^"\\])*)"\s*;''', re.M)
 _PO_LINE = re.compile(r'''(?:(msgid|msgid_plural|msgstr|msgctxt)(?:\[\d+\])?\s+)?"((?:\\.|[^"\\])*)"\s*$''')
 _FTL_LINE = re.compile(r"(-?[A-Za-z][\w-]*)\s*=\s*(.*)|\s+(?:\.([\w-]+)\s*=\s*|\*?\[[^\]]*\]\s*)?(.*)")
@@ -537,10 +541,31 @@ def _unescape(value):
     return shown.encode("utf-16", "surrogatepass").decode("utf-16", "replace").strip()
 
 
-def _json_catalogue(text, is_arb):
+def _without_json_extras(text):
+    """TEXT with its comments and trailing commas as blanks, on the same lines."""
+    def blank(m):
+        # Not a string, a comment that never ends, or a comma after nothing.
+        extra = m[0] == "," or m[0].startswith("//") or (m[0].startswith("/*") and m[0].endswith("*/", 2))
+        return re.sub(r"\S", " ", m[0]) if extra else m[0]
+
+    for extra in (_JSON_COMMENT, _JSON_COMMA):
+        text = extra.sub(blank, text)
+    return text
+
+
+def _json_catalogue(text, is_arb, rel, unread):
+    # parse_int: no number is needed, and int() refuses a very long one.
+    if not text.strip():
+        return
     try:
-        found = _flatten_json_strings(json.loads(text, object_pairs_hook=_Pairs))
-    except (ValueError, RecursionError):
+        try:
+            found = json.loads(text, object_pairs_hook=_Pairs, parse_int=len)
+        except ValueError:
+            text = _without_json_extras(text)
+            found = json.loads(text, object_pairs_hook=_Pairs, parse_int=len)
+        found = _flatten_json_strings(found)
+    except (ValueError, RecursionError) as err:
+        unread.append(f"{rel} cannot be parsed as JSON: {err}")
         return
     # The strings that are not keys, in the same order as FOUND.
     values = (m for m in _JSON_STRING.finditer(text) if not m[1])
@@ -595,10 +620,11 @@ def _ftl_catalogue(text):
             yield lineno, key, value
 
 
-def _catalogue(suffix, text, rel):
-    """(line, key, text) for each message in the i18n catalogue at REL."""
+def _catalogue(suffix, text, rel, unread):
+    """(line, key, text) for each message in the i18n catalogue at REL. JSON
+    that does not parse is a problem in UNREAD."""
     if suffix in (".json", ".arb"):
-        return _json_catalogue(text, suffix == ".arb")
+        return _json_catalogue(text, suffix == ".arb", rel, unread)
     if suffix in (".po", ".pot"):
         return _po_catalogue(text, rel)
     if suffix == ".ftl":
@@ -626,7 +652,7 @@ def scan_writing(root, paths, glossary_path=None, unread=None):
         if not text:
             continue
         if suffix in _I18N_SUFFIXES:
-            for line, key, val in _catalogue(suffix, text.removeprefix("\ufeff"), rel):
+            for line, key, val in _catalogue(suffix, text.removeprefix("\ufeff"), rel, unread):
                 inventory.append({"file": rel, "line": line, "kind": "i18n", "key": key, "text": val})
         else:
             text = _without_comments(text)

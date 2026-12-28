@@ -265,6 +265,48 @@ class TestUiAudit(unittest.TestCase):
             self.assertEqual(self.catalogue(
                 "locales/en.json", "[" * depth + "]" * depth), [])
 
+    def test_a_json_catalogue_may_hold_comments_and_trailing_commas(self):
+        text = ('// the "start" page\n{\n "a": "One", // "x": "no"\n /* "b": "no",\n */ "url": "http://x/*", \n'
+                ' "c": ["Two", ",]", ],\n "d": "a \\"// b", /* x */\n}\n')
+        for name in ("locales/en.json", "app_en.arb"):
+            self.assertEqual(self.catalogue(name, text), [
+                (3, "a", "One"), (5, "url", "http://x/*"), (6, "c.0", "Two"), (6, "c.1", ",]"), (7, "d", 'a "// b')])
+
+    def test_a_trailing_comma_may_follow_any_value(self):
+        for value in ("1", "true", '{"b": 2}', "[3]", '"\\n // c"', '"\\" ,]"', "null ", "null // x\r", "9" * 5000):
+            with self.subTest(value[:12]), tempfile.TemporaryDirectory() as tmp:
+                write(Path(tmp) / "locales/en.json", '{"a": "One", "v": [' + value + ',],\n"z": "Two"}')
+                code, unread, out = self.audit("writing", tmp)
+                self.assertEqual((code, unread), (0, []), out)
+                self.assertIn(f"{3 if value[0] == chr(34) else 2} string(s)", out)
+
+    def test_a_broken_json_catalogue_is_a_problem(self):
+        good = '{"a": "One"}'
+        for bad in ('<<<<<<< HEAD\n{"a": "One"}\n', '{"a": "One" "b": "Two"}', '{"a": "One"', "{'a': 'One'}", '{"a": "One"} x', "[" * 9000, '{,}', '{ ,}', '[ , ]', '["One",,]', '["One", // x\n , ]', '{"a": /* "One"}', '{"a": "One"} /* x', '{"a": "One"} /*/'):
+            for name in ("locales/en.json", "app_en.arb"):
+                with self.subTest(bad=bad[:20], name=name), tempfile.TemporaryDirectory() as tmp:
+                    write(Path(tmp) / "locales/fr.json", good)
+                    write(Path(tmp) / name, bad)
+                    code, unread, out = self.audit("writing", tmp)
+                    self.assertEqual((code, unread), (1, [f"{name} cannot be parsed as JSON"]), out)
+                    self.assertIn("1 string(s), 1 problem(s)", out)
+                    self.assertRegex(out, r"cannot be parsed as JSON: \w[^\n]{9,}\n")
+
+    def test_json_that_is_no_catalogue_is_not_judged(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for name, text in (("data/a.json", "{"), ("locales/package.json", "{"), ("locales/empty.json", ""), ("locales/blank.json", " \n")):
+                write(Path(tmp) / name, text)
+            self.assertEqual(self.audit("writing", tmp)[:2], (0, []))
+            self.assertEqual(self.audit("polish", tmp)[:2], (0, []))
+
+    def test_a_hostile_catalogue_is_read_quickly(self):
+        for text in ("/*", "//", ",", ", ", '"', '\\"', '{"a": "', "/* */", ",\n"):
+            with self.subTest(text), tempfile.TemporaryDirectory() as tmp:
+                write(Path(tmp) / "locales/en.json", text * 50000)
+                start = time.monotonic()
+                self.assertEqual(self.audit("writing", tmp)[:2], (1, ["locales/en.json cannot be parsed as JSON"]))
+                self.assertLess(time.monotonic() - start, 5)
+
     def test_a_byte_order_mark_hides_no_entry(self):
         for name, text in (("locales/a.json", '{"k": "V"}'),
                            ("a.strings", '"k" = "V";'),
