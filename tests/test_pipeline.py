@@ -202,6 +202,36 @@ class TestNextItemBlockers(unittest.TestCase):
             with self.subTest(under=under):
                 self.assertEqual(self.ready(under), ([], True))
 
+    def test_loose_words_count_only_when_they_name_an_item(self):
+        for under in ("  - Blocked by: A one\n    for its table, which it reads\n", "  - Blocked by default until opted in\n",
+                      "  - Depends on: the config format, mostly\n", "  - Accept: the total depends on: B two\n",
+                      "  - Blocked by: A one\n    ```\n    x, y\n    ```\n", "  ```\n  - Blocked by: B two\n  ```\n"):
+            with self.subTest(under=under):
+                self.assertEqual(self.ready(under), ([], True))
+        self.assertEqual(self.ready("", "- [ ] **C** (blocked by default)"), ([], True))
+        for under in ("  - Blocked by: A one, B\n    two\n", "  - Blocked by: A one\n    for its API, B two\n",
+                      "  - Blocked by: None — B two\n", "  - Blocked by: A one / B two\n"):
+            with self.subTest(under=under):
+                self.assertEqual(self.ready(under)[1], False)
+        for tail in (" [blocked by B two]", " (S, blocked by B two)", " *(blocked by B two)*", " — size:S, blocked by B two"):
+            with self.subTest(tail=tail):
+                self.assertEqual(self.ready("", "- [ ] **C**" + tail), (["B two"], False))
+        self.assertEqual(self.ready("  - Blocked by: Zed\n"), (["Zed"], False))
+
+    def test_ids_at_the_start_of_a_title_can_be_joined(self):
+        for two in ("x", " "):
+            rows = f"- [x] **I1 — read, parse** *(S)*\n- [{two}] **I2 — write** *(blocked by I1)*\n"
+            for tail in (" *(blocked by I1 and I2)*", " — **Blocked by**: I1 and I2", " — blocked by: I1 (first) and I2"):
+                with self.subTest(two=two, tail=tail):
+                    self.assertEqual(self.ready("", "- [ ] **I3 — x**" + tail, rows)[1], two == "x")
+
+    def test_a_title_may_hold_a_parenthetical(self):
+        for title in ("Retry (3x) and back off", "Parser (v2), lexer", "Add (or drop) keys", "Export (CSV)", "Up to 3; more", "_x reads"):
+            for done in ("x", " "):
+                with self.subTest(title=title, done=done):
+                    for clause in (title, f"{title}, Zoo", f"Zoo; {title}", f"`{title}`", f"Zoo and {title}"):
+                        self.assertEqual(self.ready(f"  - Blocked by: {clause}\n", rows=f"- [{done}] **{title}**\n- [x] **Zoo**\n")[1], done == "x")
+
     def test_a_title_with_a_comma_is_one_name(self):
         for done, unmet in (("x", []), (" ", ["Pin it, red first"])):
             rows = f"- [{done}] **WO-0001** Pin it, red first — size:S\n"

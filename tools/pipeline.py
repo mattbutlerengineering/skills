@@ -602,27 +602,45 @@ def in_flight(root, base=None, git=None, gh=None):
 
 
 _CHECKBOX = re.compile(r"^\s*[-*+]\s+\[.\]\s*")
-_ALSO = re.compile(r"[\s*_\"'\]]*(?:and\b|&|\+)[\s*_\"'\[]*")
+_BLOCKED_BEFORE = re.compile(r"\b(?:blocked[ -]by|depends on)\b", re.IGNORECASE)
+_ALSO = re.compile(r"[\s*_\"'\]]*(?:\band\b|&|\+|\s/\s)[\s*]*")
 
 
 def _blocker_done(blocker, keys):
-    """True when the item BLOCKER names is done. KEYS maps an item's lowercased
-    label, title or ID to its done state. An exact name wins, then the longest
-    key BLOCKER starts with, so `Item 10` is never read as `Item 1` nor
-    `API routes` as `API`; a shortened name needs every item it fits done."""
-    name = blocker.replace("`", "").strip().lower()
+    """Whether the item BLOCKER names is done, or None when it names none.
+    KEYS maps an item's lowercased label, title or ID to its done state. An
+    exact name wins, then the longest key BLOCKER starts with, so `Item 10`
+    is never read as `Item 1` nor `API routes` as `API`; a shortened name
+    needs every item it fits done. `A and B` needs both, but `A and its
+    tests` only A."""
+    name = blocker.replace("`", "").strip(" .*").lower()
     if name in keys:
         return keys[name]
     named = [k for k in keys if decompose_grade._resolves(name, k)]
     if named:
         first = max(named, key=len)
-        # `A and B`: B too, when it names an item and is not a reason.
-        rest = _ALSO.match(name[len(first):])
-        rest = name[len(first) + rest.end():] if rest else ""
-        more = rest and any(decompose_grade._resolves(rest, k) for k in keys)
-        return keys[first] and (not more or _blocker_done(rest, keys))
-    fits = [k for k in keys if decompose_grade._resolves(k, name)]
-    return bool(fits) and all(keys[k] for k in fits)
+        done, also = keys[first], _ALSO.match(name, len(first))
+    else:
+        fits = [k for k in keys if name and decompose_grade._resolves(k, name)]
+        if fits:
+            return all(keys[k] for k in fits)
+        also = _ALSO.search(name)
+        done = _blocker_done(name[:also.start()], keys) if also else None
+    if done and also:
+        rest = name[also.end():]
+        more = _blocker_done(rest, keys)
+        if more is None:
+            more = _blocker_done(rest.strip("_\"'[]"), keys)
+        return more is not False
+    return done
+
+
+def _item_names(title, label):
+    """Every way another item may name this one: its bold label or title,
+    whole or as a Blocked by clause reads it."""
+    names = [title, title.split(" — ")[0], label]
+    return dict.fromkeys(n for name in names for n in (
+        name, name.strip(" ."), decompose_grade.clause_text(name)) if n)
 
 
 def next_item(run_dir):
@@ -638,18 +656,14 @@ def next_item(run_dir):
     rows = kp.breakdown_rows(lines)
     items = []
     all_keys = {}
-    comma_names = [name for row in rows for name in (
-        decompose_grade._label({"block": row["block"]}),
-        (kp.row_title(row["text"]) or _CHECKBOX.sub("", row["text"])).split(" — ")[0].strip(" ."))
-        if "," in name]
+    names = []
     for row in rows:
         head = row["block"].splitlines()[0]
         title = kp.row_title(head) or _CHECKBOX.sub("", head).strip()
         label = decompose_grade._label({"block": row["block"]})
-        blockers = decompose_grade.blockers(row["block"], comma_names, restated=True)
         wo = kp.row_work_order(head)
-        if wo in blockers:  # the row names its blocker's ID, not its own
-            wo = None
+        if wo and _BLOCKED_BEFORE.search(head[:head.find(wo)]):
+            wo = None  # the ID of the row's blocker, not its own
         is_done = kp.row_done(head)
         tracker = kp.row_tracker_issue(head)
         entry = {
@@ -659,13 +673,18 @@ def next_item(run_dir):
             "wo": wo,
             "done": is_done,
             "tracker": f"#{tracker}" if tracker else None,
-            "blockers": blockers,
         }
         items.append(entry)
-        for key in (title, title.split(" — ")[0], label, wo, entry["tracker"]):
+        names += _item_names(title, label)
+        for key in (*_item_names(title, label), wo, entry["tracker"]):
             key = (key or "").replace("`", "").strip().lower()
             if key:
                 all_keys[key] = is_done and all_keys.get(key, True)
+    comma_names = {name for name in names if "," in name or ";" in name}
+    for item, row in zip(items, rows):
+        block = "\n".join(text for _, text in kp.unfenced(row["block"].splitlines()))
+        item["blockers"] = decompose_grade.blockers(
+            block, comma_names, lambda name: _blocker_done(name, all_keys) is not None)
     ready = []
     for item in items:
         if item["done"]:
