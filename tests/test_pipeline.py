@@ -871,6 +871,28 @@ class TestCheckArtifactAndHelpers(unittest.TestCase):
             "pipeline: docs/features/demo/verification.md is not tracked in git"
             " (commit at the stage boundary)"]))
 
+    def test_compact_plan_lists_every_file_and_every_inline_link_to_one(self):
+        root = self._repo_with_a_merged_run()
+        rdir = root / "docs/features/demo"
+        write(rdir / "retro.md", self._RETRO.format(0))
+        write(rdir / "prd.md", "---\nstage: prd\nrun: feature:demo\nid: PRD-0001\n---\n")
+        write(rdir / "shots/a b.png", "x")
+        write(rdir / "shots/prd.md", "x")
+        links = ["../features/demo/retro.md", '../features/demo/retro.md "T"', "/docs/notes/../features/demo/retro.md#x",
+                 "../features/demo/shots/a%20b.png", "../features/demo/shots", "../features/demo/shots/prd.md"]
+        others = ["../features/demo/prd.md", "../features/demo/", "../features/demo/gone.md", "../features/demo-2/retro.md",
+                  "../../../retro.md"]
+        write(root / "docs/notes/n.md", "\n".join(f"[x]({link})" for link in links + others))
+        write(root / "docs/features/other/prd.md", "[a](../demo/retro.md)\n")
+        self._commit(root)
+        plan = pipeline.compact_plan(rdir)[0]
+        self.assertEqual(plan["keep"], ["prd.md", "summary.md"])
+        self.assertEqual(plan["remove"], ["retro.md", "shots/a b.png", "shots/prd.md"])
+        note = "docs/notes/n.md"
+        self.assertEqual([(link["from"], link["file"]) for link in plan["inbound_links"]], [
+            ("docs/features/other/prd.md", "retro.md"), *[(note, "retro.md")] * 3,
+            (note, "shots/a b.png"), (note, "shots"), (note, "shots/prd.md")])
+
     def test_compact_plan_refuses_an_unfinished_run(self):
         root = self._repo_with_a_merged_run()
         rdir = root / "docs/features/demo"

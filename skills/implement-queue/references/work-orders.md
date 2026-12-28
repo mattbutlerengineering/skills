@@ -9,9 +9,9 @@ SKILL.md says. This page replaced the `work-queue` skill (ADR-0127).
 > **Note (ADR-0145):** The stamped work-order factory subsystem
 > (`tools/work_queue.py`, `tools/budget_guard.py`, `tools/factory/`) was
 > retired from this repo and is **not shipped by this plugin**. Commands
-> below referencing `work_queue.py` or `budget_guard.py` are external
-> consumer-repo hooks supplied by repos that keep their own work-order
-> tooling.
+> below referencing `work_queue.py`, `budget_guard.py`, `assembler.yml` or
+> a citation detector are external consumer-repo hooks supplied by repos
+> that keep their own work-order tooling.
 
 The queue is **opt-in by construction**. A work order is eligible only
 when both planes agree (ADR-0032): its breakdown row is unchecked with
@@ -144,8 +144,8 @@ message, one worktree per worker. Each worker's prompt must carry:
    it means stopping and handing off, never quietly continuing.
 5. The PR body follows the protocol's Pull request body section
    (`../../docs/pipeline-protocol.md`, relative to this skill's base
-   directory), with item 2's `Closes #N` line and the work-order id
-   citation detector B reads kept first. End the body with the line
+   directory), with item 2's `Closes #N` line and the work-order
+   id kept first, where the repo's own citation check reads them. End the body with the line
    `Driver: implement-queue`, as SKILL.md's Worker brief item 5 says.
 6. Confirm the branch base is the remote's default-branch tip before
    writing anything, and reset onto that tip if it is not.
@@ -297,8 +297,8 @@ answer.
 ## Cloud fallback
 
 When the local harness cannot run agents (no worktree support, or the
-work must happen unattended), the shipped assembler can dispatch the same
-batch. Choose this **before** claiming, because the assembler does its
+work must happen unattended), a repo that keeps its own assembler
+workflow can have it dispatch the same batch. Choose this **before** claiming, because the assembler does its
 own claim: leave `wo:ready-for-agent` in place and re-apply it to each
 planned issue, and `assembler.yml` resolves, claims and dispatches one
 order per label event. Claiming, the workers and the report are then the

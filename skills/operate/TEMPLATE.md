@@ -37,7 +37,7 @@ environment findings, not as a defect.
 
 | Mistake | Evidence | Class | Proposed carrier |
 |---|---|---|---|
-| <what went wrong> | <artifact and heading or line, e.g. `verification.md` §Criterion 2> | <mechanical or judgement> | <an existing lint checker, gates detector, hook, CI job, `CLAUDE.md` line or `docs/standards.json` statement> |
+| <what went wrong> | <artifact and heading or line, e.g. `verification.md` §Criterion 2> | <mechanical or judgement> | <an existing lint checker, hook, CI job, `CLAUDE.md` line or `docs/standards.json` statement> |
 
 ## Idea seeds
 

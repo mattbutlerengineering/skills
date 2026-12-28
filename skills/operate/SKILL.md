@@ -63,7 +63,7 @@ Scoped to feedback capture and retrospective — not monitoring infrastructure.
    maintenance run with `re-entry: implement`). For each mistake, name the check, pointer or
    rule that would have caught it, and classify it: **mechanical** (a
    deterministic check would have caught it — a lint rule, a hook, a CI
-   job, a gate detector) or **judgement** (only a reader could — a
+   job) or **judgement** (only a reader could — a
    `CLAUDE.md` or `AGENTS.md` line, or a standards statement). A
    mechanical mistake gets a check, never a prose rule; a prose rule is
    what the mistake already slipped past. Propose the carrier as an
@@ -121,8 +121,9 @@ they soon hold most of the markdown under `docs/` (#2058).
   declares no typed id, so it goes with the rest.
 - **Repoint links before deleting.** Search the repo outside the run
   for links and path citations into the run directory, since each one
-  dangles once its file is gone. `compact-plan` lists the Markdown links;
-  a path in plain text or code you find by searching. Point each one at
+  dangles once its file is gone. `compact-plan` lists the inline
+  Markdown links in `.md` files; search for the run's slug to find the
+  rest (reference-style links, plain text, code). Point each one at
   `summary.md`, or keep the file it names.
 - **Detach a readable design** whose `source:` names the run's
   `architecture.md`: replace `source` and `source-sha256` with `origin:`,

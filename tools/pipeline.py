@@ -1429,7 +1429,7 @@ def compact_plan(run_dir, git=None):
         if text and any(kp.row_work_order(row["block"].splitlines()[0])
                         for row in kp.breakdown_rows(text.splitlines())):
             keep.add("breakdown.md")
-    present = sorted(p.name for p in rdir.iterdir() if p.is_file())
+    present = sorted(p.relative_to(rdir).as_posix() for p in rdir.rglob("*") if p.is_file())
     remove = [name for name in present if name not in keep]
     # Deleting is safe only because git history restores the file.
     unsaved = [p for name in remove if name != "retro.md"
@@ -1446,8 +1446,12 @@ def compact_plan(run_dir, git=None):
             continue
         for target in kp.local_link_targets(text):
             resolved = kp.resolve_link(repo_root, doc, target)
-            if resolved is not None and resolved.parent == rdir and resolved.name in remove:
-                inbound.append({"from": doc_rel, "target": target, "file": resolved.name})
+            if resolved is None:
+                continue
+            # `..` is how a page in another folder names the run.
+            name = os.path.relpath(resolved, rdir).replace(os.sep, "/")
+            if name in remove or any(gone.startswith(f"{name}/") for gone in remove):
+                inbound.append({"from": doc_rel, "target": target, "file": name})
     return {
         "run_dir": rel_dir,
         "keep": sorted(keep),
