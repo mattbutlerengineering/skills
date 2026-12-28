@@ -139,31 +139,39 @@ _SOURCE_SKIP_EXTS = (".md", ".rst", ".txt", ".json", ".yaml", ".yml", ".toml", "
 _JS_EXTS = (".js", ".ts", ".jsx", ".tsx", ".mjs", ".cjs", ".mts", ".cts", ".vue", ".svelte")
 _CODE_EXEC_EXTS = (".py", ".php", ".rb", *_JS_EXTS)
 _PY_YAML = "unsafe yaml.load without SafeLoader"
+_SPACE = r"[ \t]{0,40}"
+# A function that is called, not the method of another name or its definition.
+_NO_METHOD = r"(?<![.\w])(?<!->)(?<!::)(?<!def )(?<!function )"
+# All of a value or of the first argument is text without a value in it.
+_FIXED = (r"[ \t]{0,40}(?:'[^'\n]{0,1000}'|\"[^\"$\n]{0,1000}\"|`[^`$\n]{0,1000}`)"
+          r"[ \t]{0,40}(?:[;,)}\]]|//|/\*|$)")
 _SECURITY_HAZARDS = (
     (re.compile(r"\bsubprocess\.[^(]+\([^)]*shell\s*=\s*True\b"), "subprocess shell=True"),
     (re.compile(r"\bpickle\.loads\s*\("), "pickle.loads deserialization"),
     (re.compile(r"\byaml\.load\s*\((?![^)]*(?:SafeLoader|CSafeLoader|Loader\s*=))"), _PY_YAML),
     (re.compile(r"\bdangerouslySetInnerHTML\b"), "dangerouslySetInnerHTML"),
     (re.compile(r"\bverify\s*=\s*False\b"), "TLS verification disabled (verify=False)"),
-    (re.compile(r"\b(?:rejectUnauthorized['\"]?(?::|[ \t]?=)[ \t]?false|InsecureSkipVerify[ \t]?[:=][ \t]?true)\b"
-                r"|\bNODE_TLS_REJECT_UNAUTHORIZED['\"\]]{0,2}[ \t]?[:=][ \t]?['\"]?0"
-                r"|\bCURLOPT_SSL_VERIFY(?:PEER|HOST)[ \t]?(?:,|=>)[ \t]?(?:false|0)\b|\b_create_unverified_context\b"
-                r"|\b(?:verify_mode|cert_reqs)[ \t]?[:=][ \t]?['\"]?(?:ssl\.CERT_|CERT_|OpenSSL::SSL::VERIFY_)NONE\b"
+    (re.compile(rf"\b(?:rejectUnauthorized['\"]?(?::|{_SPACE}=){_SPACE}false|InsecureSkipVerify{_SPACE}[:=]{_SPACE}true)\b"
+                rf"|\bNODE_TLS_REJECT_UNAUTHORIZED['\"\]]{{0,2}}{_SPACE}[:=]{_SPACE}['\"]?0"
+                rf"|\bCURLOPT_SSL_VERIFY(?:PEER|HOST){_SPACE}(?:,|=>){_SPACE}(?:(?i:false)|0)\b|\b_create_unverified_context\b"
+                rf"|\b(?:verify_mode|cert_reqs){_SPACE}[:=]{_SPACE}['\"]?(?:ssl\.CERT_|CERT_|OpenSSL::SSL::VERIFY_)NONE\b"
                 r"|\bdanger_accept_invalid_(?:certs|hostnames)\(true\)"), "TLS verification disabled"),
     (re.compile(r"\b(?:pickle\.load|(?:cPickle|dill|cloudpickle)\.loads?|Marshal\.load|YAML\.unsafe_load)[ \t]?\("
-                r"|\bunserialize\((?![^;\n]{0,200}\ballowed_classes\b)|\byaml\.load\([^)\n]{0,200}\bLoader=(?:yaml\.)?(?:Unsafe)?Loader\b"),
-     "unsafe deserialization"),
-    # A text without a value in it is as it was written.
-    (re.compile(r"\.(?:inner|outer)HTML[ \t]?\+?=(?!=)(?![ \t]?(?:'[^'\n]*'|\"[^\"\n]*\"|`[^`$\n]*`)[ \t]?(?:;|$))"
-                r"|\bv-html[ \t]?=|\{@html\b|\bdocument\.write(?:ln)?\(|\.insertAdjacentHTML\(|\bbypassSecurityTrust\w{1,20}\("
-                r"|\bmark_safe\(|\.html_safe\b"), "HTML written from code"),
-    (re.compile(r"\bos\.(?:system|popen)\(|\bshell:[ \t]?true\b|\bexecSync\((?![ \t]?['\"])|\b(?:shell_exec|passthru)\("),
-     "shell command from a string"),
-    (re.compile(r"\.\$(?:query|execute)RawUnsafe\(|\.(?:execute\w{0,20}|query|raw)\([ \t]?(?:r?fr?[\"'](?=[^\n]{0,1000}\{)|`(?=[^`\n]{0,1000}\$\{)"
-                r"|(?=(?:\"[^\"\n]{0,1000}\"|'[^'\n]{0,1000}')[ \t]?(?:\+|%[ \t(]|\.format\())['\"])['\"]{0,2}[ \t]?"
-                r"(?:select|insert|update|delete|replace|create|drop|alter|with|call)\b", re.I), "SQL built from strings"),
+                rf"|{_NO_METHOD}unserialize\((?![^;\n]{{0,200}}\ballowed_classes\b)"
+                rf"|\byaml\.load\([^)\n]{{0,200}}\bLoader{_SPACE}={_SPACE}(?:yaml\.)?(?:Unsafe)?Loader\b"), "unsafe deserialization"),
+    (re.compile(rf"\.(?:inner|outer)HTML[ \t]?\+?=(?!=)(?!{_FIXED})|\bv-html[ \t]?=|\{{@html\b|\bbypassSecurityTrust\w{{1,20}}\("
+                rf"|\b(?:document\.write(?:ln)?|mark_safe)\((?!{_FIXED})|\.insertAdjacentHTML\((?![^,\n]{{0,40}},{_FIXED})|\.html_safe\b"),
+     "HTML written from code"),
+    (re.compile(rf"\bshell:[ \t]?true\b|\b(?:os\.system|os\.popen|execSync|shell_exec|passthru)\((?!{_FIXED}|\s*$)"), "shell command from a string"),
+    # A statement in quotes with a value put into it, or something added to it.
+    (re.compile(r"\$(?:query|execute)RawUnsafe\(|(?:\.|->)(?:execute\w{0,20}|query\w{0,20}|prepare\w{0,20}|raw|exec)(?:<[^()\n]{0,80}>)?\([ \t]?"
+                r"(?:\w{1,40},[ \t]?)?(?:(?P<python>r?fr?)|(?P<go>fmt\.Sprintf\())?(?P<quote>\"\"\"|\'\'\'|[\"'`])[ \t]?"
+                r"(?:select|insert|update|delete|replace|create|drop|alter|with|call)\b(?(go)|(?:(?!(?P=quote))[^\n]){0,1000}"
+                r"(?(python)\{|(?:[$#]\{|(?P=quote)[ \t]?(?:\+|%[ \t(]|\.format\(|\.[ \t]?\$))))"
+                r"|->(?:query|exec|prepare)\([ \t]?\"[ \t]?(?:select|insert|update|delete|replace|create|drop|alter|with|call)\b[^\"\n]{0,1000}\$[a-z_]",
+                re.I), "SQL built from strings"),
 )
-_EVAL_EXEC_RE = re.compile(r"(?<![.\w])(?:eval|exec)\s*\(|\bnew[ \t]Function\(")
+_EVAL_EXEC_RE = re.compile(rf"{_NO_METHOD}(?:eval|exec)\s*\(|\bnew[ \t]Function\(")
 _SILENT_EXCEPT_PASS_RE = re.compile(r"^\s*except\s*:\s*pass\b")
 _BARE_EXCEPT_RE = re.compile(r"^\s*except\s*:\s*(?:#.*)?$")
 _PASS_ONLY_RE = re.compile(r"^\s*pass\s*(?:#.*)?$")
