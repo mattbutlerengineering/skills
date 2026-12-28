@@ -187,33 +187,33 @@ def classify_domains(paths):
 
 
 def _collect_changes(root, base, head, include_worktree, git):
-    """Return (paths, untracked, merge_base, full_diff, error_problem)."""
+    """Return (paths, untracked, full_diff, error_problem)."""
     if not include_worktree:
         paths, prob = fast_path.changed_paths(lambda args: git(["-C", str(root), *args]), base, head)
         if prob:
-            return None, None, None, None, prob.replace("fast-path:", f"{LABEL}:", 1)
+            return None, None, None, prob.replace("fast-path:", f"{LABEL}:", 1)
         try:
             full_diff = git(["-C", str(root), *_PATCH_DIFF, "-M", f"{base}...{head}"]).stdout
         except cli.CLI_FAILURES as err:
-            return None, None, None, None, f"{LABEL}: git diff failed: {cli.detail(err)}"
-        return paths, [], base, full_diff, None
+            return None, None, None, f"{LABEL}: git diff failed: {cli.detail(err)}"
+        return paths, [], full_diff, None
 
     try:
         merge_base = git(["-C", str(root), "merge-base", base, "HEAD"]).stdout.strip() or base
     except cli.CLI_FAILURES as err:
-        return None, None, None, None, f"{LABEL}: git merge-base {base} HEAD failed: {cli.detail(err)}"
+        return None, None, None, f"{LABEL}: git merge-base {base} HEAD failed: {cli.detail(err)}"
 
     try:
         tracked_out = git(["-C", str(root), "diff", "--name-only", "--no-renames", "-z", merge_base]).stdout
         untracked_out = git(["-C", str(root), "ls-files", "--others", "--exclude-standard", "-z"]).stdout
         full_diff = git(["-C", str(root), *_PATCH_DIFF, "-M", merge_base]).stdout
     except cli.CLI_FAILURES as err:
-        return None, None, None, None, f"{LABEL}: git diff failed: {cli.detail(err)}"
+        return None, None, None, f"{LABEL}: git diff failed: {cli.detail(err)}"
 
     tracked = [p for p in tracked_out.split("\0") if p]
     untracked = [p for p in untracked_out.split("\0") if p]
     paths = sorted(set(tracked + untracked))
-    return paths, untracked, merge_base, full_diff, None
+    return paths, untracked, full_diff, None
 
 
 # A heading that only names the section; `## Decision: use X` decides.
@@ -305,17 +305,21 @@ def _check_adr_rewrites(root, base, head, include_worktree, untracked, raw):
 
 
 def _load_standards(root, paths):
-    std_path = Path(root) / "docs" / "standards.json"
-    if not std_path.is_file():
-        return []
-    data, problem = cli.read_file(std_path, "docs/standards.json", list)
-    if problem or data is None:
-        raw, p2 = cli.read_file(std_path, "docs/standards.json", dict)
-        if p2 or not isinstance(raw, dict):
-            return []
-        data = raw.get("standards", [])
+    """(the standards that apply to PATHS, why they could not be read or
+    None). A repo without docs/standards.json has none."""
+    rel = "docs/standards.json"
+    text, problem = cli.read_file(Path(root) / rel, rel, str)
+    if text is None:
+        closed = kp.refused(Path(root) / "docs", listing=False)
+        return [], problem or (f"cannot read {rel}: {closed}" if closed else None)
+    try:
+        data = json.loads(text)
+    except (ValueError, RecursionError) as err:
+        return [], f"{rel} is not valid JSON: {err}"
+    if isinstance(data, dict):
+        data = data.get("standards")
     if not isinstance(data, list):
-        return []
+        return [], f'{rel} is not a list, and has no "standards" list'
     domains = {"all"}
     for p in paths:
         if p.startswith(("skills/", "docs/pipeline-protocol.md")):
@@ -337,7 +341,7 @@ def _load_standards(root, paths):
                 "domain": dom,
                 "statement": item.get("statement") or item.get("text", ""),
             })
-    return selected
+    return selected, None
 
 
 def _header_path(field):
@@ -487,8 +491,9 @@ def _skips_a_test(path, line):
     return bool(skip.search(line))
 
 
-def _iter_added_lines(root, diff_text, untracked):
-    """Yield (file_path, line_text) across tracked diff additions and untracked text files."""
+def _iter_added_lines(root, diff_text, untracked, unread):
+    """Yield (file_path, line_text) across tracked diff additions and
+    untracked text files. Why one was not read is added to UNREAD."""
     yield from _scan_diff(diff_text, "+")
     for rel in untracked:
         p = Path(root) / rel
@@ -496,7 +501,8 @@ def _iter_added_lines(root, diff_text, untracked):
             continue
         try:
             text = None if _is_utf16(p) else _text(p.read_bytes())  # else _hidden_lines has it
-        except OSError:
+        except OSError as err:
+            unread.append(f"not scanned: {rel} cannot be read: {err}")
             continue
         if text is None:
             continue
@@ -594,7 +600,7 @@ def run(base, head="HEAD", root=".", run_dir=None, committed_only=False, git=Non
     raw = (lambda args: given(args).stdout.encode("utf-8")) if given else cli.bytes_runner("git")
     git = git or cli.runner("git", errors="replace")
     include_worktree = (head == "HEAD" and not committed_only)
-    paths, untracked, merge_base, full_diff, err_prob = _collect_changes(
+    paths, untracked, full_diff, err_prob = _collect_changes(
         root, base, head, include_worktree, git
     )
     if err_prob:
@@ -606,8 +612,8 @@ def run(base, head="HEAD", root=".", run_dir=None, committed_only=False, git=Non
         return None, [f"{LABEL}: git diff failed: {cli.detail(err)}"], 2
 
     domains = classify_domains(paths)
-    standards = _load_standards(root, paths)
-    problems = []
+    standards, no_standards = _load_standards(root, paths)
+    problems = [f"{LABEL}: standards not checked: {no_standards}"] if no_standards else []
     problems.extend(map(_printable, _check_adr_rewrites(root, base, head, include_worktree, untracked, raw)))
     stale, not_checked = _check_stale_verification(root, run_dir, head, include_worktree, untracked, git)
     problems.extend(stale)
@@ -643,7 +649,7 @@ def run(base, head="HEAD", root=".", run_dir=None, committed_only=False, git=Non
     for fpath, text in hidden:
         _scan_secrets(fpath, text)
 
-    for fpath, text in _iter_added_lines(root, full_diff, untracked):
+    for fpath, text in _iter_added_lines(root, full_diff, untracked, unread):
         if fpath and _skips_a_test(fpath, text):
             problems.append(f"{LABEL}: broken-verification gap in {fpath}: {_shown(text)}")
         if fpath and not fpath.endswith(".md") and "lean:" in text.lower():
@@ -693,20 +699,11 @@ def run(base, head="HEAD", root=".", run_dir=None, committed_only=False, git=Non
     problems.extend(_check_lean_markers(
         root, head, include_worktree, untracked, lean_lines, git))
 
-    if ui_set:
-        diff_target = merge_base if include_worktree else f"{base}...{head}"
-        tracked_ui = [p for p in domains["Interface"] if p not in set(untracked)]
-        if tracked_ui:
-            try:
-                ui_diff = git(["-C", str(root), *_PATCH_DIFF, "-M", diff_target, "--", *tracked_ui]).stdout
-                for fpath, text in _scan_diff(ui_diff, "-"):
-                    low = text.lower()
-                    for sig in _INTERFACE_DROPPED:
-                        if sig in low:
-                            problems.append(f"{LABEL}: interface signal removed in {fpath}: '{sig}'")
-                            break
-            except cli.CLI_FAILURES:
-                pass
+    for fpath, text in _scan_diff(full_diff, "-") if ui_set else ():
+        low = text.lower()
+        dropped = next((sig for sig in _INTERFACE_DROPPED if sig in low), None)
+        if fpath in ui_set and dropped:
+            problems.append(f"{LABEL}: interface signal removed in {fpath}: '{dropped}'")
 
     model = {
         "base": base,

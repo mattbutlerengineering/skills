@@ -16,6 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
 import linear_time  # noqa: E402
 import cli_contract  # noqa: E402
 import git_repo  # noqa: E402
+import locked  # noqa: E402
 import review_preflight as rp  # noqa: E402
 
 
@@ -849,6 +850,79 @@ class TestReviewPreflight(cli_contract.ReportContract,
             for path in ("tests/test_py.py", "pkg/foo_test.go", "src/bar_test.rs", "web/a.spec.ts"):
                 self.assertIn(path, joined)
             self.assertNotIn("src/helper.py", joined)
+
+    def _repo(self):
+        """A repo with one file of UI and one standard, committed."""
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        init_repo(root)
+        write(root / "app/web/a.tsx", '<a aria-label="x">\n<b/>\n')
+        write(root / "docs/standards.json", '[{"id": "S1", "status": "enforced", "statement": "x"}]')
+        git(root, "add", ".")
+        git(root, "commit", "-m", "base")
+        return root
+
+    def test_standards_that_cannot_be_read_are_a_problem(self):
+        root = self._repo()
+        for text, said in (
+                ('[{"id": "S1"},]', "docs/standards.json is not valid JSON: "),
+                ("", "docs/standards.json is not valid JSON: "),
+                ('{"standard": []}', 'docs/standards.json is not a list, and has no "standards" list'),
+                ('{"standards": {}}', 'docs/standards.json is not a list, and has no "standards" list'),
+                ('"a"', 'docs/standards.json is not a list, and has no "standards" list')):
+            with self.subTest(text=text):
+                write(root / "docs/standards.json", text)
+                model, problems, code = rp.run("HEAD", root=root)
+                self.assertEqual((model["standards"], len(problems), code), ([], 1, 1))
+                self.assertTrue(problems[0].startswith(f"review-preflight: standards not checked: {said}"), problems)
+        for text, count in (("[]", 0), ('{"standards": []}', 0), ('{"standards": [{"id": "S1", "status": "advisory"}]}', 1)):
+            with self.subTest(text=text):
+                write(root / "docs/standards.json", text)
+                model, problems, _ = rp.run("HEAD", root=root)
+                self.assertEqual((len(model["standards"]), problems), (count, []))
+        (root / "docs/standards.json").unlink()
+        self.assertEqual(rp.run("HEAD", root=root)[1], [])
+
+    def test_standards_in_a_folder_that_cannot_be_opened_are_a_problem(self):
+        root = self._repo()
+        write(root / "a.py", "x = 1\n")
+        for silent, lock in locked.both(root / "docs"):
+            with self.subTest(silent=silent), lock:
+                self.assertEqual([p.split(" [")[0] for p in rp.run("HEAD", root=root)[1]],
+                                 ["review-preflight: standards not checked: cannot read docs/standards.json:"])
+
+    def test_a_dropped_ui_signal_is_found_from_a_subfolder(self):
+        root = self._repo()
+        write(root / "app/web/a.tsx", "<b/>\n")
+        found = "review-preflight: interface signal removed in app/web/a.tsx: 'aria-label'"
+        for start in (root, root / "app", root / "app/web"):
+            with self.subTest(start=start.name):
+                self.assertIn(found, rp.run("HEAD", root=start)[1])
+        git(root, "commit", "-am", "drop")
+        self.assertEqual(rp.run("HEAD~1", root=root / "app", committed_only=True)[1], [found])
+
+    def test_a_ui_signal_dropped_in_a_renamed_file_is_found_once(self):
+        root = self._repo()
+        write(root / "app/web/a.tsx", '<a aria-label="x">\n' + "<b/>\n" * 20)
+        git(root, "commit", "-am", "long")
+        git(root, "mv", "app/web/a.tsx", "app/web/b.tsx")
+        write(root / "app/web/b.tsx", "<b/>\n" * 20)
+        self.assertEqual(rp.run("HEAD", root=root)[1], ["review-preflight: interface signal removed in app/web/a.tsx: 'aria-label'"])
+
+    def test_an_added_file_that_cannot_be_read_is_named(self):
+        root = self._repo()
+        write(root / "a.py", "x = 1\n")
+        real = Path.read_bytes
+
+        def read_bytes(path):
+            if path.name == "a.py":
+                raise PermissionError(13, "Permission denied", str(path))
+            return real(path)
+        with mock.patch.object(Path, "read_bytes", read_bytes):
+            model, problems, code = rp.run("HEAD", root=root)
+        self.assertEqual((problems, code), ([], 0))
+        self.assertEqual([line.split(": [")[0] for line in model["not_checked"]], ["not scanned: a.py cannot be read"])
 
     def _gaps(self, files):
         """The skipped tests reported when FILES, {path: lines}, are added."""
