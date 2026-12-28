@@ -1,6 +1,7 @@
 """Unit tests for tools/lean_markers.py."""
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -10,6 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import cli_contract  # noqa: E402
 import git_repo  # noqa: E402
 import lean_markers  # noqa: E402
+import locked  # noqa: E402
 
 
 class TestLeanMarkers(unittest.TestCase):
@@ -143,6 +145,38 @@ class TestLeanMarkers(unittest.TestCase):
                     f.write("# lean: x\n")
             markers, _ = lean_markers.scan(tmp)
         self.assertEqual([m["file"] for m in markers], ["a.py"])
+
+    def test_a_source_file_in_another_encoding_is_read(self):
+        text = "x = 'caf\u00e9'\r\n# lean: caf\u00e9 scan;\r\n#   swap when slow\r\n"
+        for encoding, shown in (("latin-1", "caf\ufffd"), ("utf-8-sig", "caf\u00e9"), ("utf-16", "caf\u00e9"), ("utf-32", "caf\u00e9")):
+            with self.subTest(encoding), tempfile.TemporaryDirectory() as tmp:
+                (Path(tmp) / "a.py").write_bytes(text.encode(encoding))
+                self.assertEqual(lean_markers.scan(tmp), ([{"file": "a.py", "line": 2, "text": f"{shown} scan; swap when slow", "has_trigger": True}], []))
+
+    def test_a_binary_file_holds_no_marker(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for name, data in (("a.bin", b"\x00\xe9\n# lean: x\n"), ("b.bin", b"# lean: x\n\x00"), ("c.bin", b"\xff\xfe\x00")):
+                (Path(tmp) / name).write_bytes(data)
+            (Path(tmp) / "gone.py").symlink_to("nowhere.py")
+            (Path(tmp) / "dir.py").mkdir()
+            os.mkfifo(Path(tmp) / "pipe.py")
+            self.assertEqual(lean_markers.scan(tmp), ([], []))
+
+    def test_what_cannot_be_opened_is_a_problem(self):
+        for in_git in (False, True):
+            with tempfile.TemporaryDirectory() as tmp:
+                for name in ("a.py", "src/b.py"):
+                    (Path(tmp) / name).parent.mkdir(exist_ok=True)
+                    (Path(tmp) / name).write_text("# lean: x until y\n")
+                if in_git:
+                    git_repo.init(tmp)
+                    subprocess.run(["git", "-C", tmp, "add", "."], check=True, capture_output=True)
+                for silent, lock in locked.both(Path(tmp) / "src"):
+                    with self.subTest(in_git=in_git, silent=silent), lock:
+                        code, out = cli_contract.capture(lean_markers.main, [tmp])
+                        self.assertEqual(code, 1, out)
+                        self.assertIn(f"lean-markers: cannot read {'src/b.py' if in_git else 'src'}: ", out)
+                        self.assertIn("1 marker(s), 1 problem(s)", out)
 
     def test_a_file_not_yet_added_to_git_is_read(self):
         with tempfile.TemporaryDirectory() as tmp:

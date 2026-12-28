@@ -135,8 +135,8 @@ Run the shipped harvester over the target repo:
 
 It skips vendored and generated directories, collects single- and
 multi-line `lean:` comments grouped by file, and flags every marker
-that names no trigger (exit 1 when any lacks a trigger). Those are the
-ones that rot. Report one row per marker: where, what was simplified,
+that names no trigger and every file it cannot open (exit 1 on either).
+Markers without a trigger are the ones that rot. Report one row per marker: where, what was simplified,
 the ceiling it names, the trigger it names.
 
 Report only. The ledger goes into a file only when the user asks for
