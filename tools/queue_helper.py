@@ -74,14 +74,35 @@ _ENV_PATTERNS = re.compile(
     r"could not resolve host|service unavailable)(?![\w/-]|\.\w)",
     re.IGNORECASE,
 )
+# An outage by name, which outweighs the words below that end any failed step.
+_OUTAGE = re.compile(
+    r"(?<![\w/.-])(?:ECONNRESET|ETIMEDOUT|EAI_AGAIN|npm (?:ERR!|error) code ECONNREFUSED|could not resolve host|"
+    r"temporary failure in name resolution|connection reset by peer|RPC failed|GnuTLS recv error|TLS handshake timeout|"
+    r"dial tcp\b.{0,200}i/o timeout|no space left on device|toomanyrequests|pull rate limit|"
+    r"50[234]\s+(?:Bad Gateway|Service|Gateway)|returned error: (?:429|50[234])|"
+    r"\[remote rejected\].{0,200}\(Internal Server Error\)|runner has received a shutdown signal|"
+    r"runner lost communication|not acquired by Runner)(?![\w/-]|\.\w)", re.IGNORECASE)
+# A failure in the code under test, as its tool reports it.
 _PATCH_PATTERNS = re.compile(
-    r"\b(?:AssertionError|FAILED|FAIL(?=:)|TypeError|SyntaxError|NameError|"
-    r"ImportError|ModuleNotFoundError|lint:\s*[1-9]\d*|drift:\s*[1-9]\d*|"
-    r"FAIL(?=[ \t]+\S*[/.])|test timed out|could not compile|[1-9]\d* failing|[1-9]\d* problems? \([1-9]|"
+    r"\b(?:AssertionError|FAIL(?=:)|(?:Type|Syntax|Name|Import|ModuleNotFound|Key|Value|Attribute|Index|Reference|Range)Error|"
+    r"FAIL(?=[ \t]+\S*[/.])|test timed out|tests? failed|could not compile|(?<!attempt )[1-9]\d* (?:tests? )?(?:failing|failed|failures?)|"
+    r"Failures: *[1-9]\d*|[1-9]\d* problems? \([1-9]|Found [1-9]\d* errors?\b(?! \(\d+ fixed, 0 remaining)|panicked at|panic(?=:)|"
     r"waiting for expect|error\[E\d+|(?<!\d:)(?<!\d)\d+:\d+:? +error|"
-    r"compile error|type error|error TS\d+|expected .+ got|exit code 1)\b",
-    re.IGNORECASE,
-)
+    r"compile error|compilation error|type error|error (?:TS|CS)\d+|expected .{1,200} got|"
+    r"[1-9]\d* files? would be reformatted|code style issues|module not found|coverage threshold|merge conflict in|cannot find module|Cannot install with|lockfile (?:needs to be updated|had changes|is not up to date))\b"
+    r"|\b[1-9]\d* problem\(s\)|\w:\d+: error:|\.\w{1,5}:\d+:\d+: (?!warning|note|info|hint|help|remark)\S|\bFailed: +[1-9]|^[ \t]{0,20}not ok \d|^Failures:[ \t\r]{0,9}\n\s{0,20}1\)",
+    re.IGNORECASE | re.MULTILINE)
+# What says that the outage on this line, or one of the two above, was tried again.
+_RETRIED = re.compile(
+    r"\b(?:will retry|retrying|retries left|before retry|trying again|tries remaining|have been ignored|attempt \d+ failed)\b", re.IGNORECASE)
+_STEP_END = re.compile(r"##\[error\]|Process completed with exit code \d")
+_STEP_START = re.compile(r"##\[group\]Run ")
+# The time, after the job and step in what `gh run view --log` prints.
+_STAMP = re.compile(r"^(?:[^\t\n]*\t[^\t\n]*\t)?\ufeff?\d{4}-\d\d-\d\dT[\d:.]+Z ?", re.MULTILINE)
+_NEAR_END = 20  # lines; an outage that ends a step is among its last
+_FAILED = re.compile(r"\bFAILED\b")
+# How a failed step ends whatever the cause, so weaker than a named outage.
+_ENDED = re.compile(r"\b(?<!\b0 )(?:failed|exit code 1)\b", re.IGNORECASE)
 
 
 def _canonical_profile_schema(skill_root):
@@ -233,9 +254,16 @@ def check_update_branch(old_head, new_head, origin_main, root=".", git=None):
 
 
 def classify_ci(text):
-    text = re.sub(r"\x1b\[[0-9;]*m", "", text)  # colours hide word boundaries
-    env_hit = bool(_ENV_PATTERNS.search(text))
-    patch_hit = bool(_PATCH_PATTERNS.search(text))
+    text = _STAMP.sub("", re.sub(r"\x1b\[[0-9;]*m", "", text))  # colours hide word boundaries
+    lines = [line for line in text.splitlines() if line.strip()]
+    end = max((at for at, line in enumerate(lines) if _STEP_END.search(line)), default=len(lines) - 1)
+    lines = lines[max(end - _NEAR_END, 0):end + 1]
+    lines = lines[max((at for at, line in enumerate(lines) if _STEP_START.search(line)), default=0):]
+    outage = any(_OUTAGE.search(line) and not _RETRIED.search("\n".join(lines[at:at + 3]))
+                 for at, line in enumerate(lines))
+    env_hit = outage or bool(_ENV_PATTERNS.search(text))
+    patch_hit = bool(_PATCH_PATTERNS.search(text) or _FAILED.search(text)
+                     or (not outage and _ENDED.search(text)))
     if env_hit and not patch_hit:
         return {"classification": "environment", "reason": "matched transient/environment failure signals only"}
     if patch_hit and not env_hit:
