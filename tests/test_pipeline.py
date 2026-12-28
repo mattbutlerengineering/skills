@@ -215,10 +215,37 @@ class TestAssumptions(unittest.TestCase):
                 ("assumptions:\n\t- a\n    - b\n", ["a", "b"]),
                 ('assumptions:\n  - "a\n  - b\n', ['"a - b']),
                 ("assumptions: [a, b\n", ["a", "b"]),
+                ("assumptions: >90% of users are on mobile\n", [">90% of users are on mobile"]),
+                ("assumptions: > 5 users\n", ["> 5 users"]),
+                ("assumptions: | a\n", ["| a"]),
+                ("assumptions:\n  - >5 users\n  - > 5 users\n", [">5 users", "> 5 users"]),
+                ('assumptions:["a", "b"]\n', ["a", "b"]),
+                ("assumptions:a\n", ["a"]),
+                ("assumptions:- a\n- b\n", ["a", "b"]),
+                (" assumptions: a\n", ["a"]),
+                ("  assumptions:\n    - a\n  other:\n    - b\n", ["a"]),
+                ('assumptions:\n  - "a" # note\n    more\n    - sub\n  - b\n', ["a more - sub", "b"]),
+                ("assumptions:\n  prd:\n    - a\n  ux:\n    - b\n", ["prd:", "a", "ux:", "b"]),
+                ('assumptions: ["C:\\\\", "b"]\n', ["C:\\", "b"]),
+                ("assumptions: ['C:\\', 'b']\n", ["C:\\", "b"]),
+                ("assumptions: -5 degrees\n", ["-5 degrees"]),
+                ("assumptions:\n  - a\nNote: b\n  - c\n", ["a Note: b", "c"]),
                 ("assumptions: null\n", []), ("assumptions: None.\n", []), ("assumptions:\n  - n/a\n", [])):
             with self.subTest(written=written):
                 text = f"---\nstage: prd\n{written}date: 2026-12-20\n---\n"
                 self.assertEqual(protocol.frontmatter_list(text, "assumptions"), items)
+
+    def test_a_nested_or_quoted_key_is_another_field(self):
+        for written in ("autorun:\n  assumptions: a\n", "note: |\n  assumptions: a\n", "assumptions-left: a\n"):
+            with self.subTest(written=written):
+                self.assertEqual(protocol.frontmatter_list(f"---\n{written}---\n", "assumptions"), [])
+
+    def test_a_long_open_quote_is_read_at_once(self):
+        started = time.monotonic()
+        for value in ('\n  - "a\n' + "    b\n" * 50_000, ' "' + "\\" * 50_001 + "\n"):
+            text = f"---\nassumptions:{value}---\n"
+            self.assertEqual(len(protocol.frontmatter_list(text, "assumptions")), 1)
+        self.assertLess(time.monotonic() - started, 5)
 
     def test_the_command_lists_each_one(self):
         with tempfile.TemporaryDirectory() as tmp:

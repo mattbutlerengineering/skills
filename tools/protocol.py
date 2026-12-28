@@ -220,10 +220,12 @@ def _nested_map(lines):
     return entries
 
 
-_FIELD = re.compile(r"[A-Za-z_][\w-]*\s*:(?=\s|$)")
-_ITEM_MARKER = re.compile(r"-\s*|[*+\u2022]\s+|\d+[.)]\s+")
-_BLOCK_SCALAR = re.compile(r"[|>][+-]?")
+_FIELD = re.compile(r"\s*([A-Za-z_][\w-]*)\s*:(?=\s|$)")
+_ITEM_MARKER = re.compile(r"-(?:\s+|$|(?![\d-]))|[*+\u2022]\s+|\d+[.)]\s+")
+_BLOCK_SCALAR = re.compile(r"[|>][+-]?\d?[+-]?")
 _NO_ITEMS = {"none", "null", "~", "n/a"}
+# What closes a quote that is open at the start of a line.
+_CLOSES = {'"': re.compile(r'(?:[^"\\]|\\.)*"'), "'": re.compile(r"(?:[^']|'')*'(?!')")}
 
 
 def frontmatter_list(text, key):
@@ -234,16 +236,30 @@ def frontmatter_list(text, key):
     (parse_frontmatter reads a `- item` list as empty.)"""
     lines = text.splitlines()
     end = frontmatter_end(lines)
-    items, value, body = [], None, []
+    named = re.compile(rf"\s*{re.escape(key)}\s*:(.*)")
+    items, value, body, depth = [], None, [], 0
+    holds = None  # the indent of a field above whose value is the lines under it
     for line in lines[1:end] if end else []:
+        if not line.strip():
+            continue
+        indent = _indent(line)
+        ours = named.match(line)
+        if ours and indent > (depth if value is not None else holds if holds is not None else indent):
+            ours = None  # text of the field it sits in
         field = _FIELD.match(line)
-        if field:
-            if value is not None:
-                items += _field_items(value, body)
-            named = field[0][:-1].rstrip() == key
-            value, body = (line[field.end():].strip(), []) if named else (None, [])
-        elif value is not None and line.strip():
+        # A capitalised `Note: ...` is a sentence that wrapped, not a field.
+        ends = ours or (field and field[1][0].islower()
+                        and (value is None or indent <= depth))
+        if ends and value is not None:
+            items += _field_items(value, body)
+            value = None
+        if ours:
+            value, body, depth, holds = ours[1].strip(), [], indent, None
+        elif value is not None:
             body.append(line)
+        elif field and (holds is None or indent <= holds):
+            rest = _uncomment(line[field.end():].strip())
+            holds = indent if not rest or _BLOCK_SCALAR.fullmatch(rest) else None
     if value is not None:
         items += _field_items(value, body)
     if len(items) == 1 and items[0].lower().rstrip(".") in _NO_ITEMS:
@@ -253,16 +269,20 @@ def frontmatter_list(text, key):
 
 def _field_items(value, body):
     """The items of one field: VALUE on its own line, BODY the lines under it."""
-    if value[:1] == "|":
-        return [line.strip() for line in body]
-    if value[:1] == ">":
+    bare = _uncomment(value)
+    if _BLOCK_SCALAR.fullmatch(bare):
+        if bare[0] == "|":
+            return [line.strip() for line in body]
         return [" ".join(line.strip() for line in body)]
-    if not _uncomment(value):
+    if not bare:
         value = ""
         while body and re.match(r"\s*#(?:\s|$)", body[0]):
             body = body[1:]
         if body and body[0].lstrip().startswith("["):
             value, body = body[0].strip(), body[1:]
+    elif _ITEM_MARKER.match(value):  # `key: - a`, level with the items under it
+        level = body[0][:len(body[0]) - len(body[0].lstrip())] if body else ""
+        value, body = "", [level + value, *body]
     if value[:1] == "[":
         items, rest = _flow_items(value)
         if rest is None:
@@ -274,42 +294,56 @@ def _field_items(value, body):
     return _block_items(body, value)
 
 
-def _open_quote(lines):
-    return lines[0][:1] in ("'", '"') and not _QUOTED.match(" ".join(lines))
+def _quote_after(line, quote, opens):
+    """The quote still open after LINE: QUOTE was open before it, or LINE
+    OPENS an entry and may start with one."""
+    if opens and line[:1] in _CLOSES:
+        quote, line = line[0], line[1:]
+    return quote if quote and not _CLOSES[quote].match(line) else None
 
 
 def _block_items(body, value=""):
     """One string per entry, VALUE the first. An entry opens at a list
     marker no deeper than the first one, or, in a block that starts with
-    one, at a `key: value` line; every other line continues the one above.
-    Comment lines go, unless a quote is open."""
+    one, at a `key: value` line no deeper than that; every other line
+    continues the one above. Comment lines go, unless a quote is open."""
     items = [[value]] if value else []
-    fields = not value and bool(body) and bool(_FIELD.match(body[0].lstrip()))
+    quote = _quote_after(value, None, True)
+    fields = (_indent(body[0]) if not value and body and _FIELD.match(body[0]) else -1)
     depth = None
     for line in body:
         text = line.strip()
-        quoting = bool(items) and _open_quote(items[-1])
         folded = bool(items) and _BLOCK_SCALAR.fullmatch(items[-1][0])
-        if not quoting and not folded and re.match(r"#(?:\s|$)", text):
+        if not quote and not folded and re.match(r"#(?:\s|$)", text):
             continue
-        marker = None if quoting else _ITEM_MARKER.match(text)
-        if marker and (depth is None or _indent(line) <= depth):
+        marker = None if quote else _ITEM_MARKER.match(text)
+        opens = True
+        if marker and (depth is None or _indent(line) <= depth or items[-1][0].endswith(":")):
             depth = _indent(line)
-            items.append([text[marker.end():]])
-        elif not items or (fields and not quoting and depth is None and _FIELD.match(text)):
+            text = text[marker.end():]
+        elif items and (quote or _indent(line) > fields or not _FIELD.match(text)):
+            opens = False
+        if opens:
             items.append([text])
         else:
             items[-1].append(text)
+        quote = _quote_after(text, quote, opens)
     return [_join(item) for item in items]
 
 
 def _join(lines):
     """The text of one entry written over LINES."""
-    if _BLOCK_SCALAR.fullmatch(lines[0]):
+    if _BLOCK_SCALAR.fullmatch(_uncomment(lines[0])):
         return " ".join(lines[1:])
-    if lines[0][:1] not in ("'", '"'):
-        lines = [_COMMENT.split(line, maxsplit=1)[0] for line in lines]
-    return _scalar(" ".join(line for line in lines if line))
+    quote, at = _quote_after(lines[0], None, True), 1
+    while quote and at < len(lines):
+        quote = _quote_after(lines[at], quote, False)
+        at += 1
+    if quote or lines[0][:1] not in _CLOSES:
+        at = 0
+    head = [_scalar(" ".join(lines[:at]))] if at else []
+    tail = lines if quote else [_COMMENT.split(line, maxsplit=1)[0] for line in lines[at:]]
+    return " ".join(" ".join([*head, *tail]).split())
 
 
 def _flow_items(value):
@@ -319,8 +353,10 @@ def _flow_items(value):
     items, item, depth, quote, at = [], "", 0, None, 1
     while at < len(value):
         char = value[at]
-        if quote:
-            quote = None if char == quote and value[at - 1] != "\\" else quote
+        if quote == '"' and char == "\\":
+            char = value[at:at + 2]
+        elif quote:
+            quote = None if char == quote else quote
         elif char in "\"'" and (not item.strip() or char == value[at - 1] == "'"):
             quote = char  # an item's first, or the second of a doubled ''
         elif char == "#" and value[at - 1].isspace() and value[at + 1:at + 2].strip() == "":
@@ -338,7 +374,7 @@ def _flow_items(value):
             items.append(item)
             item, char = "", ""
         item += char
-        at += 1
+        at += len(char) or 1
     return [*items, item], None
 
 
