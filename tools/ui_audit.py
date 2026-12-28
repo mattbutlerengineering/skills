@@ -119,8 +119,8 @@ _COMMENT_RE = re.compile(r"<!--.*?-->|(^|[{;]|\}(?=\s))(?:[ \t]*/\*.*?\*/)+|^[ \
 _JSON_STRING = re.compile(r'''"(?:[^"\\]|\\.)*"(\s*:)?''')
 # Some loaders take comments and a comma before a closing bracket. Strings come
 # first in both, so what looks like one inside them stays.
-_JSON_COMMENT = re.compile(r'''"(?:[^"\\\n]|\\.)*"?|//[^\n]*|/\*.*?(?:\*/|\Z)''', re.DOTALL)
-_JSON_COMMA = re.compile(r'''"(?:[^"\\\n]|\\.)*"?|(?<=["\w}\]\s]),(?=\s*[}\]])''', re.DOTALL)
+_JSON_COMMENT = re.compile(r'''"(?:[^"\\\n]|\\.)*"?|//[^\r\n]*|/\*.*?(?:\*/|\Z)''', re.DOTALL)
+_JSON_COMMA = re.compile(r'''"(?:[^"\\\n]|\\.)*"?|[{\[:,]\s*,|,(?=\s*[}\]])''', re.DOTALL)
 _STRINGS_ENTRY = re.compile(r'''(?:^|(?<=;))[ \t]*(?:"((?:\\.|[^"\\])*)"|([\w.-]+))\s*=\s*"((?:\\.|[^"\\])*)"\s*;''', re.M)
 _PO_LINE = re.compile(r'''(?:(msgid|msgid_plural|msgstr|msgctxt)(?:\[\d+\])?\s+)?"((?:\\.|[^"\\])*)"\s*$''')
 _FTL_LINE = re.compile(r"(-?[A-Za-z][\w-]*)\s*=\s*(.*)|\s+(?:\.([\w-]+)\s*=\s*|\*?\[[^\]]*\]\s*)?(.*)")
@@ -544,8 +544,9 @@ def _unescape(value):
 def _without_json_extras(text):
     """TEXT with its comments and trailing commas as blanks, on the same lines."""
     def blank(m):
-        is_open = m[0].startswith("/*") and not m[0].endswith("*/", 2)
-        return m[0] if m[0][0] == '"' or is_open else re.sub(r"\S", " ", m[0])
+        # Not a string, a comment that never ends, or a comma after nothing.
+        extra = m[0] == "," or m[0].startswith("//") or (m[0].startswith("/*") and m[0].endswith("*/", 2))
+        return re.sub(r"\S", " ", m[0]) if extra else m[0]
 
     for extra in (_JSON_COMMENT, _JSON_COMMA):
         text = extra.sub(blank, text)
@@ -553,17 +554,18 @@ def _without_json_extras(text):
 
 
 def _json_catalogue(text, is_arb, rel, unread):
+    # parse_int: no number is needed, and int() refuses a very long one.
     if not text.strip():
         return
     try:
         try:
-            found = json.loads(text, object_pairs_hook=_Pairs)
+            found = json.loads(text, object_pairs_hook=_Pairs, parse_int=len)
         except ValueError:
             text = _without_json_extras(text)
-            found = json.loads(text, object_pairs_hook=_Pairs)
+            found = json.loads(text, object_pairs_hook=_Pairs, parse_int=len)
         found = _flatten_json_strings(found)
     except (ValueError, RecursionError) as err:
-        unread.append(f"{rel} is not valid JSON: {err}")
+        unread.append(f"{rel} cannot be parsed as JSON: {err}")
         return
     # The strings that are not keys, in the same order as FOUND.
     values = (m for m in _JSON_STRING.finditer(text) if not m[1])
