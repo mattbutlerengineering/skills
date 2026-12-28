@@ -227,6 +227,8 @@ class TestNextItemBlockers(unittest.TestCase):
 
     def test_an_id_or_title_is_found_in_every_list_and_before_a_reason(self):
         lists = ("I1, I2, and I3", "I1, I2 and I3", "I1; I2; and I3", "I1 — read, I2 — write, and I3 — send",
+                 "I1–I3", "I1-I3", "I1..I3", "I1 to I3", "I1 through I3", "I1-3", "I1 – I3 (all)", "**I1**–**I3**", "I1, I2–I3",
+                 "both I1 and I3", "I1 I3", "I1 then I3", "I1 plus I3", "items I1 and I3", "all of I1–I3",
                  "I1/I2/I3", "I1 and I2, and I3 for its loader", "I1, I2, I3 because it, too, loads", "I1 & I2 & I3")
         places = ("\n  - Blocked by: {}", "\n  - **Blocked by**: {}", "\n  - Blocked by {}", "\n  - Depends on: {}",
                   " *(blocked by {})*", " (blocked by: {})", " — **blocked by** {}")
@@ -240,6 +242,17 @@ class TestNextItemBlockers(unittest.TestCase):
                         self.assertEqual(self.ready("", "- [ ] **I4 — x**" + place.format(names), rows)[1], third == "x")
         self.assertEqual(self.ready("  - Blocked by: A one (tracker: #4), size:S\n"), ([], True))
         self.assertEqual(self.ready("  - Blocked by: A one" + " and A one" * 3000 + "\n"), ([], True))
+
+    def test_id_ranges_and_unknown_ids(self):
+        rows = "".join(f"- [{'x' if n != 11 else ' '}] **WO-{n:04}** Do {n}\n" for n in range(8, 13))
+        for clause, unmet in (("WO-0008–WO-0010", False), ("WO-0008–WO-0012", True), ("WO-0008-0012", True), ("WO-0012–WO-0008", True),
+                              ("WO-0008 and WO-0099", True), ("WO-0008 so WO-0011 can use it", False)):
+            with self.subTest(clause=clause):
+                self.assertEqual(self.ready(f"  - Blocked by: {clause}\n", rows=rows)[1], not unmet)
+        for bold in ("**WO-0008**, **WO-0011**", "**WO-0008**, **WO-0010**"):
+            with self.subTest(bold=bold):
+                self.assertEqual(self.ready("", f"- [ ] C — blocked by: {bold}", rows)[1], "11" not in bold)
+        self.assertEqual(self.ready("  - Blocked by: A1-3\n", rows="- [x] **A1-3**\n- [ ] **A2**\n"), ([], True))
 
     def test_awkward_titles_in_every_form(self):
         titles = ("Retry (3x) and back off", "Parser (v2), lexer", "Export (CSV)", "I1 — read", "A10 write", "Add `x`, y and z",

@@ -603,17 +603,37 @@ def in_flight(root, base=None, git=None, gh=None):
 
 _CHECKBOX = re.compile(r"^\s*[-*+]\s+\[.\]\s*")
 _BLOCKED_BEFORE = re.compile(r"\b(?:blocked[ -]by|depends on)\b", re.IGNORECASE)
-_ALSO = re.compile(r"[\s*_\"'\]]*(?:\b(?:and|or)\b|&|\+|\s/\s|(?<=\d)/(?=[a-z]+-?\d))[\s*]*")
+_ALSO = re.compile(r"[\s*_\"'\]]*(?:\b(?:and|or|then|plus)\b|&|\+|\s/\s"
+                   r"|(?<=\d)/(?=[a-z]+-?\d)|\s(?=[a-z]{1,4}-?\d+\b))[\s*]*")
+_LEAD_IN = re.compile(r"[\s*]*(?:(?:both|all of|items?)\s+)+")
 _ITEM_ID = re.compile(r"[A-Z]{1,4}-?\d+[a-z]?\b")
+_ID_RANGE = re.compile(r"\b([a-z]{1,4}-?)(\d+)[\s*]*(?:[-\u2013\u2014]|\.{2,3}|\u2026|to\b|through\b)[\s*]*(?:\1)?(\d+)\b")
+
+
+def _expand(match, keys):
+    """`i1–i3` as `i1 and i2 and i3`: both ends, and each item between."""
+    head, low, high = match.groups()
+    ends = sorted((int(low), int(high)))
+    if match[0] in keys or f"{head}{low}" not in keys:
+        return match[0]
+    between = [(int(k[len(head):]), k) for k in keys
+               if re.fullmatch(rf"{re.escape(head)}\d+", k)]
+    inside = [k for n, k in sorted(between) if ends[0] <= n <= ends[1]]
+    return " and ".join(dict.fromkeys([*inside, f"{head}{high.zfill(len(low))}"]))
 
 
 def _blocker_done(blocker, keys):
     """Whether the item BLOCKER names is done, or None when it names none.
     KEYS maps an item's lowercased label, title or ID to its done state.
-    `A and B` needs both, but `A and its tests` only A."""
-    done, rest = None, blocker.replace("`", "").lower()
+    `A and B` needs both, and `I1–I3` all three, but `A and its tests` only A."""
+    done, rest = None, blocker.replace("`", "").strip(" .*").lower()
+    if rest not in keys:
+        rest = _ID_RANGE.sub(lambda m: _expand(m, keys), rest)
     while rest is not None:
+        text = rest
         found, rest = _first_item(rest, keys)
+        if found is None and done and _ITEM_ID.match(text.upper()):
+            return False  # an ID no item has
         if not found:
             return done if found is None else False
         done = True
@@ -628,7 +648,7 @@ def _first_item(text, keys):
     fits done."""
     text = text.strip(" .*")
     bare = _ALSO.sub("", text, count=1) if _ALSO.match(text) else text
-    for name in dict.fromkeys((text, bare, bare.strip("_\"'[]"))):
+    for name in dict.fromkeys((text, bare, bare.strip("_\"'[]"), _LEAD_IN.sub("", bare, count=1))):
         if name in keys:
             return keys[name], None
         named = [k for k in keys if decompose_grade._resolves(name, k)]
@@ -669,12 +689,15 @@ def next_item(run_dir):
     all_keys = {}
     names = []
     for row in rows:
-        head = row["block"].splitlines()[0]
-        title = kp.row_title(head) or _CHECKBOX.sub("", head).strip()
-        label = decompose_grade._label({"block": row["block"]})
-        wo = kp.row_work_order(head)
-        if wo and _BLOCKED_BEFORE.search(head[:head.find(wo)]):
-            wo = None  # the ID of the row's blocker, not its own
+        head = own = row["block"].splitlines()[0]
+        cut = _BLOCKED_BEFORE.search(head)
+        if cut and "**" not in head[:cut.start()].rstrip("*"):
+            own = head[:cut.start()].rstrip(" (*—–-")  # bold names and IDs after it are blockers
+        title = kp.row_title(own) or _CHECKBOX.sub("", own).strip()
+        label = decompose_grade._label({"block": own})
+        wo = kp.row_work_order(own)
+        if wo and cut and head.find(wo) > cut.start():
+            wo = None
         is_done = kp.row_done(head)
         tracker = kp.row_tracker_issue(head)
         entry = {
