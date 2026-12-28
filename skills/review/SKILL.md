@@ -114,7 +114,9 @@ reviewers).
    this skill (an unbootstrapped repo has none yet — proceed). Filter to
    statements whose `domain` matches what the diff touches (`pipeline` or
    `docs` for skill-body/`docs/**` changes, `eval` for eval-set/harness
-   changes, or any repo-defined domain matching the changed paths). A
+   changes, or any repo-defined domain matching the changed paths). The
+   pre-pass matches a domain to paths by name only: read the `standards of
+   other domains` it counts too, and keep those that fit the diff. A
    finding that matches a filtered statement cites its `slug`.
 
 7. **Rank and verify.** Order findings by severity (critical / major /

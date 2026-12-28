@@ -34,8 +34,8 @@ trade-off exists. Technical design only: no UX (upstream), no scheduling
 4. **Load applicable standards.** Read the target repo's
    `docs/standards.json` if present — never the plugin's own copy beside
    this skill (an unbootstrapped repo has none yet — proceed). Filter to
-   statements whose `domain` is `factory` or `pipeline` — the
-   design-relevant slice. A decision that bears on one cites its `slug`
+   statements whose `domain` fits what the design touches: `all`, none, or
+   the repo's own name for that part (`api`, `billing`). A decision that bears on one cites its `slug`
    under "Decisions & alternatives".
 
 5. **Draft.** Read [`references/canon.md`](references/canon.md), then fill

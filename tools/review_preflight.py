@@ -14,6 +14,7 @@ import json
 import os
 import re
 import sys
+from collections import Counter
 from pathlib import Path
 
 import cli
@@ -304,44 +305,52 @@ def _check_adr_rewrites(root, base, head, include_worktree, untracked, raw):
     return problems
 
 
+def _words(text):
+    return set(re.findall(r"[^\W_]+", text.lower()))
+
+
 def _load_standards(root, paths):
-    """(the standards that apply to PATHS, why they could not be read or
-    None). A repo without docs/standards.json has none."""
+    """(standards that apply to PATHS, those of other domains, entries left
+    out, why nothing could be read or None). A standard applies when it names
+    no domain or `all`, or when a path holds every word of its domain. A repo
+    without docs/standards.json has none."""
     rel = "docs/standards.json"
     text, problem = cli.read_file(Path(root) / rel, rel, str)
     if text is None:
         closed = kp.refused(Path(root) / "docs", listing=False)
-        return [], problem or (f"cannot read {rel}: {closed}" if closed else None)
+        return [], [], [], problem or (f"cannot read {rel}: {closed}" if closed else None)
     try:
         data = json.loads(text.removeprefix("\ufeff"))
     except (ValueError, RecursionError) as err:
-        return [], f"{rel} is not valid JSON: {err}"
+        return [], [], [], f"{rel} is not valid JSON: {err}"
     if isinstance(data, dict):
         data = data.get("standards")
     if not isinstance(data, list):
-        return [], f'{rel} is not a list, and has no "standards" list'
-    domains = {"all"}
-    for p in paths:
-        if p.startswith(("skills/", "docs/pipeline-protocol.md")):
-            domains.update(("pipeline", "docs"))
-        if p.startswith("evals/"):
-            domains.add("eval")
-    selected = []
-    for item in data:
-        if not isinstance(item, dict):
-            continue
-        status = str(item.get("status", "")).lower()
+        return [], [], [], f'{rel} is not a list, and has no "standards" list'
+    touched = [_words(path) for path in paths]
+    # The domains of this pipeline go by folder.
+    if any(path.startswith(("skills/", "docs/")) for path in paths):
+        touched.append({"pipeline", "docs"})
+    if any(path.startswith("evals/") for path in paths):
+        touched.append({"eval"})
+    applies, others, left_out = [], [], []
+    for number, item in enumerate(data, 1):
+        entry = item if isinstance(item, dict) else {}
+        name = entry.get("id") or entry.get("slug")
+        status = str(entry.get("status", "")).lower()
         if status not in ("enforced", "advisory"):
+            left_out.append(str(name or f"entry {number}"))
             continue
-        dom = str(item.get("domain", "all")).lower()
-        if dom in domains or "all" in dom or not item.get("domain"):
-            selected.append({
-                "id": item.get("id") or item.get("slug"),
-                "status": status,
-                "domain": dom,
-                "statement": item.get("statement") or item.get("text", ""),
-            })
-    return selected, None
+        domains = entry.get("domain") or "all"
+        domains = [str(domain).lower() for domain in (domains if isinstance(domains, list) else [domains])]
+        fits = "all" in domains or any(_words(domain) <= words for domain in domains for words in touched)
+        (applies if fits else others).append({
+            "id": name,
+            "status": status,
+            "domain": ", ".join(domains),
+            "statement": entry.get("statement") or entry.get("text", ""),
+        })
+    return applies, others, left_out, None
 
 
 def _header_path(field):
@@ -528,7 +537,7 @@ def _dropped_signals(root, diff_text, ui_set, include_worktree, unread, raw):
     if found and include_worktree:
         top = Path(os.fsdecode(raw(["-C", str(root), "rev-parse", "--show-toplevel"]).rstrip(b"\n")))
         tracked = set(os.fsdecode(raw(["-C", str(root), "ls-files", "-z", "--full-name", ":/"])).split("\0"))
-        for fpath in {fpath for fpath, _, _ in found} - tracked:
+        for fpath in sorted({fpath for fpath, _, _ in found} - tracked):
             try:
                 data = (top / fpath).read_bytes() if (top / fpath).is_file() else b""
             except OSError as err:
@@ -645,7 +654,9 @@ def run(base, head="HEAD", root=".", run_dir=None, committed_only=False, git=Non
     except (OSError, *cli.CLI_FAILURES) as err:
         return None, [f"{LABEL}: git diff failed: {cli.detail(err)}"], 2
 
-    standards, no_standards = _load_standards(root, paths)
+    standards, other_standards, left_out, no_standards = _load_standards(root, paths)
+    if left_out:
+        unread.append(f"standards not checked: {len(left_out)} without the status enforced or advisory: {', '.join(left_out)}")
     problems = [f"{LABEL}: standards not checked: {no_standards}"] if no_standards else []
     problems.extend(map(_printable, _check_adr_rewrites(root, base, head, include_worktree, untracked, raw)))
     stale, not_checked = _check_stale_verification(root, run_dir, head, include_worktree, untracked, git)
@@ -740,6 +751,7 @@ def run(base, head="HEAD", root=".", run_dir=None, committed_only=False, git=Non
         "changed_files": len(paths),
         "domains": domains,
         "standards": standards,
+        "other_standards": other_standards,
         "security_hazards": security_hazards,
         "silent_failures": silent_failures,
         "not_checked": [*([not_checked] if not_checked else []), *unread],
@@ -810,6 +822,9 @@ def main(argv):
         print(f"{LABEL}: active standards: {len(model['standards'])}")
         for s in model["standards"]:
             print(f"  [{s['status']}] {s['id']}: {s['statement']}")
+    if model["other_standards"]:
+        counts = Counter(s["domain"] for s in model["other_standards"])
+        print(f"{LABEL}: standards of other domains, for you to judge: {', '.join(f'{d} ({n})' for d, n in sorted(counts.items()))}")
     if model["security_hazards"]:
         print(f"{LABEL}: security leads ({len(model['security_hazards'])}):")
         for item in model["security_hazards"]:
