@@ -141,10 +141,14 @@ _CODE_EXEC_EXTS = (".py", ".php", ".rb", *_JS_EXTS)
 _PY_YAML = "unsafe yaml.load without SafeLoader"
 _SPACE = r"[ \t]{0,40}"
 # A function that is called, not the method of another name or its definition.
-_NO_METHOD = r"(?<![.\w])(?<!->)(?<!::)(?<!def )(?<!function )"
-# All of a value or of the first argument is text without a value in it.
-_FIXED = (r"[ \t]{0,40}(?:'[^'\n]{0,1000}'|\"[^\"$\n]{0,1000}\"|`[^`$\n]{0,1000}`)"
-          r"[ \t]{0,40}(?:[;,)}\]]|//|/\*|$)")
+_NO_METHOD = r"(?:(?<=\bKernel::)|(?<![.\w])(?<!->)(?<!::)(?<!def )(?<!function )(?<!function &)(?<!function\* ))"
+# All of a value or of an argument is text without a value in it, such as the
+# `$name` that PHP puts into double quotes.
+_FIXED = (r"[ \t]{0,40}r?(?:\"\"\"(?:(?!\"\"\")[^\n]){0,1000}\"\"\"|\'\'\'(?:(?!\'\'\')[^\n]){0,1000}\'\'\'|'(?:[^'\\\n]|\\.){0,1000}'"
+          r"|\"(?:[^\"\\$\n]|\\.|\$(?![A-Za-z_{])){0,1000}\"|`(?:[^`\\$\n]|\\.|\$(?!\{)){0,1000}`)"
+          r"[ \t]{0,40}(?:/\*[^*\n]{0,200}\*/[ \t]{0,40})?(?:[;,)}\]]|//|$)")
+_STATEMENT = (r"[ \t]?(?:select|with|insert|update|delete[ \t]from|replace[ \t]into"
+              r"|(?:create|drop|alter|truncate)[ \t](?:unique[ \t]|temp(?:orary)?[ \t])?(?:table|index|view|database|schema|user|role))[ \t]")
 _SECURITY_HAZARDS = (
     (re.compile(r"\bsubprocess\.[^(]+\([^)]*shell\s*=\s*True\b"), "subprocess shell=True"),
     (re.compile(r"\bpickle\.loads\s*\("), "pickle.loads deserialization"),
@@ -160,15 +164,16 @@ _SECURITY_HAZARDS = (
                 rf"|{_NO_METHOD}unserialize\((?![^;\n]{{0,200}}\ballowed_classes\b)"
                 rf"|\byaml\.load\([^)\n]{{0,200}}\bLoader{_SPACE}={_SPACE}(?:yaml\.)?(?:Unsafe)?Loader\b"), "unsafe deserialization"),
     (re.compile(rf"\.(?:inner|outer)HTML[ \t]?\+?=(?!=)(?!{_FIXED})|\bv-html[ \t]?=|\{{@html\b|\bbypassSecurityTrust\w{{1,20}}\("
-                rf"|\b(?:document\.write(?:ln)?|mark_safe)\((?!{_FIXED})|\.insertAdjacentHTML\((?![^,\n]{{0,40}},{_FIXED})|\.html_safe\b"),
+                rf"|\b(?:document\.write(?:ln)?|(?<!def )mark_safe)\((?!{_FIXED})|\.insertAdjacentHTML\((?![^,\n]{{0,40}},{_FIXED})|\.html_safe\b"),
      "HTML written from code"),
     (re.compile(rf"\bshell:[ \t]?true\b|\b(?:os\.system|os\.popen|execSync|shell_exec|passthru)\((?!{_FIXED}|\s*$)"), "shell command from a string"),
     # A statement in quotes with a value put into it, or something added to it.
-    (re.compile(r"\$(?:query|execute)RawUnsafe\(|(?:\.|->)(?:execute\w{0,20}|query\w{0,20}|prepare\w{0,20}|raw|exec)(?:<[^()\n]{0,80}>)?\([ \t]?"
-                r"(?:\w{1,40},[ \t]?)?(?:(?P<python>r?fr?)|(?P<go>fmt\.Sprintf\())?(?P<quote>\"\"\"|\'\'\'|[\"'`])[ \t]?"
-                r"(?:select|insert|update|delete|replace|create|drop|alter|with|call)\b(?(go)|(?:(?!(?P=quote))[^\n]){0,1000}"
-                r"(?(python)\{|(?:[$#]\{|(?P=quote)[ \t]?(?:\+|%[ \t(]|\.format\(|\.[ \t]?\$))))"
-                r"|->(?:query|exec|prepare)\([ \t]?\"[ \t]?(?:select|insert|update|delete|replace|create|drop|alter|with|call)\b[^\"\n]{0,1000}\$[a-z_]",
+    (re.compile(r"\$(?:query|execute)RawUnsafe\(|(?:\.|->)(?:execute(?:Query|Update|many|script)?|query(?:Rowx?|Rows|One|x|Context|RowContext)?"
+                r"|prepare(?:Statement|Context)?|raw|exec(?:Context)?)(?:<[^()\n]{0,80}>)?\([ \t]?(?:[\w.()]{1,40},[ \t]?|\w{1,20}=)?"
+                r"(?:(?P<python>r?fr?)|(?P<go>fmt\.Sprintf\())?(?P<quote>\"\"\"|\'\'\'|[\"'`])"
+                rf"{_STATEMENT}(?(go)|(?:(?!(?P=quote))[^\n]){{0,1000}}"
+                r"(?:(?(python)(?<!\{)\{(?!\{)|[$#]\{)|(?P=quote)[ \t]?(?:\+|%[ \t(]|\.format\(|\.[ \t]?\$|r?f[\"'])))"
+                rf"|->(?:query|exec|prepare)\([ \t]?\"{_STATEMENT}[^\"\n]{{0,1000}}\$[a-z_]",
                 re.I), "SQL built from strings"),
 )
 _EVAL_EXEC_RE = re.compile(rf"{_NO_METHOD}(?:eval|exec)\s*\(|\bnew[ \t]Function\(")
