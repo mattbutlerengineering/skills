@@ -32,16 +32,18 @@ _REV_VERDICT = re.compile(
     rf"(?:{_MARKS}\s*\(score\s+([0-9]+(?:\.[0-9]+)?)/10\))?", re.IGNORECASE)
 _SPEC_VERDICT = re.compile(
     rf"specialist[- ]verdict\s*(?:\([^()]*\))?{_MARKS}:{_MARKS}\s*{_MARKS}(pass|block)(?:ed)?\b", re.IGNORECASE)
-_DECORATED = re.compile(r"\s*(?:[-*+]\s+|\d+[.)]\s+)?[*_`]*")
-# All that may follow a verdict on a decorated line; more is a finding that
-# quotes the marker.
-_VERDICT_END = re.compile(r"(?:ed)?[*_`]*\s*(?:\([^()]*\))?[*_`.\s]*")
-_ITEM = re.compile(r"\s*(?:[-*+]|\d+[.)])\s+")
+_BULLET = re.compile(r"\s*(?:[-*+]|\d+[.)])\s+")
+# All that may follow a verdict on a line with a bullet or emphasis, such as
+# the reviewer's name; more makes it a finding that quotes the marker.
+_VERDICT_END = re.compile(r"(?:ed)?[*_`]*\s*(?:\([\w-]+(?: [\w-]+)?\)|[\u2014\u2013-] ?[\w-]+(?: [\w-]+)?)?[*_`.]*\s*")
 # Where a verdict comment's header lines end: its first heading or finding.
 _HEADER_END = re.compile(r"[ \t]*(?:#{1,6}\s|\*\*|[-*+]\s|\d+[.)]\s|```|~~~|>)")
 _HEADING = re.compile(r" {0,3}(#{1,6})\s+(.*)")
-# The three sections of a verdict comment, under any heading or none.
-_SECTION = re.compile(r"[*_]*(issues|resolutions|deferred)\b[*_:]*\s*(?:\([^()]*\))?[*_:#\s]*", re.IGNORECASE)
+# The sections of a verdict comment, under any heading or none.
+_SECTION = re.compile(r"[*_]*(issues|findings|resolutions|deferred)\b[*_:]*\s*(?:\([^()]*\))?[*_:#\s]*", re.IGNORECASE)
+_OTHER_SECTION = re.compile(r"[*_]*(?:resolutions|deferred)\b", re.IGNORECASE)
+_FENCE = re.compile(r"\s*(?:`{3,}[^`]*|~{3,}.*)")
+_LONG = 300  # no heading or verdict line is longer
 _NO_ISSUES = ("none", "no issues", "no issues found", "n/a", "nothing")
 # `Depends on: #1, #2`, and the Markdown people write around it: bold, no
 # colon, linked references, "and", a bullet list on the next lines.
@@ -127,14 +129,23 @@ def check_profile(profile_path, skill_root=None):
 
 def _header_matches(text):
     """[(pattern, match)] for the header lines of a verdict comment."""
-    found = []
-    for line in text.splitlines():
-        body = line[_DECORATED.match(line).end():]
-        match = next(((p, m) for p in (_HEAD_SHA, _REV_VERDICT, _SPEC_VERDICT) if (m := p.match(body))), None)
-        ends = _HEADER_END.match(line)
-        if match and (body == line or _VERDICT_END.fullmatch(body, match[1].end())):
+    found, lines = [], text.splitlines()
+    for line, below in zip(lines, [*lines[1:], ""]):
+        bullet = _BULLET.match(line)
+        body = line[bullet.end() if bullet else 0:].lstrip(" \t*_`")
+        match = None
+        if len(line) <= _LONG:
+            patterns = (_SPEC_VERDICT,) if bullet else (_HEAD_SHA, _REV_VERDICT, _SPEC_VERDICT)
+            match = next(((p, m) for p in patterns if (m := p.match(body))), None)
+        if match and body != line.lstrip():
+            # A finding wraps onto the next line; a header line does not.
+            wraps = bullet and below.strip() and not _HEADER_END.match(below) and "verdict" not in below and "Head" not in below
+            rest = _VERDICT_END.fullmatch(body, match[1].end())
+            if match[0] is not _HEAD_SHA and (wraps or not rest):
+                match = None
+        if match:
             found.append(match)
-        elif ends:
+        elif _HEADER_END.match(line):
             break
     return found
 
@@ -143,18 +154,22 @@ def _issues(text):
     """The findings under a comment's Issues heading, each whole."""
     issues, level, fence, gap = [], 0, False, False
     for line in text.splitlines():
+        if fence and line[:1].strip() and not _FENCE.fullmatch(line):
+            fence = False  # a line that leaves the item leaves its fence too
         heading = None if fence else _HEADING.match(line)
-        depth = len(heading[1]) if heading else 7
-        section = None if fence or len(line) > 200 else _SECTION.fullmatch(heading[2] if heading else line)
-        if section or (heading and re.match(r"issues\b", heading[2], re.IGNORECASE)):
-            level = depth if not section or section[1].lower() == "issues" else 0
+        depth, title = (len(heading[1]), heading[2]) if heading else (7, line)
+        section = None if fence or len(line) > _LONG else _SECTION.fullmatch(title)
+        if section or (heading and re.match(r"(?:issues|findings)\b", title, re.IGNORECASE)):
+            level = depth if not section or section[1].lower() in ("issues", "findings") else 0
+        elif not fence and _OTHER_SECTION.match(title) and (heading or re.fullmatch(r"\*\*[^*]+\*\*:?\s*", line)):
+            section, level = True, 0
         elif heading and depth <= level:
             level = 0
         if section or heading or not level or (not fence and not line.strip("-*_ \t")):
             gap = True  # a heading, a blank line or a horizontal rule
             continue
-        marker = None if fence else _ITEM.match(line)
-        if line.lstrip().startswith(("```", "~~~")):
+        marker = None if fence else _BULLET.match(line)
+        if _FENCE.fullmatch(line, marker.end() if marker else 0):
             fence = not fence
         if marker:
             issues.append([line[marker.end():].strip()])
@@ -176,7 +191,7 @@ def parse_verdict(text):
     verdicts = [(m[1].lower(), m[2]) for p, m in found if p is _REV_VERDICT]
     verdict, score = max(verdicts, key=lambda v: ("pass", "flag", "error").index(v[0]), default=(None, None))
     specialists = [m[1].lower() for p, m in found if p is _SPEC_VERDICT]
-    return {
+    result = {
         "head": head,
         "reviewer_verdict": verdict,
         "score": float(score) if score else None,
@@ -184,6 +199,9 @@ def parse_verdict(text):
         "blocked": "block" in specialists,
         "issues": _issues(text),
     }
+    if not result["issues"] and (verdict == "flag" or result["blocked"]):
+        result["note"] = "it flags or blocks but no list of issues was found: read the comment for them"
+    return result
 
 
 def check_update_branch(old_head, new_head, origin_main, root=".", git=None):

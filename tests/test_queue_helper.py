@@ -95,16 +95,24 @@ class TestQueueHelper(unittest.TestCase):
                      "specialist-verdict: **block**", "specialist-verdict (security): block", "Specialist-verdict: BLOCKED", "- specialist-verdict: blocked",
                      "specialist verdict: block", "  specialist-verdict: block", "`specialist-verdict: block (security)`",
                      "**specialist-verdict:** block (security)", "* **specialist-verdict:** `block`",
-                     "specialist-verdict: pass (a11y)\nspecialist-verdict: block (security)", "1. specialist-verdict: block"):
+                     "specialist-verdict: pass (a11y)\nspecialist-verdict: block (security)", "1. specialist-verdict: block",
+                     "- specialist-verdict: block — security", "**specialist-verdict: block** (data model)"):
             for gap in ("", "\n"):
                 with self.subTest(line=line, gap=gap):
                     res = qh.parse_verdict(f"reviewer-verdict: pass (score 9/10)\nHead: abcdef1\n{gap}{line}\n\n## Issues\n- a\n")
                     self.assertTrue(res["blocked"])
                     self.assertEqual((res["reviewer_verdict"], res["head"], res["issues"]), ("pass", "abcdef1", ["a"]))
         for line in ("specialist-verdict: pass", "- `specialist-verdict: block` is misspelled in gate.md", "> specialist-verdict: block",
+                     "- `specialist-verdict: block`\n  is quoted wrong in gate.md", "- `specialist-verdict: block`\nis quoted wrong",
+                     "**specialist-verdict: block** (wording is wrong)", "- `specialist-verdict: block` (gate.md:12)",
                      "- the specialist-verdict: block line is wrong", "specialist-verdict: blocking is not a word here"):
             with self.subTest(line=line):
                 self.assertFalse(qh.parse_verdict(f"reviewer-verdict: pass\nHead: abcdef1\n{line}\n")["blocked"])
+
+        for line in ("1. `reviewer-verdict: flag` (gate.md:12)", "- `reviewer-verdict: flag`", "**reviewer-verdict: flag** is misspelled"):
+            with self.subTest(line=line):
+                res = qh.parse_verdict(f"reviewer-verdict: pass (score 9/10)\nHead: abcdef1\n\n{line}\n")
+                self.assertEqual((res["reviewer_verdict"], res["score"]), ("pass", 9.0))
 
     def test_parse_verdict_takes_the_worst_of_two(self):
         for lines, verdict, score in (
@@ -117,6 +125,16 @@ class TestQueueHelper(unittest.TestCase):
             with self.subTest(lines=lines):
                 res = qh.parse_verdict(f"{lines}\n**Head:** `abcdef1`\n")
                 self.assertEqual((res["reviewer_verdict"], res["score"], res["head"]), (verdict, score, "abcdef1"))
+
+    def test_parse_verdict_says_when_a_flag_lists_nothing_it_can_read(self):
+        prose = "\nFindings: (1) the lock is never released; (2) no test.\n"
+        for header, body, noted in (("reviewer-verdict: flag", prose, True), ("reviewer-verdict: flag", "\n## Issues\n- a\n", False),
+                                    ("reviewer-verdict: pass", prose, False),
+                                    ("reviewer-verdict: pass\nspecialist-verdict: block (security)", prose, True)):
+            with self.subTest(header=header, body=body):
+                res = qh.parse_verdict(f"{header}\nHead: abcdef1\n{body}")
+                self.assertEqual("note" in res, noted)
+        self.assertIn("read the comment", res["note"])
 
     def test_parse_verdict_reads_every_issue_whole(self):
         for text, issues in (
@@ -132,6 +150,11 @@ class TestQueueHelper(unittest.TestCase):
                 ("## Issues\n### High\n- a\n### Low\n- b\n## Resolutions\n- r\n", ["a", "b"]),
                 ("## Issues (2)\n- a\n### Deferred\n- d\n", ["a"]), ("###### Issues ######\n- a\n", ["a"]),
                 ("## Issues\n- a:\n  ```\n  # x\n  - y\n  ```\n- b\n", ["a: ``` # x - y ```", "b"]),
+                ("## Issues\n- ```\n  # x\n  ```\n- b\n## Resolutions\n- r\n", ["``` # x ```", "b"]),
+                ("## Issues\n- a\n  ```code``` here\n- b\n## Resolutions\n- r\n", ["a ```code``` here", "b"]),
+                ("## Issues\n- a\n  ```\n  never closed\n- b\n## Resolutions\n- r\n", ["a ``` never closed", "b"]),
+                ("**Findings** (3)\n\n1. a\n\n**Resolutions of prior issues**\n\n1. r\n", ["a"]),
+                ("## Issues\n- a\n## Deferred findings\n- d\n", ["a"]),
                 ("## Issues\n- none\n", []), ("## Issues\n\nNone.\n", []), ("## Issues\n- No issues.\n", []),
                 ("## Resolutions\n- r\n## Issues\n- a\n", ["a"]), ("## Issues with CI\n- a\n", ["a"])):
             for eol in ("\n", "\r\n"):
@@ -142,6 +165,8 @@ class TestQueueHelper(unittest.TestCase):
     def test_parse_verdict_is_quick_on_blank_lines(self):
         start = time.monotonic()
         qh.parse_verdict("\n" * 50_000)
+        for line in ("- specialist-verdict: block", "**Issues", "## Issues (", "reviewer-verdict:"):
+            qh.parse_verdict(line + " " * 50_000 + "x")
         self.assertLess(time.monotonic() - start, 5)
 
     def test_classify_ci_never_reruns_a_failing_test_that_timed_out(self):
