@@ -850,6 +850,59 @@ class TestReviewPreflight(cli_contract.ReportContract,
                 self.assertIn(path, joined)
             self.assertNotIn("src/helper.py", joined)
 
+    def _gaps(self, files):
+        """The skipped tests reported when FILES, {path: lines}, are added."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            init_repo(root)
+            write(root / "README.md", "base\n")
+            git(root, "add", ".")
+            git(root, "commit", "-m", "base")
+            for path, lines in files.items():
+                write(root / path, "\n".join(lines) + "\n")
+            _, out = cli_contract.capture(rp.main, ["main", "HEAD", "--root", str(root), "--json"])
+        return sorted(json.loads(out)["problems"])
+
+    # The `~` keeps this file from reading as a skipped test itself.
+    SKIPS = {
+        "src/a.test.ts": ["it.o~nly('a', f)", "describe.o~nly('a', f)", "it.s~kip.each([1])('a', f)", "test.concurrent.s~kip('a', f)",
+                          "test.o~nly.each`x`", "f~it('a', f)", "fdes~cribe('a', f)", "xte~st('a', f)", "xcon~text('a', f)", "context.o~nly('a', f)"],
+        "cypress/e2e/a.cy.ts": ["it.s~kip('a', f)"],
+        "src/__tests__/a.ts": ["it.s~kip('a', f)"],
+        "accounts/tests.py": ["@unittest.s~kip('a')", "raise unittest.Skip~Test('a')"],
+        "tests/conftest.py": ["    pytest.s~kip('a')"],
+        "src/ATest.java": ["@Dis~abled", "  @Ig~nore(\"a\")"],
+        "A.Tests/B.cs": ["[Fact(S~kip = \"a\")]", "[Theory(DisplayName = \"a\", S~kip = \"b\")]", "[Ig~nore(\"a\")]", "[Test, Ig~nore(\"a\")]", "[Ig~nore]"],
+        "spec/a_spec.rb": ["xi~t 'a' do", "xdes~cribe A do", "  s~kip 'a'", "  s~kip", "  pend~ing(\"a\")", "fi~t 'a' do"],
+        "tests/ATest.php": ["$this->markTestS~kipped('a');", "self::markTestIncom~plete('a');"],
+        "ATests/A.swift": ["throw XCTS~kip(\"a\")", "@Test(.dis~abled(\"a\")) func a() {}"],
+        "test/a_test.exs": ["@tag :s~kip", "@moduletag s~kip: \"a\""],
+    }
+
+    def test_a_skipped_test_is_found_in_every_stack(self):
+        files = {path: [line.replace("~", "") for line in lines] for path, lines in self.SKIPS.items()}
+        self.assertEqual(self._gaps(files), sorted(f"review-preflight: broken-verification gap in {path}: {line.strip()}"
+                                                   for path, lines in files.items() for line in lines))
+
+    def test_what_only_looks_like_a_skipped_test_is_no_gap(self):
+        same = [line.replace("~", "") for lines in self.SKIPS.values() for line in lines]
+        self.assertEqual(self._gaps({
+            "src/a.ts": same, "docs/test-plan.md": same, "src/A.java": same, "app/a.rb": same,
+            "src/a.test.ts": ["chart.fit('x')", "fit(model)", "it.each([1])('a', f)", "it.skipIf(ci)('a', f)", "useQuery(q, { skip: true })", "readonly('a')",
+                              "expect(only('a'))", "it('runs only one', f)", "skip", "context.skip('a')"],
+            "tests/test_a.py": ["model.fit('x')", "@pytest.mark.skipif(ci, reason='a')", "skip = 1"],
+            "src/ATest.java": ["@DisabledOnOs(WINDOWS)", "@IgnoreExtraProperties", "// @Disabled was here"],
+            "A.Tests/B.cs": ["[Fact]", "[JsonIgnore]", "[IgnoreDataMember]", "query.Skip = 1;"],
+            "spec/a_spec.rb": ["skip_before_action :a", "pending.each { }", "pending", "exit 'a'", "skip = 1", "fit = 'a'"],
+        }), [])
+
+    def test_a_long_line_is_searched_for_skips_in_no_time(self):
+        start = time.monotonic()
+        for part in ("it.", "it.a.", "[Fact(", "[a, ", "@Test(", "x", " ", "test", "it.skip.a."):
+            for pattern in (rp._SKIP_TEST, rp._RUBY_SKIP):
+                pattern.search(part * 20000 + "!")
+        self.assertLess(time.monotonic() - start, 1)
+
     def test_secret_detection_never_echoes_secret_value(self):
         fake_aws = "AKIA" + "IOSFODNN7EXAMPLE"
         fake_ghp = "ghp_" + "a1b2c3d4e5f6" * 3
