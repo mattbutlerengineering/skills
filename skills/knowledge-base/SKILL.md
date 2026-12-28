@@ -215,7 +215,9 @@ Run the shipped trace tool, from the same directory as `kb.py`:
 
 A key is a run ref (`feature:<slug>`, `maintenance:<slug>`), a typed
 id, an issue number (`#N`), a `docs/kb/<slug>.md` page or the path of
-any file, a deleted one included. The tool resolves it to one run, or to
+any file, a deleted one included. Pass a key as the user wrote it: the
+tool also reads `adr-2`, `src/a.py:40`, a run's folder or slug, and a
+GitHub link to this repo. It resolves it to one run, or to
 the file itself, and prints TICKETS, REQUIREMENTS, MEETINGS, DECISIONS
 and FEEDBACK as dated lists, then CHANGES SINCE.
 

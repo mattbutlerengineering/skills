@@ -266,6 +266,66 @@ class TestKeyResolution(Repo):
                 self.assertEqual(self.trace(key),
                                  (1, f"{problem}\ntrace: 1 problem(s)\n"))
 
+    def origin(self, url):
+        subprocess.run(["git", "-C", str(self.root), "remote", "add", "origin", url], check=True)
+
+    def test_a_key_reads_the_same_however_people_write_it(self):
+        self.origin("https://github.com/acme/app.git")
+        page = "docs/kb/page.md"
+        for key, forms in {
+                "#12": ("12", " #12 ", "issue 12", "PR #12", "GH-12", "pull/12", "acme/app#12", "Acme/App#12",
+                        "https://github.com/acme/app/issues/12", "https://github.com/acme/app/pull/12/files#r1",
+                        "github.com/acme/app/pull/12?x=1"),
+                "ADR-0002": ("adr-0002", "ADR-2", "adr 2", "ADR0002", "adr_002"),
+                "PRD-0001": ("prd-1",), "WO-0001": ("wo-0001",),
+                "feature:demo": ("demo", "Demo", "docs/features/demo", "docs/features/demo/", "./docs/features/demo",
+                                 str(self.root / "docs/features/demo")),
+                "maintenance:bug": ("docs/fixes/bug", "bug"),
+                page: ("docs/kb/page", f"{page}:3", f"{page}#L3", "./" + page, str(self.root / page)),
+                "docs/adr/0001-old.md": ("docs/adr/0001-old.md:12", "docs/adr/0001-old.md:12:5", "docs/adr/0001-old.md:3-9",
+                                         "docs/adr/0001-old.md#L3-L9", "docs\\adr\\0001-old.md", "`docs/adr/0001-old.md`",
+                                         "https://github.com/acme/app/blob/main/docs/adr/0001-old.md?plain=1#L3")}.items():
+            want = self.trace(key)
+            self.assertEqual(want[0], 0, want)
+            for form in forms:
+                with self.subTest(form):
+                    self.assertEqual(self.trace(form), want)
+
+    def test_a_name_that_exists_is_never_read_as_something_else(self):
+        for name in ("12", "demo", "adr-2", "x.py:12"):
+            write(self.root / name, "x\n")
+        commit(self.root, "2026-01-08T10:00:00+00:00", "odd names")
+        for name in ("12", "demo", "adr-2", "x.py:12"):
+            with self.subTest(name):
+                self.assertRegex(self.trace(name)[1], rf"^{name} as of ")
+
+    def test_a_key_of_another_repository_is_refused(self):
+        said = "trace: {} names another repository than origin\ntrace: 1 problem(s)\n"
+        for url in ("https://github.com/acme/app", "git@github.com:acme/app.git", "http://p@127.0.0.1:80/git/acme/app"):
+            with self.subTest(url):
+                self.origin(url)
+                for key in ("other/app#12", "https://github.com/acme/other/issues/12", "https://github.com/acme/app2/blob/m/a.py"):
+                    self.assertEqual(self.trace(key), (1, said.format(key)))
+                self.assertEqual(self.trace("acme/app#12")[0], 0)
+                subprocess.run(["git", "-C", str(self.root), "remote", "remove", "origin"], check=True)
+        self.assertEqual(self.trace("acme/app#12"), (1, said.format("acme/app#12")))
+
+    def test_a_slug_two_runs_share_names_both(self):
+        write(self.root / "docs/fixes/demo/defect.md", "# Defect\n")
+        self.assertEqual(self.trace("demo"), (1, "trace: demo names more than one run: feature:demo, maintenance:demo\n"
+                                              "trace: 1 problem(s)\n"))
+
+    def test_from_a_subfolder_it_reads_the_whole_repo(self):
+        def run(where, key):
+            out = io.StringIO()
+            with contextlib.chdir(where), contextlib.redirect_stdout(out):
+                return trace_view.main([key], run=FakeGh(), environ=CI), out.getvalue()
+        for key, want in (("0001-old.md", "docs/adr/0001-old.md"), ("docs/adr/0001-old.md", "docs/adr/0001-old.md"),
+                          ("../adr/0001-old.md:4", "docs/adr/0001-old.md"), ("../kb/page.md", "docs/kb/page.md"),
+                          ("../features/demo", "feature:demo"), ("ADR-0002", "ADR-0002")):
+            with self.subTest(key):
+                self.assertEqual(run(self.root / "docs/adr", key), self.trace(want))
+
     def test_an_issue_resolves_online_through_the_run_its_body_cites(self):
         gh = FakeGh({("api", f"{ISSUES}/30"): json.dumps(rest_issue(
             30, "Bug", "2026-01-06T00:00:00Z",

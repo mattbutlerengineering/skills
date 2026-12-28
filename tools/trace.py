@@ -26,6 +26,11 @@ MEETINGS lists the `docs/meetings/YYYY-MM-DD-<slug>.md` records that
 cite the run, its PRD or an ADR in the view; it is left out when there
 are none.
 
+A key is read as people write it (read_key): `12`, `adr-2`, `src/a.py:40`,
+a run's folder or slug, a github.com link to this repo. A file of that
+very name comes first. Without `--root` the checkout around the working
+directory is read, and a path is taken from that directory first.
+
 A derived view, never a store: it is regenerated on every call, never
 committed, and draws only edges the existing grammar expresses — the
 typed-id tokens, `(tracker: #N)` rows and `Closes #N` lines
@@ -50,6 +55,7 @@ import re
 import sys
 from datetime import date, datetime, timezone
 from pathlib import Path
+from urllib.parse import unquote
 
 from cli import CLI_FAILURES, detail, gh_read, read_file, report, runner
 from knowledge_plane import (ADR_TOKEN, CLOSES_TOKEN, PRD_TOKEN, WO_TOKEN,
@@ -62,6 +68,13 @@ from protocol import (MAINTENANCE_STAGE_ARTIFACTS, STAGE_ARTIFACTS,
                       parse_frontmatter, run_ref)
 
 LABEL = "trace"
+# The ways people write a key; read_key turns them into the one the rest reads.
+WRITTEN_ISSUE = re.compile(r"(?:(?:pr|pull(?: request)?|issues?|gh)[\s/-]*)?#?([1-9][0-9]*)", re.IGNORECASE)
+WRITTEN_ID = re.compile(r"(adr|prd|wo)[-_ ]?([0-9]{1,4})", re.IGNORECASE)
+REPO_ISSUE = re.compile(r"([\w.-]+/[\w.-]+)#([1-9][0-9]*)")
+GITHUB_LINK = re.compile(r"(?:https?://)?(?:www\.)?github\.com/([\w.-]+/[\w.-]+)/"
+                         r"(?:(?:issues|pull)/([1-9][0-9]*)\b|blob/[^/]+/([^?#]+)).*")
+AT_LINE = re.compile(r"(?::[0-9]+(?:[:-][0-9]+)?|#L[0-9]+(?:-L?[0-9]+)?)$")
 ISSUE_KEY = re.compile(r"#[1-9][0-9]*")
 DEFAULT_BUDGET = 4096
 ISSUE_WINDOW = 100
@@ -594,6 +607,55 @@ def _ordered(events):
 
 # --- the file view (ADR-0150) -----------------------------------------
 
+def read_key(root, typed, runs, git):
+    """(the key TYPED stands for, problem). A name that is a file comes
+    first, so no file is out of reach; what nothing here knows is returned
+    as typed."""
+    key = typed.strip().strip("`")
+    rel = file_key(root, key)
+    if any(run["ref"] == key for run in runs):
+        return key, None
+    if rel and os.path.isfile(root / rel):
+        return (rel if rel.startswith("docs/kb/") else key), None
+    link = GITHUB_LINK.fullmatch(key) or REPO_ISSUE.fullmatch(key)
+    if link:
+        try:
+            origin = git(["-C", str(root), "remote", "get-url", "origin"]).strip()
+        except CLI_FAILURES:
+            origin = ""
+        here = re.split(r"[/:]", origin.lower().rstrip("/").removesuffix(".git"))[-2:]
+        if here != link[1].lower().split("/"):
+            return None, f"{LABEL}: {key} names another repository than origin"
+        return f"#{link[2]}" if link[2] else unquote(link[3]), None
+    issue, written = WRITTEN_ISSUE.fullmatch(key), WRITTEN_ID.fullmatch(key)
+    if issue or written:
+        return f"#{issue[1]}" if issue else f"{written[1].upper()}-{int(written[2]):04}", None
+    path = AT_LINE.sub("", key)
+    if "\\" in path and not os.path.exists(root / path):
+        path = path.replace("\\", "/")
+    rel = file_key(root, path)
+    if rel and os.path.isfile(root / f"{rel}.md") and rel.startswith("docs/kb/"):
+        rel += ".md"
+    named = [run["ref"] for run in runs if run["ref"] != "product" and (
+        root / (rel or ".") == run["path"] or run["ref"].partition(":")[2].lower() == key.lower())]
+    if len(named) > 1:
+        return None, f"{LABEL}: {key} names more than one run: {', '.join(sorted(named))}"
+    if named:
+        return named[0], None
+    return (rel if rel and rel.startswith("docs/kb/") else path), None
+
+
+def checkout(typed):
+    """(the checkout around the working directory, else that directory;
+    TYPED, as a path from there when it is one from here)"""
+    here = Path.cwd()
+    top = next((folder for folder in (here, *here.parents) if (folder / ".git").exists()), here)
+    path = here / AT_LINE.sub("", typed)
+    if top != here and typed and (os.path.exists(path) or typed.startswith("..")):
+        return top, os.path.relpath(here / typed, top)
+    return top, typed
+
+
 def file_key(root, key):
     """The key as a path under root (posix, relative), or None when it
     lies outside. It need not exist: git may know a deleted file."""
@@ -913,7 +975,7 @@ def parse_args(argv):
     parser.add_argument("--json", action="store_true")
     parser.add_argument("--budget", type=int, default=DEFAULT_BUDGET)
     parser.add_argument("--since")
-    parser.add_argument("--root", default=".")
+    parser.add_argument("--root")
     return parser.parse_args(argv)
 
 
@@ -932,15 +994,21 @@ def main(argv, run=None, environ=os.environ, git=_git):
     if args.since is not None and not valid_day(args.since):
         return report(LABEL, [f"{LABEL}: --since takes YYYY-MM-DD, not"
                               f" {args.since!r}"])
-    root = Path(args.root).resolve()
+    if args.root is None:
+        root, args.key = checkout(args.key)
+    else:
+        root = Path(args.root).resolve()
     if not root.is_dir():
         return report(LABEL, [f"{LABEL}: --root {args.root!r} is not a"
                               " directory"])
     run = run or root_gh(root)
     state = gh_state(environ)
     runs = read_runs(root, state["notes"])
-    rel = file_for(root, args.key, runs)
     try:
+        args.key, problem = read_key(root, args.key, runs, git)
+        if problem:
+            return report(LABEL, [problem])
+        rel = file_for(root, args.key, runs)
         if rel:
             view, problems = build_file(root, args.key, rel, runs,
                                         state["notes"], args.since, git)
