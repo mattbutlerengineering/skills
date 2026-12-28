@@ -1283,7 +1283,7 @@ def check_artifact(path):
         return problems, (1 if problems else 0)
     if fm is None:
         return [f"{LABEL}: {rel}: missing frontmatter block"], 1
-    for key in protocol._repeated_keys(text):
+    for key in protocol.repeated_keys(text):
         problems.append(f"{LABEL}: {rel}: frontmatter repeats key {key!r}")
     for key in ("stage", "run", "date"):
         val = fm.get(key)

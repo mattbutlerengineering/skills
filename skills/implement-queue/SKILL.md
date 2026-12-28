@@ -73,7 +73,7 @@ file's Rules section.
 
 ## Phase 0: Pre-flight
 
-1. Check the profile via `python3 <this skill's directory>/../../tools/queue_helper.py check-profile` against the tables above and [references/profile-migration.md](references/profile-migration.md). Report missing hooks with their consequence and unknown keys/sections as ignored; gaps never stop the run or loosen Rules.
+1. Check the profile via `python3 <this skill's directory>/../../tools/queue_helper.py check-profile` against the tables above and [references/profile-migration.md](references/profile-migration.md). Report missing hooks with their consequence and unknown keys/sections as ignored; gaps never stop the run or loosen Rules. Any other line, or one that says what to `write` instead, is a setting to correct: report it, and run with `merge: off` until it is.
 2. Run the `preflight` hook (default judges `origin/main`'s head SHA by the gate's check runs; see [preflight.md](references/preflight.md#step-2-the-default-preflight-read)).
 3. List open PRs (`gh pr list --state open --limit 1000 --json number,title,headRefOid,labels,body`; cloud REST twin in [cloud-sessions.md](references/cloud-sessions.md), fail closed if truncated). Unfinished PRs come before new issues ("Open pull requests first" in `../../docs/pipeline-protocol.md`): green → Phase 2 gate, pending → wait, failed of this queue → fix or `agent-failed` (claim nothing new while open). Ownership, exclusions, and settled green PRs: [preflight.md](references/preflight.md#step-3-failed-pr-causes-and-settled-green-prs).
 
