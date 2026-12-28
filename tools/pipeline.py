@@ -608,9 +608,11 @@ _ALSO = re.compile(r"[\s*_\"'\]]*(?:\b(?:and also|and|or|then|plus|as well as)\b
                    r"|(?<=\d)/(?=[a-z]+-?\d))[\s*]*")
 _LEAD_IN = re.compile(r"[\s*]*(?:(?:both|all of|items?)\s+)+")
 _ITEM_ID = re.compile(r"[A-Z]{1,4}-?\d+[a-z]?\b")
+# What follows these is what comes after the item, not what blocks it.
+_NEXT = re.compile(r"\b(?:(?:un)?blocks?|enables?|allows?|lets|before|so|not|needed by|used by)\b")
 _AFTER_ID = re.compile(rf"{_ITEM_ID.pattern}\s*[\u2014\u2013:.-]?\s*(\w.*)")
 _ID = re.compile(r"\b[a-z]{1,4}-?\d+[a-z]?\b")
-_ID_RANGE = re.compile(r"\b([a-z]{1,4}-?)(\d+)[\s*]*(?:[-\u2013\u2014\u2192]|\.{2,3}|\u2026|(?:to|thru|through)\b)"
+_ID_RANGE = re.compile(r"\b([a-z]{1,4}-?)(\d+)[\s*]*(?:[-\u2013\u2014\u2192]|\.{2,3}|\u2026|(?:up to|to|until|thru|through)\b)"
                        r"[\s*]*(?:\1)?(\d+)\b")
 
 
@@ -629,8 +631,8 @@ def _blocker_done(blocker, keys, own=()):
     """Whether the item BLOCKER names is done, or None when it names none.
     KEYS maps an item's lowercased label, title or ID to its done state; OWN
     is the keys of the item that waits. `A and B` needs both, but `A and its
-    tests` only A. The ID of an item counts wherever it stands, and `I1–I3`
-    is all three."""
+    tests` only A. The ID of an item counts wherever it stands, but for what
+    A unblocks, and `I1–I3` is all three."""
     text = blocker.replace("`", "").strip(" .*").lower()
     if text not in keys:
         for match in _ID_RANGE.finditer(text):
@@ -648,11 +650,15 @@ def _blocker_done(blocker, keys, own=()):
             return False
         also = _ALSO.match(rest) if found else None
         if not also:
-            named = [i for i in _ID.findall(rest) if i in keys]
+            before, *after = _NEXT.split(rest, maxsplit=1)
+            named = [i for i in _ID.findall(before) if i in keys]
             if not all(keys[i] or i in own for i in named):
                 return False
-            return True if found or named else done
+            beside = not before.strip(" *-\u2013\u2014") and any(i in keys for i in _ID.findall("".join(after)))
+            return True if found or named or beside else done
         done, text = True, rest[also.end():]
+        if not text.strip():
+            return False  # `A and`, then nothing this can read
     return done
 
 

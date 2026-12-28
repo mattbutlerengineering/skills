@@ -232,7 +232,7 @@ class TestNextItemBlockers(unittest.TestCase):
                  "both I1 and I3", "I1 I3", "I1 then I3", "I1 plus I3", "items I1 and I3", "all of I1–I3",
                  "I1 for its loader and I3 for its writer", "I1's tests and I3's parser", "I1 and also I3", "I1 as well as I3",
                  "read, send", "read and send", "I1 and send", "I1 — read, send",
-                 "I1 thru I3", "I1 → I3", "I1 (the reader) plus I3", "I1 — read as well as I3", "I3's reader, after I1",
+                 "I1 thru I3", "I1 up to I3", "I1 until I3", "I1 → I3", "I1 (the reader) plus I3", "I1 — read as well as I3", "I3's reader, after I1",
                  "I1 — read as well as I3 — send", "I1's own tests; also I3",
                  "I1/I2/I3", "I1 and I2, and I3 for its loader", "I1, I2, I3 because it, too, loads", "I1 & I2 & I3")
         places = ("\n  - Blocked by: {}", "\n  - **Blocked by**: {}", "\n  - Blocked by {}", "\n  - Depends on: {}",
@@ -251,7 +251,7 @@ class TestNextItemBlockers(unittest.TestCase):
     def test_id_ranges_and_unknown_ids(self):
         rows = "".join(f"- [{'x' if n != 11 else ' '}] **WO-{n:04}** Do {n}\n" for n in range(8, 13))
         for clause, unmet in (("WO-0008–WO-0010", False), ("WO-0008–WO-0012", True), ("WO-0008-0012", True), ("WO-0012–WO-0008", True),
-                              ("WO-0008 and WO-0099", True), ("WO-0008 so WO-0011 can use it", True)):
+                              ("WO-0008 and WO-0099", True), ("WO-0008 so WO-0011 can use it", False)):
             with self.subTest(clause=clause):
                 self.assertEqual(self.ready(f"  - Blocked by: {clause}\n", rows=rows)[1], not unmet)
         self.assertEqual(self.ready("  - Blocked by: I1, so I4 can use it\n  - Blocked by: I1 before I4\n", "- [ ] **I4 — x**",
@@ -260,6 +260,16 @@ class TestNextItemBlockers(unittest.TestCase):
             with self.subTest(bold=bold):
                 self.assertEqual(self.ready("", f"- [ ] C — blocked by: {bold}", rows)[1], "11" not in bold)
         self.assertEqual(self.ready("  - Blocked by: A1-3\n", rows="- [x] **A1-3**\n- [ ] **A2**\n"), ([], True))
+
+    def test_an_item_named_as_what_comes_next_is_no_blocker(self):
+        later = "- [x] **A1** parse\n- [ ] **A3** docs — size:S, blocked by: A2\n"
+        for note in ("A1 — unblocks A3", "A1 — blocks A3", "A1 so A3 can start", "A1, so that A3 can start", "A1 before A3",
+                     "A1 (needed by A3)", "A1 — needed by A3", "A1, not A3", "A1; enables A3"):
+            for place in (" — size:S, blocked by: {}", " *(blocked by {})*", "\n  - Blocked by: {}", "\n  - **Blocked by**: {}"):
+                with self.subTest(note=note, place=place):
+                    self.assertEqual(self.ready("", "- [ ] **A2** write" + place.format(note), later), ([], True))
+        self.assertEqual(self.ready("  - Blocked by: A1 before lunch, A3\n", rows=later)[1], False)
+        self.assertEqual(self.ready("  - Blocked by: A1 and (A3)\n", rows=later)[1], False)
 
     def test_a_title_may_speak_of_being_blocked(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -273,7 +283,7 @@ class TestNextItemBlockers(unittest.TestCase):
         styles = {"**{0} — {1}**": ("{0}", "{1}", "{0} — {1}"), "**{0}** {1}": ("{0}",), "**{0}: {1}**": ("{0}", "{0}: {1}"),
                   "**{1}**": ("{1}",), "{1}": ("{1}",), "**{0} {1}**": ("{0}", "{1}", "{0} {1}")}
         glues = (", ", " and ", ", and ", "; ", " (why) and ", " (why), ", " plus ", " / ", " & ", " as well as ", " or ")
-        after_id = (" ", " for its loader and ", " because of x, then ", " so that ", ": x, ")
+        after_id = (" ", " for its loader and ", " because of x, then ", ": x, ")
         places = ("\n  - Blocked by: {}", "\n  - **Blocked by**: {}", " — size:S, blocked by: {}", " *(blocked by {})*", "\n  - Blocked by {}")
         for _ in range(1500):
             style, prefix = pick(sorted(styles)), pick(("S", "WO-000", "A-"))
