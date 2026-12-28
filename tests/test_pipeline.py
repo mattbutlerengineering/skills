@@ -48,6 +48,28 @@ class TestOrientAndGate(unittest.TestCase):
             self.assertEqual(len(model["runs"]), 1)
             self.assertEqual(model["runs"][0]["next_stage"], "prd")
 
+    def test_orient_says_when_its_list_of_seeds_is_cut(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for count, tail in ((10, ""), (11, "  and 1 more: `backlog list` shows them all\n")):
+                write(root / "docs" / "backlog.md", "".join(f"- Seed {n} (from: session:2026-12-01)\n" for n in range(count)))
+                code, out = cli_contract.capture(pipeline.main, ["orient", str(root)])
+                self.assertEqual(code, 0, out)
+                self.assertTrue(out.endswith(f"  L10: Seed 9 (from: session:2026-12-01)\n{tail}"), out)
+
+    def test_this_repo_offers_no_seed_that_it_calls_resolved(self):
+        """A seed that is done is closed in place with `backlog claim --line N
+        --by <the run or session that found it done>`. A second line that says
+        so leaves both on offer."""
+        text = (Path(__file__).resolve().parent.parent / "docs" / "backlog.md").read_text(encoding="utf-8")
+        seeds = protocol.parse_backlog(text)
+        offered = [seed for seed in seeds if seed["claimed"] is None]
+        named = [re.sub(r" \(from:?.*$", "", quote) for seed in seeds
+                 for quote in re.findall(r'^Resolved in the world — the seed "(.+?)" is closed', seed["text"])]
+        self.assertGreater(len(named), 30)
+        self.assertEqual([seed["line"] for seed in offered if seed["text"].startswith(
+            ("Resolved in the world — the seed", *named))], [])
+
     def test_gate_detects_missing_and_ux_skip(self):
         with tempfile.TemporaryDirectory() as tmp:
             rdir = Path(tmp) / "docs" / "features" / "f"
