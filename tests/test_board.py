@@ -16,9 +16,12 @@ from pathlib import Path
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "tests"))
 sys.path.insert(0, str(ROOT / "tools"))
 
+import assembly_line  # noqa: E402
 import board  # noqa: E402
+import locked  # noqa: E402
 
 
 def write(path, text):
@@ -253,6 +256,20 @@ class TestMain(unittest.TestCase):
             self.assertIsNone(report.refusal)
             self.assertEqual(report.problems, [])
 
+
+class TestALockedDocsFolder(unittest.TestCase):
+    def test_it_is_the_one_entry_in_attention(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            write(root / "docs/features/a/idea.md", "x")
+            for silent, lock in locked.both(root / "docs"):
+                with self.subTest(silent=silent), lock:
+                    for tool in (board, assembly_line):
+                        model, problems = tool.gather(root)
+                        self.assertEqual(problems, [])
+                        found = model["attention"] if tool is board else model["runs"]
+                        self.assertEqual([entry["dir"] for entry in found], ["docs"])
+                        self.assertIn("Permission denied", found[0]["reason"])
 
 if __name__ == "__main__":
     unittest.main()

@@ -577,10 +577,16 @@ def refused(folder):
 def run_dirs(root, unreadable=None):
     """Candidate run directories per the pipeline protocol.
 
-    A parent (docs/features, docs/fixes) that cannot be listed raises,
-    unless the caller passes an UNREADABLE list: then (parent, error) is
-    appended to it and the walk goes on, so docs/ and the other parent's
-    runs are still found (#2180)."""
+    docs/ that cannot be opened, or a parent (docs/features, docs/fixes)
+    that cannot be listed, raises, unless the caller passes an UNREADABLE
+    list: then (folder, error) is appended to it and the walk goes on, so
+    docs/ and the other parent's runs are still found (#2180)."""
+    closed = refused(root / "docs")
+    if closed:
+        if unreadable is None:
+            raise closed
+        unreadable.append((root / "docs", closed))
+        return []
     dirs = [root / "docs"]
     for parent in ("features", "fixes"):
         base = root / "docs" / parent
@@ -613,10 +619,11 @@ def active_runs(root):
         try:
             # Inside the guard: before 3.14, is_file() raises on a
             # directory the walk cannot enter; from 3.14 it answers
-            # False, which would drop the run silently — so list the
-            # directory first, which raises on either version.
-            with os.scandir(run_dir):
-                pass
+            # False, which would drop the run silently — so open the
+            # directory first, which fails on either version.
+            closed = refused(run_dir)
+            if closed:
+                raise closed
             if not any((run_dir / artifact).is_file()
                        for artifact in RUN_ARTIFACTS):
                 continue

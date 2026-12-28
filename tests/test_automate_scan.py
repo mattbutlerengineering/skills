@@ -14,6 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
 import automate_scan  # noqa: E402
 import cli_contract  # noqa: E402
 import git_repo  # noqa: E402
+import locked  # noqa: E402
 
 
 def write(path, text):
@@ -736,6 +737,19 @@ class TestTopChurn(unittest.TestCase):
         with mock.patch.object(automate_scan, "CHURN_COMMITS", 2):
             self.assertEqual(self.churn(), {"a.py": 1, "b.py": 1})
 
+
+class TestALockedDocsFolder(unittest.TestCase):
+    def test_retros_and_seeds_that_cannot_be_counted_are_a_problem(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            write(root / "docs/features/a/retro.md", "x")
+            write(root / "docs/fixes/b/retro.md", "x")
+            for rel, retros in (("docs", []), ("docs/features", ["docs/fixes/b/retro.md"]), ("docs/features/a", ["docs/fixes/b/retro.md"])):
+                for silent, lock in locked.both(root / rel):
+                    with self.subTest(rel, silent=silent), lock:
+                        model, problems = automate_scan.scan(root, which=lambda _: None)
+                        self.assertEqual(problems, [f"automate-scan: cannot open {rel}: [Errno 13] Permission denied: '{root / rel}'"])
+                        self.assertEqual(model["surfaces"]["retros"], retros)
 
 if __name__ == "__main__":
     unittest.main()

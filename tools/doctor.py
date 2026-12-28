@@ -163,7 +163,7 @@ def _check_runs(repo_root, all_runs, problems):
     rdirs = kp.run_dirs(repo_root, unlisted)
     for parent, err in unlisted:
         problems.append(f"DOCTOR [tier 0]: cannot open {parent.relative_to(repo_root).as_posix()}: {err} — make the folder readable")
-    if not rdirs:
+    if not rdirs and not unlisted:
         return ["orient: greenfield repo (no active runs) -> idea"], 0
     orient_lines = []
     skipped, unread = 0, bool(unlisted)
@@ -225,10 +225,11 @@ def _check_typed_ids(repo_root, problems):
 
 
 def _check_backlog(repo_root, problems):
-    path = repo_root / "docs" / "backlog.md"
-    if not path.is_file():
+    if kp.refused(repo_root / "docs"):  # _check_runs reports it
         return
-    text, problem = cli.read_file(path, "docs/backlog.md", str)
+    text, problem = cli.read_file(repo_root / "docs" / "backlog.md", "docs/backlog.md", str)
+    if text is None and not problem:
+        return
     if problem:
         problems.append(f"DOCTOR [tier 0]: {problem} — fix docs/backlog.md")
         return
@@ -237,6 +238,8 @@ def _check_backlog(repo_root, problems):
 
 
 def _check_specs(repo_root, problems):
+    if kp.refused(repo_root / "docs"):  # _check_runs reports it
+        return
     for p in spec_lint.check_specs(repo_root):
         problems.append(f"DOCTOR [tier 0]: {p} — fix docs/spec/ per ADR-0146")
 

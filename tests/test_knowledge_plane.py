@@ -857,6 +857,31 @@ class TestRepoPath(unittest.TestCase):
         self.assertIsNone(repo_path("/"))
 
 
+class TestALockedDocsFolder(unittest.TestCase):
+    def test_a_run_folder_that_lists_but_does_not_open_is_an_active_run(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            run = Path(tmp).resolve() / "docs/features/a"
+            run.mkdir(parents=True)
+            scandir = os.scandir
+            for silent, lock in locked.both(run):
+                with self.subTest(silent=silent), lock, mock.patch("os.scandir", scandir):
+                    self.assertEqual([(path, stage, type(err)) for path, stage, err in active_runs(Path(tmp).resolve())],
+                                     [(run, None, PermissionError)])
+
+    """docs/ itself cannot be opened: one unlisted folder, not a crash."""
+
+    def test_run_dirs_names_it_or_raises(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            (root / "docs/features/a").mkdir(parents=True)
+            for silent, lock in locked.both(root / "docs"):
+                with self.subTest(silent=silent), lock:
+                    unlisted = []
+                    self.assertEqual(run_dirs(root, unlisted), [])
+                    self.assertEqual([(path, type(err)) for path, err in unlisted], [(root / "docs", PermissionError)])
+                    with self.assertRaises(PermissionError):
+                        run_dirs(root)
+
 if __name__ == "__main__":
     unittest.main()
 

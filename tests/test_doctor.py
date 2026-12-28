@@ -70,7 +70,7 @@ class TestDoctor(cli_contract.ReportContract,
             root = Path(tmp).resolve()
             write(root / "docs/fixes/bug/defect.md",
                   "---\nstage: capture\nrun: maintenance:bug\ndate: 2026-12-20\nre-entry: implement\n---\n")
-            for rel in ("docs/fixes", "docs/fixes/bug"):
+            for rel in ("docs", "docs/fixes", "docs/fixes/bug"):
                 for silent, lock in locked.both(root / rel):
                     with self.subTest(rel, silent=silent), lock:
                         code, out = cli_contract.capture(doctor.main, [str(root), "--plugin-root", str(ROOT)])

@@ -13,7 +13,7 @@ from pathlib import Path
 from urllib.parse import unquote
 
 import cli
-from knowledge_plane import link_target_problem, unfenced
+from knowledge_plane import link_target_problem, refused, unfenced
 
 LABEL = "spec-lint"
 BYTE_BUDGET = 16384
@@ -241,17 +241,27 @@ def check_specs(root):
     if not root.is_dir():
         return [f"{LABEL}: {root} is not a directory"]
     spec_dir = root / "docs" / "spec"
+    for folder in (spec_dir.parent, spec_dir):
+        err = refused(folder)
+        if err:
+            return [f"{LABEL}: cannot open {folder.relative_to(root).as_posix()}: {err}"]
     if not spec_dir.exists():
         return []
     if not spec_dir.is_dir():
         return [f"{LABEL}: docs/spec is not a directory"]
 
-    problems = []
+    problems, closed = [], set()
     for path in sorted(spec_dir.rglob("*")):
+        if closed.intersection(path.parents):
+            continue
         rel_spec = path.relative_to(spec_dir)
         parts = rel_spec.parts
         rel = f"docs/spec/{rel_spec.as_posix()}"
         if path.is_dir():
+            err = refused(path)
+            if err:
+                closed.add(path)
+                problems.append(f"{LABEL}: cannot open {rel}: {err}")
             if len(parts) > 1:
                 problems.append(
                     f"{LABEL}: {rel}: invalid nesting depth "
