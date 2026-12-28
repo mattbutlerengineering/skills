@@ -426,5 +426,60 @@ class TestMain(Tree):
                         problems)
 
 
+class TestTasks(Tree):
+    """The make targets and package scripts a file tells an agent to run."""
+
+    def setUp(self):
+        super().setUp()
+        self.file("package.json", json.dumps({"scripts": {"test": "x", "lint:fix": "x"}}))
+        self.file("web/package.json", json.dumps({"scripts": {"dev": "x"}}))
+        self.file("Makefile", "check: a\n\techo\nrelease-%:\n\techo\n")
+        self.file("infra/Makefile", "plan:\n\techo\n")
+        self.file("node_modules/x/package.json", json.dumps({"scripts": {"vendored": "x"}}))
+
+    def test_a_task_that_nothing_defines_is_named(self):
+        self.file("CLAUDE.md", "Run `npm run gone` or `make gone all`.\n\n```bash\n$ pnpm run vendored && make check\n```\n"
+                  "\n```\nyarn run a:b -- --fix\nmake a list\n```\n")
+        self.assertEqual(self.drift(), [
+            "drift: CLAUDE.md:1 runs npm script 'gone', which no package.json defines",
+            "drift: CLAUDE.md:1 runs make target 'gone', which no Makefile defines",
+            "drift: CLAUDE.md:1 runs make target 'all', which no Makefile defines",
+            "drift: CLAUDE.md:4 runs pnpm script 'vendored', which no package.json defines",
+            "drift: CLAUDE.md:8 runs yarn script 'a:b', which no package.json defines"])
+
+    def test_a_task_defined_anywhere_in_the_repo_passes(self):
+        self.file("CLAUDE.md", "`npm run test`, `npm run lint:fix -- --x`, `npm run dev`, `make check`, `make plan`,"
+                  " `make release-1.2`, `make -C infra plan V=1`, `cd web && npm run dev`, `make src/app.py`\n")
+        self.assertEqual(self.drift(), [])
+
+    def test_what_cannot_be_told_is_not_judged(self):
+        self.file("CLAUDE.md", "`npm run <script>`, `npm run $X`, `npm run --if-present gone`, `npm run -w web gone`, `npm run`,"
+                  " `make`, `make <target>`, `npm install`, `npm test`, `yarn run ng`, `make-believe`, run make gone.\n"
+                  "\n```python\nmake gone\n```\n\n```sh\n# make gone\n```\n")
+        self.assertEqual(self.drift(), [])
+
+    def test_a_file_can_excuse_a_task(self):
+        self.file("CLAUDE.md", "Never `npm run gone` or `make old`.\n<!-- drift-ignore: gone old -->\n")
+        self.assertEqual(self.drift(), [])
+
+    def test_a_definition_that_cannot_be_read_ends_the_check(self):
+        self.file("CLAUDE.md", "`npm run gone`, `make gone`\n")
+        self.file("web/package.json", "{")
+        self.file("infra/Makefile", "include $(TOP)/rules.mk\n")
+        self.assertEqual(self.drift(), [])
+
+    def test_a_repo_with_no_such_file_is_not_judged(self):
+        for name in ("package.json", "web/package.json", "Makefile", "infra/Makefile"):
+            (self.root / name).unlink()
+        self.file("CLAUDE.md", "In the app you make: `npm run dev`, `make gone`\n")
+        self.assertEqual(self.drift(), [])
+
+    def test_an_included_file_of_rules_counts(self):
+        self.file("Makefile", "include mk/*.mk\n")
+        self.file("mk/a.mk", "deep:\n\techo\n")
+        self.file("CLAUDE.md", "`make deep`\n")
+        self.assertEqual(self.drift(), [])
+
+
 if __name__ == "__main__":
     unittest.main()

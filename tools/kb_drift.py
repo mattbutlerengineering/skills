@@ -6,7 +6,7 @@ checked against what is on disk, as label-prefixed problem strings.
 Read-only: the knowledge-base skill turns each into a proposed fix a
 human promotes.
 
-Five checks, each kept conservative so a finding is a claim that is
+Six checks, each kept conservative so a finding is a claim that is
 false, never a matter of style:
 
 - **dangling paths** — a backticked path, a markdown link target, or
@@ -19,6 +19,12 @@ false, never a matter of style:
 - **imports** — an `@path` outside code whose file does not exist beside
   the importing file: Claude Code skips it without a word. A name with
   no known extension may be a handle or an alias, and is not judged.
+- **tasks** — a make target or an npm, pnpm or yarn `run` script, in a
+  span or a shell fence, that no Makefile or package.json in the repo
+  defines. One elsewhere in the repo counts, since prose may say where to
+  run it. Not judged: a repo with no such file, or with one that cannot
+  be read; a make call in a fence that names no language; and a yarn
+  script with no `:`, which may be an installed program.
 - **table drift** — a markdown table whose first header cell says
   "skill" or "agent": a listed name not on disk, and, once such a table
   exists, an on-disk entry no table of that kind lists. Agents are
@@ -44,6 +50,7 @@ import re
 from pathlib import Path
 
 import cli
+import md_claims
 from knowledge_plane import (PATH_EXTENSIONS, fenced, local_link_targets,
                              repo_path, resolve_link)
 from protocol import parse_frontmatter
@@ -133,17 +140,23 @@ def path_token(token):
     return None if named and "path/to/" in named else named
 
 
-def _basenames(root):
-    """Every file and directory name in the repo, pruning vendored,
-    build and hidden trees (.claude and .github excepted) and Claude
-    Code worktrees, which are whole second checkouts."""
-    names = set()
+def _walk(root):
+    """(folder, its folders' names, its files' names) through the repo,
+    pruning vendored, build and hidden trees (.claude and .github excepted)
+    and Claude Code worktrees, which are whole second checkouts."""
     for current, dirs, files in os.walk(root):
         here = Path(current)
         dirs[:] = [d for d in dirs if d not in SKIP_DIRS
                    and (not d.startswith(".") or d in KEPT_HIDDEN)
                    and (here / d).relative_to(root).as_posix()
                    != ".claude/worktrees"]
+        yield here, dirs, files
+
+
+def _basenames(root):
+    """Every file and directory name in the repo."""
+    names = set()
+    for _, dirs, files in _walk(root):
         names.update(dirs)
         names.update(files)
     return names
@@ -192,7 +205,7 @@ class Disk:
 
     def __init__(self, root):
         self.root = root
-        self._names = None
+        self._names = self._tasks = None
         text, problem = cli.read_file(root / ".gitignore", ".gitignore", str)
         self.problems = [f"{LABEL}: {problem}"] if problem else []
         self.ignore = _ignore_rules(text or "")
@@ -204,6 +217,26 @@ class Disk:
         if self._names is None:
             self._names = _basenames(self.root)
         return self._names
+
+    def tasks(self):
+        """(names of the package scripts, patterns of the make targets) in
+        the repo, None for a kind that cannot be told."""
+        if self._tasks is None:
+            files = [here / name for here, _, names in _walk(self.root) for name in names]
+            packages = [cli.read_file(path, path.name, dict)[0]
+                        for path in files if path.name == "package.json"]
+            scripts = [package and package.get("scripts", {}) for package in packages]
+            known = bool(scripts) and all(isinstance(each, dict) for each in scripts)
+            rules = [rule for path in files if path.name in md_claims.MAKEFILES or path.suffix == ".mk"
+                     for rule in md_claims.make_rules(path)]
+            self._tasks = {name for each in scripts for name in each} if known else None, rules or None
+        return self._tasks
+
+    def defines(self, program, name):
+        scripts, rules = self.tasks()
+        if program != "make":
+            return scripts is None or name in scripts or program == "yarn" and ":" not in name
+        return rules is None or any(rule.fullmatch(name) for rule in rules) or os.path.exists(self.root / name)
 
     def exists(self, token, base):
         if gitignored(self.ignore, token):
@@ -364,6 +397,23 @@ def _path_problems(disk, rel, number, line, in_fence, doc, ignored):
         disk, rel, number, line, doc, ignored))
 
 
+def _task_problems(disk, rel, text, prose, ignored):
+    """Each make target and package script the file runs, in a span of PROSE
+    ({line number: line}) or a shell fence, that nothing in the repo defines."""
+    lines, found = text.splitlines(), []
+    for number, line in prose.items():
+        found += [(number, *task) for span in SPAN.finditer(line) for task in md_claims.tasks(span.group(1))]
+    for number, kind, command, fence in md_claims.claims_in(text, unlabelled="sh"):
+        if kind == "command":
+            labelled = re.search(r"\w", lines[fence - 1])
+            found += [(number, program, name) for program, name in md_claims.tasks(command)
+                      if labelled or program != "make"]
+    return [f"{LABEL}: {rel}:{number} runs " + (f"make target {name!r}, which no Makefile defines" if program == "make"
+                                                else f"{program} script {name!r}, which no package.json defines")
+            for number, program, name in sorted(found, key=lambda each: each[0])
+            if name not in ignored and not disk.defines(program, name)]
+
+
 def _slash_problems(disk, settings, rel, number, line, ignored):
     problems = []
     for span in SPAN.finditer(line):
@@ -489,6 +539,7 @@ def _file_problems(disk, settings, path, text):
         if not in_fence:
             problems += _slash_problems(disk, settings, rel, number, line,
                                         ignored)
+    problems += _task_problems(disk, rel, text, prose, ignored)
     problems += _import_problems(disk, path, [
         prose.get(n, "") for n in range(1, len(lines) + 1)], ignored)
     tables = [(rel, kind, number, name)

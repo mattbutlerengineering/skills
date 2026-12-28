@@ -165,17 +165,18 @@ def _walk_md(root, top):
     return found
 
 
-def claims_in(text):
+def claims_in(text, unlabelled=""):
     """[(line, kind, text, block)] for one doc's text. A command's claim
     text is the command as one line; the checker re-splits its tokens.
-    BLOCK is the line its fence opens on, None in prose."""
+    BLOCK is the line its fence opens on, None in prose. UNLABELLED is the
+    language a fence that names none is read as."""
     lines = text.splitlines()
     ignored = {n for n, line in enumerate(lines, 1) if IGNORE in line}
     ignored |= {n + 1 for n in ignored}
     found, inside, block = [], None, []
     for number, line, fence in fenced(lines):
         if fence is not inside:
-            found += _fence_claims(inside, ignored, block)
+            found += _fence_claims(inside, ignored, block, unlabelled)
             inside, block = fence, []
         if line is None:  # an unclosed fence's block is never read
             return found
@@ -183,14 +184,14 @@ def claims_in(text):
             block.append((number, line))
         elif number not in ignored:
             found += _prose_claims(number, line)
-    return found + _fence_claims(inside, ignored, block)
+    return found + _fence_claims(inside, ignored, block, unlabelled)
 
 
-def _fence_claims(fence, ignored, block):
+def _fence_claims(fence, ignored, block, unlabelled):
     """The claims in one closed fenced block (none outside a fence)."""
     if fence is None:
         return []
-    lang = fence.info.lower().split()[0] if fence.info else ""
+    lang = fence.info.lower().split()[0] if fence.info else unlabelled
     return [(*claim, fence.lineno) for claim in
             _block_claims(lang, fence.lineno in ignored, block)]
 
@@ -358,22 +359,47 @@ def _path_exists(root, index, doc_dir, span):
     return any(rel == tail or rel.endswith("/" + tail) for rel in rels)
 
 
-def _verify_command(root, cwd, doc, line):
-    """(problems, the directory LINE ends in or None), run from CWD."""
-    doc_dir = (root / doc).parent
+def _tokens(line):
+    """The words of a command line, [] when it is a template or no shell."""
     if TEMPLATE.search(line):
-        return [], cwd
+        return []
     line = FD_PREFIX.sub("", line)
     while SUBSTITUTION.search(line):  # innermost first
         line = SUBSTITUTION.sub("$_", line)
     try:
         lexer = shlex.shlex(line, posix=True, punctuation_chars=True)
         lexer.whitespace_split = True
-        tokens = list(lexer)
+        return list(lexer)
     except ValueError:
-        return [], cwd
+        return []
+
+
+def tasks(line):
+    """[(program, name)]: each make target and package script LINE runs."""
+    found = []
+    for segment in _segments(_tokens(line)):
+        if segment in (OPEN, CLOSE):
+            continue
+        program, args = segment[0], segment[1:]
+        if program == "make":
+            found += [(program, name) for name in _make_arguments(args)[2]
+                      if not PLACEHOLDER.search(name)]
+        elif program in PACKAGE_RUNNERS and _package_script(args):
+            found.append((program, _package_script(args)))
+    return found
+
+
+def make_rules(makefile):
+    """A pattern for each target MAKEFILE defines; one that matches anything
+    where it includes a file that cannot be read."""
+    return _make_rules(makefile, makefile.parent, set())
+
+
+def _verify_command(root, cwd, doc, line):
+    """(problems, the directory LINE ends in or None), run from CWD."""
+    doc_dir = (root / doc).parent
     problems, outer = [], []
-    for segment in _segments(tokens):
+    for segment in _segments(_tokens(line)):
         if segment is OPEN:
             outer.append(cwd)
         elif segment is CLOSE:
@@ -530,15 +556,14 @@ def _long_flags(args):
             if arg.startswith("--") and not PLACEHOLDER.search(arg.split("=", 1)[0])]
 
 
-def _verify_make(root, cwd, args):
-    targets, at, named = [], 0, None
+def _make_arguments(args):
+    """(each -C folder, the last -f file or None, the targets) of ARGS."""
+    folders, named, targets, at = [], None, [], 0
     args = [part for arg in args for part in _make_option(arg)]
     while at < len(args):
         arg = args[at]
         if arg == "-C" and at + 1 < len(args):
-            if re.search(r"[$<{*]", args[at + 1]):
-                return []
-            cwd, at = cwd / args[at + 1], at + 2
+            folders, at = [*folders, args[at + 1]], at + 2
             continue
         if arg == "-f" and at + 1 < len(args):
             named, at = args[at + 1], at + 2
@@ -550,6 +575,14 @@ def _verify_make(root, cwd, args):
         if not arg.startswith("-") and "=" not in arg:
             targets.append(arg)
         at += 1
+    return folders, named, targets
+
+
+def _verify_make(root, cwd, args):
+    folders, named, targets = _make_arguments(args)
+    if any(re.search(r"[$<{*]", folder) for folder in folders):
+        return []
+    cwd = cwd.joinpath(*folders)
     where = cwd.relative_to(root).as_posix() if cwd.is_relative_to(root) \
         else str(cwd)
     # Listed, not probed: a case-insensitive filesystem answers is_file()
@@ -606,17 +639,20 @@ def _make_rules(makefile, cwd, seen):
     return rules
 
 
-def _verify_package(root, cwd, program, args):
+def _package_script(args):
+    """The script `run` names in ARGS, None when that cannot be told."""
     if not args or args[0] not in ("run", "run-script"):
-        return []
+        return None
     args = _own(args)
     if any(ELSEWHERE.match(arg) for arg in args):
-        return []
-    rest = [arg for arg in args[1:] if not arg.startswith("-")]
-    if not rest:
-        return []
-    name = rest[0]
-    if PLACEHOLDER.search(name):
+        return None
+    name = next((arg for arg in args[1:] if not arg.startswith("-")), None)
+    return None if name is None or PLACEHOLDER.search(name) else name
+
+
+def _verify_package(root, cwd, program, args):
+    name = _package_script(args)
+    if name is None:
         return []
     package = cwd / "package.json"
     shown = package.relative_to(root).as_posix()
