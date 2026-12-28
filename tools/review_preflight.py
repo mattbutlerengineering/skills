@@ -728,9 +728,7 @@ def run(base, head="HEAD", root=".", run_dir=None, committed_only=False, git=Non
         _scan_secrets(fpath, text)
 
     for fpath, text, hunk in _iter_added_lines(root, full_diff, untracked, unread):
-        if not text or text.isspace():  # only parts the lines of a block
-            if (fpath, hunk) in lead_blocks:
-                lead_blocks[fpath, hunk].append("")
+        if not text or text.isspace():
             continue
         if fpath and _skips_a_test(fpath, text):
             problems.append(f"{LABEL}: broken-verification gap in {fpath}: {_shown(text)}")
