@@ -8,6 +8,7 @@ Modes:
 Stdlib only, portable across any target repo.
 """
 import codecs
+import functools
 import json
 import os
 import re
@@ -279,15 +280,18 @@ def _css_rules(css):
 
 
 # One element that is both, not `:is(:disabled, .b):hover` or `.b\:disabled`.
-_DISABLED = re.compile(r"\[disabled(?:=[^\]]*)?\]|(?<!\\):disabled(?![\w-])", re.IGNORECASE)
+_DISABLED = re.compile(r"\[disabled(?:=[^\[\]]*)?\]|(?<!\\):disabled(?![\w-])", re.IGNORECASE)
 _HOVER = re.compile(r"(?<!\\):hover(?![\w-])", re.IGNORECASE)
 
 
 def _hovers_disabled(selector):
-    """Whether SELECTOR's :hover is on a disabled control."""
-    return "disabled" in selector.lower() and any(
-        _HOVER.search(element) and _DISABLED.search(element)
-        for element in re.split(r"[\s>+~(),]", _NOT.sub("", selector)))
+    """Whether each :hover of SELECTOR is on a disabled control. `disabled`
+    does nothing on a link or a summary."""
+    if "disabled" not in selector.lower():
+        return False
+    hovered = [part for part in re.split(r"[\s>+~(),]", _NOT.sub("", selector)) if _HOVER.search(part)]
+    return bool(hovered) and all(
+        _DISABLED.search(part) and not re.match(r"(?:a|summary)(?![\w-])", part, re.IGNORECASE) for part in hovered)
 
 
 def _states(selector, state):
@@ -622,14 +626,22 @@ def _po_catalogue(text, rel):
             yield lineno, _unescape(entry["msgid"][0][1]), _unescape(value)
 
 
+# `pt_BR`, `zh-Hant`, `es_419`, `sr@latin`, `zh_TW.Big5`
+_REGION = r"(?:[_-](?:[A-Za-z]{2}|[A-Za-z][a-z]{3}|\d{3}))*(?:\.[\w-]+)?(?:@\w+)?"
+_LANGUAGE = re.compile(r"(?!(?:po|ui|db|js)\Z)[a-z]{2}" + _REGION)
+_GETTEXT_LANGUAGE = re.compile(r"[a-z]{2,3}" + _REGION)
+
+
+@functools.lru_cache(maxsize=None)
 def _po_folder(rel):
-    """The folder that holds every language of the .po or .pot file at REL."""
+    """The folder that holds every language of the .po or .pot file at REL:
+    `l` for `l/de/LC_MESSAGES/x.po`, `l/de/x.po`, `l/de.po` and `l/x.pot`."""
     path = PurePosixPath(rel)
-    folder, code = path.parent, r"[a-z]{2}(?:[_@.-]\w+)*"
+    folder = path.parent
     if folder.name == "LC_MESSAGES":
-        folder, code = folder.parent, r"[a-z]{2,3}(?:[_@.-]\w+)*"
-    in_name = path.suffix.lower() == ".pot" or re.fullmatch(r"[a-z]{2,3}(?:[_@.-]\w+)*", path.stem)
-    return folder.parent if re.fullmatch(code, folder.name) and not in_name else folder
+        folder = folder.parent
+        return folder.parent if _GETTEXT_LANGUAGE.fullmatch(folder.name) else folder
+    return folder.parent if _LANGUAGE.fullmatch(folder.name) and not _LANGUAGE.fullmatch(path.stem) else folder
 
 
 def _one_language(inventory):
