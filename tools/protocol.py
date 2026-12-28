@@ -712,10 +712,11 @@ def _backlog_refs(match):
 def parse_backlog(text):
     """Parse backlog text into entries {line, text, origin, claimed}
     (line is the 1-based file line, claimed is None on unclaimed
-    seeds). Never raises: malformed bullets and non-bullet lines are
-    skipped — check_backlog is where they become problems."""
+    seeds). Never raises: malformed bullets, non-bullet lines and lines
+    commented out are skipped — check_backlog is where they become problems."""
     entries = []
-    for number, line in enumerate(text.splitlines(), 1):
+    for number, line in enumerate(
+            drop_commented_lines(text.splitlines()), 1):
         match = _BACKLOG_ENTRY.fullmatch(line)
         if (not match or _MISORDERED_CLAIM.search(match["text"])
                 or not all(_BACKLOG_RUN_REF.fullmatch(ref)
@@ -731,10 +732,11 @@ def parse_backlog(text):
 def check_backlog(text):
     """Problem strings (`backlog: line N: ...`) for every bullet line
     that breaks the entry grammar; [] when conformant. Non-bullet lines
-    (header, blanks, prose) are ignored, and malformed input yields
+    (header, blanks, prose) and commented-out ones are ignored, and malformed input yields
     problem strings, never exceptions."""
     problems = []
-    for number, line in enumerate(text.splitlines(), 1):
+    for number, line in enumerate(
+            drop_commented_lines(text.splitlines()), 1):
         if not line.startswith("- "):
             continue
         match = _BACKLOG_ENTRY.fullmatch(line)

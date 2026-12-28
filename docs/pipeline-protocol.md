@@ -345,7 +345,8 @@ per seed, in exactly these forms:
 
 `<run-ref>` is `product`, `feature:<slug>`, `maintenance:<slug>`, or
 `session:<YYYY-MM-DD>` — the `session:` form covers a seed captured
-mid-session with no run closing.
+mid-session with no run closing. A seed inside an HTML comment that
+starts its own line is dropped: nobody proposes or claims it.
 
 **Producers:** Operate appends its retro's idea seeds at run close
 (creating the file if absent), and Capture may append a consciously
