@@ -604,8 +604,41 @@ class TestHtmlAndAnimated(unittest.TestCase):
         self.assertEqual(self.page(svg, "--animated", head=css % 16)[1][0],
                          "stroke-dashoffset delta (-16) on .wrap .flow is not a multiple of stroke-dasharray period (12)")
 
+    def test_scaled_text_is_measured_as_it_is_drawn(self):
+        text = '<text font-size="20" %s>a</text>'
+        for transform, px in (
+                ("scale(.5)", 10), ("scale(0.5 0.25)", 5), ("scale(1,-.5)", 10), ("matrix(.5 0 0 .5 9 9)", 10),
+                ("translate(4 4) rotate(30) scale(.5)", 10), ("rotate(90) scale(.5 1)", 20), ("scale(.5 1) rotate(90)", 10),
+                ("skewX(45)", 20), ("skewY(60)", 10), ("scale(2)", 40), ("scale(.5", 20), ("scale()", 20), ("", 20), ("rotate(1e999)", 20)):
+            read = f"smallest text {px}px at 830px embed width"
+            for body in (text % f'transform="{transform}"', f'<g transform="{transform}">{text % ""}</g>'):
+                self.assertEqual(svg_check._text_line(svg_check.check(wrap(body))), read, body)
+        both = '<g transform="scale(.5)"><g transform="scale(.5)">' + text % "" + "</g>" + text % "" + "</g>"
+        self.assertEqual(svg_check._text_line(svg_check.check(wrap(both))), "smallest text 5px at 830px embed width")
+
+    def test_an_inline_style_transform_replaces_the_attribute(self):
+        for style, px in (("transform: scale(.5)", 10), ("fill:red;transform:rotate(.25turn) scale(50%, 25%)", 5),
+                          ("transform:scaleY(.25)", 5), ("transform:scaleX(.25)", 20), ("transform:none", 20),
+                          ("transform-origin:0 0", 4), ("transform:var(--t)", 20)):
+            svg = wrap(f'<text font-size="20" transform="scale(.2)" style="{style}">a</text>')
+            self.assertEqual(svg_check._text_line(svg_check.check(svg)), f"smallest text {px}px at 830px embed width", style)
+
+    def test_text_scaled_to_nothing_has_no_size(self):
+        svg = wrap('<g transform="scale(0)"><text font-size="20">a</text></g><text font-size="9">b</text>')
+        self.assertEqual(svg_check._text_line(svg_check.check(svg)),
+                         "smallest text 9px at 830px embed width (1 text elements unread)")
+
+    def test_a_page_selector_is_split_and_printed_whole(self):
+        css = ("<style>/* .flow{fill:red} */.wrap\n  .flow:not(.x, :nth-child(2)){stroke-dasharray:6 6;animation:m 1s}"
+               "@keyframes m{from{stroke-dashoffset:0}to{stroke-dashoffset:-10}}</style>")
+        svg = f'<svg {self.SIZE} xmlns:xlink="http://www.w3.org/1999/xlink"><use xlink:href="#p"/><path id="p" class="flow"/></svg>'
+        self.assertEqual(self.page(svg + css, "--animated")[1][:2], [
+            "animated diagram lacks prefers-reduced-motion media query",
+            "stroke-dashoffset delta (-10) on .wrap .flow:not(.x, :nth-child(2))"
+            " is not a multiple of stroke-dasharray period (12)"])
+
     def test_a_not_selector_still_gives_a_path_its_fill(self):
-        for negated in (".x", ".x, .y", ":nth-child(2)"):
+        for negated in (".x", ".x, .y", ":nth-child(2)", ".x, :nth-child(2)"):
             svg = wrap(f'<style>.flow:not({negated}){{fill:none}} .flow:hover{{fill:red}} @media (prefers-reduced-motion:reduce){{}}'
                        '</style><path id="p" class="flow"/><circle><animateMotion><mpath href="#p"/></animateMotion></circle>')
             self.assertEqual(svg_check.check_animated(svg).problems, [], negated)

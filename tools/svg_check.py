@@ -38,6 +38,12 @@ _HTML_STYLE_RE = re.compile(rf"<style\b({_ATTRS})>(.*?)(?:</style\s*>|\Z)", re.I
 _HTML_ENTITY_RE = re.compile(r"&(?!(?:lt|gt|amp|quot|apos);)(\w+;)")
 # One parenthesised argument, itself holding at most one more level.
 _ARG = r"\((?:[^()]|\([^()]*\))*\)"
+# One item of a selector list, and one function of a transform.
+_SELECTORS_RE = re.compile(rf"(?:{_ARG}|[^,])+")
+_TRANSFORM_RE = re.compile(r"([A-Za-z]\w*)\s*\(([^()]*)\)[\s,]*")
+_STYLE_TRANSFORM_RE = re.compile(r"(?:^|;)\s*transform\s*:\s*([^;]*)", re.I)
+_LENGTH_RE = re.compile(r"([-+]?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?)(%|[a-z]*)", re.I)
+_TURN = {"": 360, "deg": 360, "grad": 400, "rad": math.tau, "turn": 1}
 _PRINT_RE = re.compile(r"""\bmedia\s*=\s*["']?\s*print\b(?![^"'>]*,)""", re.I)
 _DOCTYPE_ENTITY_RE = re.compile(r"<!(?:DOCTYPE|ENTITY)\b", re.I)
 _KEYFRAMES_RE = re.compile(r"@keyframes\s+([\w-]+)\s*\{((?:[^{}]|\{[^{}]*\})*)\}", re.S)
@@ -337,6 +343,47 @@ def _font_sizes(root, rules):
     return sizes
 
 
+def _linear(text):
+    """The (a, b, c, d) of a transform list, its moves left out; the
+    identity for a list that is in error, as a browser has it."""
+    a, b, c, d = 1.0, 0.0, 0.0, 1.0
+    if _TRANSFORM_RE.sub("", text).strip():
+        return a, b, c, d
+    for name, args in _TRANSFORM_RE.findall(text):
+        name, args = name.lower(), _LENGTH_RE.findall(args)
+        n = [float(v) / 100 if unit == "%" else float(v) for v, unit in args]
+        turns = [math.tau * float(v) / _TURN.get(unit.lower(), 360) for v, unit in args] + [0.0]
+        if not n or not all(map(math.isfinite, n)):
+            continue
+        step = {"scale": (n[0], 0, 0, n[-1]), "scalex": (n[0], 0, 0, 1), "scaley": (1, 0, 0, n[0]),
+                "matrix": tuple(n[:4]) if len(n) == 6 else None,
+                "rotate": (math.cos(turns[0]), math.sin(turns[0]), -math.sin(turns[0]), math.cos(turns[0])),
+                "skew": (1, math.tan(turns[1]), math.tan(turns[0]), 1),
+                "skewx": (1, 0, math.tan(turns[0]), 1), "skewy": (1, math.tan(turns[0]), 0, 1)}.get(name)
+        if step:
+            e, f, g, h = step
+            a, b, c, d = a * e + c * f, b * e + d * f, a * g + c * h, b * g + d * h
+    return a, b, c, d
+
+
+def _text_scales(root):
+    """{element: how much its text's height is scaled by the transforms on it
+    and around it}, 0 for text that is scaled to nothing. What sits inside a
+    text element takes no transform of its own."""
+    scales, stack = {}, [(root, (1.0, 0.0, 0.0, 1.0), False)]
+    while stack:
+        node, (a, b, c, d), inside = stack.pop()
+        if not inside:
+            styled = _STYLE_TRANSFORM_RE.findall(node.get("style", ""))
+            e, f, g, h = _linear(styled[-1] if styled else node.get("transform", ""))
+            a, b, c, d = a * e + c * f, b * e + d * f, a * g + c * h, b * g + d * h
+        width = math.hypot(a, b)
+        scales[node] = abs(a * d - b * c) / width if width else 0
+        inside = inside or _local(node.tag) == "text"
+        stack.extend((child, (a, b, c, d), inside) for child in node)
+    return scales
+
+
 def _has_text(e):
     return bool((e.text or "").strip()
                 or any((c.tail or "").strip() for c in e))
@@ -364,7 +411,9 @@ def _reading(root, report, page):
     rules, report.skipped_rules = _font_rules(root, page)
     texts = _text_runs(root)
     by_node = _font_sizes(root, rules)
-    sizes = [by_node[e] for e in texts]
+    scales = _text_scales(root)
+    sizes = [by_node[e] and by_node[e] * scales[e] for e in texts]
+    sizes = [size if size and math.isfinite(size) else None for size in sizes]
     report.unread = sizes.count(None)
     scale, why = _scale(root, report.embed_px, page)
     if not texts:
@@ -473,8 +522,8 @@ def _animated_defects(root, problems, page):
         fill_m = _FILL_RE.search(body)
         dash_m = _DASHARRAY_RE.search(body)
         anim_m = _ANIM_NAME_RE.search(body)
-        for sel in re.split(r",(?![^()]*\))", prelude):
-            sel = sel.strip()
+        for sel in _SELECTORS_RE.findall(prelude):
+            sel = " ".join(sel.split())
             if sel.startswith(".") and (used is None or _reaches(sel, used)):
                 cls = (sel[1:].split(":")[0].split() or [""])[0]
                 if fill_m and re.fullmatch(rf"\.[\w-]+(?::not{_ARG})*", sel):
