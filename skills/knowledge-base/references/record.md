@@ -20,26 +20,8 @@ One fact has one owner. Sort every item before drafting it:
 ## A decision
 
 Use the target repo's `docs/adr/TEMPLATE.md` when it has one, else the
-shape of its newest ADR, else this:
-
-```
-# <The decision, as a sentence>
-
-- Status: accepted
-- Date: YYYY-MM-DD
-
-## Context
-<What forced a choice. Name the files it governs by repo path.>
-
-## Decision
-<What was chosen.>
-
-## Rejected options
-<Each one, and why it lost.>
-
-## Consequences
-<What this makes harder.>
-```
+shape of its newest ADR, else the one under "When to write an ADR" in
+`../../docs/pipeline-protocol.md` (relative to the skill's directory).
 
 - Ask for the reason and the rejected options when the user did not give
   them. Never invent either; they are what the record is for.

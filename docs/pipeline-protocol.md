@@ -451,12 +451,29 @@ one when a deviation from `architecture.md` passes; Review flags a passing
 decision with no ADR; Ship confirms the numbers before release.
 
 **Where.** The target repo's `docs/adr/`, as `NNNN-slug.md` with an index
-row in `docs/adr/README.md`. The shape is the repo's `docs/adr/TEMPLATE.md`
-(the factory stamp seeds it), else this plugin's
-`factory/templates/docs/adr/TEMPLATE.md`; with no `docs/adr/` yet, the first
-ADR creates the directory and its index. An ADR written without live user
-confirmation (an autorun stage, an assumption-logged default) carries
-status `provisional`.
+row in `docs/adr/README.md`. The shape is the repo's `docs/adr/TEMPLATE.md`,
+else that of its newest ADR, else this one:
+
+    # <The decision, as a sentence>
+
+    - Status: accepted
+    - Date: YYYY-MM-DD
+
+    ## Context
+    <What forced a choice. Name the files it governs by repo path.>
+
+    ## Decision
+    <What was chosen.>
+
+    ## Rejected options
+    <Each one, and why it lost.>
+
+    ## Consequences
+    <What this makes harder.>
+
+With no `docs/adr/` yet, the first ADR creates the directory and its index.
+An ADR written without live user confirmation (an autorun stage, an
+assumption-logged default) carries status `provisional`.
 
 **Never rewrite.** A changed decision gets a new ADR that supersedes or
 amends the old one, and the old one's status line says so; the old
