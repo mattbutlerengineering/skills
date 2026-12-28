@@ -1,7 +1,7 @@
 ---
 summary: Survey of Pocock's skills, superpowers, spec-kit, anthropics/skills (2026-12-12): lesson kept — SKILL.md 20 KB guard now enforced (implement-queue trimmed to 15.6 KB in #2571).
-sources: docs/adr/0135-project-goal-and-prioritization.md, skills/implement-queue/SKILL.md, tools/lint.py#check_skill_size
-verified: 3690a837
+sources: docs/adr/0135-project-goal-and-prioritization.md, tools/lint.py#check_skill_size
+verified: 909b2dae
 related: verification-survey-2026-12
 checked-against: the GitHub API commit and release-note text of four repos on 2026-12-12; not reproduced locally, and no repo's scripts were run
 checked: 2026-12-12
