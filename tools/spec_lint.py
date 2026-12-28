@@ -38,6 +38,17 @@ TEST_PATH = re.compile(
     r"|(?:_(?:test|spec)\.[A-Za-z0-9]+$)"
     r"|(?:^|/)test_[^/\s]+\.[A-Za-z0-9]+$"
 )
+# The names other runners go by. A test plan, a CI workflow or a report may
+# carry one too (`docs/test-plan.md`), so these need a code file.
+CODE = (r"(?=.*\.(?:py|rb|php|go|rs|java|kts?|groovy|scala|swift|cs|fs|vb|hs|mm?"
+        r"|c|cc|cpp|dart|exs?|lua|sh|[cm]?[jt]sx?)$)")
+CODE_TEST_PATH = re.compile(
+    rf"^{CODE}(?:.*/)?(?:(?:[^/\s]+[-_.])?[Tt]ests?|[^/\s]*[A-Za-z0-9]Tests?|__specs__|e2e)/"
+    rf"|^{CODE}(?:.*/)?tests?(?:[-_][^/\s]+)?\.\w+$"
+    rf"|^{CODE}.*(?:-test|-spec|\.cy|\.e2e|\.test-d|[A-Za-z0-9](?:Tests?|Spec))\.\w+$"
+    r"|[a-z0-9]IT\.(?:java|kt|groovy|scala)$"
+    r"|^(?=.*\.rb$)(?:.*/)?spec/|^(?=.*\.t$)(?:.*/)?t/|/[^/\s]*\.(?:feature|bats)$"
+)
 # What separates the words of a quoted command or a list of paths; a brace
 # list (`{web,api}`) is part of its word.
 WORD_BREAK = re.compile(r"[\s,;'\"=]+(?![^{}]*\})")
@@ -52,7 +63,8 @@ def _test_path(cited):
     is cut to its scheme and is none."""
     target = cited.split("#", 1)[0].split(":", 1)[0]
     if not target or target.startswith("/") \
-            or ".." in Path(target).parts or not TEST_PATH.search(target):
+            or ".." in Path(target).parts or not (
+                TEST_PATH.search(target) or CODE_TEST_PATH.search(target)):
         return None
     return target
 
