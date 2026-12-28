@@ -934,6 +934,65 @@ class TestDeclaredStatusFallback(unittest.TestCase):
                                  expected)
 
 
+class TestOtherTemplatesStatus(unittest.TestCase):
+    """A repo with another ADR template has its status read too: no
+    status at all would make a review enforce a retired decision."""
+
+    ACTIVE, RETIRED, OTHER = ("active", None), ("retired", "0003"), ("unrecognized", None)
+    FORMS = [
+        # Nygard and adr-tools: a Status section.
+        ("# 1. X\n\nDate: 2024-01-01\n\n## Status\n\nAccepted\n\n## Context\n\ny\n", "Accepted", ACTIVE),
+        ("# 1. X\n\n## Status\n\nSuperceded by [3. Y](0003-y.md)\n\n## Context\n", "Superceded by [3. Y](0003-y.md)", RETIRED),
+        ("## Status\n\nAccepted\n\nSupersedes [2. Z](0002-z.md)\n", "Accepted Supersedes [2. Z](0002-z.md)", ACTIVE),
+        ("## Status\n\nAccepted\n\nSuperseded by [3. Y](0003-y.md)\n",
+         "Accepted Superseded by [3. Y](0003-y.md)", RETIRED),
+        ("## Status\n\nAccepted\n\nAmended by [3. Y](0003-y.md)\n", "Accepted Amended by [3. Y](0003-y.md)", ACTIVE),
+        ("### Status:\n- Accepted\n", "Accepted", ACTIVE), ("## Status: Accepted\n\n## Context\n", "Accepted", ACTIVE),
+        ("## Status\n<!-- one of: proposed, accepted -->\nRejected\n", "Rejected", OTHER),
+        ("## Status\n\n**Accepted** on 2024-01-01.\n", "**Accepted** on 2024-01-01.", ACTIVE),
+        ("## Status\n\n## Context\n\nAccepted\n", None, OTHER),
+        # MADR: a list item, bare or bold, or a frontmatter field.
+        ("# X\n\n* Status: accepted\n* Date: 2024-01-01\n", "accepted", ACTIVE),
+        ("# X\n\n* Status: superseded by [ADR-0003](0003-y.md)\n", "superseded by [ADR-0003](0003-y.md)", RETIRED),
+        ('---\nstatus: "superseded by ADR-0003"\n---\n# X\n', '"superseded by ADR-0003"', RETIRED),
+        ("# X\n\n**Status:** Accepted\n", "Accepted", ACTIVE), ("# X\n\n**Status**: Superseded by ADR-3\n", "Superseded by ADR-3", RETIRED),
+        ("# X\n\nStatus: Accepted  \nDate: 2024-01-01\n", "Accepted", ACTIVE), ("# X\n\n- **Status:** Deprecated\n", "Deprecated", OTHER),
+        ("# X\n\n| Status | Accepted |\n|---|---|\n| Date | 2024-01-01 |\n", "Accepted", ACTIVE),
+        ("# X\n\n| Date | 2024-01-01 |\n|---|---|\n| **Status** | Proposed |\n", "Proposed", OTHER),
+        # Not a clear yes: the text is given, the standing is not guessed.
+        ("## Status\n\nAccepted, but no longer used\n", "Accepted, but no longer used", OTHER),
+        ("## Status\n\nPartially superseded by ADR-0003\n", "Partially superseded by ADR-0003", OTHER),
+        ("## Status\n\nSuperseded by ADR-0003 for new services only\n", "Superseded by ADR-0003 for new services only", OTHER),
+        ("## Status\n\nNot superseded by ADR-0003\n", "Not superseded by ADR-0003", OTHER),
+        ("## Status\n\nSuperseded by ADR-0003 (partially)\n", "Superseded by ADR-0003 (partially)", OTHER),
+        # Not the ADR's own status.
+        ("# X\n\n## Context\n\nStatus: 404 is returned\n", None, OTHER), ("# X\n\n```\n## Status\nAccepted\n```\n", None, OTHER),
+        ("# X\n\n## Status codes\n\nAccepted\n", None, OTHER), ("# X\n\n| Status | Date |\n|---|---|\n| Accepted | 2024 |\n", None, OTHER),
+    ]
+
+    def test_every_template(self):
+        for text, status, (standing, by) in self.FORMS:
+            for eol in ("\n", "\r\n"):
+                with self.subTest(text=text, eol=eol):
+                    record = knowledge_plane.adr_record(Path("0001-x.md"), text.replace("\n", eol).splitlines())
+                    self.assertEqual((record["status"], record["standing"], record["superseded_by"]), (status, standing, by))
+                    self.assertEqual(knowledge_plane.standing(status), standing)
+                    if status:
+                        self.assertIn(status.split()[0], text.splitlines()[record["lineno"] - 1])
+
+    def test_the_head_is_the_state_alone(self):
+        for text, head in (("Accepted on 2024-01-01", "accepted"), ("Superseded by [3. Y](0003-y.md)", "superseded by ADR-0003"),
+                           ("Rejected", None)):
+            with self.subTest(text=text):
+                self.assertEqual(knowledge_plane.status_head(text), head)
+
+    def test_a_status_line_and_frontmatter_come_first(self):
+        section = "\n## Status\n\nAccepted\n"
+        for start in ("# X\n\n- Status: superseded by ADR-0003\n", "---\nstatus: superseded by ADR-0003\n---\n# X\n"):
+            with self.subTest(start=start):
+                self.assertEqual(knowledge_plane._declared_status((start + section).splitlines())[1], "superseded by ADR-0003")
+
+
 class TestFencedStatusAndTitle(unittest.TestCase):
     """Fenced lines are quoted, not asserted (issue #1902)."""
 

@@ -727,10 +727,34 @@ def adr_paths(root):
     return found
 
 
+# The same two states as other templates write them (Nygard, adr-tools,
+# MADR). Whatever follows must be a date, a note in brackets or the ADRs
+# this one replaced or was amended by; any other words may qualify the
+# state, so the text is left for the reader to judge.
+_ADR_REF = r"(?:\[[^\]\n]*\]\((?:[^()\s]*/)?(?:ADR-?)?0*(?P<{0}link>\d+)\b[^()\s]*\)|(?:ADR[- ]?)0*(?P<{0}id>\d+)\b)"
+_NOTE = r"(?:[\s,.;:]|on\b|\((?![^()]*\bpart)[^()]*\)|\d{4}-\d{2}-\d{2}\b)*"
+_OTHER_ACCEPTED = re.compile(
+    rf"accepted{_NOTE}(?:(?:supersedes|amends|amended by)\s+{_ADR_REF.format('x')}{_NOTE})?", re.IGNORECASE)
+_OTHER_RETIRED = re.compile(
+    rf"(?:accepted{_NOTE})?super[sc]eded by\s+{_ADR_REF.format('')}{_NOTE}", re.IGNORECASE)
+
+
+def _read_status(text):
+    """(head, retiring ADR's number or None) for one raw status text."""
+    match = ADR_STATUS.match(text or "")
+    if match:
+        return match.group(1), match.group("by")
+    plain = re.sub(r"[*`\"']|(?<!\w)_|_(?!\w)", "", text or "").strip()
+    retired = _OTHER_RETIRED.fullmatch(plain)
+    if retired:
+        by = f"{int(retired.group('link') or retired.group('id')):04d}"
+        return f"superseded by ADR-{by}", by
+    return ("accepted" if _OTHER_ACCEPTED.fullmatch(plain) else None), None
+
+
 def status_head(text):
     """The decision state alone, annotation stripped; None if unknown."""
-    match = ADR_STATUS.match(text or "")
-    return match.group(1) if match else None
+    return _read_status(text)[0]
 
 
 def standing(text):
@@ -740,12 +764,11 @@ def standing(text):
       partial       superseded in part — live outside the superseded part
       retired       superseded by a later ADR — citing it is drift
       unrecognized  no status, or one outside the grammar"""
-    match = ADR_STATUS.match(text or "")
-    if not match:
+    head, by = _read_status(text)
+    if not head:
         return "unrecognized"
-    if match.group("retired"):
+    if by:
         return "retired"
-    head = match.group(1)
     if head == "provisional":
         return "provisional"
     if head.startswith("superseded in part"):
@@ -756,7 +779,8 @@ def standing(text):
 def _declared_status(lines):
     """(lineno, raw status text) from the `- Status:` line outside any
     fence (fenced lines are quoted, issue #1902), else from a
-    frontmatter `status:` field, else (0, None). The block is the one
+    frontmatter `status:` field, else as another template declares it
+    (_template_status), else (0, None). The block is the one
     protocol.frontmatter_end bounds (ADR-0118)."""
     for lineno, line in unfenced(lines):
         match = ADR_STATUS_LINE.match(line)
@@ -768,7 +792,44 @@ def _declared_status(lines):
             match = _FRONTMATTER_STATUS.match(line)
             if match and match.group(1):
                 return lineno, match.group(1)
-    return 0, None
+    return _template_status(lines[end or 0:], end or 0)
+
+
+_ADR_HEADING = re.compile(r" {0,3}#{1,6}\s+(.*?)$")
+_STATUS_HEADING = re.compile(r"[*_]*status[*_]*:?[*_]*(?:(?<=[:*_])\s*(\S.*))?", re.IGNORECASE)
+_STATUS_FIELD = re.compile(
+    r"\s*(?:[-*+]\s+)?(?:[*_]*status[*_]*:[*_]*\s*(?P<text>\S.*)|\|\s*[*_]*status[*_:]*\s*\|(?P<cell>[^|]*)\|.*)",
+    re.IGNORECASE)
+_STATUS_WORD = re.compile(
+    r"accept|approv|activ|propos|draft|provision|reject|deprecat|super[sc]ed|replac|withdr|obsolet|retire|amend|implement",
+    re.IGNORECASE)
+
+
+def _template_status(lines, before):
+    """(lineno, status text) from a `Status:` field above the first
+    section, bare, bold or in a table, or from a Status section, whole;
+    BEFORE is the number of lines above LINES. A bare lower-case `status:`
+    is a frontmatter key out of place, no declaration (ADR-0118)."""
+    kept, text = dict(unfenced(drop_commented_lines(lines))), []
+    found, section = 0, None
+    for number, line in kept.items():
+        line = re.sub(r"<!--(?:(?!<!--).)*?-->", "", line).rstrip()
+        heading = _ADR_HEADING.match(line)
+        if heading:
+            if section:
+                break
+            title = _STATUS_HEADING.fullmatch(heading[1].rstrip("# \t"))
+            if title and title[1]:
+                return before + number, title[1].strip()
+            section = bool(title) if title or line.lstrip().startswith("##") else section
+        elif section and line.strip():
+            found = found or number
+            text.append(re.sub(r"^\s*[-*+]\s+", "", line).strip())
+        elif section is None and not line.lstrip().startswith("status"):
+            field = _STATUS_FIELD.fullmatch(line)
+            if field and (field["text"] or _STATUS_WORD.search(field["cell"] or "")):
+                return before + number, field["text"] or field["cell"].strip()
+    return (before + found, " ".join(text)) if text else (0, None)
 
 
 def adr_record(path, lines):
@@ -779,17 +840,16 @@ def adr_record(path, lines):
     from, 0 when it declares none; superseded_by is the retiring ADR's
     number, or None; title is the first `# ` heading's text, or None."""
     lineno, text = _declared_status(lines)
-    match = ADR_STATUS.match(text or "")
+    head, by = _read_status(text)
     number, written = adr_file_number(path.name)
     return {"number": number,
             "written": written,
             "path": path,
             "lineno": lineno,
             "status": text,
-            "head": match.group(1) if match else None,
+            "head": head,
             "standing": standing(text),
-            "superseded_by": (match.group("by")
-                              if match and match.group("retired") else None),
+            "superseded_by": by,
             "title": next((line[2:].strip() for _, line in unfenced(lines)
                            if line.startswith("# ")), None),
             "lines": lines}
