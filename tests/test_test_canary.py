@@ -6,11 +6,13 @@ temporary module fixture (proving killed vs survived vs error without
 ever mutating repo files).
 """
 import io
+import os
 import sys
 import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+from unittest import mock
 
 import test_canary
 
@@ -163,6 +165,12 @@ class TestSubprocessIsolation(unittest.TestCase):
                         encoding="utf-8")
         self.assertEqual(self.error("tests.test_sample"),
                          "the tests fail with the collection intact too: 1 failure(s), 0 error(s) — AssertionError: 42 != 41")
+
+    def test_a_reason_holds_no_colour(self):
+        (self.root / "tests" / "test_sample.py").write_text(
+            "import os\nraise ValueError(os.environ.get('PYTHON_COLORS'), os.environ.get('KEPT'))\n", encoding="utf-8")
+        with mock.patch.dict(os.environ, FORCE_COLOR="1", PYTHON_COLORS="1", KEPT="x"):
+            self.assertRegex(self.error("tests.test_sample"), r" — ValueError: \('0', 'x'\)$")
 
     def test_a_test_module_that_does_not_load_proves_nothing(self):
         for modules in (("tests.test_gone",), ("tests.test_sample", "tests.test_gone"), ("gone.test_x",)):

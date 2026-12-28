@@ -838,7 +838,14 @@ class TestALockedFolder(unittest.TestCase):
                     here = below
             finally:
                 os.close(here)
-            self.assertEqual(automate_scan._closed(Path(tmp), ["docs/**/retro.md"]), [])
+            try:
+                self.assertEqual(automate_scan._closed(Path(tmp), ["docs/**/retro.md"]), [])
+            finally:  # level by level: rmtree() recurses before Python 3.13
+                top, spare = Path(tmp, "docs"), Path(tmp, "spare")
+                while (top / "d").is_dir():
+                    (top / "d").rename(spare)
+                    top.rmdir()
+                    spare.rename(top)
 
     def test_a_file_named_as_a_companion_skill_is_none(self):
         with tempfile.TemporaryDirectory() as tmp:

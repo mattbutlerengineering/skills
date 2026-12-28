@@ -10,6 +10,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import run_tests
 
@@ -162,6 +163,17 @@ class TestRamDiskScratch(TreeCase):
                       " TMPDIR: tmpx\n", out)
         self.assertTrue(out.splitlines()[-1].endswith(", 1 problem(s)"))
 
+    def test_a_run_dir_too_deep_to_remove_loses_no_result(self):
+        def leaky(cmd, cwd, env):
+            (Path(env["TMPDIR"]) / "deep").mkdir()
+            return 0, PASSING
+        with mock.patch.object(run_tests.shutil, "rmtree", side_effect=RecursionError):
+            code, out = self.run_cli([], spawn=leaky, shm=self.shm)
+        self.assertEqual(code, 1)
+        left, = self.shm.iterdir()
+        self.assertIn(f"tests: cannot remove {left}: too deep\n", out)
+        self.assertIn("tests: tests.test_b left 1 temp entry in its TMPDIR: deep\n", out)
+
     def test_an_empty_tmpdir_is_unset_and_uses_the_ram_disk(self):
         code, _ = self.run_cli([], environ={"TMPDIR": ""}, shm=self.shm)
         self.assertEqual(code, 0)
@@ -274,7 +286,7 @@ class TestMain(cli_contract.CliContract, TreeCase):
         self.assertEqual(code, 0)
         self.assertEqual(
             sorted(self.spawn.calls),
-            [(["python3", "-m", "unittest", module], self.root)
+            [([sys.executable, "-m", "unittest", module], self.root)
              for module in ("tests.test_a", "tests.test_b",
                             "tests.test_c_long")])
 
