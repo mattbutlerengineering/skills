@@ -283,7 +283,7 @@ class TestKeyResolution(Repo):
                 "maintenance:bug": ("docs/fixes/bug", "bug"),
                 page: ("docs/kb/page", f"{page}:3", f"{page}#L3", "./" + page, str(self.root / page)),
                 "docs/adr/0001-old.md": ("docs/adr/0001-old.md:12", "docs/adr/0001-old.md:12:5", "docs/adr/0001-old.md:3-9",
-                                         "docs/adr/0001-old.md#L3-L9", "docs\\adr\\0001-old.md", "`docs/adr/0001-old.md`",
+                                         "docs/adr/0001-old.md#L3-L9", "docs/adr/0001-old.md#L1C2-L3C4", "docs\\adr\\0001-old.md", "`docs/adr/0001-old.md`",
                                          "https://github.com/acme/app/blob/main/docs/adr/0001-old.md?plain=1#L3")}.items():
             want = self.trace(key)
             self.assertEqual(want[0], 0, want)
@@ -298,6 +298,51 @@ class TestKeyResolution(Repo):
         for name in ("12", "demo", "adr-2", "x.py:12"):
             with self.subTest(name):
                 self.assertRegex(self.trace(name)[1], rf"^{name} as of ")
+
+    def test_a_deleted_name_is_never_read_as_something_else(self):
+        names = ("12", "demo", "adr-2", "x.py:12", "docs/adr/gone.md", "tools/same.py", "tools/`q`")
+        for name in (*names, "x.py", "same.py"):
+            write(self.root / name, "x\n")
+        commit(self.root, "2026-01-08T10:00:00+00:00", "odd names")
+        for name in names:
+            (self.root / name).unlink()
+        commit(self.root, "2026-01-09T10:00:00+00:00", "drop them")
+        (self.root / "tools").mkdir(exist_ok=True)
+        for name in names:
+            with self.subTest(name):
+                out = self.trace(name)[1]
+                self.assertRegex(out, rf"^{name} as of ")
+                self.assertIn(f"{name} is no longer in the tree", out)
+        for where, key, want in (("docs/adr", "gone.md", "docs/adr/gone.md"), ("tools", "same.py", "tools/same.py"),
+                                 ("tools", "same.py:4", "tools/same.py"), ("tools", "`same.py`", "tools/same.py"),
+                                 ("tools", "x.py", "x.py")):
+            with self.subTest(where=where, key=key):
+                self.assertEqual(self.trace_from(where, key), self.trace(want))
+
+    def test_what_nothing_knows_is_said_as_typed(self):
+        for key in ("zz.py:12", "nope#L3", "docs/kb/none:3"):
+            with self.subTest(key):
+                self.assertEqual(self.trace(key), (1, f"trace: {key} is not a run ref, typed id, issue number (#N), docs/kb/"
+                                                   " page or file git knows\ntrace: 1 problem(s)\n"))
+        self.assertEqual(self.trace("maintenance:3")[1].splitlines()[0], "trace: maintenance:3 names no run directory")
+
+    def test_a_run_slug_that_reads_like_an_issue_is_the_run(self):
+        write(self.root / "docs/fixes/issue-12/defect.md", "# Defect\n")
+        self.assertEqual(self.trace("issue-12"), self.trace("maintenance:issue-12"))
+
+    def test_a_link_to_a_branch_with_a_slash(self):
+        self.origin("https://github.com/acme/app.git")
+        for name in ("tools/README.md", "README.md"):
+            write(self.root / name, "x\n")
+        commit(self.root, "2026-01-08T10:00:00+00:00", "readmes")
+        link = "https://github.com/acme/app/blob/{}/tools/README.md"
+        self.assertEqual(self.trace(link.format("a1b2c3d4")), self.trace("tools/README.md"))
+        self.assertEqual(self.trace(link.format("gone").replace("tools/README", "docs/adr/0001-old"))[0], 0)
+        self.assertEqual(self.trace("https://github.com/acme/app/blob/feat/tools/README.md"), (
+            1, "trace: https://github.com/acme/app/blob/feat/tools/README.md names a branch this checkout does not have:"
+               " give the path\ntrace: 1 problem(s)\n"))
+        subprocess.run(["git", "-C", str(self.root), "branch", "feat/tools"], check=True)
+        self.assertEqual(self.trace("https://github.com/acme/app/blob/feat/tools/README.md"), self.trace("README.md"))
 
     def test_a_key_of_another_repository_is_refused(self):
         said = "trace: {} names another repository than origin\ntrace: 1 problem(s)\n"
@@ -315,16 +360,17 @@ class TestKeyResolution(Repo):
         self.assertEqual(self.trace("demo"), (1, "trace: demo names more than one run: feature:demo, maintenance:demo\n"
                                               "trace: 1 problem(s)\n"))
 
+    def trace_from(self, where, key):
+        out = io.StringIO()
+        with contextlib.chdir(self.root / where), contextlib.redirect_stdout(out):
+            return trace_view.main([key], run=FakeGh(), environ=CI), out.getvalue()
+
     def test_from_a_subfolder_it_reads_the_whole_repo(self):
-        def run(where, key):
-            out = io.StringIO()
-            with contextlib.chdir(where), contextlib.redirect_stdout(out):
-                return trace_view.main([key], run=FakeGh(), environ=CI), out.getvalue()
         for key, want in (("0001-old.md", "docs/adr/0001-old.md"), ("docs/adr/0001-old.md", "docs/adr/0001-old.md"),
                           ("../adr/0001-old.md:4", "docs/adr/0001-old.md"), ("../kb/page.md", "docs/kb/page.md"),
                           ("../features/demo", "feature:demo"), ("ADR-0002", "ADR-0002")):
             with self.subTest(key):
-                self.assertEqual(run(self.root / "docs/adr", key), self.trace(want))
+                self.assertEqual(self.trace_from("docs/adr", key), self.trace(want))
 
     def test_an_issue_resolves_online_through_the_run_its_body_cites(self):
         gh = FakeGh({("api", f"{ISSUES}/30"): json.dumps(rest_issue(
