@@ -602,74 +602,89 @@ def in_flight(root, base=None, git=None, gh=None):
 
 
 _CHECKBOX = re.compile(r"^\s*[-*+]\s+\[.\]\s*")
-_BLOCKED_BEFORE = re.compile(r"\b(?:blocked[ -]by|depends on)\b", re.IGNORECASE)
-_ALSO = re.compile(r"[\s*_\"'\]]*(?:\b(?:and|or|then|plus)\b|&|\+|\s/\s"
-                   r"|(?<=\d)/(?=[a-z]+-?\d)|\s(?=[a-z]{1,4}-?\d+\b))[\s*]*")
+_BLOCKED_BEFORE = re.compile(
+    r"[(\[,;*\u2014\u2013-]\s*(?:blocked[ -]by|depends on)\b|\bblocked[ -]by\**\s*:", re.IGNORECASE)
+_ALSO = re.compile(r"[\s*_\"'\]]*(?:\b(?:and also|and|or|then|plus|as well as)\b|&|\+|\s/\s"
+                   r"|(?<=\d)/(?=[a-z]+-?\d))[\s*]*")
 _LEAD_IN = re.compile(r"[\s*]*(?:(?:both|all of|items?)\s+)+")
 _ITEM_ID = re.compile(r"[A-Z]{1,4}-?\d+[a-z]?\b")
-_ID_RANGE = re.compile(r"\b([a-z]{1,4}-?)(\d+)[\s*]*(?:[-\u2013\u2014]|\.{2,3}|\u2026|to\b|through\b)[\s*]*(?:\1)?(\d+)\b")
+_AFTER_ID = re.compile(rf"{_ITEM_ID.pattern}\s*[\u2014\u2013:.-]?\s*(\w.*)")
+_ID = re.compile(r"\b[a-z]{1,4}-?\d+[a-z]?\b")
+_ID_RANGE = re.compile(r"\b([a-z]{1,4}-?)(\d+)[\s*]*(?:[-\u2013\u2014\u2192]|\.{2,3}|\u2026|(?:to|thru|through)\b)"
+                       r"[\s*]*(?:\1)?(\d+)\b")
 
 
-def _expand(match, keys):
-    """`i1–i3` as `i1 and i2 and i3`: both ends, and each item between."""
+def _range_done(match, keys, own):
+    """Whether both ends of a range such as `i1–i3`, and each item between
+    them, are done."""
     head, low, high = match.groups()
-    ends = sorted((int(low), int(high)))
-    if match[0] in keys or f"{head}{low}" not in keys:
-        return match[0]
-    between = [(int(k[len(head):]), k) for k in keys
-               if re.fullmatch(rf"{re.escape(head)}\d+", k)]
-    inside = [k for n, k in sorted(between) if ends[0] <= n <= ends[1]]
-    return " and ".join(dict.fromkeys([*inside, f"{head}{high.zfill(len(low))}"]))
+    ends = [f"{head}{n.zfill(len(low))}" for n in (low, high)]
+    first, last = sorted((int(low), int(high)))
+    return all(keys.get(k) or k in own for k in ends) and all(
+        keys.get(k, True) or k in own
+        for k in (f"{head}{str(n).zfill(len(low))}" for n in range(first, last)))
 
 
-def _blocker_done(blocker, keys):
+def _blocker_done(blocker, keys, own=()):
     """Whether the item BLOCKER names is done, or None when it names none.
-    KEYS maps an item's lowercased label, title or ID to its done state.
-    `A and B` needs both, and `I1–I3` all three, but `A and its tests` only A."""
-    done, rest = None, blocker.replace("`", "").strip(" .*").lower()
-    if rest not in keys:
-        rest = _ID_RANGE.sub(lambda m: _expand(m, keys), rest)
-    while rest is not None:
-        text = rest
-        found, rest = _first_item(rest, keys)
-        if found is None and done and _ITEM_ID.match(text.upper()):
-            return False  # an ID no item has
-        if not found:
-            return done if found is None else False
-        done = True
+    KEYS maps an item's lowercased label, title or ID to its done state; OWN
+    is the keys of the item that waits. `A and B` needs both, but `A and its
+    tests` only A. The ID of an item counts wherever it stands, and `I1–I3`
+    is all three."""
+    text = blocker.replace("`", "").strip(" .*").lower()
+    if text not in keys:
+        for match in _ID_RANGE.finditer(text):
+            if match[0] not in keys and f"{match[1]}{match[2]}" in keys and not _range_done(match, keys, own):
+                return False
+        text = _ID_RANGE.sub(lambda m: m[0] if m[0] in keys else m[1] + m[2], text)
+    done = None
+    while text:
+        found, rest = _first_item(text, keys)
+        if found is None:
+            if done and _ITEM_ID.match(text.lstrip(" *").upper()):
+                return False  # an ID no item has
+            rest = text
+        elif not found:
+            return False
+        also = _ALSO.match(rest) if found else None
+        if not also:
+            named = [i for i in _ID.findall(rest) if i in keys]
+            if not all(keys[i] or i in own for i in named):
+                return False
+            return True if found or named else done
+        done, text = True, rest[also.end():]
     return done
 
 
 def _first_item(text, keys):
     """(done, rest): the state of the item TEXT starts with, None when it
-    names none, and what stands after an `and`, or None. An exact name wins,
-    then the longest key TEXT starts with, so `Item 10` is never read as
-    `Item 1` nor `API routes` as `API`; a shortened name needs every item it
-    fits done."""
+    names none, and the text after its name. An exact name wins, then the
+    longest key TEXT starts with, so `Item 10` is never read as `Item 1` nor
+    `API routes` as `API`; a shortened name needs every item it fits done."""
     text = text.strip(" .*")
     bare = _ALSO.sub("", text, count=1) if _ALSO.match(text) else text
     for name in dict.fromkeys((text, bare, bare.strip("_\"'[]"), _LEAD_IN.sub("", bare, count=1))):
         if name in keys:
-            return keys[name], None
+            return keys[name], ""
         named = [k for k in keys if decompose_grade._resolves(name, k)]
         if named:
             first = max(named, key=len)
-            also = _ALSO.match(name, len(first))
-            return keys[first], name[also.end():] if also else None
+            return keys[first], name[len(first):]
         also = _ALSO.search(name)
-        for part, rest in ((name, None), (name[:also.start()], name[also.end():]) if also else ("", None)):
+        for part, rest in ((name, ""), (name[:also.start()], name[also.start():]) if also else ("", "")):
             fits = [k for k in keys if part and decompose_grade._resolves(k, part)]
             if fits:
                 return all(keys[k] for k in fits), rest
-    return None, None
+    return None, ""
 
 
 def _item_names(title, label):
     """Every way another item may name this one: its bold label or title,
     whole, up to its dash, or as a Blocked by clause reads it, and an ID at
-    its start."""
+    its start, alone or left out."""
     names = [n for name in (title, label) for n in (name, name.split(" — ")[0])]
     names += [found[0] for found in map(_ITEM_ID.match, (label, title.lstrip("*"))) if found]
+    names += [rest[1] for rest in map(_AFTER_ID.match, (label, title)) if rest]
     return dict.fromkeys(n for name in names for n in (
         name, name.strip(" .*"), decompose_grade.clause_text(name)) if n)
 
@@ -687,12 +702,13 @@ def next_item(run_dir):
     rows = kp.breakdown_rows(lines)
     items = []
     all_keys = {}
-    names = []
+    names, own_ids = [], []
     for row in rows:
         head = own = row["block"].splitlines()[0]
         cut = _BLOCKED_BEFORE.search(head)
         if cut and "**" not in head[:cut.start()].rstrip("*"):
-            own = head[:cut.start()].rstrip(" (*—–-")  # bold names and IDs after it are blockers
+            # Bold names and IDs after the cut are the blockers'.
+            own = head[:cut.start()].rstrip(" (*—–-")
         title = kp.row_title(own) or _CHECKBOX.sub("", own).strip()
         label = decompose_grade._label({"block": own})
         wo = kp.row_work_order(own)
@@ -710,6 +726,7 @@ def next_item(run_dir):
         }
         items.append(entry)
         names += _item_names(title, label)
+        own_ids.append({n.lower() for n in (*_item_names(title, label), wo) if n and _ITEM_ID.fullmatch(n)})
         for key in (*_item_names(title, label), wo, entry["tracker"]):
             key = (key or "").replace("`", "").strip().lower()
             if key:
@@ -720,10 +737,10 @@ def next_item(run_dir):
         item["blockers"] = decompose_grade.blockers(
             block, comma_names, lambda name: _blocker_done(name, all_keys) is not None)
     ready = []
-    for item in items:
+    for item, own in zip(items, own_ids):
         if item["done"]:
             continue
-        unmet = [b for b in item["blockers"] if not _blocker_done(b, all_keys)]
+        unmet = [b for b in item["blockers"] if not _blocker_done(b, all_keys, own)]
         if not unmet:
             ready.append(item)
         item["unmet_blockers"] = unmet

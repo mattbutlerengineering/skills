@@ -1,5 +1,6 @@
 """Unit tests for tools/pipeline.py."""
 import json
+import random
 import re
 import subprocess
 import sys
@@ -229,6 +230,10 @@ class TestNextItemBlockers(unittest.TestCase):
         lists = ("I1, I2, and I3", "I1, I2 and I3", "I1; I2; and I3", "I1 — read, I2 — write, and I3 — send",
                  "I1–I3", "I1-I3", "I1..I3", "I1 to I3", "I1 through I3", "I1-3", "I1 – I3 (all)", "**I1**–**I3**", "I1, I2–I3",
                  "both I1 and I3", "I1 I3", "I1 then I3", "I1 plus I3", "items I1 and I3", "all of I1–I3",
+                 "I1 for its loader and I3 for its writer", "I1's tests and I3's parser", "I1 and also I3", "I1 as well as I3",
+                 "read, send", "read and send", "I1 and send", "I1 — read, send",
+                 "I1 thru I3", "I1 → I3", "I1 (the reader) plus I3", "I1 — read as well as I3", "I3's reader, after I1",
+                 "I1 — read as well as I3 — send", "I1's own tests; also I3",
                  "I1/I2/I3", "I1 and I2, and I3 for its loader", "I1, I2, I3 because it, too, loads", "I1 & I2 & I3")
         places = ("\n  - Blocked by: {}", "\n  - **Blocked by**: {}", "\n  - Blocked by {}", "\n  - Depends on: {}",
                   " *(blocked by {})*", " (blocked by: {})", " — **blocked by** {}")
@@ -246,13 +251,41 @@ class TestNextItemBlockers(unittest.TestCase):
     def test_id_ranges_and_unknown_ids(self):
         rows = "".join(f"- [{'x' if n != 11 else ' '}] **WO-{n:04}** Do {n}\n" for n in range(8, 13))
         for clause, unmet in (("WO-0008–WO-0010", False), ("WO-0008–WO-0012", True), ("WO-0008-0012", True), ("WO-0012–WO-0008", True),
-                              ("WO-0008 and WO-0099", True), ("WO-0008 so WO-0011 can use it", False)):
+                              ("WO-0008 and WO-0099", True), ("WO-0008 so WO-0011 can use it", True)):
             with self.subTest(clause=clause):
                 self.assertEqual(self.ready(f"  - Blocked by: {clause}\n", rows=rows)[1], not unmet)
+        self.assertEqual(self.ready("  - Blocked by: I1, so I4 can use it\n  - Blocked by: I1 before I4\n", "- [ ] **I4 — x**",
+                                    "- [x] **I1 — read**\n"), ([], True))
         for bold in ("**WO-0008**, **WO-0011**", "**WO-0008**, **WO-0010**"):
             with self.subTest(bold=bold):
                 self.assertEqual(self.ready("", f"- [ ] C — blocked by: {bold}", rows)[1], "11" not in bold)
         self.assertEqual(self.ready("  - Blocked by: A1-3\n", rows="- [x] **A1-3**\n- [ ] **A2**\n"), ([], True))
+
+    def test_a_title_may_speak_of_being_blocked(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            write(Path(tmp) / "breakdown.md", "- [ ] Show why a task is blocked by another\n- [ ] Plain — size:S, blocked by: Zed\n")
+            self.assertEqual([i["title"] for i in pipeline.next_item(tmp)[0]["open"]],
+                             ["Show why a task is blocked by another", "Plain — size:S"])
+
+    def test_two_blockers_in_any_words(self):
+        pick = random.Random(3).choice
+        titles = ("parse input", "write rows", "send mail")
+        styles = {"**{0} — {1}**": ("{0}", "{1}", "{0} — {1}"), "**{0}** {1}": ("{0}",), "**{0}: {1}**": ("{0}", "{0}: {1}"),
+                  "**{1}**": ("{1}",), "{1}": ("{1}",), "**{0} {1}**": ("{0}", "{1}", "{0} {1}")}
+        glues = (", ", " and ", ", and ", "; ", " (why) and ", " (why), ", " plus ", " / ", " & ", " as well as ", " or ")
+        after_id = (" ", " for its loader and ", " because of x, then ", " so that ", ": x, ")
+        places = ("\n  - Blocked by: {}", "\n  - **Blocked by**: {}", " — size:S, blocked by: {}", " *(blocked by {})*", "\n  - Blocked by {}")
+        for _ in range(1500):
+            style, prefix = pick(sorted(styles)), pick(("S", "WO-000", "A-"))
+            done = [pick(" x") for _ in titles]
+            one, two = pick(((0, 1), (0, 2), (1, 0), (1, 2), (2, 0), (2, 1)))
+            refs = [pick(styles[style]) for _ in "12"]
+            named = [ref.format(f"{prefix}{n + 1}", titles[n]) for ref, n in zip(refs, (one, two))]
+            glue = pick(glues + after_id if all("{0}" in ref for ref in refs) else glues)
+            rows = "".join(f"- [{done[n]}] {style.format(f'{prefix}{n + 1}', title)}\n" for n, title in enumerate(titles))
+            row = "- [ ] **Last**" + pick(places).format(glue.join(named))
+            with self.subTest(rows=rows, row=row):
+                self.assertEqual(self.ready("", row, rows)[1], done[one] == done[two] == "x")
 
     def test_awkward_titles_in_every_form(self):
         titles = ("Retry (3x) and back off", "Parser (v2), lexer", "Export (CSV)", "I1 — read", "A10 write", "Add `x`, y and z",

@@ -326,7 +326,8 @@ BLOCKED_BY = re.compile(r"\bblocked by:[ \t]*([^\n]*)", re.IGNORECASE)
 BLOCKED_BY_BULLET = re.compile(
     r"(?m)^\s*[-*+]\s+blocked by:[ \t]*([^\n]*)", re.IGNORECASE)
 # What, right after a closed parenthetical, continues the blocker list.
-_LIST_CONTINUES = re.compile(r"\s*(?:[,;&]|and\b)", re.IGNORECASE)
+_LIST_CONTINUES = re.compile(
+    r"\s*(?:[,;&+/]|(?:and|or|plus|then|as well as)\b)", re.IGNORECASE)
 
 
 def blocked_clause(text):
