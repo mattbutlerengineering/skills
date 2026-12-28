@@ -18,7 +18,7 @@ import re
 import sys
 
 from decompose_signals import item_keys
-from knowledge_plane import breakdown_rows
+from knowledge_plane import blocked_clause, breakdown_rows
 
 LABEL = "decompose-grade"
 PARTS = ("coverage", "dependencies", "accept", "sizing")
@@ -34,17 +34,26 @@ MIN_NAME = 4
 # An item naming more distinct components than this is more than one
 # sitting (measured in architecture.md: 1 of 205 real rows exceeds 3).
 MAX_SPAN = 3
-_BLOCKED_BY = re.compile(r"blocked by:[ \t]*([^(\n]*)", re.IGNORECASE)
+_EMPHASIS = r"(?:\*\*|__|[*_])?"
+_BLOCKED = rf"(?<!\w)(?<!not ){_EMPHASIS}(?:blocked[ -]by|depends on){_EMPHASIS}[ \t]*:{_EMPHASIS}[ \t]*"
+_BLOCKED_BY = re.compile(_BLOCKED, re.IGNORECASE)
+# On the row itself the colon may be missing: `(blocked by X)`.
+_BLOCKED_ROW = re.compile(
+    rf"{_BLOCKED}|(?<=[(\u2014\u2013])[ \t]*blocked by[ \t]+", re.IGNORECASE)
 # The item's own clause: a `Blocked by:` sub-bullet, preferred over an
 # inline match, and never one inside a code span (an Accept line that
 # talks about "a `blocked by:` clause" names no edge).
-_BLOCKED_SUB = re.compile(r"^\s*[-*+]\s+blocked by:[ \t]*([^(\n]*)",
-                          re.IGNORECASE | re.MULTILINE)
+_BLOCKED_SUB = re.compile(
+    rf"^[ \t]*[-*+][ \t]+(?:{_BLOCKED}|{_EMPHASIS}blocked by{_EMPHASIS}[ \t]+)",
+    re.IGNORECASE | re.MULTILINE)
+_LINK = re.compile(r"\[([^\[\]\n]*)\]\([^()\n]*\)")
+_NESTED = re.compile(r"\s*(?:[-*+]|\d+[.)])\s+(?:\[.\]\s+)?")
 # one-owner: voice_grade._INLINE (ADR-0061) — independent single-purpose offline grader with no shared seam
 _CODE_SPAN = re.compile(r"`[^`\n]*`")
-_CLAUSE = re.compile(r"[^(\n]*")
 _BOLD = re.compile(r"\*\*(.*?)\*\*")
-_NO_EDGE = {"", "—", "-", "none"}
+_NO_EDGE = {"", "—", "–", "-", "none", "nothing", "n/a"}
+# "None — can start now": no edge, and then a reason.
+_NOTHING_BUT = re.compile(r"(?:none|nothing|n/a)(?:\s+[—–-]\s|\.\s)", re.IGNORECASE)
 _ACCEPT = re.compile(r"^\s*[-*+]\s+accept:[ \t]*(.*)$", re.IGNORECASE)
 _BULLET = re.compile(r"^\s*[-*+]\s")
 _SLOT = re.compile(r"<[^<>\n]+>")
@@ -124,32 +133,70 @@ def _fraction(good, total):
     return good / total if total else 1.0
 
 
-def blockers(block, labels=()):
-    """The elements of a block's Blocked by clause (sub-bullet or inline),
-    split on `;` and `,`; an empty, dash or `none` element is no edge. A
-    `;` segment that is wholly some item's bold label (`labels`) stays one
-    element, so a label holding a comma is not cut in two."""
-    # Match on a copy with code spans blanked to their own length, then
+def blockers(block, labels=(), restated=False):
+    """The elements of a block's Blocked by clause, split on `;` and `,`: the
+    row's own, else every sub-bullet, else one anywhere in the block. With
+    RESTATED the sub-bullets under a row's own clause count too. An empty,
+    dash or `none` element is no edge. A `;` segment that is wholly some
+    item's name (`labels`) stays one element, so a name holding a comma is
+    not cut in two."""
+    # Match on a copy with code spans masked to their own length, then
     # read the clause from the original: a blocker's title may itself
     # hold a code span.
-    masked = _CODE_SPAN.sub(lambda m: " " * len(m.group(0)), block)
-    first = masked.split("\n", 1)[0]
-    # The row line's own inline clause first (it names keys), then a
-    # Blocked-by sub-bullet, then any other clause in the block. The
-    # masked copy only locates the clause — a code span is never one —
-    # and the clause is read from the original from there, so a `(`
-    # inside a later code span still ends it as it always did.
-    clause = (_BLOCKED_BY.search(first) or _BLOCKED_SUB.search(masked)
-              or _BLOCKED_BY.search(masked))
-    if clause is None:
-        return []
-    text = _CLAUSE.match(block, clause.start(1)).group(0)
+    masked = _CODE_SPAN.sub(lambda m: "\0" * len(m.group(0)), block)
+    row = _BLOCKED_ROW.search(masked.split("\n", 1)[0])
+    found = [row] if row else []
+    if restated or not row:
+        found += _BLOCKED_SUB.finditer(masked)
+    if not found:
+        found = [m for m in [_BLOCKED_BY.search(masked)] if m]
     parts = []
-    for segment in text.split(";"):
-        whole = segment.strip(" .`*")
-        parts.extend([whole] if "," in whole and whole in labels
-            else (p.strip(" .`*") for p in segment.split(",")))
-    return [p for p in parts if p.lower() not in _NO_EDGE]
+    for match in found:
+        for text in _clauses(block, match, match is row):
+            for segment in _bare(text).split(";"):
+                whole = _bare(segment)
+                parts.extend([whole] if "," in whole and whole in labels
+                             else (_bare(p) for p in segment.split(",")))
+    return [p for p in dict.fromkeys(parts) if p.lower() not in _NO_EDGE]
+
+
+def _bare(name):
+    """A blocker's name without the punctuation, emphasis or quotes round
+    it; `_unquoted` keeps its own underscore."""
+    name = name.strip(" .`*")
+    if name[:1] + name[-1:] in ('""', "''", "[]", "__") and not set(name[1:-1]) & set("\"'[]"):
+        return name[1:-1].strip(" .`*")
+    return name
+
+
+def _clauses(block, match, on_row):
+    """The text of the clause MATCH opens: the rest of its line and the
+    lines it wraps onto, or, when that is empty, each bullet nested under
+    it. Parentheticals are left out, link targets with them."""
+    first, *rest = block[match.end():].split("\n")
+    start = block.rfind("\n", 0, match.start() + 1) + 1
+    opener = block[start:match.end()].lstrip("\n")
+    indent = len(opener) - len(opener.lstrip())
+    texts, empty = [first.strip()], not first.strip()
+    if _NOTHING_BUT.match(texts[0]):
+        return []
+    for line in rest:
+        if not line.strip():
+            if not empty:
+                break
+            continue
+        if len(line) - len(line.lstrip()) <= indent:
+            break
+        if _NESTED.match(line):
+            if not empty or on_row:
+                break
+            texts.append(_NESTED.sub("", line, count=1).strip())
+        elif texts[-1].rstrip(" .").lower() in _NO_EDGE - {""} or (
+                on_row and not texts[-1].endswith((",", ";"))):
+            break
+        else:
+            texts[-1] = f"{texts[-1]} {line.strip()}".strip()
+    return [blocked_clause(_LINK.sub(r"\1", text)).split(")")[0] for text in texts]
 
 
 def _label(item):

@@ -601,6 +601,10 @@ def in_flight(root, base=None, git=None, gh=None):
     return result
 
 
+_CHECKBOX = re.compile(r"^\s*[-*+]\s+\[.\]\s*")
+_ALSO = re.compile(r"[\s*_\"'\]]*(?:and\b|&|\+)[\s*_\"'\[]*")
+
+
 def _blocker_done(blocker, keys):
     """True when the item BLOCKER names is done. KEYS maps an item's lowercased
     label, title or ID to its done state. An exact name wins, then the longest
@@ -611,7 +615,12 @@ def _blocker_done(blocker, keys):
         return keys[name]
     named = [k for k in keys if decompose_grade._resolves(name, k)]
     if named:
-        return keys[max(named, key=len)]
+        first = max(named, key=len)
+        # `A and B`: B too, when it names an item and is not a reason.
+        rest = _ALSO.match(name[len(first):])
+        rest = name[len(first) + rest.end():] if rest else ""
+        more = rest and any(decompose_grade._resolves(rest, k) for k in keys)
+        return keys[first] and (not more or _blocker_done(rest, keys))
     fits = [k for k in keys if decompose_grade._resolves(k, name)]
     return bool(fits) and all(keys[k] for k in fits)
 
@@ -629,14 +638,18 @@ def next_item(run_dir):
     rows = kp.breakdown_rows(lines)
     items = []
     all_keys = {}
-    comma_labels = [label for label in
-                    (decompose_grade._label({"block": row["block"]}) for row in rows)
-                    if "," in label]
+    comma_names = [name for row in rows for name in (
+        decompose_grade._label({"block": row["block"]}),
+        (kp.row_title(row["text"]) or _CHECKBOX.sub("", row["text"])).split(" — ")[0].strip(" ."))
+        if "," in name]
     for row in rows:
         head = row["block"].splitlines()[0]
-        title = kp.row_title(head) or head.strip()
+        title = kp.row_title(head) or _CHECKBOX.sub("", head).strip()
         label = decompose_grade._label({"block": row["block"]})
+        blockers = decompose_grade.blockers(row["block"], comma_names, restated=True)
         wo = kp.row_work_order(head)
+        if wo in blockers:  # the row names its blocker's ID, not its own
+            wo = None
         is_done = kp.row_done(head)
         tracker = kp.row_tracker_issue(head)
         entry = {
@@ -646,10 +659,10 @@ def next_item(run_dir):
             "wo": wo,
             "done": is_done,
             "tracker": f"#{tracker}" if tracker else None,
-            "blockers": decompose_grade.blockers(row["block"], comma_labels),
+            "blockers": blockers,
         }
         items.append(entry)
-        for key in (title, label, wo, entry["tracker"]):
+        for key in (title, title.split(" — ")[0], label, wo, entry["tracker"]):
             key = (key or "").replace("`", "").strip().lower()
             if key:
                 all_keys[key] = is_done and all_keys.get(key, True)
@@ -1271,7 +1284,7 @@ def criteria(run_dir):
                 acc = decompose_grade.accept_text(row["block"])
                 if acc:
                     head = row["block"].splitlines()[0]
-                    title = kp.row_title(head) or head.strip()
+                    title = kp.row_title(head) or _CHECKBOX.sub("", head).strip()
                     accept_items.append({"item": title, "accept": acc})
     if problems:
         return None, list(dict.fromkeys(problems))

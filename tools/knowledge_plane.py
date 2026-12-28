@@ -315,7 +315,7 @@ def row_pre_ledger(line):
 # resolves it to a dollar budget) and `blocked by:` is the dependency edge
 # the ROW comment above refers to as "later tokens". A blocked-by clause
 # ends at its first parenthetical unless a list separator follows it
-# (_clause), so the trailing `(PRD-...)` and `(tracker: #N)` markers and
+# (blocked_clause), so the trailing `(PRD-...)` and `(tracker: #N)` markers and
 # the prose after them are never read as part of it, and a note on one
 # blocker (`WO-0001 (the API), WO-0003`) never hides the next.
 DONE_ROW = re.compile(r"^\s*[-*+]\s+\[x\]", re.IGNORECASE)
@@ -329,7 +329,7 @@ BLOCKED_BY_BULLET = re.compile(
 _LIST_CONTINUES = re.compile(r"\s*(?:[,;&]|and\b)", re.IGNORECASE)
 
 
-def _clause(text):
+def blocked_clause(text):
     """The blocked-by clause in `text` (everything after `blocked by:`
     on its line): up to the first parenthetical, resuming after it only
     when a list separator follows. A parenthetical names nothing, even a
@@ -399,7 +399,7 @@ def _blocked_clauses(text):
     first, _, rest = text.partition("\n")
     clauses = [m.group(1) for m in BLOCKED_BY.finditer(first)][:1]
     clauses += [m.group(1) for m in BLOCKED_BY_BULLET.finditer(rest)]
-    return [_clause(clause) for clause in clauses]
+    return [blocked_clause(clause) for clause in clauses]
 
 
 def row_blockers(line):

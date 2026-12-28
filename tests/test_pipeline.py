@@ -160,6 +160,69 @@ class TestHtmlComments(unittest.TestCase):
         self.assertLess(time.monotonic() - started, 5)
 
 
+class TestNextItemBlockers(unittest.TestCase):
+    def ready(self, under, row="- [ ] **C**", rows="- [x] **A one**\n- [ ] **B two**\n"):
+        with tempfile.TemporaryDirectory() as tmp:
+            write(Path(tmp) / "breakdown.md", f"# Breakdown\n\n{rows}{row}\n{under}")
+            model, problems = pipeline.next_item(tmp)
+            self.assertEqual(problems, [])
+            last = model["open"][-1]
+            return last["unmet_blockers"], last in model["ready"]
+
+    def test_an_open_blocker_holds_the_item_however_it_is_written(self):
+        for under in ("  - Blocked by: B two\n", "  - **Blocked by:** B two\n", "  - **Blocked by**: B two\n",
+                      "  - _Blocked by:_ B two\n", "  Blocked by: B two\n", "  **Blocked by**: B two\n",
+                      "  - Blocked-by: B two\n", "  - Blocked by B two\n", "  - Blocked by **B two**\n",
+                      "  - Depends on: B two\n", "  - Blocked by: [B two](#b-two)\n", '  - Blocked by: "B two"\n',
+                      "  - Blocked by:\n    - A one\n    - B two\n", "  - Blocked by: A one\n  - Blocked by: B two\n",
+                      "  - Blocked by: A one,\n    B two\n", "  - Blocked by: A one (the API), B two\n",
+                      "  - Blocked by: [A one](#a), [B two](#b)\n", "  - Blocked by: A one and B two\n",
+                      "  - Blocked by: A one & B two\n", "  - Blocked by:\n\n    - A one\n    - B two\n",
+                      "  - Blocked by:\n    1. A one\n    2. B two\n",
+                      "  - Blocked by: [A one, B two]\n"):
+            with self.subTest(under=under):
+                self.assertEqual(self.ready(under)[1], False)
+        self.assertEqual(self.ready("  - Blocked by:\n    - A one\n    - B two\n")[0], ["B two"])
+
+    def test_an_open_blocker_on_the_row_holds_the_item(self):
+        for tail in (" — blocked by: B two", " (blocked by: B two)", " (blocked by B two)", " — blocked by B two",
+                     " — size:S, **blocked by**: B two"):
+            with self.subTest(tail=tail):
+                self.assertEqual(self.ready("", "- [ ] **C**" + tail), (["B two"], False))
+        self.assertEqual(self.ready("  - Blocked by: B two\n", "- [ ] **C** — blocked by: A one"), (["B two"], False))
+
+    def test_a_done_or_absent_blocker_does_not(self):
+        for under in ("", "  - Blocked by: —\n", "  - Blocked by: –\n", "  - Blocked by: nothing.\n", "  - Blocked by: N/A\n",
+                      "  - Blocked by:\n", "  - Blocked by:\n  - Accept: B two still works\n",
+                      "  - Blocked by: None — can start now\n", "  - Blocked by: None. Start any time.\n",
+                      "  - Blocked by: none\n    needs nothing\n", "  - Blocked by: A one\n    for its API\n",
+                      "  - Blocked by: A one\n    - B two is not needed\n", "  - Blocked by: A one and its tests\n",
+                      "  - Not blocked by: B two\n", "  - Blocked by: —\n\n    B two is separate\n",
+                      "  - Accept: users blocked by B two see why\n", "  - Accept: `blocked by: B two` is read\n"):
+            with self.subTest(under=under):
+                self.assertEqual(self.ready(under), ([], True))
+
+    def test_a_title_with_a_comma_is_one_name(self):
+        for done, unmet in (("x", []), (" ", ["Pin it, red first"])):
+            rows = f"- [{done}] **WO-0001** Pin it, red first — size:S\n"
+            with self.subTest(done=done):
+                self.assertEqual(self.ready("  - Blocked by: Pin it, red first\n", rows=rows)[0], unmet)
+                self.assertEqual(self.ready("  - Blocked by: WO-0001\n", "- [ ] **C** — blocked by: WO-0001", rows)[0],
+                                 ["WO-0001"] if unmet else [])
+
+    def test_a_name_may_start_with_an_underscore(self):
+        rows = "- [x] **`_unquoted` reads `fence_open`**\n"
+        self.assertEqual(self.ready("  - Blocked by: `_unquoted` reads `fence_open`\n", rows=rows), ([], True))
+        rows = "- [ ] **`api` export**\n- [x] **B**\n"
+        self.assertEqual(self.ready("  - Blocked by: `api` export\n", rows=rows), (["api` export"], False))
+
+    def test_items_without_bold_titles_can_be_named(self):
+        rows = "- [x] A one\n- [ ] B two — size:S\n"
+        self.assertEqual(self.ready("  - Blocked by: A one\n", "- [ ] C", rows), ([], True))
+        self.assertEqual(self.ready("  - Blocked by: B two\n", "- [ ] C", rows), (["B two"], False))
+        self.assertEqual(self.ready("  - Blocked by: B two\n", "- [ ] C", rows.replace("[ ]", "[x]")), ([], True))
+
+
 class TestAssumptions(unittest.TestCase):
     def test_every_way_to_write_the_list_is_read(self):
         for written, items in (
