@@ -371,6 +371,13 @@ def runner(binary, timeout=None, errors=None):
     return run
 
 
+def bytes_runner(binary):
+    """A run(args) returning the bytes `binary` wrote, for output that holds
+    files: runner's text mode rewrites every carriage return byte. It fails
+    as runner's does."""
+    return lambda args: subprocess.run([binary, *args], check=True, capture_output=True).stdout
+
+
 _gh = runner("gh")
 
 

@@ -488,6 +488,60 @@ class TestReviewPreflight(cli_contract.ReportContract,
         self.assertIn("0001-caf\ufffd.md is removed", out)
         out.encode("utf-8")
 
+    def test_every_byte_of_a_utf16_file_counts(self):
+        # Both hold a carriage return byte: U+4E0D and U+010D.
+        root, adr = self.base_adr("x\n")
+        text = self.ADR.replace("a queue", "\u4e0d\u7528 \u010d")
+        adr.write_bytes(text.encode("utf-16"))
+        (root / "a.env").write_bytes(f"\u010d {self.KEY}\n".encode("utf-16"))
+        git(root, "add", ".")
+        git(root, "commit", "-qm", "base")
+        git(root, "checkout", "-qb", "feat")
+        (root / "a.env").write_bytes(f"\u010d {self.KEY}\nmore\n".encode("utf-16"))
+        for new, bad in ((text.replace("Why.", "So."), False), (text.replace("\n", "\r\n"), False),
+                         (text.replace("\u4e0d", "\u4e0a"), True)):
+            adr.write_bytes(new.encode("utf-16"))
+            git(root, "commit", "-qam", "edit")
+            for committed in (False, True):
+                with self.subTest(new[:60], committed=committed):
+                    said = rp.run("main", root=root, committed_only=committed)[1]
+                    self.assertEqual(["modifies existing" in p for p in said], [True] * bad)
+        (root / "b.env").write_bytes(b"\xff\xfe" + f"\u0d0a\n{self.KEY}\n".encode("utf-16-le"))
+        git(root, "add", ".")
+        git(root, "commit", "-qm", "key")
+        self.assertIn("secret added in b.env", str(rp.run("main", root=root, committed_only=True)[1]))
+
+    def test_an_untracked_file_whose_name_is_not_utf8_is_scanned(self):
+        root = self.verified()
+        with open(os.path.join(os.fsencode(root), b"caf\xe9.env"), "w") as out:
+            out.write(self.KEY)
+        self.assertEqual(rp.run("main", root=root)[1], [
+            "review-preflight: potential secret added in caf\ufffd.env: AWS access key ID (remove and rotate)"])
+
+    def test_files_that_are_no_part_of_the_change(self):
+        root = self.verified()
+        git(root, "checkout", "-q", "--", ".")
+        write(root / ".gitattributes", "*.lock -diff\n")
+        write(root / "a.lock", "x\n")
+        git(root, "add", ".")
+        git(root, "commit", "-qm", "base")
+        git(root, "checkout", "-qb", "feat")
+        write(root / ".gitignore", "a.lock\n")
+        git(root, "rm", "-q", "--cached", "a.lock")
+        write(root / "a.lock", self.KEY)  # a local copy, no longer shared
+        os.mkfifo(root / "pipe")
+        (root / "to-pipe").symlink_to("pipe")
+        self.assertEqual(rp.run("main", root=root)[1], [])
+
+    def test_a_hidden_name_is_not_a_pattern(self):
+        root = self.verified()
+        write(root / ".gitattributes", "*.lock -diff\n")
+        write(root / ":x.lock", self.KEY)
+        write(root / ":!y.lock", "x\n")
+        git(root, "add", ".")
+        git(root, "commit", "-qm", "it")
+        self.assertIn("secret added in :x.lock", str(rp.run("HEAD~1", root=root, committed_only=True)[1]))
+
     def test_a_very_large_hidden_file_is_named_not_read(self):
         root = self.verified()
         git(root, "checkout", "-q", "--", ".")
@@ -499,6 +553,14 @@ class TestReviewPreflight(cli_contract.ReportContract,
             for committed in (False, True):
                 model, problems, _ = rp.run("main", root=root, committed_only=committed)
                 self.assertEqual((problems, model["not_checked"]), ([], ["secrets not scanned: a.bin is over 10 bytes"]))
+        git(root, "checkout", "-qb", "next")
+        (root / "a.bin").write_bytes(f"{self.KEY}\n".encode("utf-16")[:-4])
+        with mock.patch.object(rp, "HIDDEN_LIMIT", 41):
+            for committed in (False, True):
+                model, problems, _ = rp.run("feat", root=root, committed_only=committed)
+                self.assertEqual((problems, model["not_checked"]), (
+                    [], ["secrets not scanned: a.bin was over 41 bytes before"]))
+                git(root, "commit", "--allow-empty", "-qam", "smaller")
 
     def test_a_generated_file_is_scanned_for_secrets_only(self):
         root = self.verified()
@@ -515,6 +577,8 @@ class TestReviewPreflight(cli_contract.ReportContract,
         git(root, "add", ".")
         git(root, "commit", "-qm", "old")
         git(root, "checkout", "-qb", "feat")
+        (root / "a.env").write_bytes(f"{self.KEY}\r\n".encode("utf-16"))  # only its line ends changed
+        self.assertEqual(rp.run("main", root=root)[1], [])
         git(root, "config", "diff.renames", "false")
         (root / "a.env").rename(root / "b.env")
         (root / "b.env").write_bytes(f"{self.KEY}\nmore\n".encode("utf-16"))
