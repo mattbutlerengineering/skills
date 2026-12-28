@@ -77,14 +77,16 @@ _REF = r"(?:\[ADR-\d{1,6}\]\([^()\s]*\)|ADR-\d{1,6}\b)"
 # may follow but what another ADR amends. Any other word may limit it.
 _SUPERSEDES = re.compile(
     rf" {{0,3}}(?:[-*+]\s+)?[*_]*(?:(?:this (?:adr|decision)|it)\s+)?supersedes[\s*_:]+"
-    rf"(?P<refs>{_REF}(?:(?:\s*(?:,|&|\band\b))+\s*{_REF})*)\s*\.?(?:\s+amends\s(?:[^.]|\.(?!\s))*)?\s*", re.IGNORECASE)
+    rf"(?P<refs>{_REF}(?:(?:\s*(?:,|&|\band\b))+\s*{_REF})*)\s*\.?(?:\s+amends\s(?:[^.;]|\.(?!\s))*)?\s*", re.IGNORECASE)
 _REF_PARTS = re.compile(r"ADR-(\d+)(?:\]\((?:\./)?([^()#]*))?", re.IGNORECASE)
 
 
 def _header_blocks(lines):
     """Each paragraph, list item and field above the first section, joined
-    to one line; an indented line stays with the item it is under."""
+    to one line; an indented line stays with the item it is under, past a
+    blank line too, and a list right under a paragraph with the paragraph."""
     blocks, titled, matter = [""], False, (frontmatter_end(lines) or -1) + 1
+    item = re.compile(r"[-*+]\s|[*_]*\w+:")
     for number, line in unfenced(drop_commented_lines(lines)):
         line = re.sub(r"(?<=\S)\s+", " ", line).rstrip()
         rule = re.fullmatch(r" {0,3}-+", line)
@@ -96,7 +98,13 @@ def _header_blocks(lines):
             titled = True
         elif rule and blocks[-1]:
             return blocks[:-1]  # the last block was a section's heading
-        if rule or not line.strip() or re.match(r"[-*+]\s|#|\||[*_]*\w+:", line):
+        above = blocks[-1] or blocks[-2:][0]  # no two in a row are empty
+        if re.match(r"\s{2}", line) and re.match(r"[-*+]\s", above):
+            blocks = blocks if blocks[-1] else blocks[:-1]
+        elif not blocks[-1]:
+            pass
+        elif rule or not line.strip() or line.startswith("#") or above.startswith("#") \
+                or item.match(above) and (item.match(line) or line.startswith("|")):
             blocks.append("")
         if not rule:
             blocks[-1] += f" {line.strip()}" if blocks[-1] else line
@@ -108,7 +116,7 @@ def _unmarked(root, records):
     own status still reads as live. Two files can share a number: then only
     a link says which one is meant."""
     successor = {}
-    for later in records:
+    for later in sorted(records, key=lambda record: int(record["number"])):
         if later["standing"] == "unrecognized":  # proposed or rejected: not in force
             continue
         for match in filter(None, map(_SUPERSEDES.fullmatch, _header_blocks(later["lines"]))):

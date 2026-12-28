@@ -267,6 +267,10 @@ class TestSupersededButNotMarked(unittest.TestCase):
                      "Supersedes ADR-0001, but only for builds.", "Amends ADR-0001.",
                      "Supersedes ADR-0001; the rest of it stands.", "Supersedes ADR-0001. Only its cache changes.",
                      "Supersedes ADR-0001. Amends ADR-0002. The rest of ADR-0001 stands.",
+                     "Supersedes ADR-0001.\nNote: its storage rule stands.", "Supersedes ADR-0001\n- only the cache",
+                     "- Supersedes: ADR-0001\n\n  Only the caching clause.", "Options considered:\n- Supersedes ADR-0001",
+                     "- Options considered:\n\n  - Supersedes ADR-0001", "- Options considered:\n  - Supersedes ADR-0001",
+                     "Supersedes ADR-0001. Amends nothing else; the rest stands.",
                      "Supersedes: ADR-0001\nfor builds only.", "- Supersedes: ADR-0001\n  - only the caching clause",
                      "ADR-0002, which supersedes ADR-0001.", "If accepted, supersedes ADR-0001.",
                      "If accepted; supersedes ADR-0001.", "ADR-0002 stays. It supersedes ADR-0001.",
@@ -295,6 +299,14 @@ class TestSupersededButNotMarked(unittest.TestCase):
         linked = "Supersedes [ADR-0001](0001-x.md)."
         self.assertEqual(self.index(linked, f_0001_y="accepted"), [self.problem("0001-x")])
         self.assertEqual(self.index(linked, old="superseded by ADR-0009", f_0001_y="accepted"), [])
+
+    def test_of_two_successors_the_latest_is_named(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for name in ("9-b.md", "10-c.md"):
+                write(Path(tmp) / "docs/adr" / name, "# X\n\n- Status: accepted\n\nSupersedes ADR-1.\n")
+            write(Path(tmp) / "docs/adr/1-a.md", "# X\n\n- Status: accepted\n")
+            write(Path(tmp) / "docs/adr/README.md", "- 1-a.md\n- 9-b.md\n- 10-c.md\n")
+            self.assertEqual(adr_status.check_index(tmp), [self.problem("1-a", by="0010")])
 
     def test_an_earlier_adr_supersedes_nothing_later(self):
         self.assertEqual(self.index("Supersedes ADR-0012.", f_0012_y="accepted"), [])
