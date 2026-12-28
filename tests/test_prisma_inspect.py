@@ -240,6 +240,47 @@ class TestPrismaInspect(unittest.TestCase):
                     None: None, 6: {"from_schema": "--from-schema-datamodel", "from_db": "--from-url"},
                     7: {"from_schema": "--from-schema", "from_db": "--from-config-datasource"}}[expected])
 
+    def test_a_range_names_a_version_when_all_it_allows_share_the_flags(self):
+        for major, specs in (
+                (6, ("6.X", "~> 6.1", "^6.0.0 >=6.1.0", ">=6.x <7.x", ">= 6.1 < 7", "=6.1.0", "v6.1.0", "6.7.0-dev.1", "^6.0.0-integration-a.2", "6.1.0+b1",
+                     "<7.0.0-0", "^5 || ^6", "^6 || ^5", ">=6.0.0 <7", "<=6.9", "npm:@x/prisma@6.1.0", "^6 || >8 <7", "6.1 - 6.2||5.1 - 5.2", "6.*.1")),
+                (7, (">=7", ">=7.0.0", "^7.0.0 || >=7.1", "^7 >=7.1", "7.x", "~7.1", ">6")), (8, (">=8", ">7", "^8 || >=9")),
+                (None, ("", "x", "6 - 7", ">6 <=6", "<7.0.10", ">=6.0.0 <7.0.1", "<8", "<=7", "<7.2.0", ">6.1", "^6 || *", "next", "6.1.0.2", ">8 <7", "a" * 300,
+                        "link:../prisma", "file:./prisma-6.tgz", "patch:prisma@npm%3A6.1.0#x", "=" * 30000, " " * 30000 + "6"))):
+            for spec in specs:
+                with self.subTest(spec[:40]):
+                    self.assertEqual(prisma_inspect._major(spec), major)
+
+    def test_an_installed_copy_is_found_where_npm_puts_it(self):
+        package = "packages/db/package.json", '{"dependencies": {"prisma": "latest"}}'
+        for files, major in (
+                ((("node_modules/prisma/package.json", '{"version": "7.1.0"}'), (".git/HEAD", "")), 7),
+                ((("node_modules/prisma/package.json", '{"version": "7.1.0"}'),), None),
+                ((("packages/db/node_modules/@prisma/client/package.json", '{"version": "6.1.0"}'),), 6),
+                ((("packages/db/node_modules/prisma/package.json", '{"version": 7}'),), 7),
+                ((("packages/db/node_modules/prisma/package.json", '{}'),), None)):
+            with self.subTest(files=files):
+                self.assertEqual(self.prisma(package, *files, at="packages/db")["major"], major)
+
+    def test_a_catalog_entry_belongs_to_its_own_catalog(self):
+        package = "package.json", '{"dependencies": {"prisma": "catalog:new"}}'
+        for text, major in (("catalogs:\n  old:\n    prisma: ^6.0.0\n  new: &n\n    prisma: ^7.0.0\n", 7),
+                            ("catalogs:\n  new:\n    react: 1.0.0\n  old: {\n    prisma: ^6.0.0,\n  }\n", None),
+                            ("catalogs:\r\n  new:\r\n    prisma: ^7.0.0\r\n", 7), ("other:\n  new:\n    prisma: ^6.0.0\n", None),
+                            ("catalog: { prisma: ^6.0.0 }\n", None)):
+            with self.subTest(text):
+                self.assertEqual(self.prisma(package, ("pnpm-workspace.yaml", text))["major"], major)
+
+    def test_a_path_with_an_unknown_part_leaves_the_default(self):
+        for schema, moves in (('path.join(d, "schema.prisma")', 'path.join(d, "migrations")'), ('path.join("prisma", s)', 'path.join("prisma", m)'),
+                              ('join("db" + x)', 'join(`a`)'), ("env.SCHEMA", "env.MOVES")):
+            with self.subTest(schema):
+                root = self._plain(("prisma.config.ts", f"x({{ schema: {schema}, migrations: {{ path: {moves} }} }})"), ("schema.prisma", ""),
+                                   ("prisma/schema.prisma", f'url = "{self.LEAKS[0]}"'), ("prisma/migrations/bad/migration.sql", ""))
+                model, problems = prisma_inspect.inspect(root)
+                self.assertEqual(model["prisma"]["migrations_dir"], "prisma/migrations")
+                self.assertEqual([p.split(": ")[1] for p in problems], ["prisma/migrations/bad", "prisma/schema.prisma:1"])
+
     def test_an_unknown_version_gets_no_flags_as_if_known(self):
         _, out = cli_contract.capture(prisma_inspect.main, [str(self._plain(("package.json", '{"dependencies": {"prisma": "latest"}}')))])
         self.assertIn("prisma-inspect: diff flags: Prisma version unknown (latest); 5-6: --from-schema-datamodel / --from-url;"
@@ -261,7 +302,7 @@ class TestPrismaInspect(unittest.TestCase):
     def test_a_config_file_under_any_of_its_names_is_read(self):
         text = "export default defineConfig({ schema: '%sdb/a.prisma', migrations: { path: '%sdb/m' } })"
         for name, up in (("prisma.config.ts", ""), ("prisma.config.js", "./"), ("prisma.config.mts", ""), ("prisma.config.cjs", ""),
-                         ("prisma7.config.ts", ""), (".config/prisma.ts", "../"), (".config/prisma.mjs", "../")):
+                         ("prisma7.config.ts", ""), ("prisma.config.cts", ""), (".config/prisma7.ts", "../"), (".config/prisma.config.ts", "../"), (".config/prisma.ts", "../"), (".config/prisma.mjs", "../")):
             with self.subTest(name):
                 root = self._plain((name, text % (up, up)), ("db/a.prisma", f'url = "{self.LEAKS[0]}"'), ("db/m/x/migration.sql", ""))
                 model, problems = prisma_inspect.inspect(root)

@@ -16,8 +16,9 @@ import cli
 LABEL = "prisma-inspect"
 USAGE = f"{LABEL}: usage: python3 tools/prisma_inspect.py [root] [--diff-base <ref>] [--json]"
 
-# One bound of an npm version range: (operator, major version).
-_BOUND_RE = re.compile(r"(<=?|>=?|)[\s~^=v]*(\d+)(?:\.[\dx*]+)*(?:[-+][\w.+-]*)?")
+# One comparator of an npm version range: operator, major, minor, patch.
+_COMPARATOR_RE = re.compile(r"(<=|>=|<|>|\^|~>?|)[=v]*(\d+)(?:\.(\d+|[xX*])(?:\.(\d+|[xX*]))?)?(?:[-+][\w.+-]*)?")
+_NO_END = (float("inf"), 0, 0)
 _FLAGS = {
     "prisma-5-6": {"from_schema": "--from-schema-datamodel", "from_db": "--from-url"},
     "prisma-7": {"from_schema": "--from-schema", "from_db": "--from-config-datasource"},
@@ -25,8 +26,10 @@ _FLAGS = {
 # Prisma's guides start a baseline with `0_`, a squash with twelve zeros.
 _MIG_DIR_RE = re.compile(r"(?:\d{14}|0+)_[a-z0-9_]+")
 _EXTENSIONS = ("ts", "js", "mjs", "cjs", "mts", "cts")
-_CONFIGS = [f"{name}.{ext}" for name in ("prisma7.config", "prisma.config", ".config/prisma") for ext in _EXTENSIONS]
-# A path in the config: a string, or strings put together by path.join.
+_CONFIGS = [f"{name}.{ext}" for name in (
+    "prisma7.config", "prisma.config", ".config/prisma7", ".config/prisma", ".config/prisma.config") for ext in _EXTENSIONS]
+# A path in the config: a string, or strings put together by path.join, which
+# may start from the folder of the config.
 _PATH = r"""\s*:\s*(["'][^"']{1,200}["']|(?:path\.)?(?:join|resolve)\([^()]{1,200}\))"""
 _CONFIG_SCHEMA_RE = re.compile(r"\bschema" + _PATH)
 _CONFIG_MIGRATIONS_RE = re.compile(r"\bmigrations\s*:\s*\{[^{}]*?\bpath" + _PATH)
@@ -61,7 +64,12 @@ def _config(root):
     text = re.sub(r"/\*.*?\*/|(?:^|(?<=\s))//[^\n]*", "", text or "", flags=re.S | re.M)
 
     def path(found):
-        parts = re.findall(r"""["']([^"']+)["']""", found[1]) if found else []
+        inner = re.sub(r"^\w[\w.]*\(|\)$", "", found[1]) if found else ""
+        parts = [part.strip() for part in inner.split(",") if part.strip()]
+        parts = [part for part in parts if part not in ("__dirname", "import.meta.dirname")]
+        if not all(re.fullmatch(r"""(["'])[^"']+\1""", part) for part in parts):
+            return None  # a part this cannot know
+        parts = [part[1:-1] for part in parts]
         return Path(os.path.normpath(Path(name).parent.joinpath(*parts))).as_posix() if parts else None
     return name, path(_CONFIG_SCHEMA_RE.search(text)), path(_CONFIG_MIGRATIONS_RE.search(text))
 
@@ -101,32 +109,62 @@ def _above(root):
     return [root]
 
 
+def _bounds(op, version):
+    """The versions a comparator allows: from the first up to the second."""
+    known = []
+    for part in version:
+        if not (part or "").isdigit():
+            break  # 6.x.1 is any 6
+        known.append(int(part))
+    low = tuple(known + [0] * (3 - len(known)))
+    # The first version past all that VERSION stands for: 6.1 is any 6.1.x.
+    past = (*known[:-1], known[-1] + 1, 0, 0)[:3]
+    if op == "^":
+        return low, (known[0] + 1, 0, 0)
+    if op.startswith("~"):
+        return low, (*known[:2][:-1], known[:2][-1] + 1, 0, 0)[:3]
+    return {"<": ((0, 0, 0), low), "<=": ((0, 0, 0), past), ">=": (low, _NO_END),
+            ">": (past, _NO_END), "": (low, past)}[op]
+
+
 def _major(spec):
-    """The major version an npm version range allows, None when it is no
-    range or allows both the commands of Prisma 5-6 and those of 7."""
-    spec = re.sub(r"^npm:.*@", "", spec.strip())
-    bounds = _BOUND_RE.findall(spec)
-    if not bounds or _BOUND_RE.sub("", spec).strip(" |-"):
+    """The major version an npm version range stands for. None when it is no
+    range, or allows both the commands of Prisma 5-6 and those of 7."""
+    if len(spec) > 200:
         return None
-    if not any(op.startswith("<") for op, _ in bounds) and any(op.startswith(">") for op, _ in bounds):
-        return None  # no upper bound
-    majors = {int(major) - (op == "<" and not re.search(rf"<\s*v?{major}\.(?!0\b)", spec)) for op, major in bounds}
-    return max(majors) if len({major >= 7 for major in majors}) == 1 else None
+    spec = re.sub(r"^npm:.*@", "", spec.strip())
+    spec = re.sub(r"([<>=~^])\s+", r"\1", spec)
+    allowed = []
+    for part in spec.split("||"):
+        part = re.sub(r"(\S+)\s+-\s+(\S+)", r">=\1 <=\2", part)
+        found = [_COMPARATOR_RE.fullmatch(word) for word in part.split()]
+        if not found or not all(found):
+            return None
+        bounds = [_bounds(m[1], m.groups()[1:]) for m in found]
+        low, end = max(low for low, _ in bounds), min(end for _, end in bounds)
+        if low < end:
+            allowed.append((low, end))
+    if allowed and all(end <= (7, 0, 0) for _, end in allowed):
+        major, *rest = max(end for _, end in allowed)
+        return major if any(rest) else major - 1
+    if allowed and all(low >= (7, 0, 0) for low, _ in allowed):
+        return min(low for low, _ in allowed)[0]
+    return None
 
 
 def _catalog(folders, spec, name):
     """What pnpm-workspace.yaml puts for NAME in the catalog SPEC names."""
     wanted = spec.removeprefix("catalog:").strip() or "default"
     text = next(filter(None, (cli.read_file(f / "pnpm-workspace.yaml", "", str)[0] for f in folders)), "")
-    top = block = None
+    top = block = depth = None
     for line in text.splitlines():
         m = re.match(r"""(\s*)["']?([^\s"'#:]+)["']?\s*:\s*["']?([^"'#]*)""", line)
         if not m:
             continue
         indent, key, value = len(m[1]), m[2], m[3].strip()
         if not indent:
-            top, block = key, "default" if key == "catalog" else None
-        elif top == "catalogs" and not value:
+            top, block, depth = key, "default" if key == "catalog" else None, None
+        elif top == "catalogs" and indent == (depth := depth or indent):
             block = key
         elif top in ("catalog", "catalogs") and block == wanted and key == name:
             return value
@@ -147,8 +185,9 @@ def _version(root, package):
     for folder in folders if major is None else ():
         for name in ("prisma", "@prisma/client"):
             installed, _problem = cli.read_file(folder / "node_modules" / name / "package.json", "", dict)
-            if installed and _major(str(installed.get("version"))) is not None:
-                return spec, _major(installed["version"])
+            found = _major(str((installed or {}).get("version")))
+            if found is not None:
+                return spec, found
     return spec, major
 
 
