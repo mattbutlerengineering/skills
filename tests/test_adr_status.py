@@ -222,6 +222,55 @@ class TestNewFlags(unittest.TestCase):
             self.assertIn("missing file 0002-gone.md", text)
 
 
+class TestSupersededButNotMarked(unittest.TestCase):
+    """The protocol: a new ADR supersedes the old one, "and the old one's
+    status line says so". Without that the old one still reads as live."""
+
+    def index(self, said, old="accepted", new="accepted"):
+        with tempfile.TemporaryDirectory() as tmp:
+            for number in (1, 2, 3):
+                adr(tmp, f"000{number}-x.md", "X", f"- Status: {old}")
+            adr(tmp, "0009-new.md", "New", f"- Status: {new}\n- Date: 2026-01-01\n\n{said}")
+            write(Path(tmp) / "docs/adr/README.md", "".join(f"- {n}\n" for n in (
+                "0001-x.md", "0002-x.md", "0003-x.md", "0009-new.md")))
+            return adr_status.check_index(tmp)
+
+    def problem(self, number, old="accepted"):
+        return (f"adr-status: docs/adr/000{number}-x.md has status {old!r}, but ADR-0009 supersedes it:"
+                " make that `superseded by ADR-0009`")
+
+    def test_each_adr_a_later_one_supersedes_is_named(self):
+        for said in ("Supersedes ADR-0001, ADR-0002,\nand ADR-0003. Amends ADR-0004 (a clause).",
+                     "Supersedes [ADR-0001](0001-x.md), [ADR-0002](0002-x.md) & [ADR-0003](0003-x.md)",
+                     "This ADR supersedes ADR-1 and ADR-2 and ADR-3; the rest stands.",
+                     "- Supersedes: ADR-0001, ADR-0002, ADR-0003\n- Deciders: us",
+                     "**Supersedes:** ADR-0001, ADR-0002, ADR-0003",
+                     "The queue is gone. It supersedes ADR-0001, ADR-0002 and ADR-0003.\n\n## Context\n\nX."):
+            with self.subTest(said):
+                self.assertEqual(self.index(said), [self.problem(n) for n in (1, 2, 3)])
+
+    def test_what_does_not_say_that_all_of_it_is_superseded_is_left_alone(self):
+        for said in ("Supersedes ADR-0001 in part: the clause.", "Supersedes in part ADR-0001.",
+                     "Supersedes ADR-0001 (its caching clause).", "Supersedes ADR-0001's choice of metric.",
+                     "Supersedes ADR-0001: only the first rule.", "Supersedes nothing. ADR-0001 stands.",
+                     "Supersedes ADR-0001, but only for builds.", "Amends ADR-0001.",
+                     "ADR-0002, which supersedes ADR-0001.", "If accepted, supersedes ADR-0001.",
+                     "```\nSupersedes ADR-0001.\n```", "<!--\nSupersedes ADR-0001.\n-->",
+                     "## Context\n\nSupersedes ADR-0001.", "Supersedes ADR-0009.", "Supersedes ADR-0008."):
+            with self.subTest(said):
+                self.assertEqual(self.index(said), [])
+
+    def test_only_a_live_status_under_an_adr_in_force_is_wrong(self):
+        said = "Supersedes ADR-0001."
+        for old in ("superseded by ADR-0009", "superseded by ADR-0002", "deprecated", "rejected"):
+            self.assertEqual(self.index(said, old=old), [], old)
+        for old in ("provisional", "amended by ADR-0002", "superseded in part by ADR-0009"):
+            self.assertEqual(self.index(said, old=old), [self.problem(1, old)], old)
+        for new in ("proposed", "rejected"):
+            self.assertEqual(self.index(said, new=new), [], new)
+        self.assertEqual(self.index(said, new="superseded by ADR-0010"), [self.problem(1)])
+
+
 class TestCheckCollisions(unittest.TestCase):
     """Ship's pre-flight: every ADR number the branch adds is free. main
     and feat split after ADR-0001; main then took 0003."""

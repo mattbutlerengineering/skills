@@ -28,7 +28,8 @@ import sys
 from pathlib import Path
 
 import cli
-from knowledge_plane import adr_file_number, adr_records
+from knowledge_plane import adr_file_number, adr_records, unfenced
+from protocol import drop_commented_lines
 
 _README_ADR_FILE = re.compile(r"(?:\./)?([0-9]+-[A-Za-z0-9._-]+\.md)")
 # A table row, a list item, or a line that opens with a link or a file name.
@@ -71,8 +72,43 @@ def next_number(root):
     return f"{highest + 1:04d}", []
 
 
+_REF = r"(?:\[ADR-\d{1,6}\]\([^()\s]*\)|ADR-\d{1,6}\b)"
+# A sentence or field that opens with it and names ADRs alone, to its end:
+# "in part", "'s choice", "(its clause)" or ": only" after one means part.
+_SUPERSEDES = re.compile(
+    rf"(?:^|(?<=[.;]\s))[\s*_+-]*(?:(?:this (?:adr|decision|record)|it)\s+)?supersedes[\s*_:]+"
+    rf"(?P<refs>{_REF}(?:(?:\s*(?:,|&|\band\b))+\s*{_REF})*)\s*(?:[.;](?=\s|$)|$)",
+    re.IGNORECASE)
+
+
+def _unmarked(root, records):
+    """A problem for each ADR that a later one wholly supersedes, above its
+    first section, while its own status still reads as live."""
+    by_number = {int(record["number"]): record for record in records}
+    problems = []
+    for later in records:
+        if later["standing"] == "unrecognized":  # proposed or rejected: not in force
+            continue
+        blocks = [[]]
+        for _, line in unfenced(drop_commented_lines(later["lines"])):
+            if line.startswith("## "):
+                break
+            if not line.strip() or re.match(r"\s*(?:[-*+]\s|#|\|)|[*_]*\w+:", line):
+                blocks.append([])
+            blocks[-1].append(line.strip())
+        for match in (m for block in blocks for m in _SUPERSEDES.finditer(" ".join(block).strip())):
+            for number in re.findall(r"ADR-(\d+)", re.sub(r"\([^()]*\)", "", match["refs"]), re.IGNORECASE):
+                old = by_number.get(int(number))
+                if old and old is not later and old["standing"] in ("active", "provisional", "partial"):
+                    problems.append(
+                        f"adr-status: {old['path'].relative_to(root).as_posix()} has status {old['status']!r}, but"
+                        f" ADR-{later['number']} supersedes it: make that `superseded by ADR-{later['number']}`")
+    return problems
+
+
 def check_index(root):
-    """Problem strings for drift between docs/adr/ files and README.md."""
+    """Problem strings for drift between docs/adr/ files and README.md, and
+    for a superseded ADR whose status line does not say so."""
     root = Path(root)
     model, problems = gather(root)
     if problems:
@@ -95,7 +131,7 @@ def check_index(root):
         problems.append(f"adr-status: docs/adr/{name} is not listed in docs/adr/README.md")
     for name in sorted(entries - files):
         problems.append(f"adr-status: docs/adr/README.md lists missing file {name}")
-    return problems
+    return problems + _unmarked(root, adr_records(root)[0])
 
 
 REFS_SHOWN = 10
