@@ -858,6 +858,8 @@ class TestRepoPath(unittest.TestCase):
 
 
 class TestALockedDocsFolder(unittest.TestCase):
+    """docs/ itself cannot be opened: one unlisted folder, not a crash."""
+
     def test_a_run_folder_that_lists_but_does_not_open_is_an_active_run(self):
         with tempfile.TemporaryDirectory() as tmp:
             run = Path(tmp).resolve() / "docs/features/a"
@@ -868,7 +870,12 @@ class TestALockedDocsFolder(unittest.TestCase):
                     self.assertEqual([(path, stage, type(err)) for path, stage, err in active_runs(Path(tmp).resolve())],
                                      [(run, None, PermissionError)])
 
-    """docs/ itself cannot be opened: one unlisted folder, not a crash."""
+    def test_one_that_opens_but_does_not_list_still_gives_its_runs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            (root / "docs/features/a").mkdir(parents=True)
+            with locked.listing(root / "docs"):
+                self.assertEqual(run_dirs(root), [root / "docs", root / "docs/features/a"])
 
     def test_run_dirs_names_it_or_raises(self):
         with tempfile.TemporaryDirectory() as tmp:

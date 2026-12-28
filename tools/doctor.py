@@ -225,7 +225,7 @@ def _check_typed_ids(repo_root, problems):
 
 
 def _check_backlog(repo_root, problems):
-    if kp.refused(repo_root / "docs"):  # _check_runs reports it
+    if kp.refused(repo_root / "docs", listing=False):  # _check_runs reports it
         return
     text, problem = cli.read_file(repo_root / "docs" / "backlog.md", "docs/backlog.md", str)
     if text is None and not problem:
@@ -238,7 +238,7 @@ def _check_backlog(repo_root, problems):
 
 
 def _check_specs(repo_root, problems):
-    if kp.refused(repo_root / "docs"):  # _check_runs reports it
+    if kp.refused(repo_root / "docs", listing=False):  # _check_runs reports it
         return
     for p in spec_lint.check_specs(repo_root):
         problems.append(f"DOCTOR [tier 0]: {p} — fix docs/spec/ per ADR-0146")

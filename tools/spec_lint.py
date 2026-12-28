@@ -242,7 +242,7 @@ def check_specs(root):
         return [f"{LABEL}: {root} is not a directory"]
     spec_dir = root / "docs" / "spec"
     for folder in (spec_dir.parent, spec_dir):
-        err = refused(folder)
+        err = refused(folder, listing=folder == spec_dir)
         if err:
             return [f"{LABEL}: cannot open {folder.relative_to(root).as_posix()}: {err}"]
     if not spec_dir.exists():

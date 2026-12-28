@@ -48,6 +48,20 @@ def folder(locked, silent=False):
         yield
 
 
+@contextlib.contextmanager
+def listing(folder):
+    """Listing FOLDER raises PermissionError, but what is in it can be
+    reached by name, as on a chmod-111 folder."""
+    folder, scandir = os.path.abspath(folder), os.scandir
+
+    def call(path="."):
+        if os.path.abspath(os.fspath(path)) == folder:
+            raise PermissionError(13, "Permission denied", str(path))
+        return scandir(path)
+    with mock.patch.object(os, "scandir", call):
+        yield
+
+
 def both(path):
     """folder(PATH) as each kind of Python has it: (silent, context)."""
     return [(silent, folder(path, silent)) for silent in (False, True)]

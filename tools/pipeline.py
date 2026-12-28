@@ -221,7 +221,7 @@ def orient(root, run_arg=None, awaiting_retro=False):
     complete_count = 0
     closed = []
     folders = kp.run_dirs(root, closed)
-    closed += [(rdir, err) for rdir in folders if (err := kp.refused(rdir))]
+    closed += [(rdir, err) for rdir in folders if (err := kp.refused(rdir, listing=False))]
     problems = [f"{LABEL}: cannot open {folder.relative_to(root).as_posix()}: {err}" for folder, err in closed]
     for rdir in folders:
         if any(folder == rdir for folder, _ in closed):

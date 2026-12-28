@@ -80,6 +80,18 @@ class TestDoctor(cli_contract.ReportContract,
                         self.assertIn("orient: no active runs that can be read\n", out)
                         self.assertTrue(out.endswith("doctor: 1 problem(s) — tier 0 1 problem(s)\n"), out)
 
+    def test_docs_that_open_but_do_not_list_are_checked(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            write(root / "docs/fixes/bug/defect.md", "x\n")
+            write(root / "docs/spec/web/Bad_Name.md", "x\n")
+            write(root / "docs/backlog.md", "- no origin\n")
+            _, whole = cli_contract.capture(doctor.main, [str(root), "--plugin-root", str(ROOT)])
+            with locked.listing(root / "docs"):
+                self.assertEqual(cli_contract.capture(doctor.main, [str(root), "--plugin-root", str(ROOT)])[1], whole)
+            for part in ("orient: docs/fixes/bug -> ", "Bad_Name", "backlog"):
+                self.assertIn(part, whole)
+
     def test_a_repo_whose_folders_all_open_has_no_active_run(self):
         with tempfile.TemporaryDirectory() as tmp:
             (Path(tmp) / "docs").mkdir()
