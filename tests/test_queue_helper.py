@@ -259,7 +259,19 @@ class TestQueueHelper(unittest.TestCase):
         "toomanyrequests: Rate exceeded\nRetrying in 5 seconds",
         "fatal: unable to access 'https://github.com/x/y/': Recv failure: Connection reset by peer\n"
         "The process '/usr/bin/git' failed with exit code 128\nWaiting 17 seconds before trying again",
+        "Err:1 http://x Error reading from server - read (104: Connection reset by peer)\n"
+        "W: Some index files failed to download. They have been ignored, or old ones used instead.",
         "warning: spurious network error (3 tries remaining): [56] Recv failure: Connection reset by peer")
+
+    def test_classify_ci_blames_no_outage_of_an_earlier_step(self):
+        step = "##[group]Run make\nmake\nshell: /usr/bin/bash -e {0}\n##[endgroup]\n"
+        for stamp in ("", "2026-12-28T01:02:03.1234567Z "):
+            for outage in self.OUTAGES:
+                with self.subTest(stamp=stamp, outage=outage):
+                    text = f"{outage}\n{step}src/a.go{self.END}"
+                    self.assertNotEqual(qh.classify_ci("\n".join(stamp + line for line in text.splitlines()))["classification"], "environment")
+                    text = f"{step}ok\n{outage}\n" + "\n" * 30 + self.END + "##[group]Run cleanup\n"
+                    self.assertEqual(qh.classify_ci("\n".join(stamp + line for line in text.splitlines()))["classification"], "environment")
 
     def test_classify_ci_blames_only_an_outage_near_the_end_of_the_step(self):
         for outage in self.OUTAGES:
