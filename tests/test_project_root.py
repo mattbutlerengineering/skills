@@ -31,7 +31,7 @@ import spec_lint  # noqa: E402
 
 
 # board and assembly_line stamp the second they ran.
-CLOCK = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}\+00:00")
+CLOCK = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}[+-][0-9]{2}:[0-9]{2}")
 
 
 def write(path, text):
@@ -55,6 +55,7 @@ class Repo(unittest.TestCase):
         write(self.root / "docs/features/demo/idea.md", "---\nstage: idea\n---\n\n# Idea\n")
         write(self.root / "docs/kb/page.md", "---\nsummary: A fact.\nsources: src/a.py\nverified: abc\nrelated:\n---\n\n# Page\n")
         write(self.root / ".claude/implement-queue.md", "---\nmerge: Auto\n---\n")
+        write(self.root / "docs/backlog.md", "# Backlog\n\n- An idea (from: feature:demo)\n- no origin\n")
         write(self.root / "CLAUDE.md", "Read `src/gone.py`.\n")
         write(self.root / "src/deep/a.py", "x = 1\n")
 
