@@ -9,6 +9,7 @@ import difflib
 import json
 import re
 import sys
+import unicodedata
 from pathlib import Path
 
 import cli
@@ -250,21 +251,45 @@ def check_profile(profile_path, skill_root=None):
     }, [f"{LABEL}: {problem}" for problem in problems]
 
 
+def _fold(text):
+    """TEXT in each form that names are compared in: only lower case; with an
+    accent as one character, not two (macOS may write two); and with letters
+    that differ in case by more than one character alike (\u00df and SS)."""
+    return (text.lower(), unicodedata.normalize("NFC", text).lower(),
+            unicodedata.normalize("NFC", unicodedata.normalize("NFD", text).casefold()))
+
+
 def _glob(pattern):
-    """The parts of PATTERN, plain names and wildcards in turn, else None
-    when it holds anything the message in held_files does not name."""
-    text = pattern.removeprefix("./").strip("/").lower()
-    parts = [part for part in _GLOB.split(text) if part]
+    """The parts of PATTERN, plain names and wildcards in turn, for each form
+    _fold gives, else None when it holds anything the message in held_files
+    does not name."""
+    globs = [_glob_parts(text) for text in _fold(pattern.removeprefix("./").strip("/"))]
+    return None if None in globs else globs
+
+
+def _glob_parts(text):
     if {"", "."} & set(text.split("/")) or text in _NO_PATTERN:
         return None  # it would match nothing
-    return parts if all(_GLOB.fullmatch(part) or _PLAIN.fullmatch(part) for part in parts) else None
+    parts, at = [], 0
+    # A combining mark is part of its letter, though `\w` leaves it out.
+    letters = "".join("x" if unicodedata.category(char)[0] == "M" else char for char in text)
+    for part in _GLOB.split(letters):
+        if not (_GLOB.fullmatch(part) or _PLAIN.fullmatch(part)):
+            return None
+        parts += [text[at:at + len(part)]] if part else []
+        at += len(part)
+    return parts
 
 
-def _glob_matches(parts, path):
+def _glob_matches(globs, path):
+    """True when PATTERN, as _glob gives it, matches PATH in any form."""
+    return any(_parts_match(*pair) for pair in {(tuple(parts), name) for parts, name in zip(globs, _fold(path))})
+
+
+def _parts_match(parts, path):
     """True when the pattern PARTS match PATH or a directory above it. A
     pattern with no `/` matches at any depth: when in doubt a file is held.
     It follows every place a part can end at once, so none is slow."""
-    path = path.lower()
     starts = [0] + [at + 1 for at, char in enumerate(path) if char == "/"]
     ends = {0} if any("/" in part for part in parts) else set(starts)
     for part in parts:
@@ -352,13 +377,13 @@ def held_files(text, profile_path, count):
         default = f"---\ngate_paths: {keys['gate_paths'][0].strip('`')}\n---\n"
         patterns, source = protocol.frontmatter_list(default, "gate_paths"), ""
     gates = {pattern: _glob(pattern) for pattern in patterns}
-    bad = next((pattern for pattern, parts in gates.items() if parts is None), None)
+    bad = next((pattern for pattern, globs in gates.items() if globs is None), None)
     if bad is not None:
         return [f"{LABEL}: cannot read the gate path {bad!r}: write plain names, `*`, `**`,"
                 " `?` (any one character) and `{a,b}`"], 2
     held = []
     for path in dict.fromkeys(paths):
-        matched = next((pattern for pattern, parts in gates.items() if _glob_matches(parts, path)), None)
+        matched = next((pattern for pattern, globs in gates.items() if _glob_matches(globs, path)), None)
         if matched:
             held.append(f"gate-paths: human ({path} matches {matched})")
     named = f"{'' if source else 'the '}{len(gates)}{source and ' pattern(s)' or ' default pattern(s)'}{source}"
@@ -551,11 +576,12 @@ def batch_plan(issues, priorities=(), max_items=3):
 def _read_input(arg, errors="strict"):
     """(text, problem) of the file ARG or, for "-", of stdin. Both are read
     as UTF-8, which gh and git write: Python's own choice for a pipe on
-    Windows is an older code page, in which no name matches a gate path."""
+    Windows is an older code page, in which a name that is not ASCII matches
+    no gate path."""
     piped = not arg or arg == "-"
-    if not piped and (errors == "strict" or not Path(arg).is_file()):
-        return cli.read_file(arg, arg, str)
     try:
+        if not piped and (errors == "strict" or not Path(arg).is_file()):
+            return cli.read_file(arg, arg, str)
         data = sys.stdin.buffer.read() if piped else Path(arg).read_bytes()
         text = data.decode("utf-8-sig", errors)
     except (OSError, UnicodeDecodeError) as err:
