@@ -939,7 +939,7 @@ class TestWrongCitations(Repo):
     def test_a_record_that_cites_what_is_not_here_says_so(self):
         write(self.root / self.MEETING, "# Plan\n\n- a (ADR-0002)\n- b (ADR-0099, ADR-0098)\n- c (PRD-0009)\n- d (feature:nosuch)\n"
               "- e (feature:demo, PRD-0001)\n- f (maintenance:<slug>, #45, WO-0099)\n\n```\nADR-0097 feature:quoted\n```\n")
-        self.assertIn("note: it cites ADR-0098, ADR-0099, PRD-0009 and feature:nosuch, which name no ADR or run in docs/\n",
+        self.assertIn("note: it cites ADR-0098, ADR-0099, PRD-0009 and feature:nosuch: not among the ADRs in docs/adr/ and the runs here\n",
                       self.trace(self.MEETING)[1])
 
     def test_a_record_whose_ids_are_all_here_has_no_note(self):
@@ -948,17 +948,51 @@ class TestWrongCitations(Repo):
 
     def test_code_is_checked_for_ids_and_not_for_run_refs(self):
         write(self.root / "a.py", "# ADR-0099 feature:flag\n")
-        self.assertIn("note: it cites ADR-0099, which name no ADR or run in docs/\n", self.trace("a.py")[1])
+        self.assertIn("note: it cites ADR-0099: not among the ADRs in docs/adr/ and the runs here\n", self.trace("a.py")[1])
 
     def test_a_run_that_cites_a_missing_adr_says_so(self):
         write(self.run_dir / "architecture.md", "# Arch\n\nPer ADR-0001 and ADR-0099.\n")
-        self.assertIn("note: it cites ADR-0099, which name no ADR or run in docs/\n", self.trace("feature:demo")[1])
+        self.assertIn("note: it cites ADR-0099: not among the ADRs in docs/adr/ and the runs here\n", self.trace("feature:demo")[1])
         self.assertNotIn("it cites", self.trace("maintenance:bug")[1])
+
+    def test_a_run_is_there_when_its_folder_is(self):
+        runs = self.root / "docs"
+        write(runs / "fixes" / "small" / "summary.md", "# Compacted\n")
+        write(runs / "features" / "brief" / "autorun-brief.md", "# Brief\n")
+        write(self.root / self.MEETING, "# Plan\n\nmaintenance:small, feature:brief.\n")
+        self.assertNotIn("it cites", self.trace(self.MEETING)[1])
+
+    def test_only_the_ref_itself_is_read(self):
+        for text in ("_see feature:demo_", "__feature:demo__", "feature:demo-", "feature:demo.", "(feature:demo)", "feature:demo's", "`feature:demo`",
+                     "x-feature:no", "x/feature:no", "a:feature:no", "myfeature:no", "https://x.io/?label=feature:no", "feature:v1.2-x",
+                     "feature:<slug>", "feature:"):
+            with self.subTest(text):
+                write(self.root / self.MEETING, f"# Plan\n\n{text}\n")
+                self.assertNotIn("it cites", self.trace(self.MEETING)[1])
+        for text, ref in (("_see feature:no_", "feature:no"), ("maintenance:a-b_c2.", "maintenance:a-b_c2"), ("feature:2nd, x", "feature:2nd"),
+                          ("a\nfeature:x", "feature:x"), ("feature:no/prd.md", "feature:no")):
+            with self.subTest(text):
+                write(self.root / self.MEETING, f"# Plan\n\n{text}\n")
+                self.assertIn(f"it cites {ref}: not", self.trace(self.MEETING)[1])
+
+    def test_a_requirement_that_cannot_be_read_is_not_called_missing(self):
+        write(self.root / "docs" / "features" / "bad" / "idea.md", "# Bad\n")
+        (self.root / "docs" / "features" / "bad" / "prd.md").write_bytes(b"---\nid: PRD-0009\n---\ncaf\xe9\n")
+        write(self.root / self.MEETING, "# Plan\n\nPRD-0009.\n")
+        self.assertNotIn("it cites", self.trace(self.MEETING)[1])
+
+    def test_a_long_list_is_cut(self):
+        write(self.root / self.MEETING, "# Plan\n\n" + " ".join(f"ADR-{n:04}" for n in range(90, 100)) + "\n")
+        self.assertIn("note: it cites ADR-0090, ADR-0091, ADR-0092, ADR-0093, ADR-0094 and 5 more: not", self.trace(self.MEETING)[1])
+
+    def test_a_run_that_cites_a_missing_requirement_says_so(self):
+        write(self.run_dir / "architecture.md", "# Arch\n\nPer PRD-0001 and PRD-0099.\n")
+        self.assertIn("note: it cites PRD-0099: not", self.trace("feature:demo")[1])
 
     def test_a_kind_the_repo_keeps_elsewhere_is_not_checked(self):
         write(self.root / "a.md", "ADR-0099, PRD-0009, feature:nosuch\n")
         shutil.rmtree(self.root / "docs" / "adr")
-        self.assertIn("note: it cites PRD-0009 and feature:nosuch, which", self.trace("a.md")[1])
+        self.assertIn("note: it cites PRD-0009 and feature:nosuch: not", self.trace("a.md")[1])
         shutil.rmtree(self.root / "docs")
         self.assertNotIn("it cites", self.trace("a.md")[1])
 
