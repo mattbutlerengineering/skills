@@ -22,6 +22,12 @@ files and git only, never gh. A commit with no parent (an import, or
 the edge of a shallow clone) links nothing, because it touches every
 file at once.
 
+An issue number no run tracks is read from git first: the commits that
+landed pull request `#N` (`… (#N)` or `Merge pull request #N`), else
+those whose message closes issue `#N`. The report links them as it does a
+file's commits, lists later commits that cite `#N` as FEEDBACK, and ends
+with the commits' MESSAGE and FILES.
+
 MEETINGS lists the `docs/meetings/YYYY-MM-DD-<slug>.md` records that
 cite the run, its PRD or an ADR in the view; it is left out when there
 are none.
@@ -90,6 +96,8 @@ FILE_SECTIONS = ("decisions", "requirements", "meetings", "tickets",
 MEETINGS_DIR = Path("docs") / "meetings"
 # A meeting's date is its file name's, so it has one owner.
 MEETING_FILE = re.compile(r"(\d{4}-\d{2}-\d{2})-[^/]+\.md")
+# A line of a commit message that git or a tool added, not its author.
+TRAILER = re.compile(r"(?:[a-z]+(?:-[a-z]+)*-by|change-id|[a-z]+-session): \S.*|-{9}", re.IGNORECASE)
 DECISION_STAGES = {"architect"}
 FEEDBACK_STAGES = {"verify", "review", "ship", "operate"}
 # The ADR's own `- Date:` line: the start of its validity window, and
@@ -312,13 +320,21 @@ def resolve_id(root, key, runs):
     return pick(key, primary, _citing(runs, key))
 
 
-def resolve_issue(root, number, runs, state, run):
+def tracked_by(root, number, runs):
+    """(run, notes) for the issue a run's tracker row or Closes line names."""
     row = work_orders(root)[0]["issue"].get(number)
     if row:
         return next(r for r in runs if r["path"] == row["path"].parent), []
     closing = [r for r in runs if number in dict(_closes(r))]
     if closing:
         return pick(f"#{number}", closing[0], closing)
+    return None, []
+
+
+def resolve_issue(root, number, runs, state, run):
+    found, notes = tracked_by(root, number, runs)
+    if found:
+        return found, notes
     issue = view_issue(number, state, run)
     if issue is None:
         return None, [f"#{number} has no tracker row or Closes line in any"
@@ -507,7 +523,7 @@ def read_meetings(root, notes):
     return found
 
 
-def meeting_events(meetings, ids, refs=(), names=None):
+def meeting_events(meetings, ids, refs=(), names=None, named="names it"):
     """The meetings that cite one of `ids` or `refs`, or name the file
     `names` tests for (names_file), each saying which."""
     events = []
@@ -516,7 +532,7 @@ def meeting_events(meetings, ids, refs=(), names=None):
             ref for ref in refs if cites_ref(ref, m["text"])]
         said = [f"cites {', '.join(why)}"] if why else []
         if names and names(m["path"], m["text"]):
-            said.append("names it")
+            said.append(named)
         if said:
             events.append(event(m["date"], m["date"],
                                 f"{m['title']} ({'; '.join(said)})",
@@ -696,10 +712,14 @@ def file_commits(root, rel, git):
     oldest first, following renames. `files` is every path the commit
     touched. A commit with no parent links nothing, so its message and
     files are empty; its subject is still listed as a change."""
+    return read_commits(root, ["--follow", "--", rel], git)
+
+
+def read_commits(root, chosen, git):
+    """file_commits' records for the commits `git log` picks with CHOSEN."""
     base = ["-C", str(root), "--literal-pathspecs", "-c",
             "core.quotePath=false", "-c", "log.showSignature=false"]
-    out = git([*base, "log", "--follow",
-               "--format=%x00%h%x1f%aI%x1f%p%x1f%s%x1f%b", "--", rel])
+    out = git([*base, "log", "--format=%x00%h%x1f%aI%x1f%p%x1f%s%x1f%b", *chosen])
     commits = []
     for chunk in out.split("\0")[1:]:
         sha, when, parents, subject, body = chunk.split("\x1f", 4)
@@ -709,6 +729,7 @@ def file_commits(root, rel, git):
     linked = {c["sha"]: c for c in commits if c["parents"]}
     if linked:
         out = git([*base, "show", "--no-color", "--no-renames",
+                   "-m", "--first-parent",  # a merge: what it brought in
                    "--relative", "--name-only", "--format=%x00%h",
                    *linked])
         for chunk in out.split("\0")[1:]:
@@ -745,7 +766,7 @@ def names_file(root, rel, git):
     return names
 
 
-def file_decisions(records, own, cited, names, commits):
+def file_decisions(records, own, cited, names, commits, named="it names the file"):
     """The ADRs linked to a file, strongest evidence first, then newest:
     the ADR itself, one the file cites, one naming the file, one changed
     in the same commit, one a commit message cites."""
@@ -765,7 +786,7 @@ def file_decisions(records, own, cited, names, commits):
             (key in cited, "the file cites it"),
             (own and own in _tokens(record["lines"]),
              "it cites this decision"),
-            (names(record["path"], text), "it names the file"),
+            (names(record["path"], text), named),
             (key in changed, "changed in the same commit"),
             (key in messages, "a commit message cites it"))
         held = [n for n, (holds, _) in enumerate(evidence) if holds]
@@ -781,7 +802,7 @@ def file_decisions(records, own, cited, names, commits):
     return [r[3] for r in ranked]
 
 
-def file_runs(root, runs, cited, text, names, commits):
+def file_runs(root, runs, cited, text, names, commits, citer="the file"):
     """(requirement events, feedback events, refs only mentioning it):
     the runs linked to a file, by changing in the same commit or by the
     file citing them. A linked run's Verify-onward artifact that names
@@ -800,7 +821,7 @@ def file_runs(root, runs, cited, text, names, commits):
                   if names(run["path"] / name, "\n".join(a["lines"]))]
         why = [said for hit, said in (
             (run["prd"] in cited or cites_ref(run["ref"], text),
-             "the file cites it"),
+             f"{citer} cites it"),
             (hits, "changed in the same commit")) if hit]
         if not why:
             if naming:
@@ -822,7 +843,7 @@ def file_runs(root, runs, cited, text, names, commits):
     return wanted, feedback, mentions
 
 
-def file_tickets(commits):
+def file_tickets(commits, by="a commit to this file"):
     """One event per commit that closed an issue, each issue at its
     first such commit only."""
     seen, events = set(), []
@@ -833,7 +854,7 @@ def file_tickets(commits):
         if new:
             issues = ", ".join(f"#{n}" for n in new)
             events.append(event(c["when"], c["when"][:10],
-                                f"{issues} closed by a commit to this file",
+                                f"{issues} closed by {by}",
                                 c["sha"], f"#{new[0]}"))
     return events
 
@@ -905,6 +926,58 @@ def build_file(root, key, rel, runs, notes, since, git):
     }, []
 
 
+def change_commits(root, key, git):
+    """(the commits that landed pull request KEY, `#N`, else those that
+    closed issue KEY; the others that cite it), oldest first."""
+    cites = _cites_number(key)
+    commits = [c for c in read_commits(root, ["--fixed-strings", f"--grep={key}"], git) if cites(None, c["message"])]
+    landed = [c for c in commits if c["subject"].endswith(f"({key})")
+              or c["subject"].startswith(f"Merge pull request {key} ")]
+    landed = landed or [c for c in commits if key[1:] in CLOSES_TOKEN.findall(c["message"])]
+    return landed, [c for c in commits if c not in landed]
+
+
+def _cites_number(key):
+    """names(doc, text): whether TEXT cites the issue KEY of this repo."""
+    cited = re.compile(rf"(?<![\w/&-]){key}(?!\w)")
+    return lambda doc, text: bool(cited.search(text))
+
+
+def build_change(root, key, commits, later, runs, notes, since, git):
+    """The view of the change COMMITS made, from files and git alone."""
+    names, said = _cites_number(key), f"cites {key}"
+    message = "\n".join(c["message"] for c in commits)
+    found, problems = adr_records(root)
+    notes.extend(problems)
+    records = {f"ADR-{r['number']}": r for r in found}
+    decisions = file_decisions(records, None, set(), names, commits, f"it {said}")
+    wanted, feedback, mentions = file_runs(root, runs, _tokens(message.splitlines()), message, names, commits, "a commit message")
+    if mentions:
+        notes.append(f"cited, but not changed, by {', '.join(mentions[:NAMED_OTHERS])}")
+    refs = [e["ref"] for e in wanted]
+    ids = {e["ref"] for e in decisions} | {r["prd"] for r in runs if r["ref"] in refs and r["prd"]}
+    changes = [event(c["when"], c["when"][:10], sanitize(c["subject"]), c["sha"], key) for c in commits]
+    start = since or min(c["date"] for c in changes)
+    lines = [line for c in commits for line in c["message"].splitlines()[1:]]
+    return {
+        "key": key, "run": None, "prd": None,
+        "head": git(["-C", str(root), "rev-parse", "--short", "HEAD"]).strip(),
+        "since": start,
+        "issue_history": "not read (a change view reads git only)",
+        "notes": notes,
+        "tickets": _ordered(file_tickets(commits, "this change")),
+        "requirements": _ordered(wanted),
+        "meetings": _ordered(meeting_events(read_meetings(root, notes), ids, refs, names, said)),
+        "decisions": [{k: v for k, v in e.items() if k != "sort"} for e in decisions],
+        "feedback": _ordered(feedback + [
+            event(c["when"], c["when"][:10], f"later commit cites it: {sanitize(c['subject'])}", c["sha"], key)
+            for c in later]),
+        "changes": _ordered([c for c in changes if c["date"] >= start]),
+        "message": [said for line in lines if (said := sanitize(line, 1000)) and not TRAILER.fullmatch(said)],
+        "files": sorted({sanitize(f, 1000) for c in commits for f in c["files"]}),
+    }
+
+
 def file_for(root, key, runs):
     """The file a key is read as, or None when it names a run: a path of
     no other key kind, or the file of an ADR no run cites."""
@@ -966,6 +1039,9 @@ def render(view):
         lines += [_line(e) for e in view[name]]
     lines.append(f"CHANGES SINCE {view['since'] or 'the start'}")
     lines += [_line(e) for e in view["changes"]]
+    for name in ("message", "files"):  # a change view's own
+        if view.get(name):
+            lines += [name.upper(), *(f"  {line}" for line in view[name])]
     return lines
 
 
@@ -1037,6 +1113,9 @@ def main(argv, run=None, environ=os.environ, git=_git):
         if rel:
             view, problems = build_file(root, args.key, rel, runs,
                                         state["notes"], args.since, git)
+        elif ISSUE_KEY.fullmatch(args.key) and not tracked_by(root, int(args.key[1:]), runs)[0] and (
+                change := change_commits(root, args.key, git))[0]:
+            view, problems = build_change(root, args.key, *change, runs, state["notes"], args.since, git), []
         else:
             record, notes, problems = resolve(root, args.key, runs, state,
                                               run)
