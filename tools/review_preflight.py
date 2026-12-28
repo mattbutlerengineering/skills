@@ -81,6 +81,9 @@ _SECRET_PATTERNS = (
     (re.compile(r"\bshpat_[a-fA-F0-9]{32}\b"), "Shopify token"),
     (re.compile(r"\blin_api_[A-Za-z0-9]{40}\b"), "Linear API key"),
 )
+# What to hide after a match: the rest of its word, or of a key block.
+_SECRET_REST = re.compile(r"[\w-]*")
+_KEY_REST = re.compile(r".*?(?:-----END[\w ]*-----|\Z)", re.DOTALL)
 # The end of a made-up token, as in `ghp_xxxxxxxx`.
 _PLACEHOLDER = re.compile(r"([A-Za-z0-9])\1{7}$")
 _INTERFACE_DROPPED = (
@@ -124,10 +127,20 @@ _EMPTY_JS_CATCH_RE = re.compile(r"\bcatch\s*(?:\([^)]*\))?\s*\{\s*\}")
 
 
 def _shown(text):
-    """The start of a line of the diff, any secret in it replaced by its kind."""
-    for pat, kind in _SECRET_PATTERNS:
-        text = pat.sub(f"[{kind}]", text)
-    return text.strip()[:80]
+    """The first 80 characters of a line of the diff, each secret that starts
+    in them replaced by its kind. The cut is made in the line as it was, so
+    that hiding a secret brings no other text into view."""
+    text, shown, at = text.strip(), "", 0
+    for start, end, kind in sorted((*found.span(), kind) for pat, kind in _SECRET_PATTERNS
+                                   for found in pat.finditer(text)):
+        if start >= 80:
+            break
+        if start >= at:
+            shown += f"{text[at:start]}[{kind}]"
+        at = max(at, _SECRET_REST.match(text, end).end())
+        if text.startswith("-----BEGIN", start):
+            at = _KEY_REST.match(text, end).end()
+    return shown + text[at:80]
 
 
 def classify_domains(paths):

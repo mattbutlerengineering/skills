@@ -950,6 +950,28 @@ class TestReviewPreflight(cli_contract.ReportContract,
                 for token in tokens:
                     self.assertNotIn(token[:30] if len(token) > 30 else token, out)
 
+    def test_a_shown_line_ends_where_it_did_and_hides_whole_secrets(self):
+        gh, jwt = "ghp_" + self.MIXED[:36], "eyJ" + "a1" * 20 + ".eyJ" + "b2" * 20 + "." + "c3" * 20
+        begin, end = "-----BEGIN " + "EC PRIVATE KEY-----", "-----END " + "EC PRIVATE KEY-----"
+        key = begin + "\\nMHcCAQEE" + self.MIXED + "\\n" + self.MIXED + "\\n"
+        slack = "xoxb-" + "12345678901-12345678901-" + self.MIXED[:24]
+        plain = "0123456789" * 12
+        for line, shown in (
+                ("  " + plain, plain[:80]),
+                (f'f("{gh}") {plain}', f'f("[GitHub token]") {plain}'[:80 - len(gh) + len("[GitHub token]")]),
+                (f"{gh},{gh}", "[GitHub token],[GitHub token]"),
+                (f'f("{jwt}", password="hunter2")', 'f("[JWT bearer token]'),
+                (plain[:70] + " " + gh + " " + plain, plain[:70] + " [GitHub token]"),
+                (plain[:80] + " " + gh, plain[:80]),
+                (f'e("{key}{end}", 1)', 'e("[private key block]'),
+                (f'e("{key}', 'e("[private key block]'),
+                (f'e("{begin}{end}", 1)', 'e("[private key block]", 1)'),
+                (f"{slack}_x = 1", "[Slack token] = 1"),
+                ("glpat-" + self.MIXED[:27] + ".01.0z1abcdef;", "[GitLab token];"),
+                ("ghs_12_ey" + "Jhb.eyJ" + "b2" * 6 + ".c3", "[GitHub token]")):
+            with self.subTest(shown):
+                self.assertEqual(rp._shown(line), shown)
+
     def test_hostile_lines_are_read_quickly(self):
         for text in ("ghs_1_eyJa-", "ghs_1_eyJaaaaaaaaaa.a", "glpat-", "sk-admin-", "sk-", "a", "SG.", "xapp-1-A-1"):
             with self.subTest(text):
