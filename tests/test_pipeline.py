@@ -11,7 +11,9 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import cli_contract  # noqa: E402
 import git_repo  # noqa: E402
+import knowledge_plane  # noqa: E402
 import pipeline  # noqa: E402
+import protocol  # noqa: E402
 
 
 def write(path, text):
@@ -150,12 +152,71 @@ class TestHtmlComments(unittest.TestCase):
                            ("~~~\n<!-- b -->\n~~~\n<!-- c -->d", "~~~\n<!-- b -->\n~~~\nd"),
                            ("```\n<!-- b -->", "```\n<!-- b -->")):
             with self.subTest(text=text):
-                self.assertEqual(pipeline._uncomment(text), kept)
+                self.assertEqual(protocol.uncomment(text), kept)
 
     def test_many_unclosed_comments_are_read_at_once(self):
         started = time.monotonic()
-        pipeline._uncomment("<!-- a\n" * 40_000)
+        protocol.uncomment("<!-- a\n" * 40_000)
         self.assertLess(time.monotonic() - started, 5)
+
+
+class TestCommentedOutItems(unittest.TestCase):
+    ITEMS = """- [x] **Export CSV**
+  - Accept: AC-1 file downloads
+  <!--
+  - Blocked by: Export XLSX
+  -->
+<!-- dropped after review:
+- [ ] **Export XLSX**
+  - Accept: AC-2 file downloads
+-->
+"""
+
+    def run_dir(self, root, items):
+        run = Path(root) / "docs/fixes/y"
+        write(run / "defect.md", "---\nstage: capture\nrun: maintenance:y\nre-entry: implement\n---\n"
+              "## Breakdown\n" + items)
+        return run
+
+    def test_a_commented_out_item_is_not_work(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            run = self.run_dir(tmp, self.ITEMS)
+            _code, out = cli_contract.capture(pipeline.main, ["next-item", str(run), "--json"])
+            model = json.loads(out)
+            self.assertEqual((model["done"], model["total"], model["complete"], model["ready"], model["open"]),
+                             (1, 1, True, [], []))
+            _code, out = cli_contract.capture(pipeline.main, ["orient", tmp, "--json"])
+            self.assertEqual(json.loads(out)["runs"][0]["next_stage"], "verify")
+            _code, out = cli_contract.capture(pipeline.main, ["criteria", str(run)])
+            self.assertNotIn("AC-2", out)
+
+    def test_rows_and_progress_agree_and_keep_line_numbers(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for items, rows in ((self.ITEMS + "- [ ] **Later**\n", [1, 10]),
+                                ("<!--\n- [ ] a\n--> \n- [ ] b\n", [4]),
+                                # Not comments: never closed, quoted, or a note on a real item.
+                                ("<!--\n- [ ] a\n", [2]),
+                                ("Uses `<!--`.\n- [ ] a\n- [ ] b `-->`\n", [2, 3]),
+                                ("```\n<!--\n```\n- [ ] a\n<!-- x -->\n", [4]),
+                                ("- [ ] a <!-- note -->\n- [ ] b\n", [1, 2])):
+                with self.subTest(items=items):
+                    found = knowledge_plane.breakdown_rows(items.splitlines())
+                    self.assertEqual([row["lineno"] for row in found], rows)
+                    run = self.run_dir(tmp, items)
+                    self.assertEqual(protocol.checkbox_progress(run / "defect.md")[1], len(rows))
+
+    def test_a_commented_blocker_blocks_nothing(self):
+        row = knowledge_plane.breakdown_rows(self.ITEMS.splitlines())[0]
+        self.assertNotIn("Blocked by", row["block"])
+        self.assertIn("Accept: AC-1", row["block"])
+
+    def test_a_defect_with_only_commented_items_has_none(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            run = self.run_dir(tmp, "<!--\n- [ ] a\n  - Accept: x\n-->\n")
+            shown = self.run_dir(tmp + "/b", "")
+            messages = [[p.split("defect.md: ")[1] for p in pipeline.check_artifact(d / "defect.md")[0]]
+                        for d in (run, shown)]
+            self.assertEqual(*messages)
 
 
 class TestTemplatePlaceholders(unittest.TestCase):
@@ -174,7 +235,7 @@ class TestTemplatePlaceholders(unittest.TestCase):
             template = self.ROOT / "skills" / stage / "TEMPLATE.md"
             if not template.is_file():
                 continue
-            text = pipeline._strip_code(pipeline._uncomment(template.read_text(encoding="utf-8")))
+            text = pipeline._strip_code(protocol.uncomment(template.read_text(encoding="utf-8")))
             for slot in re.findall(r"<[^<>]+>", text.split("\n---\n", 1)[1]):
                 seen += 1
                 with self.subTest(name=name, slot=slot):

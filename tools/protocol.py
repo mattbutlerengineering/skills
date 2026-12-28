@@ -364,11 +364,29 @@ def checkbox_progress(path):
     path = Path(path)
     if not path.is_file():
         return (0, 0)
-    boxes = [match.group(1) for match in map(
-        _CHECKBOX.match,
-        _unfenced(path.read_text(encoding="utf-8").splitlines(True)))
-        if match]
+    boxes = checkboxes(path.read_text(encoding="utf-8"))
     return (sum(1 for box in boxes if box in "xX"), len(boxes))
+
+
+def checkboxes(text):
+    """The state (`x`, `X` or a space) of each checkbox in TEXT. One in a
+    fenced code block or an HTML comment is not a work item."""
+    lines = _unfenced(drop_commented_lines(text.splitlines(True)))
+    return [match.group(1) for match in map(_CHECKBOX.match, lines) if match]
+
+
+def _fence_after(line, fence):
+    """The marker of the fenced block open after LINE, else None; FENCE is
+    the one open before it."""
+    if fence is not None:
+        close = _FENCE_CLOSE.match(line)
+        closes = (close and close.group(1)[0] == fence[0]
+                  and len(close.group(1)) >= len(fence))
+        return None if closes else fence
+    opened = _FENCE_OPEN.match(line)
+    if opened and not (opened.group(1)[0] == "`" and "`" in opened.group(2)):
+        return opened.group(1)
+    return None
 
 
 def _unfenced(lines):
@@ -376,18 +394,57 @@ def _unfenced(lines):
     swallows the rest, as knowledge_plane.unfenced does."""
     fence = None
     for line in lines:
-        if fence is not None:
-            close = _FENCE_CLOSE.match(line)
-            if close and close.group(1)[0] == fence[0] \
-                    and len(close.group(1)) >= len(fence):
-                fence = None
-            continue
-        opened = _FENCE_OPEN.match(line)
-        if opened and not (opened.group(1)[0] == "`"
-                           and "`" in opened.group(2)):
-            fence = opened.group(1)
-            continue
-        yield line
+        before, fence = fence, _fence_after(line, fence)
+        if before is None and fence is None:
+            yield line
+
+
+_SPAN_OR_COMMENT = re.compile(r"`[^`\n]*`|<!--")
+
+
+def _comment_spans(text, keep_rows=False):
+    """(begin, end) of each HTML comment in TEXT. A `<!--` quoted in a code
+    span or a fenced block opens none, nor does one that is never closed.
+    KEEP_ROWS skips table rows, whose quote may hold a comment."""
+    pos, fence, last, quoted = 0, None, text.rfind("-->"), False
+    while pos < len(text):
+        stop = text.find("\n", pos) + 1 or len(text)
+        if not pos or text[pos - 1] == "\n":
+            line = text[pos:stop].rstrip("\r\n")
+            before, fence = fence, _fence_after(line, fence)
+            quoted = (before is not None or fence is not None
+                      or (keep_rows and line.startswith("|")))
+        begin = None if quoted else next(
+            (m.start() for m in _SPAN_OR_COMMENT.finditer(text, pos, stop)
+             if m[0] == "<!--" and m.end() <= last), None)
+        if begin is None:
+            pos = stop
+        else:
+            pos = text.index("-->", begin + 4) + 3
+            yield begin, pos
+
+
+def uncomment(text, keep_rows=False):
+    """TEXT without its HTML comments (_comment_spans)."""
+    out, at = [], 0
+    for begin, end in _comment_spans(text, keep_rows):
+        out.append(text[at:begin])
+        at = end
+    return "".join(out) + text[at:]
+
+
+def drop_commented_lines(lines):
+    """LINES with each one that starts inside an HTML comment blanked, so
+    the numbering holds. A line that only carries a comment stays whole."""
+    lines = list(lines)
+    text = "\n".join(line.rstrip("\r\n") for line in lines)
+    at = number = 0
+    for begin, end in _comment_spans(text):
+        first = number + text.count("\n", at, begin)
+        number = first + text.count("\n", begin, end)
+        lines[first + 1:number + 1] = [""] * (number - first)
+        at = end
+    return lines
 
 
 def _all_boxes_checked(path):

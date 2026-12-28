@@ -705,15 +705,10 @@ def _check_defect(rel, fm, text, problems):
         problems.append(f"{LABEL}: {rel}: frontmatter re-entry: must be 'implement' or 'architect' (got {re_entry!r})")
         return
     work_sec = _section_text(text, "Work items")
-    _, total = protocol.checkbox_progress(Path(rel)) if False else (0, 0)
-    unfenced_lines = [ln for _, ln in kp.unfenced(text.splitlines())]
-    boxes = sum(1 for ln in unfenced_lines if protocol._CHECKBOX.match(ln + "\n"))
-    if re_entry == "implement" and boxes == 0:
+    if re_entry == "implement" and not protocol.checkboxes(text):
         problems.append(f"{LABEL}: {rel}: re-entry: implement requires at least one unfenced checkbox")
     if re_entry == "architect" and work_sec is not None:
-        sec_boxes = sum(1 for _, ln in kp.unfenced(work_sec.splitlines())
-                        if protocol._CHECKBOX.match(ln + "\n"))
-        if sec_boxes > 0:
+        if protocol.checkboxes(work_sec):
             problems.append(f"{LABEL}: {rel}: re-entry: architect must not keep inline checkboxes in ## Work items")
 
 
@@ -823,42 +818,13 @@ _NEW_REPOSITORY = "none: new repository"
 _EVIDENCE_SPAN = re.compile(r"`([^`]+)`")
 _CRITERION_ID = re.compile(r"^\*\*(AC-\d+):?\*\*:?\s*(.*)$")
 _WHEN_THEN = re.compile(r"\bWHEN\b.+\bTHEN\b", re.IGNORECASE)
-_SPAN_OR_COMMENT = re.compile(r"`[^`\n]*`|<!--")
-
-
-def _uncomment(text, keep_rows=False):
-    """TEXT without its HTML comments. A `<!--` quoted in a code span or a
-    fenced block opens none, nor does one that is never closed. KEEP_ROWS
-    leaves a table row alone, whose quote may hold a comment."""
-    out, pos, fence, last = [], 0, None, text.rfind("-->")
-    while pos < len(text):
-        stop = text.find("\n", pos) + 1 or len(text)
-        begin = None
-        if not pos or text[pos - 1] == "\n":
-            line = text[pos:stop].rstrip("\r\n")
-            if fence is not None:
-                quoted = True
-                fence = None if kp._fence_closes(line, fence) else fence
-            else:
-                fence = kp._fence_open(line, 0)
-                quoted = fence is not None or (keep_rows and line.startswith("|"))
-        if not quoted:
-            begin = next((m.start() for m in _SPAN_OR_COMMENT.finditer(text, pos, stop)
-                          if m[0] == "<!--" and m.end() <= last), None)
-        if begin is None:
-            out.append(text[pos:stop])
-            pos = stop
-        else:
-            out.append(text[pos:begin])
-            pos = text.index("-->", begin + 4) + 3
-    return "".join(out)
 _CITED_TOKEN = re.compile(r"^(\S+?):\d+(?:-\d+)?$")
 
 
 def _criteria_items(text):
     """`## Success criteria` list items, wrapped lines joined, checkbox dropped."""
     items = []
-    section = _section_text(_uncomment(text), "Success criteria") or ""
+    section = _section_text(protocol.uncomment(text), "Success criteria") or ""
     open_item = False
     for _, line in kp.unfenced(section.splitlines()):
         match = _LIST_ITEM.match(line)
@@ -1091,7 +1057,7 @@ def _check_architecture(path, rel, fm, text, problems):
         lines = lines[end + 1:]
     body = "\n".join(line for _, line in kp.unfenced(lines))
     # Comments go, except inside table rows, where a quote may contain one.
-    body = _uncomment(body, keep_rows=True)
+    body = protocol.uncomment(body, keep_rows=True)
     sections = {name: _section_text(body, name) for name in _ARCH_SECTIONS}
     for name, section in sections.items():
         if section is None:
@@ -1122,7 +1088,7 @@ def _template_slots(stage, root=Path(__file__).resolve().parent.parent):
         text, _problem = cli.read_file(folder / stage / "TEMPLATE.md", "TEMPLATE.md", str)
         if text is not None:
             return {" ".join(slot.split())
-                    for slot in _ANY_SLOT.findall(_strip_code(_uncomment(text)))}
+                    for slot in _ANY_SLOT.findall(_strip_code(protocol.uncomment(text)))}
     return set()
 
 
@@ -1133,7 +1099,7 @@ def _unfilled_slots(name, text):
     lines = text.splitlines()
     end = protocol.frontmatter_end(lines) or 0
     lines[:end] = ["" if line.lstrip().startswith("#") else line for line in lines[:end]]
-    body = _strip_code(_uncomment("\n".join(lines)))
+    body = _strip_code(protocol.uncomment("\n".join(lines)))
     known = _template_slots(_FILE_STAGE[name]) if name in _FILE_STAGE else set()
     found = []
     for match in _ANY_SLOT.finditer(body):
@@ -1188,7 +1154,7 @@ def check_artifact(path):
         _check_architecture(p, rel, fm, text, problems)
     elif name == "verification.md":
         _check_verification(rel, text, problems)
-        _check_traced(p, rel, _uncomment(text), "has no evidence", problems)
+        _check_traced(p, rel, protocol.uncomment(text), "has no evidence", problems)
     elif name == "breakdown.md":
         accepts = " ".join(decompose_grade.accept_text(row["block"]) or ""
                            for row in kp.breakdown_rows(text.splitlines()))

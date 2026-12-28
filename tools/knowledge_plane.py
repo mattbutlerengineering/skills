@@ -17,7 +17,7 @@ from pathlib import Path
 from urllib.parse import unquote
 
 from cli import read_file
-from protocol import (RUN_ARTIFACTS, frontmatter_end, next_stage,
+from protocol import (RUN_ARTIFACTS, drop_commented_lines, frontmatter_end, next_stage,
                       parse_frontmatter)
 
 PRD_TOKEN = re.compile(r"\bPRD-\d{4}\b")
@@ -528,10 +528,12 @@ def breakdown_rows(lines):
     G, O and the dispatch-plane tools share instead of each re-reading
     every line."""
     out = []
+    lines = drop_commented_lines(lines)
     for lineno, line in unfenced(lines):
         # A row quoted in a fenced block (a template, a defect's
-        # evidence) is not a work order; protocol.checkbox_progress
-        # skips it too, so the board and dispatch count the same rows.
+        # evidence) or commented out is not a work order;
+        # protocol.checkbox_progress skips both too, so the board and
+        # dispatch count the same rows.
         index = lineno - 1
         row = parse_row(line)
         if row is None:
