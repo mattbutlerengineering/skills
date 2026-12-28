@@ -71,9 +71,9 @@ def _unread(rel, err):
 
 
 def _text_of(path):
-    """The text of a source file in whatever encoding: a byte that is not
-    UTF-8 becomes U+FFFD, as a marker is still a marker beside it. "" for a
-    binary file and for no file at all."""
+    """The text of a source file: UTF-8, UTF-16 or -32 with a byte order mark,
+    else with U+FFFD for each byte that is not UTF-8, as a marker is still a
+    marker beside it. "" for a binary file and for no file at all."""
     try:
         if not stat.S_ISREG(os.stat(path).st_mode):
             return ""
@@ -81,9 +81,12 @@ def _text_of(path):
     except (FileNotFoundError, NotADirectoryError):
         return ""
     wide = next((encoding for encoding, marks in _WIDE if data.startswith(marks)), None)
-    if not wide and b"\0" in data:
-        return ""
-    text = data.decode(wide or "utf-8", errors="replace")
+    try:
+        text = data.decode(wide or "utf-8")
+    except UnicodeDecodeError:
+        if not wide and b"\0" in data:
+            return ""
+        text = data.decode(wide or "utf-8", errors="replace")
     return text.replace("\r\n", "\n").replace("\r", "\n")
 
 
