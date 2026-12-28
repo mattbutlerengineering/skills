@@ -973,7 +973,7 @@ class TestTopicView(Repo):
 
     def test_what_is_written_as_a_key_is_not_read_as_words(self):
         self.change("Merge queue: src/queue.py and queue.py:12, docs, _ x_y, feature:queue, ADR-0099", "src/x.py")
-        for key in ("src/queue.py", "queue.py", "`queue.py`", "queue.py:12", "`queue.py:12`", "src\\queue", "feature:queue",
+        for key in ("src/queue.py", "queue.py", "`queue.py`", "queue.py:12", "`queue.py:12`", '"queue.py"', "queue.py,", "src\\queue", "feature:queue",
                     "`feature:queue`", "Feature:queue", "ADR-0099", "docs/queue", "#77", "...", "docs", "_"):
             with self.subTest(key):
                 code, out = self.trace(key)
@@ -995,6 +995,46 @@ class TestTopicView(Repo):
         self.assertEqual([line.split()[0] + line.split("Zebra ")[1][:2] for line in out.splitlines() if "Zebra " in line],
                          [f"2026-02-{n:02}{n:02}" for n in range(12, 2, -1)])
         self.assertIn("note: more requirements that hold it: 2\n", out)
+
+    def test_a_number_after_a_colon_is_a_word(self):
+        self.change("run on zebra:18")
+        self.assertEqual(self.trace("zebra:20")[0], 1)
+        self.assertEqual(self.trace("zebra:18")[0], 0)
+
+    def test_a_run_that_takes_a_dead_ones_name_has_its_own_date(self):
+        runs = self.root / "docs" / "features"
+        write(runs / "x" / "idea.md", "# Lion\n")
+        self.change("a", when="2026-02-01T10:00:00+00:00")
+        write(runs / "new" / "idea.md", "# Zebra new\n\nLong enough to be told from the other.\n")
+        self.change("b", when="2026-02-02T10:00:00+00:00")
+        (runs / "x" / "idea.md").unlink()
+        self.change("c", when="2026-02-03T10:00:00+00:00")
+        (runs / "x").rmdir()
+        (runs / "new").rename(runs / "x")
+        self.change("d", when="2026-02-04T10:00:00+00:00")
+        self.assertIn("  2026-02-02  feature:x: Zebra new", self.trace("zebra")[1])
+
+    def test_history_is_read_for_dates_only_when_a_run_holds_it(self):
+        calls = []
+
+        def git(args):
+            calls.append(args)
+            return trace_view._git(args)
+        self.change("zebra")
+        with contextlib.redirect_stdout(io.StringIO()):
+            for key in ("zebra", "merge queue"):
+                trace_view.main([key, "--root", str(self.root)], run=FakeGh(), environ=CI, git=git)
+                calls.append(key)
+        dated = ["--name-status" in args for args in calls]
+        self.assertFalse(any(dated[:calls.index("zebra")]))
+        self.assertEqual(dated.count(True), 1)
+
+    def test_words_may_be_shared_by_the_name_and_the_title(self):
+        self.assertIn("ADR-0003 accepted: Use a merge queue (in its name)", self.trace("0003 merge")[1])
+
+    def test_a_topic_only_a_meeting_holds_is_found(self):
+        write(self.root / "docs" / "meetings" / "2026-01-06-zebra.md", "# Plan\n\nx\n")
+        self.assertIn("  2026-01-06  Plan (in its name)\n", self.trace("zebra")[1])
 
     def test_commits_keep_the_newest_and_count_the_rest(self):
         for n in range(1, 13):
@@ -1019,7 +1059,10 @@ class TestTopicView(Repo):
         self.change("zebra out", "other/a.py")
         self.change("zebra in", "pkg/a.py")
         self.root = self.root / "pkg"
+        write(self.root / "docs" / "features" / "zed" / "idea.md", "# Zebra\n")
+        self.change("run", when="2026-02-01T10:00:00+00:00")
         _, out = self.trace("zebra")
+        self.assertIn("  2026-02-01  feature:zed: Zebra", out)
         self.assertIn("zebra in", out)
         self.assertNotIn("zebra out", out)
 

@@ -1014,30 +1014,33 @@ def build_change(root, key, commits, others, runs, notes, since, git):
 def topic_words(key):
     """A pattern for each word of KEY, [] when it is written as a path or a
     run."""
-    key = AT_LINE.sub("", key.strip().strip("`")).lower()
-    if "/" in key or "\\" in key or re.search(r"\w\.\w+$", key) or key.startswith(SCALES):
+    bare = AT_LINE.sub("", key.strip("`\"' ,;")).lower()
+    if "/" in bare or "\\" in bare or re.search(r"\w\.\w+$", bare) or bare.startswith(SCALES):
         return []
-    parts = dict.fromkeys(tuple(re.findall(r"[^\W_]+", word)) for word in key.split())
+    parts = dict.fromkeys(tuple(re.findall(r"[^\W_]+", word)) for word in key.lower().split())
     return [re.compile(r"(?<![^\W_])" + r"[\W_]+".join(part), re.IGNORECASE) for part in parts if part]
 
 
 def born(root, git):
     """{path: (short sha, ISO author date)} of the commit that added each
-    file, through its renames, in one read of git."""
-    log = git(["-C", str(root), "-c", "log.showSignature=false", "log", "-z", "--relative", "-M", "--diff-filter=AR",
-               "--name-status", "--format=%x01%h %aI"])
+    file in docs/, through its renames, in one read of git."""
+    log = git(["-C", str(root), "-c", "log.showSignature=false", "-c", "log.showRoot=true", "log", "-z", "--relative",
+               "--encoding=UTF-8", "-M", "--diff-filter=AR", "--name-status", "--format=%x01%h %aI", "--", "docs"])
     found, now, commit = {}, {}, None
     words = iter(log.split("\0"))
-    for word in words:  # newest first, so the oldest commit stays
+    # Newest first. NOW is each older path's name today, "" once an older
+    # file of that name can only be another, since deleted.
+    for word in words:
         word = word.lstrip("\n")
         if word.startswith("\x01"):
             commit = tuple(word[1:].split())
         elif word.startswith("R"):
             old, new = next(words), next(words)
             now[old] = now.get(new, new)
+            now[new] = ""
         elif word == "A":
             path = next(words)
-            found[now.get(path, path)] = commit
+            found.setdefault(now.get(path, path), commit)
     return found
 
 
@@ -1059,18 +1062,20 @@ def build_topic(root, key, words, runs, notes, since, git):
         for a reason)."""
         held = []
         for title, name, text, date, make in items:
-            why = "in its title" if hold(title) else "in its name" if hold(name) else ""
-            times = 0 if why else hold(text)
+            why = "in its title" if hold(title) else "in its name" if hold(f"{name} {title}") else ""
+            times = 0 if why else hold(f"{name} {text}")
             if why or times:
-                held.append((bool(why), times, date or "", why or "in its text", make))
+                held.append((bool(why), times, (date() if callable(date) else date) or "", why or "in its text", make))
         held.sort(key=lambda each: each[:3], reverse=True)
         if len(held) > TOPIC_SHOWN:
             notes.append(f"more {kind} that hold it: {len(held) - TOPIC_SHOWN}")
         return [make(why) for *_, why, make in held[:TOPIC_SHOWN]]
 
     def started(run):
-        folder = run["path"].relative_to(root)
-        return min((made[(folder / name).as_posix()] for name in run["artifacts"] if (folder / name).as_posix() in made),
+        nonlocal made
+        made = born(root, git) if made is None else made
+        paths = [(run["path"] / name).relative_to(root).as_posix() for name in run["artifacts"]]
+        return min((made[path] for path in paths if path in made),
                    key=lambda each: _utc(each[1]), default=(None, ""))
 
     def run_event(run, why):
@@ -1081,14 +1086,14 @@ def build_topic(root, key, words, runs, notes, since, git):
     notes.append(f"{key} is no key, so these are what holds its words; trace one for its history")
     found, problems = adr_records(root)
     records = {f"ADR-{r['number']}": r for r in found}
-    made = born(root, git)
+    made = None
     decisions = best("decisions", [
         (r["title"], f"{ref} {r['path'].stem}", "\n".join(r["lines"]), _adr_date(r), lambda why, ref=ref, r=r: event(
             "", _adr_date(r), f"{ref} {_adr_head(r, records)}: {sanitize(r['title'])} ({why})", ref=ref))
         for ref, r in records.items()])
     wanted = best("requirements", [
         (_run_title(run) or "", run["ref"], "\n".join(line for a in run["artifacts"].values() for line in a["lines"]),
-         _utc(started(run)[1]),
+         lambda run=run: _utc(started(run)[1]),
          lambda why, run=run: run_event(run, why)) for run in runs if run["artifacts"]])
     meetings = best("meetings", [
         (m["title"], m["path"].stem, m["text"], m["date"],
