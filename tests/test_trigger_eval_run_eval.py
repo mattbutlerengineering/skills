@@ -184,6 +184,43 @@ class Stopping(unittest.TestCase):
                     os.killpg(tool.pid, 0)
                 self.assertEqual(list(self.left.iterdir()), [])
 
+    def test_a_signal_raises_nothing_where_it_comes(self):
+        """An exception from the handler would be dropped in a finalizer, and
+        in as_completed it would leave the locks of the futures taken."""
+        class Finalized:
+            def __del__(self):
+                os.kill(os.getpid(), signal.SIGTERM)
+
+        handlers = [signal.getsignal(s) for s in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)]
+        with self.assertRaises(trigger_eval._Stopped) as raised:
+            with trigger_eval._pool(1) as (executor, runs):
+                child = runs.spawn(["sleep", "60"], start_new_session=True)
+                self.addCleanup(child.kill)
+                Finalized()
+                self.assertEqual(child.wait(timeout=30), -signal.SIGKILL)
+                with self.assertRaises(RuntimeError):
+                    runs.spawn(["sleep", "60"], start_new_session=True)
+        self.assertEqual(raised.exception.args, (signal.SIGTERM,))
+        self.assertEqual([signal.getsignal(s) for s in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)], handlers)
+
+    def test_a_later_signal_ends_the_tool_at_once(self):
+        code = ("import os, signal, sys, time; sys.path.insert(0, sys.argv[1]); import trigger_eval\n"
+                "with trigger_eval._pool(1):\n"
+                "    os.kill(os.getpid(), signal.SIGTERM); os.kill(os.getpid(), signal.SIGHUP); print('on', flush=True)\n"
+                "    time.sleep(1.1); os.kill(os.getpid(), signal.SIGHUP); print('not here', flush=True)\n")
+        done = subprocess.run([sys.executable, "-c", code, str(ROOT / "tools")], capture_output=True, encoding="utf-8", timeout=60)
+        self.assertEqual((done.returncode, done.stdout), (-signal.SIGHUP, "on\n"), done.stderr)
+
+    def test_an_exception_in_the_eval_stops_its_runs(self):
+        with self.assertRaises(ZeroDivisionError):
+            with trigger_eval._pool(1) as (executor, runs):
+                child = runs.spawn(["sleep", "60"], start_new_session=True)
+                self.addCleanup(child.kill)
+                busy, waiting = executor.submit(child.wait), executor.submit(child.wait)
+                1 / 0
+        self.assertEqual(busy.result(), -signal.SIGKILL)
+        self.assertTrue(waiting.cancelled())
+
     def test_a_signal_that_was_ignored_from_the_start_stays_ignored(self):
         """nohup: the eval goes on when its terminal is closed."""
         tool = self.start("nohup")

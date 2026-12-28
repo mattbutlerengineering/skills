@@ -44,6 +44,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import uuid
 from collections import Counter, namedtuple
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -560,15 +561,16 @@ def metrics_report(output, kind=None):
     return lines
 
 
-class _Stopped(BaseException):
-    """The signal in args[0], raised so that every `finally` still runs."""
+class _Stopped(Exception):
+    """The eval was stopped by the signal in args[0]."""
 
 
 class _Runs:
     """The harness children under way, each started through spawn."""
 
     def __init__(self):
-        self._lock, self._children, self._stopped = threading.Lock(), [], False
+        self._lock, self._children, self._stopped = threading.RLock(), [], False
+        self._signum = self._since = None
 
     def spawn(self, *args, **kwargs):
         with self._lock:  # so that stop() misses no child
@@ -588,30 +590,42 @@ class _Runs:
                     with contextlib.suppress(OSError):
                         os.killpg(child.pid, signal.SIGKILL)
 
+    def on_signal(self, signum, frame):
+        """Stop the runs, and let the main thread find out in check(). An
+        exception raised here could come anywhere: a finalizer drops it, and
+        in as_completed it leaves locks behind that the pool waits for. A
+        signal that comes a second later or more ends the tool at once."""
+        if self._signum is None:
+            self._signum = signum
+            self.stop()
+            self._since = time.monotonic()
+        elif self._since is not None and time.monotonic() - self._since >= 1:
+            signal.signal(signum, signal.SIG_DFL)
+            signal.raise_signal(signum)
+
+    def check(self):
+        if self._signum is not None:
+            raise _Stopped(self._signum)
+
 
 @contextlib.contextmanager
 def _pool(workers):
-    """A thread pool and its _Runs. Leaving the block by an exception, a
-    signal or Ctrl-C included, starts no further run and stops those under
-    way: each costs money."""
-    # One that is ignored stays so: nohup, or a job in the background.
-    signums = [signum for signum in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
-               if signal.getsignal(signum) != signal.SIG_IGN]
-
-    def stop(signum, frame):
-        for each in signums:
-            signal.signal(each, lambda signum, frame: None)
-        raise _Stopped(signum)
-
+    """A thread pool and its _Runs. A signal, Ctrl-C included, or an
+    exception in the block starts no further run and stops those under way:
+    each costs money."""
     runs = _Runs()
-    previous = {signum: signal.signal(signum, stop) for signum in signums}
+    # One that is ignored stays so: nohup, or a job in the background.
+    previous = {signum: signal.signal(signum, runs.on_signal)
+                for signum in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
+                if signal.getsignal(signum) != signal.SIG_IGN}
     try:
         with ThreadPoolExecutor(max_workers=workers) as executor:
             try:
                 yield executor, runs
+                runs.check()
             except BaseException:
-                executor.shutdown(wait=False, cancel_futures=True)
                 runs.stop()
+                executor.shutdown(wait=False, cancel_futures=True)
                 raise
     finally:
         for signum, handler in previous.items():
@@ -632,6 +646,7 @@ def run_eval(cases, descriptions, workers, runs_per_query, timeout,
         errors_by_case = {}
         done = 0
         for future in as_completed(future_to_case):
+            runs.check()  # a stopped run ends too, so this is reached
             case_id = future_to_case[future]
             counts = fired_by_case.setdefault(case_id, Counter())
             errors_by_case.setdefault(case_id, 0)
