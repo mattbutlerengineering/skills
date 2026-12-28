@@ -51,6 +51,9 @@ _RUN_FAILURES = (OSError, ValueError, KeyError, TypeError, subprocess.Subprocess
                  http.client.HTTPException)
 
 
+_STOP_SIGNALS = (signal.SIGTERM, signal.SIGHUP)
+
+
 class _Signalled(BaseException):
     """SIGTERM or SIGHUP, raised so that every `finally` still runs."""
 
@@ -132,22 +135,35 @@ def _environment(home):
             "OPENCODE_DISABLE_AUTOUPDATE": "1"}
 
 
-def _kill_group(child):
-    with contextlib.suppress(OSError):
-        os.killpg(child.pid, signal.SIGKILL)
-    child.wait()
+@contextlib.contextmanager
+def _started(argv, **options):
+    """A child in its own process group, which is killed however the block
+    ends. It can run before Popen returns, so a signal that comes in between
+    waits until there is a child to kill, or the start has failed."""
+    child, waiting, handlers = None, [], {}
+    try:
+        try:
+            for signum in (*_STOP_SIGNALS, signal.SIGINT):
+                handlers[signum] = signal.signal(signum, lambda signum, frame: waiting.append(signum))
+            child = subprocess.Popen(argv, stdin=subprocess.DEVNULL, start_new_session=True, **options)
+        finally:
+            while handlers:
+                signal.signal(*handlers.popitem())
+            for signum in waiting:
+                signal.raise_signal(signum)
+        yield child
+    finally:
+        if child is not None:
+            with contextlib.suppress(OSError):
+                os.killpg(child.pid, signal.SIGKILL)
+            with child:  # waits, and closes its pipes
+                pass
 
 
 def _run(argv, cwd, env):
-    """One command in its own process group, which is killed however it ends."""
-    child = subprocess.Popen(argv, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                             stderr=subprocess.PIPE, encoding="utf-8", errors="replace",
-                             start_new_session=True)
-    with child:
-        try:
-            out, err = child.communicate(timeout=TIMEOUT)
-        finally:
-            _kill_group(child)
+    with _started(argv, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                  encoding="utf-8", errors="replace") as child:
+        out, err = child.communicate(timeout=TIMEOUT)
     return subprocess.CompletedProcess(argv, child.returncode, out, err)
 
 
@@ -156,12 +172,10 @@ def _opencode_server(binary, cwd, env):
     """A private `opencode serve` on a loopback port; yields api(path, body=None)."""
     password = secrets.token_hex(16)
     log = Path(env["HOME"]) / "opencode-serve.log"
-    with log.open("w", encoding="utf-8") as sink:
-        server = subprocess.Popen(
+    with log.open("w", encoding="utf-8") as sink, _started(
             [binary, "serve", "--hostname", "127.0.0.1", "--port", "0"], cwd=cwd,
-            env={**env, "OPENCODE_SERVER_PASSWORD": password}, stdin=subprocess.DEVNULL,
-            stdout=sink, stderr=subprocess.STDOUT, start_new_session=True)
-    try:
+            env={**env, "OPENCODE_SERVER_PASSWORD": password},
+            stdout=sink, stderr=subprocess.STDOUT) as server:
         url = None
         for _ in range(AGENT_WAIT_ATTEMPTS):
             found = re.search(r"http://127\.0\.0\.1:\d+", log.read_text(encoding="utf-8", errors="replace"))
@@ -184,8 +198,6 @@ def _opencode_server(binary, cwd, env):
                 return json.loads(response.read().decode("utf-8"))
 
         yield api
-    finally:
-        _kill_group(server)
 
 
 def _all_unverified(why):
@@ -389,14 +401,12 @@ def _remove_tree(root):
 @contextlib.contextmanager
 def _signals_raise():
     """Turn SIGTERM and SIGHUP into _Signalled; a repeat cannot cut cleanup short."""
-    signums = (signal.SIGTERM, signal.SIGHUP)
-
     def stop(signum, frame):
-        for each in signums:
+        for each in _STOP_SIGNALS:
             signal.signal(each, signal.SIG_IGN)
         raise _Signalled(signum)
 
-    previous = {signum: signal.signal(signum, stop) for signum in signums}
+    previous = {signum: signal.signal(signum, stop) for signum in _STOP_SIGNALS}
     try:
         yield
     finally:
