@@ -53,14 +53,18 @@ _DECISION_LINE = re.compile(r"^\s*[-*+]\s+\**Decision:?\**:?\s*(.*)$", re.IGNORE
 _SIGNAL_STRENGTH = re.compile(r"\bSignal strength:\s*(strong|moderate|weak|unobserved)\b", re.IGNORECASE)
 _DOOR_LINE = re.compile(r"\bDoor:\s*(one-way|two-way)\b", re.IGNORECASE)
 # Where a line sets stop-after: at its start, behind any list, heading or quote
-# marker and emphasis; after a `;`, `,` or `.`; or as the first cell of a table.
+# marker and emphasis; after punctuation; or as the first cell of a table.
 _STOP_AFTER = re.compile(
     r"(?:^\s*(?:(?:[-*+>\u2022]|\d+[.)]|#{1,6}|\[[ xX]\])\s+)*[*_`]*stop[-_ ]after[*_`]*\s*:"
-    r"|[;,.]\s+[*_`]*stop[-_]after[*_`]*\s*:"
+    r"|(?P<inline>[;,.:(\u2013\u2014][*_]{0,3}\s{0,4})[*_`]{0,4}stop[-_]after[*_`]*\s*:"
     r"|^\s*\|\s*[*_`]*stop[-_ ]after[*_`:]*\s*\|)", re.IGNORECASE)
-# "`stop-after:` is unset." names the setting; it does not set it.
+# "`stop-after:` is unset.", "`operate:`, `stop-after:`, and ..." and
+# "a `stop-after: <stage>` line" name the setting; they do not set it.
 _STOP_AFTER_MENTION = re.compile(
-    r"`[*_]*\s+(?:is|was|isn't|are|has|had|may|can|must|should|lines?|settings?)\b", re.IGNORECASE)
+    r"`[*_]*(?:[,.;)]|\s+(?:[(\u2013\u2014]"
+    r"|(?:is|was|isn't|are|has|had|may|can|must|should|lines?|settings?|handling)\b))"
+    r"|\s*<[^<>`]*>`",
+    re.IGNORECASE)
 _OPERATE_LINE = re.compile(r"^\s*operate:\s*(.*)$", re.MULTILINE | re.IGNORECASE)
 _BACKLOG_HEADER = (
     "Seed inbox — advisory only, never orientation state; grammar and read"
@@ -809,8 +813,10 @@ def _stop_after_stages(text):
             rest = line[match.end():match.end() + 200]
             if _STOP_AFTER_MENTION.match(rest):
                 continue
-            words = re.split(r"[\s|\u2013\u2014]+", rest.strip("*_`| "))
-            yield "" if words[0].startswith("#") else words[0].strip("*_`\"'.,;").lower()
+            word = re.split(r"[\s|\u2013\u2014]", rest.strip("*_`| \t"))[0]
+            stage = "" if word.startswith("#") else word.strip("*_`\"'.,;)").lower()
+            if stage or not match["inline"]:
+                yield stage
 
 
 def _check_autorun_brief(path, rel, fm, text, problems):

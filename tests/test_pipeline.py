@@ -167,6 +167,7 @@ class TestStopAfter(unittest.TestCase):
              "stop_after: **{}**", "stop-after : {}", "- [ ] stop-after: {}", "### stop-after: {}",
              "\u2022 stop-after: {}", "`stop-after:` {} then stop", "- **`stop-after:`** {} then stop for review",
              "`stop-after:` {} as the human gate", "stop-after: {}\u2014gate", "Release: no; stop-after: {}",
+             "stop-after:\t{}", "Release: no (stop-after: {})", "- **Gate:** stop-after: {}", "Gate \u2014 `stop-after: {}`",
              "Skip Operate, `stop-after: {}`", "| stop-after | {} |", "| `stop-after:` | **{}** | why |")
 
     def problems(self, text, kind="features"):
@@ -184,6 +185,13 @@ class TestStopAfter(unittest.TestCase):
                 self.assertEqual(len(found), 1)
                 self.assertIn("stop-after: 'verfy' is not on this run's ladder (idea, prd,", found[0])
                 self.assertEqual(len(self.problems(form.format("prd"), "fixes")), 1)
+
+    def test_an_unfilled_line_and_a_long_line(self):
+        self.assertEqual(len(self.problems("stop-after: <stage>\n")), 1)
+        started = time.monotonic()
+        for text in ("; stop-after:" * 20_000, "(" + "*" * 200_000, "," + " " * 200_000, ": " * 100_000):
+            self.problems(text)
+        self.assertLess(time.monotonic() - started, 10)
 
     def test_frontmatter_is_read_the_same_way(self):
         self.assertEqual(self.problems("---\nstop-after: Verify\n---\n"), [])
@@ -204,7 +212,12 @@ class TestStopAfter(unittest.TestCase):
         for text in ("`stop-after:` is unset.", "The `stop-after: x` line is not used.",
                      "```\nstop-after: x\n```", "<!--\nstop-after: x\n-->", "We stop after lunch: x",
                      "Its `stop-after:` line is absent.", "- `stop-after:` was not given.",
-                     "`stop-after:` lines are not used", "| setting | stop-after |"):
+                     "`stop-after:` lines are not used", "| setting | stop-after |",
+                     "It reads `operate:`, `stop-after:`, and the rest.", "- Out: `operate:`, `stop-after:`.",
+                     "`stop-after:`, so a docs-only", "Settings (`operate:`, `stop-after:`) stay.",
+                     "`stop-after: <stage>` line in the brief", "`stop-after:` (row 0159), and more",
+                     "`stop-after:` \u2014 size:S, blocked by: \u2014",
+                     "It reads `operate:`, `stop-after:`\nand the rest.", "- `stop-after:` handling is unchanged"):
             with self.subTest(text=text):
                 self.assertEqual(self.problems(text + "\n"), [])
 
