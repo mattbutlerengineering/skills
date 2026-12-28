@@ -1,6 +1,8 @@
 """Unit tests for tools/queue_helper.py."""
 import contextlib
 import json
+import os
+import subprocess
 import sys
 import tempfile
 import time
@@ -632,6 +634,52 @@ class TestQueueHelper(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertIn("queue-helper: usage:", out)
 
+
+class TestPipedInput(unittest.TestCase):
+    """gh and git write UTF-8, whatever encoding Python would read a pipe in."""
+
+    def run_piped(self, data, *argv, encoding="cp1252:surrogateescape"):
+        env = {**os.environ, "PYTHONUTF8": "0", "PYTHONIOENCODING": encoding}
+        done = subprocess.run([sys.executable, str(ROOT / "tools" / "queue_helper.py"), *argv],
+                              input=data, capture_output=True, env=env)
+        self.assertEqual(done.stderr, b"")
+        return done.returncode, done.stdout.decode(encoding.partition(":")[0])
+
+    def test_a_gate_path_that_is_not_ascii_holds_the_pr(self):
+        files = json.dumps([{"filename": "docs/\u6c7a\u5b9a/a.md", "status": "modified"}], ensure_ascii=False)
+        with tempfile.TemporaryDirectory() as tmp:
+            profile = Path(tmp) / "p.md"
+            profile.write_text('---\ngate_paths:\n  - "docs/\u6c7a\u5b9a/**"\n---\n', encoding="utf-8")
+            for encoding in ("cp1252:surrogateescape", "cp932:surrogateescape", "utf-8", "ascii"):
+                for bom in (b"", b"\xef\xbb\xbf"):
+                    with self.subTest(encoding, bom=bom):
+                        code, out = self.run_piped(bom + files.encode("utf-8"), "held-files", "--count", "1",
+                                                   "--profile", str(profile), encoding=encoding)
+                        self.assertEqual((code, out[:17]), (1, "gate-paths: human"))
+
+    def test_a_log_with_a_byte_that_is_not_utf8_is_classified(self):
+        log = b"caf\xe9\r\nFAILED tests/test_a.py::test_b - AssertionError\r\n"
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "log"
+            path.write_bytes(log)
+            for argv, data in (((), log), (("-",), log), ((str(path),), b"")):
+                with self.subTest(argv):
+                    code, out = self.run_piped(data, "classify-ci", *argv, encoding="utf-8")
+                    self.assertEqual((code, out.split(" \u2014 ")[0]), (0, "queue-helper: patch"))
+            self.assertEqual(self.run_piped(b"", "classify-ci", str(path) + "x"), (2, "queue-helper: no input\n"))
+            self.assertEqual(self.run_piped(b"", "classify-ci", tmp)[0], 2)
+
+    def test_other_input_that_is_not_utf8_is_a_problem(self):
+        for argv in (("parse-verdict",), ("batch-plan", "-"), ("held-files", "--count", "1")):
+            with self.subTest(argv):
+                code, out = self.run_piped(b"caf\xe9", *argv, encoding="utf-8")
+                self.assertEqual((code, out[:39]), (2, "queue-helper: cannot read stdin: 'utf-8'"[:39]))
+
+    def test_windows_line_ends_are_read_as_line_ends(self):
+        body = "reviewer-verdict: flag\n\n## Issues\n\n- The \u201cname\u201d is wrong\n- Slow\n"
+        plain = self.run_piped(body.encode("utf-8"), "parse-verdict")
+        self.assertIn("\\u201cname\\u201d", plain[1])
+        self.assertEqual(self.run_piped(body.replace("\n", "\r\n").encode("utf-8"), "parse-verdict"), plain)
 
 if __name__ == "__main__":
     unittest.main()
