@@ -127,7 +127,9 @@ def _canonical_profile_schema(skill_root):
 
 def _meant(name, known, likeness=0.88):
     """The one of KNOWN that NAME was meant as, else None."""
-    slug = re.sub(r"[\W_]+", "-", name.lower()).strip("-").removesuffix("-hook")
+    if len(name) > _LONG:
+        return None
+    slug = re.sub(r"[\W_]+", "-", name.partition("(")[0].lower()).strip("-").removesuffix("-hook")
     slugs = {one.replace("_", "-"): one for one in known}
     near = difflib.get_close_matches(slug, slugs, 1, likeness)
     return slugs[near[0]] if near else None
@@ -137,10 +139,12 @@ def _setting_problems(text, body, keys):
     """What is wrong with the settings of the profile TEXT, whose BODY is
     the lines after its frontmatter."""
     fields, problems = protocol.parse_frontmatter(text) or {}, []
-    for key in sorted(fields.keys() - keys.keys()):
+    # A comment or a list item that holds a colon is no key.
+    named = sorted(key for key in fields if key[:1].isalpha())
+    for key in (key for key in named if key not in keys):
         meant = _meant(key, keys)
         problems.append(f"unknown frontmatter key {key!r} (ignored{f'; write {meant!r}' if meant else ''})")
-    for key in protocol.repeated_keys(text):
+    for key in (key for key in protocol.repeated_keys(text) if key in named):
         problems.append(f"`{key}` is set more than once: keep one")
     for key, (default, values) in keys.items():
         value = fields.get(key)
@@ -155,17 +159,19 @@ def _setting_problems(text, body, keys):
             shown = f"{key}: {value}" if value else f"{key}:"
             problems.append(f"`{shown}` is not {wanted} (default {default} applies)")
     for _, line, fence in knowledge_plane.fenced(body):
-        if fence is None and protocol.HEADING.match(line):
-            break
-        key = line.split(":", 1)[0].strip() if fence is None and ":" in line else None
+        heading = protocol.HEADING.match(line) if fence is None else None
+        if heading and len(heading[1]) > 1:
+            break  # `# ...` may be a title, or a comment among the settings
+        key = line.split(":", 1)[0].rstrip() if fence is None and ":" in line else None
         if key in keys and key not in fields:
             problems.append(f"`{key}` is set outside the frontmatter, so it is ignored: the file must open"
                             " with `---` and the settings must end with `---`")
-    return sorted(fields), problems
+    return named, problems
 
 
 def _hook_sections(body):
-    """[(level, title, whether anything is under it)] for BODY's headings."""
+    """[(level, title, whether anything is under it, the `##` heading it is
+    under)] for BODY's headings."""
     found, holding = [], []  # HOLDING: the sections the next line is under
     for _, line, fence in knowledge_plane.fenced(body):
         if line is None:
@@ -173,11 +179,15 @@ def _hook_sections(body):
         heading = protocol.HEADING.match(line) if fence is None else None
         if heading:
             holding = [section for section in holding if section[0] < len(heading[1])]
-        if line.strip() and not line.lstrip().startswith("<!--"):
+        shown = line.strip()
+        if shown.startswith("<!--"):
+            shown = shown.rpartition("-->")[2] if "-->" in shown else ""
+        if shown:
             for section in holding:
                 section[2] = True
         if heading:
-            found.append([len(heading[1]), re.sub(r"\s+#+\s*$", "", heading[2]).strip(), False])
+            found.append([len(heading[1]), re.sub(r"(?<!\s)\s+#+\s*$", "", heading[2].rstrip()), False,
+                          next((title for level, title, *_ in holding if level == 2), None)])
             holding.append(found[-1])
     return found
 
@@ -198,15 +208,15 @@ def check_profile(profile_path, skill_root=None):
     body = protocol.drop_commented_lines(lines[0 if end is None else end + 1:])
     found_keys, problems = _setting_problems(text, body, keys)
     sections = _hook_sections(body)
-    found = list(dict.fromkeys(title for level, title, _ in sections if level == 2 and _SLUG.fullmatch(title)))
-    for level, title, _ in sections:
-        meant = None if level == 2 and title in hooks else _meant(title, hooks, 0.88 if level == 2 else 1)
+    found = list(dict.fromkeys(title for level, title, *_ in sections if level == 2 and _SLUG.fullmatch(title)))
+    for level, title, _, above in sections:
+        meant = None if (title if level == 2 else above) in hooks else _meant(title, hooks, 0.88 if level == 2 else 1)
         if meant and (level == 2 or meant not in found):
             problems.append(f"unknown hook section '{'#' * level} {title}' (ignored; write '## {meant}')")
         elif level == 2 and _SLUG.fullmatch(title) and title not in hooks:
             problems.append(f"unknown hook section '## {title}' (ignored)")
     for hook in (h for h in found if h in hooks):
-        filled = [has for level, title, has in sections if (level, title) == (2, hook)]
+        filled = [has for level, title, has, _ in sections if (level, title) == (2, hook)]
         if len(filled) > 1:
             problems.append(f"hook section '## {hook}' is written more than once: keep one")
         elif not filled[0]:

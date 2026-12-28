@@ -60,6 +60,7 @@ skill's Rules section.
   written twice, a hook with nothing under it, a setting outside the
   frontmatter, or a name close to a real one (`write ...`). The Owner
   meant something the run would not do, a hold or a human merge perhaps,
-  so the run merges nothing until it is corrected.
+  so the run merges nothing until it is corrected. The closing count
+  (`N problem(s)`) is not one of these.
 - **Neither:** nothing to report. A profile that names every row is
   current as of the skill version being read.

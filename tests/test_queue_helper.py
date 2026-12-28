@@ -49,7 +49,9 @@ class TestQueueHelper(unittest.TestCase):
     def test_check_profile_accepts_every_way_to_write_a_good_value(self):
         for text in ("merge: auto", "merge: off  # a human merges", 'merge: "auto"', "source: work-orders",
                      "max_workers: 5", "gate_paths: docs/**", "required_check: [a, b]",
-                     "hold_labels:\n  - needs-review\n  - merge: x"):
+                     "hold_labels:\n  - needs-review\n  - merge: x",
+                     "# max_workers: 5\n# merge: auto lands green PRs\nmerge: off", "# Note: a\n# Note: b",
+                     "priority:\n- goal:quality\n- goal:speed"):
             with self.subTest(text=text):
                 self.assertEqual(self.profile_problems(f"---\n{text}\n---\n"), [])
 
@@ -58,11 +60,14 @@ class TestQueueHelper(unittest.TestCase):
                " and the settings must end with `---`"
         for name, text in (("unclosed", "---\nhold_labels: [wip]\ngate_paths: [a]\n\n## verdict\nx\n"),
                            ("none", "hold_labels: [wip]\ngate_paths: [a]\n"),
-                           ("late", "\n---\nhold_labels: [wip]\ngate_paths: [a]\n---\n")):
+                           ("late", "\n---\nhold_labels: [wip]\ngate_paths: [a]\n---\n"),
+                           ("under a title", "# Queue profile\n\n---\nhold_labels: [wip]\ngate_paths: [a]\n---\n"),
+                           ("commented", "---\n# policy\nhold_labels: [wip]\n# paths\ngate_paths: [a]\n\n## verdict\nx\n")):
             with self.subTest(name):
                 self.assertEqual(self.profile_problems(text),
                                  [said.format("hold_labels"), said.format("gate_paths")])
         self.assertEqual(self.profile_problems("# Profile\n\n```\nmerge: auto\n```\n\n## verdict\nx\n"), [])
+        self.assertEqual(self.profile_problems("# Profile\n\nTo turn it on:\n\n    merge: auto\n"), [])
 
     def test_check_profile_reports_a_key_written_twice(self):
         self.assertEqual(self.profile_problems("---\nmerge: off\nmerge: auto\n---\n"),
@@ -70,7 +75,8 @@ class TestQueueHelper(unittest.TestCase):
 
     def test_check_profile_names_the_hook_a_heading_meant(self):
         for heading in ("## merge command", "## Merge-Command", "## `merge-command`", "## merge_command",
-                        "## merge-command:", "### merge-command", "## merge-command hook"):
+                        "## merge-command:", "### merge-command", "## merge-command hook",
+                        "## merge-command (required)"):
             with self.subTest(heading):
                 self.assertEqual(self.profile_problems(f"---\nmerge: off\n---\n{heading}\nx\n"),
                                  [f"unknown hook section '{heading}' (ignored; write '## merge-command')"])
@@ -78,9 +84,21 @@ class TestQueueHelper(unittest.TestCase):
 
     def test_check_profile_leaves_ordinary_headings_alone(self):
         text = "---\nmerge: off\n---\n# Queue profile\n## Why this profile\nx\n" \
-               "## worker ##\nx\n### Model\nx\n### Reviewer\nx\n## model\nx\n"
+               "## worker ##\nx\n### Model\nx\n### Reviewer\nx\n### Lock\nx\n"
         self.assertEqual(self.profile_problems(text), [])
         self.assertNotIn("worker", self.missing)
+
+    def test_check_profile_reads_hooks_grouped_under_one_heading(self):
+        self.assertEqual(self.profile_problems("---\nmerge: off\n---\n## Hooks\n### verdict\nx\n"),
+                         ["unknown hook section '### verdict' (ignored; write '## verdict')"])
+
+    def test_check_profile_is_quick_on_long_headings(self):
+        for name, text in (("spaces", "## a" + " " * 200000 + "b"), ("name", "## " + "a-" * 100000),
+                           ("hashes", "## " + "# " * 100000 + "x"), ("comments", "## verdict\n" + "<!--" * 50000)):
+            with self.subTest(name):
+                start = time.monotonic()
+                self.profile_problems(f"---\nmerge: off\n---\n{text}\n")
+                self.assertLess(time.monotonic() - start, 2)
 
     def test_check_profile_counts_only_a_hook_that_is_there(self):
         for name, body in (("comment", "<!--\n## verdict\nx\n-->\n"),
@@ -88,6 +106,7 @@ class TestQueueHelper(unittest.TestCase):
             with self.subTest(name):
                 self.assertEqual(self.profile_problems(f"---\nmerge: off\n---\n{body}"), [])
                 self.assertIn("verdict", self.missing)
+        self.assertEqual(self.profile_problems("---\nmerge: off\n---\n## verdict\n<!-- how --> python3 x\n"), [])
         self.assertEqual(self.profile_problems("---\nmerge: off\n---\n## verdict\n\n## lock\nx\n"),
                          ["hook section '## verdict' is empty"])
         self.assertEqual(self.profile_problems("---\nmerge: off\n---\n## verdict\nx\n## verdict\ny\n"),
