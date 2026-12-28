@@ -63,7 +63,8 @@ _SKIP_LINES = {
     r"|(?<![.\w])f(?:it|describe|context)(?:\(\s*['\"`]|\.each[(<`])",
     "java|kts?|groovy|scala": rf"^\s*@(?:Disabled|Ignore)\b|^\s*@Test\([^)]{{0,300}}\benabled\s*=\s*false\b|{_BDD_SKIP}",
     "cs|fs|vb": r"^\s*\[<?\w{1,40}\(.{0,300}?\bSkip\s*=\s*(?:$|(?!\d|false\b|null\b)[^\s=])|^\s*\[(?:\w{1,40},\s?){0,3}Ignore[(\]]",
-    "php": r"\bmarkTest(?:Skipped|Incomplete)\(|^\s*\}\)->(?:skip\((?!\s*\d)|only\(\))|\bx(?:it|describe|context)\(",
+    "php": r"\bmarkTest(?:Skipped|Incomplete)\(|^\s*\}\)->(?:skip\((?!\s*\d)|only\(\))|\bx(?:it|describe|context)\("
+    r"|(?<![\w>:$])f(?:it|describe|context)\(\s*['\"]",
     "swift|mm?": rf"\bXCTSkip\(|^\s*@Test\([^)]{{0,300}}\.disabled\(|{_BDD_SKIP}",
     "exs?": r"^\s*@(?:module|describe)?tag\s+(?::skip\b|skip:(?!\s*false))",
     "go": r"\bt\.Skip(?:f|Now)?\(",
@@ -74,9 +75,9 @@ _ANY_SKIP = re.compile("|".join(_SKIP_LINES.values()))
 # These are too short to look for elsewhere.
 _SKIP_LINES |= {
     "rb": r"^\s*(?:[xf](?:it|describe|context|specify|feature|scenario)[ (]+['\"A-Z:]|skip\s*$|(?:skip|pending)[ (]+['\"])"
-    r"|\bx(?:it|describe)\(",
+    r"|\bx(?:it|describe|context|specify)\(",
     "bats": r"^\s*skip(?:\s*$|\s+[^\s(])",
-    "feature": r"(?:^|\s)@(?i:ignore|disabled|skip)(?:\s|$)",
+    "feature": r"^\s*(?:@\S+\s+)*@(?i:ignore|disabled|skip)\b",
 }
 _SKIP_TEST = tuple((re.compile(rf"\.(?:{ext})$", re.I), re.compile(line)) for ext, line in _SKIP_LINES.items())
 _SECRET_PATTERNS = (
