@@ -45,8 +45,8 @@ reviewers).
        python3 <this skill's directory>/../../tools/review_preflight.py <base> HEAD --run-dir <run-dir>
        python3 <this skill's directory>/../../tools/pipeline.py criteria <run-dir>
 
-   A `stale-verification not checked` line is not a pass: it says why
-   nothing could be compared. Record it in `review.md`.
+   A `not checked` or `not scanned` line is not a pass: it says why
+   something could not be read or compared. Record it in `review.md`.
 
 4. **Review in seven passes:**
    - **Spec conformance** — grade the diff directly against `prd.md`'s
