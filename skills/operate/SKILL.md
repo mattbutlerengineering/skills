@@ -114,15 +114,15 @@ they soon hold most of the markdown under `docs/` (#2058).
   and seeds. Name the commit the compaction starts from, so
   `git show <sha>:<path>` restores any deleted artifact.
 - **Keep the files that resolve typed ids.** Keep `prd.md` when its
-  frontmatter declares an `id:`, because gate detector C resolves a
-  `PRD-####` citation only against `prd.md` frontmatter. Keep
-  `breakdown.md` when a row carries a work-order id, because detector
-  C resolves a `WO-####` citation only against breakdown rows, and the
-  reconcile sweep judges each `wo:*` issue against its row. `retro.md`
+  frontmatter declares an `id:`, because `trace.py` and a reader
+  resolve a `PRD-####` citation only against `prd.md` frontmatter. Keep
+  `breakdown.md` when a row carries a work-order id, because a
+  `WO-####` citation resolves only against breakdown rows. `retro.md`
   declares no typed id, so it goes with the rest.
 - **Repoint links before deleting.** Search the repo outside the run
-  for links and path citations into the run directory (detector I
-  fails a knowledge-plane link to a missing path). Point each one at
+  for links and path citations into the run directory, since each one
+  dangles once its file is gone. `compact-plan` lists the Markdown links;
+  a path in plain text or code you find by searching. Point each one at
   `summary.md`, or keep the file it names.
 - **Detach a readable design** whose `source:` names the run's
   `architecture.md`: replace `source` and `source-sha256` with `origin:`,
@@ -135,7 +135,7 @@ they soon hold most of the markdown under `docs/` (#2058).
 
 A run directory holding `summary.md` and no `retro.md` is complete
 (the protocol's "Artifacts are the state"). Orientation never reads it
-as a fresh run: `next`, `board.py` and the dashboard leave it out, and
+as a fresh run: `next` and `board.py` leave it out, and
 `assembly_line.py` places it under Completed only while it keeps
 `prd.md` or `breakdown.md`, since a directory holding no stage
 artifact is no run to it. These tools still read a compacted run:

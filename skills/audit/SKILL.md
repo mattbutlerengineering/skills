@@ -218,7 +218,7 @@ lead regardless of tool source; never install or mutate the tree.
   step-6 dedupe read.
 - Never fabricate evidence. A finding with no reproduction is a suspicion;
   a suspicion presented as a finding is the report's own defect, and it is
-  the same rule that governs `evals/results/` and the cost ledger.
+  the same rule that governs a recorded eval result.
 - Never reproduce a secret value. Location and credential type only, and
   the fix always includes rotation.
 - Findings are scoped to the root and commit named in step 1. If the tree

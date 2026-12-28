@@ -74,8 +74,8 @@ pre-pass, deliberately **not** a gate:
   in 60 days (`sunset_flags`, ADR-0135's sunset rule).
   An Owner touch is an Owner-login commit, review or comment; an agent
   that comments as the Owner's account counts as a touch. It is a
-  measurement, never a gate; the weekly `cost-report.yml` run also
-  comments it on the report issue and commits the row (#2347).
+  measurement, never a gate. No workflow runs it since ADR-0145, so a new
+  row lands only when someone runs it with `--append` and commits it.
   `python3 tools/factory.py goal-metrics` is the same tool.
 - `python3 tools/decompose_lessons.py` — the Decompose lessons ledger (ADR-0113):
   contrast pairs of a hit run and a clean run, from the three outcome

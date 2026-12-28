@@ -92,8 +92,8 @@ skip Phase 2.
   45-minute check-in becomes stopping the worker at the bound (the
   Wall-clock bound below).
 
-Under `source: work-orders`, a worker with no usage gets no
-`budget_guard.py record` row, and the run report names each unrecorded
+Under `source: work-orders`, a worker with no usage gets no row from
+the consumer repo's `budget_guard.py record`, and the run report names each unrecorded
 order, because the ledger then reads low. Under `source: work-orders`,
 a harness without worktree isolation follows the Cloud fallback in
 [references/work-orders.md](work-orders.md#cloud-fallback), not the

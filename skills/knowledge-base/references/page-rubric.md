@@ -51,8 +51,8 @@ max-age: 30d
 ```
 
 - `summary` — the only owner of the page's index line, one sentence of
-  at most 200 bytes (`kb.py lint` checks the cap). "Detector C scans
-  run artifacts for WO tokens" beats "Notes about detector C". On a
+  at most 200 bytes (`kb.py lint` checks the cap). "`tsc` skips
+  `scripts/`, so a type error there reaches CI" beats "Notes about `tsc`". On a
   gotcha page the summary leads with the symptom an agent meets when
   the gotcha bites (the error text, or the wrong result), then the
   cause and the fix, still inside the same 200 bytes. Lint does not
