@@ -1581,7 +1581,19 @@ class TestReviewPreflight(cli_contract.ReportContract,
                 ("a.ts", " * p.catch(() => {})\n// p.catch(() => {})\np.catch(async $e => {})\n", (promise, "p.catch(async $e => {})")),
                 ("a.ts", "p.catch((): void => {});\n", (promise, "p.catch((): void => {});")),
                 ("a.js", "p.catch(function () {}.bind(this));\n", (promise, "p.catch(function () {}.bind(this));")),
-                ("a.cc", "#define TRY(x) try { x; } catch (...) {}\n", (block, "#define TRY(x) try { x; } catch (...) {}")))
+                ("a.cc", "#define TRY(x) try { x; } catch (...) {}\n", (block, "#define TRY(x) try { x; } catch (...) {}")),
+                ("a.cc", "#  define TRY(x) try { x; } catch (...) {}\n", (block, "#  define TRY(x) try { x; } catch (...) {}")),
+                ("a.php", "#[Pure] function f() { try { g(); } catch (E $e) {} }\n",
+                 (block, "#[Pure] function f() { try { g(); } catch (E $e) {} }")),
+                ("a.js", "/* istanbul ignore next */ try { f() } catch (e) {}\n", (block, "/* istanbul ignore next */ try { f() } catch (e) {}")),
+                ("a.js", "/** @license MIT */ !function(){try{a()}catch(e){}}()\n", (block, "/** @license MIT */ !function(){try{a()}catch(e){}}()")),
+                ("a.js", " * the end */ try { f() } catch (e) {}\n", (block, "* the end */ try { f() } catch (e) {}")),
+                ("a.js", " */ try { f() } catch (e) {}\n", (block, "*/ try { f() } catch (e) {}")),
+                ("a.js", "// try { f() } catch (e) {}\n * try { f() } catch (e) {}\n", None),
+                ("a.js", "p.catch(function $noop() {});\n", (promise, "p.catch(function $noop() {});")),
+                ("a.ts", "p.catch((e: Error): Promise<void> => {});\n", (promise, "p.catch((e: Error): Promise<void> => {});")),
+                ("a.ts", "p.catch((): Promise<{}> => load());\np.catch((e): {} => report(e));\n", None),
+                ("a.ts", "p.catch\n(e)\n{\n}\n", None))
         for (name, text, expected), found in zip(cases, self._silent([case[:2] for case in cases]), strict=True):
             with self.subTest(name=name, text=text):
                 self.assertEqual(found, [expected] if expected else [])

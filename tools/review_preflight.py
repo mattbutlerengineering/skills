@@ -156,12 +156,13 @@ _SILENT_BLOCKS = (
                 r"|\bsuppress\((?:Base)?Exception\)", re.M), "except: pass"),
     # `flow.catch { }` is Kotlin and Swift.
     (re.compile(rf"(?:(?<!\.)\bcatch\b{_GAP}(?:\([^()\n]{{0,300}}\){_GAP})?|\.catch{_GAP})\{{{_GAP}\}}"), "empty catch block"),
-    (re.compile(rf"\.catch\({_GAP}(?:async\b{_GAP})?(?:function\b[ \w]{{0,80}})?(?:\([^()\n]{{0,200}}\)|[\w$]{{1,80}})"
-                rf"(?::[^=\n]{{0,80}})?{_GAP}(?:=>{_GAP})?\{{{_GAP}\}}"), "empty promise catch"),
+    (re.compile(rf"\.catch\({_GAP}(?:async\b{_GAP})?(?:function\b[ \w$]{{0,80}})?(?:\([^()\n]{{0,200}}\)|[\w$]{{1,80}})"
+                rf"(?::[ \t]?(?:void|any|undefined|Promise<void>))?{_GAP}(?:=>{_GAP})?\{{{_GAP}\}}"), "empty promise catch"),
     (re.compile(rf"\brescue[ \t]+nil\b|^[ \t]*rescue(?:[ \t]+(?:StandardError|Exception))?(?:[ \t]*=>[ \t]*\w+)?[ \t]*\n{_GAP}(?:nil{_GAP})?end\b", re.M),
      "rescue of any error into nothing"),
 )
-_COMMENT_LINE = re.compile(r"\s*(?:#(?!\w)|//|/?\*+(?:[\s/]|$))")
+# Not `/* why */ f()`, `#  define` or `#[Pure] function f()`, which hold code.
+_COMMENT_LINE = re.compile(r"\s*(?://|#(?=\s)(?!\s*define\b)|\*\s(?!.*\*/))")
 
 
 def _shown(text):
