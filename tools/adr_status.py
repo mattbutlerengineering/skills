@@ -47,8 +47,8 @@ def _entry(root, record):
 
 def gather(root):
     """(model, problems). The problems are a root that is not a
-    directory and an ADR that cannot be read (knowledge_plane.read_adrs,
-    issue #855); everything else is a fact inside the model."""
+    directory, and an ADR or a docs/adr that cannot be read
+    (knowledge_plane.read_adrs, issue #855); everything else is a fact inside the model."""
     root = Path(root)
     if not root.is_dir():
         return None, [f"adr-status: {root} is not a directory"]

@@ -1388,14 +1388,15 @@ def assumptions(run_dir):
         if items:
             entries.append({"artifact": name, "assumptions": items})
     repo_root = _find_repo_root(rdir)
-    records, _ = kp.adr_records(repo_root)
+    records, unread = kp.adr_records(repo_root)
     prov_adrs = [
         {"id": f"ADR-{rec['number']}", "file": rec["path"].relative_to(repo_root).as_posix(),
          "title": rec["title"]}
         for rec in sorted(records, key=lambda r: int(r["number"]))
         if rec["standing"] == "provisional"
     ]
-    return {"run_dir": str(rdir), "assumptions": entries, "provisional_adrs": prov_adrs}, []
+    return {"run_dir": str(rdir), "assumptions": entries, "provisional_adrs": prov_adrs,
+            **({"unread_adrs": unread} if unread else {})}, []
 
 
 def compact_plan(run_dir, git=None):
@@ -1669,6 +1670,7 @@ def _run(argv):
             [print(f"  {a['artifact']}: {item}") for a in m["assumptions"] for item in a["assumptions"]]
             or print(f"{LABEL}: no assumptions logged"),
             [print(f"  provisional {p['id']}: {p['title']} ({p['file']})") for p in m["provisional_adrs"]],
+            [print(f"  note: {p}, so provisional ADRs may be missing here") for p in m.get("unread_adrs", [])],
         ))
         return 0
 

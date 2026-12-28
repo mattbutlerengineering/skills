@@ -464,6 +464,19 @@ class TestLockedFolder(Repo):
         self.assertIn(f"note: {self.denied(rel)}", lines)
         self.assertNotIn(f"note: {rel} is no longer in the tree", lines)
 
+    def test_decisions_and_meetings_that_cannot_be_read_are_noted(self):
+        write(self.root / "docs" / "meetings" / "2026-01-03-sync.md", "# Sync\n\nADR-0002\n")
+        write(self.root / "a.py", "# ADR-0002\n")
+        for rel in ("docs/adr", "docs/meetings"):
+            for key in ("feature:demo", "a.py", "add idea"):
+                code, lines = self.locked(rel, key)
+                self.assertEqual((code, lines.count(f"note: {self.denied(rel)}")), (0, 1), lines)
+
+    def test_a_decision_key_says_when_the_decisions_are_locked(self):
+        code, lines = self.locked("docs/adr", "ADR-0009")
+        self.assertEqual(code, 1)
+        self.assertEqual(lines[1:], [f"trace: {self.denied('docs/adr')}", "trace: 2 problem(s)"])
+
     def test_a_refusal_is_not_called_a_missing_git(self):
         with mock.patch.object(trace_view, "read_key", side_effect=PermissionError(13, "Permission denied", "/x")):
             code, out = self.trace("feature:demo")

@@ -561,6 +561,19 @@ def enter(folder):
         raise type(err)(err.errno, err.strerror, str(folder)) from None
 
 
+def refused(folder):
+    """The OSError that listing FOLDER or a look inside it meets, or None.
+    No such folder is no error. glob() yields nothing in either case."""
+    try:
+        enter(folder)
+        with os.scandir(folder):
+            return None
+    except (FileNotFoundError, NotADirectoryError):
+        return None
+    except OSError as err:
+        return err
+
+
 def run_dirs(root, unreadable=None):
     """Candidate run directories per the pipeline protocol.
 
@@ -906,8 +919,12 @@ def read_adrs(root):
     its lines, in that order — the one ADR read (issue #855), guarded by
     cli.read_file (ADR-0075). A file that cannot be read is left out
     and named in an unlabelled problem string, `cannot read
-    docs/adr/<name>: <err>`, which each caller labels."""
+    docs/adr/<name>: <err>`, which each caller labels. So is a docs/adr
+    that cannot be opened: an empty answer would say there are no ADRs."""
     root = Path(root)
+    err = refused(root / "docs" / "adr")
+    if err:
+        return [], [f"cannot read docs/adr: {err}"]
     files, problems = [], []
     for _, path in adr_paths(root):
         text, problem = read_file(path, path.relative_to(root).as_posix(),

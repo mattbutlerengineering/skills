@@ -20,7 +20,9 @@ sys.path.insert(0, str(ROOT / "tools"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import adr_status  # noqa: E402
+import cli_contract  # noqa: E402
 import git_repo  # noqa: E402
+import locked  # noqa: E402
 
 
 def write(path, text):
@@ -138,6 +140,32 @@ class TestMain(unittest.TestCase):
             code = adr_status.main(["/nonexistent/adr-status-root"])
         self.assertEqual(code, 1)
         self.assertIn("adr-status: 1 problem(s)", out.getvalue())
+
+
+class TestLockedFolder(unittest.TestCase):
+    """No list, no index check and no number from ADRs nobody can see: an
+    empty answer would read as a repo with no decisions."""
+
+    def test_a_locked_folder_is_a_problem_for_every_answer(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp) / "docs" / "adr"
+            folder.mkdir(parents=True)
+            (folder / "0007-x.md").write_text("# X\n\n- Status: accepted\n", encoding="utf-8")
+            for rel in ("docs/adr", "docs"):
+                for silent in (False, True):
+                    for argv in ([], ["--next-number"], ["--check-index"]):
+                        with self.subTest(rel, silent=silent, argv=argv):
+                            with locked.folder(Path(tmp) / rel, silent):
+                                code, out = cli_contract.capture(adr_status.main, [*argv, tmp])
+                            self.assertEqual((code, out), (1, (
+                                f"adr-status: cannot read docs/adr: [Errno 13] Permission denied: '{folder}'\n"
+                                "adr-status: 1 problem(s)\n")))
+
+    def test_a_repo_with_no_adr_folder_still_starts_at_one(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual(adr_status.next_number(tmp), ("0001", []))
+            (Path(tmp) / "docs").write_text("a file\n", encoding="utf-8")
+            self.assertEqual(adr_status.next_number(tmp), ("0001", []))
 
 
 class TestThisRepo(unittest.TestCase):
