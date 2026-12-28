@@ -475,7 +475,18 @@ class TestLockedFolder(Repo):
     def test_a_page_in_a_locked_folder_is_not_called_absent(self):
         for key in ("docs/kb/page.md", "docs/kb/none.md"):
             code, lines = self.locked("docs/kb", key)
-            self.assertEqual((code, lines), (1, [f"trace: {self.denied('docs/kb')}", "trace: 1 problem(s)"]))
+            self.assertEqual((code, lines), (1, [f"trace: {self.denied(key)}", "trace: 1 problem(s)"]))
+
+    def test_a_page_whose_folder_does_not_list_is_still_read(self):  # chmod 111
+        real = os.scandir
+
+        def scandir(path="."):
+            if str(path).endswith("kb"):
+                raise PermissionError(13, "Permission denied", str(path))
+            return real(path)
+        _, before = self.trace("docs/kb/page.md")
+        with mock.patch.object(os, "scandir", scandir):
+            self.assertEqual(self.trace("docs/kb/page.md"), (0, before))
 
     def test_a_decision_key_says_when_the_decisions_are_locked(self):
         code, lines = self.locked("docs/adr", "ADR-0009")

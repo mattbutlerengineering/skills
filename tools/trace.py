@@ -378,9 +378,12 @@ def resolve_issue(root, number, runs, state, run):
 
 def resolve_kb(root, key, runs):
     page = root / key
-    err = refused(page.parent)
-    if err:
-        return None, [f"cannot read {page.parent.relative_to(root).as_posix()}: {err}"]
+    try:
+        page.stat()  # from Python 3.14 is_file() says False when refused
+    except PermissionError as err:
+        return None, [f"cannot read {key}: {err}"]
+    except OSError:
+        pass
     if not page.is_file():
         return None, [f"{key} does not exist"]
     text, problem = read_file(page, key, str)
