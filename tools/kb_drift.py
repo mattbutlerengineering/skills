@@ -22,9 +22,9 @@ false, never a matter of style:
 - **tasks** — a make target or an npm, pnpm or yarn `run` script, in a
   span or a shell fence, that no Makefile or package.json in the repo
   defines. One elsewhere in the repo counts, since prose may say where to
-  run it. Not judged, since it may work: what follows a `cd` in the
-  paragraph, list or fence, a call with `-C`, `-f` or a long option, a target that
-  is a file, a yarn script with no `:` (perhaps an installed program), a
+  run it. Not judged, since it may work: what follows a `cd` up to
+  the next heading, a call with `-C`, `-f` or a long option, a target that
+  is a file, npm's own `env`, `start` and `restart`, a yarn script with no `:` (perhaps an installed program), a
   make call in a fence that names no language, and any task whose kind of
   file the repo lacks, cannot be read, or is written by CMake or automake.
 - **table drift** — a markdown table whose first header cell says
@@ -125,6 +125,7 @@ ROUTE_AFTER = re.compile(
 SPAN = re.compile(r"`([^`\n]+)`")
 COMMAND = re.compile(r"(?:^|\s)(?:python3?|node|bash|sh|zsh|bun|deno|"
                      r"ruby|tsx)\s+(\S+)")
+HEADING = re.compile(r" {0,3}#{1,6}(?:\s|$)")
 SLASH = re.compile(r"^/([a-z][a-z0-9_-]*)(?::([a-z][a-z0-9_-]*))?(?:\s|$)")
 IGNORE = re.compile(r"<!--\s*drift-ignore:\s*(.*?)\s*-->")
 TABLE_NAME = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
@@ -429,7 +430,7 @@ def _make_targets(files):
         if text is None:
             return None
         found, includes = md_claims.make_rules(text)
-        if any(not fnmatch.filter(names, Path(name).name) for name in includes):
+        if any("$" in name or not fnmatch.filter(names, Path(name).name) for name in includes):
             return None
         rules += found
     return rules
@@ -438,22 +439,21 @@ def _make_targets(files):
 def _task_problems(disk, rel, text, prose, ignored):
     """Each make target and package script the file runs, in a span of PROSE
     ({line number: line}) or a shell fence, that nothing in the repo defines."""
-    lines, blocks, start = text.splitlines(), {}, None
-    for number, line in prose.items():  # a paragraph or a list is a block
-        start = None if not line.strip() else start if number - 1 in prose and start else number
-        if start:
-            blocks.setdefault(start, []).extend((number, span) for span in SPAN.findall(line))
-    for number, kind, command, fence in md_claims.claims_in(text, unlabelled="sh"):
-        if kind == "command":
-            blocks.setdefault(fence, []).append((number, command))
-    problems = []
-    for start, block in sorted(blocks.items()):
-        labelled = start in prose or re.search(r"\w", lines[start - 1])
-        for at, program, name in md_claims.tasks([command for _, command in block]):
+    lines, problems = text.splitlines(), []
+    commands = [(number, span, True) for number, line in prose.items() for span in SPAN.findall(line)]
+    commands += [(number, command, re.search(r"\w", lines[fence - 1]))
+                 for number, kind, command, fence in md_claims.claims_in(text, unlabelled="sh") if kind == "command"]
+    commands.sort(key=lambda each: each[0])
+    # Steps may be apart, so a change of folder holds until the next heading.
+    headings = [number for number, line in prose.items() if HEADING.match(line)]
+    for start, end in zip([0, *headings], [*headings, len(lines) + 1]):
+        section = [each for each in commands if start <= each[0] < end]
+        for at, program, name in md_claims.tasks([command for _, command, _ in section]):
+            number, _, labelled = section[at]
             if name not in ignored and (labelled or program != "make") and not disk.defines(program, name):
                 what = (f"make target {name!r}, which no Makefile defines" if program == "make"
                         else f"{program} script {name!r}, which no package.json defines")
-                problems.append(f"{LABEL}: {rel}:{block[at][0]} runs {what}")
+                problems.append(f"{LABEL}: {rel}:{number} runs {what}")
     return problems
 
 

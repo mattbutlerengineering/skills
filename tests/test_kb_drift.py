@@ -465,18 +465,21 @@ class TestTasks(Tree):
                  "make -f Makefile.dev gone", "make --directory x gone", "pushd x; make gone", "cd build && cmake .. && make gone",
                  "cmake -B build` and `make gone", "./configure && make gone", "npm run gone -w=web", "npm run --prefix x gone")
         fences = ("cd /tmp/b\nmake gone", "git clone x /tmp/b\ncd <b>\nmake gone\nnpm run gone", "(cd ../api && make gone)")
-        steps = ["1. `cd ../api`\n2. `make gone`\n"]
+        steps = ["1. `cd ../api`\n2. `make gone`\n", "1. `cd ../api`\n\n2. `make gone`\n",
+                 "1. In api:\n\n   ```sh\n   cd ../api\n   ```\n\n2. Then:\n\n   ```sh\n   make gone\n   ```\n",
+                 "First `cd ../api`, then:\n\n```sh\nmake gone\n```\n", "`{ cd ../api; make gone; }`\n",
+                 "`for d in *; do (cd $d && make gone); done`\n", "`sudo cmake .`, `make gone`\n", "`phpize && make gone`\n"]
         for text in steps + [f"`{span}`\n" for span in spans] + [f"```sh\n{fence}\n```\n" for fence in fences]:
             with self.subTest(text):
                 self.file("CLAUDE.md", text)
                 self.assertEqual(self.drift(), [])
-        self.file("CLAUDE.md", "```sh\nmake gone\ncd x\nmake gone\n```\n\n`cd x`\n\n`make gone`\n")
-        self.assertEqual([p.split()[1] for p in self.drift()], ["CLAUDE.md:2", "CLAUDE.md:9"])
+        self.file("CLAUDE.md", "```sh\nmake gone\ncd x\nmake gone\n# no heading\n```\n\n`make gone`\n\n## Next\n\n`make gone`\n")
+        self.assertEqual([p.split()[1] for p in self.drift()], ["CLAUDE.md:2", "CLAUDE.md:12"])
 
     def test_a_word_that_may_be_no_task_is_not_judged(self):
         for span in ("make --jobs 4 check", "make -j 4 check", "make TARGET", "npm run SCRIPT", "npm run env", "npm run start", "make a/b",
                      "make main.o", "npm run build:", "npm run gone, npm run old", 'pnpm run "/^gone:/"', "npm run --loglevel silent gone",
-                     "make hello", "npm run gone/x"):
+                     "make hello", "npm run gone/x", "make test-PKG", "npm run --workspace a gone", "npm run gone --workspace a", "make V=1"):
             with self.subTest(span):
                 self.file("hello.c", "")
                 self.file("CLAUDE.md", f"`{span}`\n")
@@ -488,6 +491,36 @@ class TestTasks(Tree):
         self.assertEqual(len(self.drift()), 1)
         self.file("Makefile", ".DEFAULT:\n\techo $@\n")
         self.assertEqual(self.drift(), [])
+
+    def test_a_target_that_a_function_names_may_be_any(self):
+        self.file("CLAUDE.md", "`make build-api`\n")
+        for line in ("$(addprefix build-,$(S)):", "$(addprefix build-,$(S)): build-%:", "$(patsubst %,build-%,$(S)):",
+                     "$(S:%=build-%): build-%:", "${S:%=build-%}: build-%:", "build-$(firstword $(sort $(S))):", "$(shell (echo a)): b", "$(sort (a) $(S)): b",
+                     "$(foreach s,$(S),$(eval build-$(s): ;))", "$(foreach s,$(S),$(call one,$(s)))", ".PHONY: build-api"):
+            with self.subTest(line):
+                self.file("Makefile", line + "\n\techo\n")
+                self.assertEqual(self.drift(), [])
+        for line in ("X := $(call f,$(S))", "X = $(S:%=build-%)", "x: $(S:%=build-%)", "build-apix:", "\t$(call f,x)", "build-$(S)-x:"):
+            with self.subTest(line):
+                self.file("Makefile", line + "\n")
+                self.assertEqual(len(self.drift()), 1)
+
+    def test_a_makefile_that_cannot_be_told_ends_the_check(self):
+        self.file("CLAUDE.md", "`make gone`\n")
+        self.file("lib/common.mk", "a:\n")
+        self.file("Makefile", "include $(KIT)/common.mk\n")
+        self.assertEqual(self.drift(), [])
+        (self.root / "Makefile").write_bytes(b"caf\xe9:\n")
+        self.assertEqual(self.drift(), [])
+        self.file("Makefile", "\ufeffgone:\n")
+        self.assertEqual(self.drift(), [])
+
+    def test_the_plain_forms_are_judged(self):
+        self.file(".claude/worktrees/w/package.json", json.dumps({"scripts": {"gone": "x"}}))
+        for span in ("npm run-script gone", "npm run -s gone", "pnpm run gone -- --prefix x", "make -k -j8 gone", "A=1 make gone", "make check-all"):
+            with self.subTest(span):
+                self.file("CLAUDE.md", f"`{span}`\n")
+                self.assertEqual(len(self.drift()), 1)
 
     def test_a_definition_in_a_build_or_hidden_folder_counts(self):
         self.file("build/Makefile", "image:\n\techo\n")

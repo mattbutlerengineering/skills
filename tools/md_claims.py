@@ -68,11 +68,12 @@ INTERPRETER_VALUES = {"-r", "--require", "-W", "-X"}
 MAKE_VALUES = {"-I", "-o", "-W", "-l"}
 FD_PREFIX = re.compile(r"(?<!\S)\d+(?=[<>])")
 PACKAGE_RUNNERS = {"npm", "pnpm", "yarn"}
-# What `tasks` reads: a name that is no file, number or list; the make
+# What `tasks` reads: a name that is no file, number, list or placeholder; the make
 # options that take no word; and what ends the reader's folder as it was.
-TASK_NAME = re.compile(r"(?!\d+$)\w(?:[\w@+:-]*\w)?")
+TASK_NAME = re.compile(r"(?!\d+$|[A-Z]$|.*[A-Z]{2})\w(?:[\w@+:-]*\w)?")
 MAKE_SWITCH = re.compile(r"-[BeikLnqrRsStwd]*(?:j\d*)?")
-MOVES = re.compile(r"\b(?:cd|pushd|popd|cmake|meson|configure|autoreconf|autogen\.sh|qmake)\b")
+MOVES = re.compile(r"\b(?:cd|pushd|popd|cmake|meson|configure|autoreconf|autogen\.sh|qmake|extconf\.rb|phpize)\b",
+                   re.IGNORECASE)
 MAKEFILES = ("GNUmakefile", "makefile", "Makefile")
 OPEN, CLOSE = ["("], [")"]
 SEPARATORS = {"&&", "||", ";", "|", "&"}
@@ -100,7 +101,8 @@ SUBSTITUTION = re.compile(r"\$\(\([^()]*\)\)|\$\([^()]*\)|`[^`]*`")
 ELSEWHERE = re.compile(
     r"^(?:-w|-ws|-r|-F|-C|--(?:workspaces?|recursive|filter|dir|prefix|cwd"
     r"|if-present)(?:=.*)?)$")
-MAKE_VARIABLE = re.compile(r"\$(?:\([^)]*\)|\{[^}]*\}|.)")
+MAKE_VARIABLE = re.compile(r"\$(?:\([^()]*\)|\{[^{}]*\}|[^({])")
+MAKE_CALL = re.compile(r"^ *\$[({](?:eval|foreach|call|if|shell)\b")
 MAKE_INCLUDE = re.compile(r"^\s*[-s]?include\s+([^#]+)")
 MAKE_RULE = re.compile(r"^ *([^\s:=#][^:=#]*?)\s*::?(?!=)")
 
@@ -382,28 +384,25 @@ def _tokens(line):
 def tasks(lines):
     """[(index in LINES, program, name)]: each make target and package script
     that LINES, run in turn, name for sure and run in the reader's own
-    folder. What follows a change of folder, or a program that writes a
-    Makefile, is left out, and so is a call that names another folder or
-    file, or has an option that may take the next word."""
+    folder. A line that changes folder or runs a program that writes a
+    Makefile is left out with all that follow, and so is a call that names
+    another folder or file, or has an option that may take the next word."""
     found = []
     for at, line in enumerate(lines):
-        words = _tokens(line)
-        if not words and MOVES.search(line):
+        if MOVES.search(line):
             return found
-        for segment in _segments(words):
+        for segment in _segments(_tokens(line)):
             if segment in (OPEN, CLOSE):
                 continue
             program, args = segment[0], segment[1:]
-            if MOVES.fullmatch(program.rsplit("/", 1)[-1]):
-                return found
             names = []
             if program == "make" and all(not arg.startswith("-") or MAKE_SWITCH.fullmatch(arg) for arg in args):
-                names = [arg for arg in args if "=" not in arg]
+                names = args
             elif program in PACKAGE_RUNNERS and args[:1] in (["run"], ["run-script"]):
                 args = [arg for arg in _own(args[1:]) if arg not in ("-s", "--silent")]
                 if not any(ELSEWHERE.match(arg) or arg.startswith("-w") for arg in args):
                     names = args[:1]
-            found += [(at, program, name) for name in names if TASK_NAME.fullmatch(name) and not name.isupper()]
+            found += [(at, program, name) for name in names if TASK_NAME.fullmatch(name)]
     return found
 
 
@@ -638,17 +637,27 @@ def _make_rules(makefile, cwd, seen):
 
 def make_rules(text):
     """(a pattern for each target the Makefile TEXT defines, the files it
-    includes). `%` and a variable match anything; `.DEFAULT` takes any
-    target."""
+    includes). `%` and a variable or a function match anything, `.DEFAULT`
+    takes any target, and a line that is a function may define any."""
     rules, includes = [], []
-    for line in text.replace("\\\n", " ").replace("\\:", "\0").splitlines():
-        include, rule = MAKE_INCLUDE.match(line), MAKE_RULE.match(line)
+    text = text.removeprefix("\ufeff").replace("\\\n", " ").replace("\\:", "\0")
+    for line in text.splitlines():
+        include = MAKE_INCLUDE.match(line)
+        if MAKE_CALL.match(line):
+            rules.append(re.compile(".*"))
+        nested = not include and not line.startswith("\t") and "$" in line
+        while nested:  # innermost first, so no `:` or `)` of one is left
+            line, nested = MAKE_VARIABLE.subn("\0", line)
+        rule = MAKE_RULE.match(line)
         if include:
             includes += [name for name in include[1].split()
                          if not Path(name).name.startswith(".env")]
         elif rule:
-            for name in MAKE_VARIABLE.sub("\0", rule[1].removesuffix("&")).split():
-                rules.append(re.compile(".*" if name == ".DEFAULT" else
+            names = rule[1].removesuffix("&").split()
+            if names == [".PHONY"]:  # make takes one that has no rule
+                names = line.partition(":")[2].split()
+            for name in names:
+                rules.append(re.compile(".*" if name == ".DEFAULT" or "$" in name else
                                         re.sub("[%\0]", ".*", re.escape(name))))
     return rules, includes
 
