@@ -10,6 +10,7 @@ working-tree changes by default when head is HEAD (pass --committed-only
 for base...head only). Stdlib only, portable.
 """
 import json
+import os
 import re
 import sys
 from pathlib import Path
@@ -309,20 +310,46 @@ def _check_lean_markers(root, head, include_worktree, untracked, lean_lines, git
 
 
 def _check_stale_verification(root, run_dir, head, include_worktree, untracked, git):
-    if not run_dir:
-        return []
-    ver_path = Path(run_dir) / "verification.md"
-    if not ver_path.is_file():
-        return []
-    rel_ver = ver_path.resolve().relative_to(Path(root).resolve()).as_posix()
+    """(problems, why the check had nothing to read or None). RUN_DIR is
+    looked for from the working directory, then from ROOT."""
+    if run_dir is None:
+        return [], None
+    if not str(run_dir):
+        return [f"{LABEL}: --run-dir '' is not a folder"], None
+    top = Path(root).resolve()
+
+    def on_head(path):
+        """True when the revision under review holds PATH."""
+        return bool(path.is_relative_to(top) and git(
+            ["-C", str(root), "ls-tree", head, "--", path.relative_to(top).as_posix()]).stdout.strip())
+
     try:
-        log_out = git(["-C", str(root), "log", "--format=%H", "-n", "1", "--", rel_ver]).stdout.strip()
-        if not log_out:
-            return []
-        diff_args = [log_out] if include_worktree else [f"{log_out}..{head}"]
+        # A branch that is not checked out has its run in git only.
+        folders = [Path(os.path.realpath(path)) for path in (run_dir, top / run_dir)]
+        folders.sort(key=lambda path: not path.is_relative_to(top))
+        folder = next((path for path in folders if path.is_dir()), None) or next(
+            (path for path in folders if head != "HEAD" and not path.exists() and on_head(path)), None)
+        if folder is None:
+            return [f"{LABEL}: --run-dir {run_dir} is not a folder"], None
+        ver_path = (folder / "verification.md").resolve()
+        if not ver_path.is_relative_to(top):
+            return [f"{LABEL}: --run-dir {run_dir} is outside {root}"], None
+        rel_ver = ver_path.relative_to(top).as_posix()
+        committed = on_head(ver_path)
+        on_disk = head == "HEAD" and ver_path.is_file()
+        if not committed or (include_worktree and not on_disk):
+            missing = "is not committed yet" if on_disk else "does not exist"
+            return [], f"stale-verification not checked: {rel_ver} {missing}"
+        # rev-list, not log: the user's log settings do not reach it.
+        verified = git(["-C", str(root), "--literal-pathspecs", "rev-list", "-n", "1", head, "--", rel_ver]).stdout.strip()
+        diff_args = [verified] if include_worktree else [f"{verified}..{head}"]
         later = git(["-C", str(root), "diff", "--name-only", "-z", *diff_args]).stdout
-    except cli.CLI_FAILURES:
-        return []
+        # A shallow clone ends at a commit without parents, which seems to have
+        # added every file: the real commit may be older.
+        end = len(git(["-C", str(root), "rev-list", "--no-walk", "--parents", verified]).stdout.split()) == 1
+        cut_off = end and git(["-C", str(root), "rev-parse", "--is-shallow-repository"]).stdout.strip() == "true"
+    except cli.CLI_FAILURES as err:
+        return [f"{LABEL}: stale-verification check failed: {cli.detail(err)}"], None
     changed = [p for p in later.split("\0") if p]
     if include_worktree:
         changed.extend(untracked)
@@ -330,8 +357,10 @@ def _check_stale_verification(root, run_dir, head, include_worktree, untracked, 
     if code_changes:
         return [
             f"{LABEL}: stale-verification gap: {len(code_changes)} non-doc file(s) changed since {rel_ver} was last committed"
-        ]
-    return []
+        ], None
+    if cut_off:
+        return [], f"stale-verification not checked: this shallow clone may not reach the commit of {rel_ver}"
+    return [], None
 
 
 def run(base, head="HEAD", root=".", run_dir=None, committed_only=False, git=None):
@@ -349,7 +378,8 @@ def run(base, head="HEAD", root=".", run_dir=None, committed_only=False, git=Non
     standards = _load_standards(root, paths)
     problems = []
     problems.extend(_check_adr_rewrites(root, base, head, include_worktree, merge_base, git))
-    problems.extend(_check_stale_verification(root, run_dir, head, include_worktree, untracked, git))
+    stale, not_checked = _check_stale_verification(root, run_dir, head, include_worktree, untracked, git)
+    problems.extend(stale)
 
     if any(p.startswith("docs/spec/") for p in paths):
         for p in spec_lint.check_specs(root):
@@ -447,6 +477,7 @@ def run(base, head="HEAD", root=".", run_dir=None, committed_only=False, git=Non
         "standards": standards,
         "security_hazards": security_hazards,
         "silent_failures": silent_failures,
+        "not_checked": [not_checked] if not_checked else [],
         "problems": problems,
     }
     return model, problems, (1 if problems else 0)
@@ -522,6 +553,8 @@ def main(argv):
         print(f"{LABEL}: silent-failure leads ({len(model['silent_failures'])}):")
         for item in model["silent_failures"]:
             print(f"  {item['file']}: {item['kind']} — {item['snippet']}")
+    for line in model["not_checked"]:
+        print(f"{LABEL}: {line}")
     return cli.report(LABEL, problems)
 
 

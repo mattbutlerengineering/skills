@@ -1,4 +1,6 @@
 """Unit tests for tools/review_preflight.py."""
+import contextlib
+import io
 import json
 import subprocess
 import sys
@@ -185,6 +187,196 @@ class TestReviewPreflight(cli_contract.ReportContract,
                 ["main", "HEAD", "--root", str(root), "--run-dir", str(run_dir), "--committed-only", "--json"],
             )
             self.assertEqual(code, 0, out)
+
+    def verified(self):
+        """A repo whose run was verified, then its code changed."""
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name).resolve() / "repo"
+        init_repo(root)
+        write(root / "src/app.py", "def run(): return 1\n")
+        write(root / "docs/features/demo/verification.md", "# Verified\n")
+        git(root, "add", ".")
+        git(root, "commit", "-m", "verified")
+        write(root / "src/app.py", "def run(): return 2\n")
+        return root
+
+    def preflight(self, where, *argv):
+        with contextlib.chdir(where), contextlib.redirect_stderr(io.StringIO()):
+            return cli_contract.capture(rp.main, ["main", *argv])
+
+    def test_a_run_is_found_from_a_subfolder_too(self):
+        root = self.verified()
+        for where, name in ((".", "docs/features/demo"), ("src", "docs/features/demo"), ("src", "../docs/features/demo"),
+                            ("docs/features/demo", ".")):
+            with self.subTest(where=where, name=name):
+                code, out = self.preflight(root / where, "HEAD", "--run-dir", name)
+                self.assertEqual(code, 1)
+                self.assertIn("stale-verification gap: 1 non-doc file(s) changed since docs/features/demo/verification.md", out)
+
+    def test_a_run_folder_that_cannot_be_used_is_a_problem(self):
+        root = self.verified()
+        write(root.parent / "other/verification.md", "x\n")
+        for name, why in (("docs/features/dmeo", "is not a folder"), ("docs/features/demo/verification.md", "is not a folder"),
+                          ("../other", "is outside")):
+            with self.subTest(name):
+                code, out = self.preflight(root, "HEAD", "--run-dir", name)
+                self.assertEqual(code, 1)
+                self.assertIn(f"review-preflight: --run-dir {name} {why}", out)
+                self.assertIn("review-preflight: 1 problem(s)", out)
+
+    def test_a_check_that_had_nothing_to_read_says_so(self):
+        root = self.verified()
+        (root / "docs/features/new").mkdir()
+        said = "review-preflight: stale-verification not checked: docs/features/new/verification.md "
+        code, out = self.preflight(root, "HEAD", "--run-dir", "docs/features/new")
+        self.assertEqual((code, f"{said}does not exist\n" in out), (0, True), out)
+        write(root / "docs/features/new/verification.md", "x\n")
+        code, out = self.preflight(root, "HEAD", "--run-dir", "docs/features/new")
+        self.assertEqual((code, f"{said}is not committed yet\n" in out), (0, True), out)
+        self.assertIn(f"{said}is not committed yet\n", self.preflight(
+            root, "HEAD", "--run-dir", "docs/features/new", "--committed-only")[1])
+        model = json.loads(self.preflight(root, "HEAD", "--run-dir", "docs/features/new", "--json")[1])
+        self.assertEqual(model["not_checked"], [f"{said}is not committed yet".partition(": ")[2]])
+        self.assertNotIn("not checked", self.preflight(root, "HEAD", "--run-dir", "docs/features/demo")[1])
+
+    def test_a_verification_is_dated_on_the_branch_under_review(self):
+        root = self.verified()
+        git(root, "commit", "-qam", "code")
+        git(root, "checkout", "-qb", "feat")
+        write(root / "docs/features/late/verification.md", "x\n")
+        git(root, "add", ".")
+        git(root, "commit", "-qm", "verify")
+        write(root / "src/app.py", "def run(): return 3\n")
+        git(root, "commit", "-qam", "code after it")
+        write(root / "docs/features/late/verification.md", "again\n")
+        git(root, "commit", "-qam", "verify again")
+        code, out = self.preflight(root, "feat~1", "--run-dir", "docs/features/late")
+        self.assertIn("stale-verification gap: 1 non-doc", out)
+
+    def test_a_run_on_a_branch_that_is_not_checked_out(self):
+        root = self.verified()
+        git(root, "checkout", "-q", "--", ".")
+        git(root, "checkout", "-qb", "feat")
+        write(root / "docs/features/late/verification.md", "x\n")
+        write(root / "docs/features/bare/idea.md", "x\n")
+        git(root, "add", ".")
+        git(root, "commit", "-qm", "verify")
+        write(root / "src/app.py", "def run(): return 3\n")
+        git(root, "commit", "-qam", "code after it")
+        git(root, "checkout", "-q", "main")
+        self.assertIn("gap: 1 non-doc", self.preflight(root, "feat", "--run-dir", "docs/features/late")[1])
+        code, out = self.preflight(root, "feat", "--run-dir", "docs/features/bare")
+        self.assertEqual((code, "docs/features/bare/verification.md does not exist" in out), (0, True), out)
+        self.assertIn("is not a folder", self.preflight(root, "feat", "--run-dir", "docs/features/none")[1])
+
+        # Through a symlinked repo path, and never from the disk of another branch.
+        (root.parent / "link").symlink_to(root)
+        self.assertIn("gap: 1 non-doc", self.preflight(
+            root, "feat", "--run-dir", str(root.parent / "link/docs/features/late"))[1])
+        self.assertIn("is not a folder", self.preflight(root, "HEAD", "--run-dir", "docs/features/late")[1])
+        # A file where the branch has a folder is not that run.
+        write(root / "docs/features/late", "x\n")
+        self.assertIn("is not a folder", self.preflight(root, "feat", "--run-dir", "docs/features/late")[1])
+        # A file on disk says nothing about the branch under review.
+        write(root / "docs/features/bare/verification.md", "x\n")
+        self.assertIn("does not exist", self.preflight(root, "feat", "--run-dir", "docs/features/bare")[1])
+
+    def test_a_run_deleted_from_disk_is_not_read_from_head(self):
+        root = self.verified()
+        git(root, "rm", "-rqf", "docs/features/demo")
+        self.assertIn("is not a folder", self.preflight(root, "HEAD", "--run-dir", "docs/features/demo")[1])
+        write(root / "docs/features/demo/idea.md", "x\n")
+        self.assertIn("verification.md does not exist", self.preflight(root, "HEAD", "--run-dir", "docs/features/demo")[1])
+
+    def test_an_empty_run_folder_is_a_problem(self):
+        code, out = self.preflight(self.verified(), "HEAD", "--run-dir", "")
+        self.assertEqual((code, "review-preflight: --run-dir '' is not a folder\n" in out), (1, True), out)
+
+    def test_symlinked_runs_and_files_are_dated_by_what_they_name(self):
+        root = self.verified()
+        (root / "docs/now").symlink_to(root / "docs/features/demo")
+        write(root / "docs/features/alias/idea.md", "x\n")
+        (root / "docs/features/alias/verification.md").symlink_to("../demo/verification.md")
+        git(root, "add", "docs")
+        git(root, "commit", "-qm", "links")
+        git(root, "commit", "-qam", "code")
+        for name in ("docs/now", "docs/features/alias"):
+            with self.subTest(name):
+                self.assertIn("since docs/features/demo/verification.md", self.preflight(root, "HEAD", "--run-dir", name)[1])
+
+    def test_the_run_of_the_root_that_was_given(self):
+        root = self.verified()
+        here = root.parent / "here"
+        write(here / "docs/features/demo/idea.md", "x\n")
+        self.assertIn("gap: 1 non-doc", self.preflight(
+            here, "HEAD", "--root", str(root), "--run-dir", "docs/features/demo")[1])
+
+    def test_a_run_name_is_not_a_pattern(self):
+        root = self.verified()
+        write(root / "docs/features/a[b]/verification.md", "x\n")
+        git(root, "add", ".")
+        git(root, "commit", "-qm", "verify")
+        write(root / "src/app.py", "def run(): return 3\n")
+        git(root, "commit", "-qam", "code")
+        write(root / "docs/features/ab/verification.md", "x\n")
+        git(root, "add", ".")
+        git(root, "commit", "-qm", "another run")
+        self.assertIn("gap: 1 non-doc", self.preflight(root, "HEAD", "--run-dir", "docs/features/a[b]")[1])
+
+    def test_a_shallow_clone_cannot_date_the_verification(self):
+        root = self.verified()
+        git(root, "commit", "-qam", "code")
+        shallow = root.parent / "shallow"
+        git_repo.clone(root.as_uri(), shallow, "--depth", "1")
+        code, out = self.preflight(shallow, "HEAD", "--run-dir", "docs/features/demo")
+        said = ("not checked: this shallow clone may not reach the commit of"
+                " docs/features/demo/verification.md")
+        self.assertEqual((code, said in out), (0, True), out)
+        # What did change after the point where it ends is still a gap.
+        write(shallow / "src/app.py", "def run(): return 4\n")
+        code, out = self.preflight(shallow, "HEAD", "--run-dir", "docs/features/demo")
+        self.assertEqual((code, "gap: 1 non-doc" in out, said in out), (1, True, False), out)
+        # The commit is within reach: the check stands.
+        write(root / "docs/features/demo/verification.md", "again\n")
+        git(root, "commit", "-qam", "verify again")
+        deeper = root.parent / "deeper"
+        git_repo.clone(root.as_uri(), deeper, "--depth", "2")
+        code, out = self.preflight(deeper, "HEAD", "--run-dir", "docs/features/demo")
+        self.assertEqual((code, "not checked" in out), (0, False), out)
+
+    def test_the_users_log_settings_do_not_matter(self):
+        root = self.verified()
+        git(root, "checkout", "-q", "--", ".")
+        seen = []
+        real = rp.cli.runner("git")
+
+        def run(args):
+            seen.append(args)
+            return real(args)
+        self.assertEqual(rp.run("main", root=root, run_dir=root / "docs/features/demo", git=run)[1], [])
+        self.assertFalse([args for args in seen if "log" in args or "show" in args])
+
+    def test_a_deleted_verification_does_not_exist(self):
+        root = self.verified()
+        git(root, "rm", "-q", "docs/features/demo/verification.md")
+        write(root / "docs/features/demo/idea.md", "x\n")
+        for flags in ((), ("--committed-only",)):
+            git(root, "add", ".")
+            git(root, "commit", "-qm", "gone", "--allow-empty")
+            code, out = self.preflight(root, "HEAD", "--run-dir", "docs/features/demo", *flags)
+            self.assertEqual((code, "verification.md does not exist" in out), (0, True), out)
+
+    def test_a_git_failure_is_never_a_clean_check(self):
+        root = self.verified()
+        real = rp.cli.runner("git")
+
+        def failing(args):
+            if "rev-list" in args:
+                raise subprocess.CalledProcessError(128, "git", stderr="fatal: bad object")
+            return real(args)
+        _, problems, code = rp.run("main", root=root, run_dir=root / "docs/features/demo", git=failing)
+        self.assertEqual((code, problems), (1, ["review-preflight: stale-verification check failed: fatal: bad object"]))
 
     def test_adr_decision_insertion_immediately_after_heading_and_uncommitted(self):
         with tempfile.TemporaryDirectory() as tmp:
