@@ -122,7 +122,7 @@ class TestRequirementEntries(unittest.TestCase):
         paths = (
             "accounts/tests.py", "src/parser/tests.rs", "test.js", "test-login.sh", "src/login-test.js", "src/login-spec.ts",
             "cypress/e2e/login.cy.ts", "src/login.cy.tsx", "e2e/login.ts", "src/login.e2e.ts", "src/app.e2e-spec.ts", "src/a.test-d.ts",
-            "src/LoginTest.php", "src/LoginTests.java", "src/APITest.java", "src/LoginIT.java", "src/LoginSpec.scala", "App.Tests/Login.cs",
+            "src/LoginTest.php", "src/LoginTests.java", "src/APITest.java", "src/LoginIT.java", "src/LoginIT.kt", "src/LoginTests.cs", "src/login_test/a.go", "src/load-test/a.py", "engines/a/spec/x.rb", "src/tests_login.cpp", "src/LoginSpec.scala", "App.Tests/Login.cs",
             "AppUITests/Login.swift", "Tests/Login.swift", "app/src/androidTest/java/Login.kt", "integration-tests/login.ts",
             "features/login.feature", "test_cases/login.bats", "t/basic.t", "spec/requests/login.rb", "__specs__/login.ts")
         for path in paths:
@@ -137,15 +137,18 @@ class TestRequirementEntries(unittest.TestCase):
 
     def test_a_file_whose_name_only_holds_the_word_is_no_test(self):
         for path in ("src/contest.py", "docs/latest.md", "src/testing.ts", "src/attest.go", "latest/a.py", "docs/spec/app/a.md",
-                     "specs/001/spec.md", "src/ApiSpec.json", "docs/api-spec.yaml", "src/UNIT.java", "src/features/login.ts", "src/spec.ts"):
+                     "specs/001/spec.md", "src/ApiSpec.json", "docs/api-spec.yaml", "docs/test-plan.md", "docs/load-test.md",
+                     ".github/workflows/test.yml", ".github/workflows/test-e2e.yml", "test-results.json", "tsconfig.e2e.json", "e2e/README.md",
+                     "tests.availability", "test.each", "my-test.com", "i18n.t", "flags.feature", "api/speed-test/run", "spec/fixtures/a.json", "src/UNIT.java", "src/features/login.ts", "src/spec.ts"):
             with self.subTest(path=path):
                 self.assertEqual(self.check(f"- REQ-001: a — `{path}`\n"), [
                     "spec-lint: docs/spec/app/c.md:13: requirement REQ-001 links no automated test path"])
 
     def test_a_long_path_is_read_in_no_time(self):
         start = time.monotonic()
-        for part in ("spec/", "a-", "aTest", "a/tests", "a."):
-            self.check(f"- REQ-001: a — `{part * 6000}!`\n")
+        for part in ("spec/", "a-", "aTest", "a/tests", "a.", "t/"):
+            for end in ("!", "!.py", "!.rb", "!.t"):
+                spec_lint._test_path(part * 20000 + end)
         self.assertLess(time.monotonic() - start, 1)
 
     def test_a_dangling_symlink_is_no_test(self):

@@ -32,17 +32,22 @@ REQ_LINE = re.compile(
 DEFINES = re.compile(r"[*_`]*\s*(?:\([^)]*\)\s*)?:")
 VALID_REQ_ID = re.compile(r"^REQ-(?:[A-Z][A-Z0-9]*-)*\d+$")
 CODE_OR_LINK = re.compile(r"`([^`\n]+)`|\[[^\]]*\]\(([^)\s]+)\)")
-# A test by its folder or its name, as the common runners find one. `spec`
-# is also what a document is called, so that word needs a code file.
 TEST_PATH = re.compile(
-    r"(?:^|/)(?:(?:[^/\s]+[-_.])?[Tt]ests?|[^/\s]*[A-Za-z0-9]Tests?|__(?:tests|specs)__|e2e)/[^/\s]+"
-    r"|^(?=.*\.rb$)(?:.*/)?spec/"
-    r"|\.(?:test|spec|cy|e2e|e2e-spec|e2e-test|test-d)\.[A-Za-z0-9]+$"
-    r"|(?:_(?:test|spec)|-test)\.[A-Za-z0-9]+$|-spec\.[cm]?[jt]sx?$"
-    r"|(?:^|/)tests?(?:[-_][^/\s]+)?\.[A-Za-z0-9]+$"
-    r"|[A-Za-z0-9](?:Tests?|Spec)\.(?:java|kts?|groovy|scala|swift|cs|fs|vb|php|hs|mm?|cpp|cc|dart|[jt]sx?)$"
+    r"(?:^|/)(?:tests?|__tests__)/[^/\s]+"
+    r"|(?:\.(?:test|spec)\.[A-Za-z0-9]+$)"
+    r"|(?:_(?:test|spec)\.[A-Za-z0-9]+$)"
+    r"|(?:^|/)test_[^/\s]+\.[A-Za-z0-9]+$"
+)
+# The names other runners go by. A test plan, a CI workflow or a report may
+# carry one too (`docs/test-plan.md`), so these need a code file.
+CODE = (r"(?=.*\.(?:py|rb|php|go|rs|java|kts?|groovy|scala|swift|cs|fs|vb|hs|mm?"
+        r"|c|cc|cpp|dart|exs?|lua|sh|[cm]?[jt]sx?)$)")
+CODE_TEST_PATH = re.compile(
+    rf"^{CODE}(?:.*/)?(?:(?:[^/\s]+[-_.])?[Tt]ests?|[^/\s]*[A-Za-z0-9]Tests?|__specs__|e2e)/"
+    rf"|^{CODE}(?:.*/)?tests?(?:[-_][^/\s]+)?\.\w+$"
+    rf"|^{CODE}.*(?:-test|-spec|\.cy|\.e2e|\.test-d|[A-Za-z0-9](?:Tests?|Spec))\.\w+$"
     r"|[a-z0-9]IT\.(?:java|kt|groovy|scala)$"
-    r"|\.(?:feature|bats|t)$"
+    r"|^(?=.*\.rb$)(?:.*/)?spec/|^(?=.*\.t$)(?:.*/)?t/|/[^/\s]*\.(?:feature|bats)$"
 )
 # What separates the words of a quoted command or a list of paths; a brace
 # list (`{web,api}`) is part of its word.
@@ -58,7 +63,8 @@ def _test_path(cited):
     is cut to its scheme and is none."""
     target = cited.split("#", 1)[0].split(":", 1)[0]
     if not target or target.startswith("/") \
-            or ".." in Path(target).parts or not TEST_PATH.search(target):
+            or ".." in Path(target).parts or not (
+                TEST_PATH.search(target) or CODE_TEST_PATH.search(target)):
         return None
     return target
 
