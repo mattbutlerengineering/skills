@@ -977,7 +977,21 @@ class TestOtherTemplatesStatus(unittest.TestCase):
         ("## Status\n\nSuperseded by [Use Y](https://x.org/45)\n", "Superseded by [Use Y](https://x.org/45)", OTHER),
         ("## Status\n\nSuperseded by [ADR-0004](0003-y.md)\n", "Superseded by [ADR-0004](0003-y.md)", OTHER),
         ("# X\n\n**Status:** Accepted\n**Superseded by:** ADR-0003\n", "Accepted Superseded by: ADR-0003", RETIRED),
+        ("# X\n\n**Status:** Accepted\n**Superseded by:** [Use Y](use-y.md)\n", "Accepted Superseded by: [Use Y](use-y.md)", OTHER),
+        ("# X\n\n**Status:** Accepted\n**Superseded by:** Use Y\n", "Accepted Superseded by: Use Y", OTHER),
+        ("# X\n\nSuperseded-by: ADR-0003\nStatus: Accepted\n", "Accepted Superseded-by: ADR-0003", RETIRED),
+        ("# X\n\n* Status: Accepted\n", "Accepted", ACTIVE), ("# X\n\n* Status: Accepted\n* Replaced by: 0003\n", "Accepted Replaced by: 0003", OTHER),
+        ("# X\n\n| Status | Accepted |\n|---|---|\n| Superseded by | ADR-0003 |\n", "Accepted Superseded by: ADR-0003", RETIRED),
+        ("# X\n\n| Status | Accepted |\n|---|---|\n| **Superseded by** | |\n", "Accepted", ACTIVE),
+        ("# X\n\n| Superseded by | Status |\n|---|---|\n| ADR-0003 | Accepted |\n", None, OTHER),
+        ("# X\n\n**Status:** Accepted\n**Supersedes:** ADR-0003\n", "Accepted", ACTIVE),
+        ("## Status\n\nSuperseded by [2 phase commit](https://x.org/a)\n", "Superseded by [2 phase commit](https://x.org/a)", OTHER),
+        ("## Status\n\nSuperseded by [0003 Use Y](https://x.org/a)\n", "Superseded by [0003 Use Y](https://x.org/a)", RETIRED),
         ("# X\n\n**Status:** Accepted\n**Superseded by:** none\n", "Accepted", ACTIVE),
+        ("# X\n\n**Status:** Accepted\n**Superseded by:** N/A\n", "Accepted", ACTIVE),
+        ("# X\n\n**Status:** Accepted\n**Superseded by:** -\n", "Accepted", ACTIVE),
+        ("# X\n\n**Status:** Accepted\n**Superseded by:** —\n", "Accepted", ACTIVE),
+        ("# X\n\n**Status:** Accepted\n**Superseded by:** _None yet_\n", "Accepted", ACTIVE),
         ("# X\n\nStatus: Accepted\nStatus: Deprecated\n", "Accepted Deprecated", OTHER),
         ("# X\n\n**Status:** **Accepted**\n", "**Accepted**", ACTIVE),
         # Not the ADR's own status.
@@ -994,7 +1008,7 @@ class TestOtherTemplatesStatus(unittest.TestCase):
                     self.assertEqual((record["status"], record["standing"], record["superseded_by"]), (status, standing, by))
                     self.assertEqual(knowledge_plane.standing(status), standing)
                     if status:
-                        self.assertIn(status.split()[0], text.splitlines()[record["lineno"] - 1])
+                        self.assertTrue(set(status.split()) & set(text.splitlines()[record["lineno"] - 1].replace("|", " ").split()))
 
     def test_the_head_is_the_state_alone(self):
         for text, head in (("Accepted on 2024-01-01", "accepted"), ("Superseded by [3. Y](0003-y.md)", "superseded by ADR-0003"),

@@ -734,8 +734,10 @@ def adr_paths(root):
 _ADR_REF = r"(?:\[[^\]\[\n]*\]\([^()\s]*\)|ADR[- ]?\d{1,6}\b)"
 _NOTE = r"(?:[\s,.;:]|on\b|\((?:on )?\d{4}-\d{2}-\d{2}\)|\d{4}-\d{2}-\d{2}\b)*"
 _OTHER_ACCEPTED = re.compile(rf"accepted{_NOTE}(?:(?:supersedes|amends|amended by)\s+{_ADR_REF}{_NOTE})?", re.IGNORECASE)
-_OTHER_RETIRED = re.compile(rf"(?:accepted{_NOTE})?super[sc]eded by:?\s+({_ADR_REF}){_NOTE}", re.IGNORECASE)
-_ADR_NAMED = re.compile(r"(?:ADR[- ]?)?(\d{1,6})\b(?!-\d\d-\d\d\b)", re.IGNORECASE)
+_OTHER_RETIRED = re.compile(rf"(?:accepted{_NOTE})?(?:super[sc]eded|replaced)[- ]by:?\s+({_ADR_REF}){_NOTE}", re.IGNORECASE)
+# `ADR-3`, `3. Title`, `0003 Title`, `0003-title`; not `2 phase commit` or a date.
+_ADR_NAMED = re.compile(
+    r"(?=ADR|0\d|\d+(?:[.:)-]|\s*$|\s+-))(?:ADR[- ]?)?(\d{1,6})\b(?!-\d\d-\d\d\b)", re.IGNORECASE)
 
 
 def _ref_number(ref):
@@ -807,7 +809,9 @@ _STATUS_HEADING = re.compile(r"[*_]*status[*_]*:?[*_]*(?:(?<=[:*_])\s*(\S.*))?",
 _STATUS_FIELD = re.compile(
     r"\s*(?:[-*+]\s+)?(?:[*_]{0,3}status[*_]{0,3}:[*_]{0,3}\s*(?P<text>(?=\S)(?=.*\w).*)|\|\s*[*_]*status[*_:]*\s*\|(?P<cell>[^|]*)\|.*)",
     re.IGNORECASE)
-_REPLACED_FIELD = re.compile(r"\s*(?:[-*+]\s+)?[*_]*(super[sc]eded by)[*_]*:[*_]*\s*(\S.*)", re.IGNORECASE)
+_REPLACED_FIELD = re.compile(
+    r"\s*(?:[-*+]\s+|\|\s*)?[*_]{0,3}((?:super[sc]eded|replaced)[- ]by)[*_]{0,3}\s*[:|][*_]{0,3}([^|]*)(?:\|.*)?", re.IGNORECASE)
+_NOT_REPLACED = re.compile(r"(?:none|no|nothing|n ?a|not applicable|tbd|status)?(?: yet)?")
 _STATUS_WORD = re.compile(
     r"accept|approv|activ|propos|draft|provision|reject|deprecat|super[sc]ed|replac|withdr|obsolet|retire|amend|implement",
     re.IGNORECASE)
@@ -818,12 +822,12 @@ def _template_status(lines, before):
     section, bare, bold or in a table, or from a Status section, whole;
     BEFORE is the number of lines above LINES. A bare lower-case `status:`
     is a frontmatter key out of place, no declaration (ADR-0118)."""
-    text, found, section, outer = [], 0, None, 6
+    text, by, found, section, outer = [], [], 0, None, 6
     for number, line in unfenced(drop_commented_lines(lines)):
         line = re.sub(r"<!--(?:(?!<!--).)*?-->", "", line).rstrip()
         heading = HEADING.match(line)
         if heading:
-            if section or text:
+            if section or text or by:
                 break
             level, title = len(heading[1]), _STATUS_HEADING.fullmatch(heading[2].rstrip("# \t"))
             if level > outer:
@@ -840,9 +844,10 @@ def _template_status(lines, before):
             if field and (field["text"] or _STATUS_WORD.search(field["cell"] or "")):
                 found = found or number
                 text.append(field["text"] or field["cell"].strip())
-            elif text and replaced and re.search(r"\d", replaced[2]):
-                text.append(f"{replaced[1]}: {replaced[2]}")
-    return (before + found, " ".join(text)) if text else (0, None)
+            elif replaced and not _NOT_REPLACED.fullmatch(re.sub(r"[\W_]+", " ", replaced[2]).strip().lower()):
+                found = found or number
+                by.append(f"{replaced[1]}: {replaced[2].strip()}")
+    return (before + found, " ".join(text + by)) if text or by else (0, None)
 
 
 def adr_record(path, lines):
