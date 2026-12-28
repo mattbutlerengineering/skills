@@ -121,9 +121,11 @@ they soon hold most of the markdown under `docs/` (#2058).
   declares no typed id, so it goes with the rest.
 - **Repoint links before deleting.** Search the repo outside the run,
   and the files the run keeps, for links and path citations into the run
-  directory, since each one dangles once its file is gone. `compact-plan` lists the inline
-  Markdown links in `.md` files; search for the run's slug to find the
-  rest (reference-style links, plain text, code). Point each one at
+  directory, since each one dangles once its file is gone.
+  `compact-plan` lists the inline Markdown links in `.md` files. To find
+  the rest (reference-style links, plain text, code), search outside the
+  run for its slug, and in the files the run keeps for the name of each
+  file that goes. Point each one at
   `summary.md`, or keep the file it names.
 - **Detach a readable design** whose `source:` names the run's
   `architecture.md`: replace `source` and `source-sha256` with `origin:`,

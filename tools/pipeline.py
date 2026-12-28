@@ -1430,14 +1430,19 @@ def compact_plan(run_dir, git=None):
                         for row in kp.breakdown_rows(text.splitlines())):
             keep.add("breakdown.md")
     # `git rm` leaves a file git ignores (.DS_Store), so it blocks nothing.
+    # A folder that is ignored whole comes back once, as `name/`.
     try:
         listed = (git or cli.runner("git"))(["-C", str(rdir), "ls-files", "-z", "--others", "--ignored",
-                                             "--exclude-standard"]).stdout
+                                             "--exclude-standard", "--directory"]).stdout
     except cli.CLI_FAILURES as err:
         return None, [f"{LABEL}: git ls-files failed for {rel_dir}: {cli.detail(err)}"]
-    ignored = sorted(filter(None, listed.split("\0")))
+    ignored = []
+    for name in sorted(filter(None, listed.split("\0"))):  # `shots/` sorts before what is in it
+        if not any(outer.endswith("/") and name.startswith(outer) for outer in ignored[-1:]):
+            ignored.append(name)
     present = sorted(p.relative_to(rdir).as_posix() for p in rdir.rglob("*") if p.is_file())
-    remove = [name for name in present if name not in keep and name not in ignored]
+    remove = [name for name in present if name not in keep and not any(
+        name == left or left.endswith("/") and name.startswith(left) for left in ignored)]
     # Deleting is safe only because git history restores the file.
     unsaved = [p for name in remove if name != "retro.md"
                for p in _git_clean_artifact(repo_root, f"{rel_dir}/{name}", git=git)[1]]

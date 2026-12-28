@@ -913,17 +913,38 @@ class TestCheckArtifactAndHelpers(unittest.TestCase):
         write(rdir / "kept.log", "tracked although a rule matches it\n")
         self._git(root, "add", "-f", "docs/features/demo/kept.log")
         self._commit(root)
+        write(rdir / "shots/a.png", "x")
+        self._commit(root)
         for name in ("a.tmp", "shots/é b.tmp"):
             write(rdir / name, "x")
         plan, problems = pipeline.compact_plan(rdir)
         self.assertEqual(problems, [])
-        self.assertEqual((plan["remove"], plan["ignored"]), (["kept.log", "retro.md"], ["a.tmp", "shots/é b.tmp"]))
+        self.assertEqual((plan["remove"], plan["ignored"]), (["kept.log", "retro.md", "shots/a.png"], ["a.tmp", "shots/é b.tmp"]))
         code, out = cli_contract.capture(pipeline.main, ["compact-plan", str(rdir)])
         self.assertEqual(code, 0)
         self.assertIn("  left, git ignores it: a.tmp, shots/é b.tmp\n", out)
         for name in ("a.tmp", "shots/é b.tmp"):
             (rdir / name).unlink()
         self.assertNotIn("left", cli_contract.capture(pipeline.main, ["compact-plan", str(rdir)])[1])
+
+    def test_compact_plan_names_an_ignored_folder_once(self):
+        root = self._repo_with_a_merged_run()
+        rdir = root / "docs/features/demo"
+        write(root / ".gitignore", "vendored/\n*.tmp\n")
+        write(rdir / "retro.md", self._RETRO.format(0))
+        self._commit(root)
+        write(rdir / "vendored/a/x.md", "x")
+        write(rdir / "vendored/y.md", "x")
+        write(rdir / "only/b.tmp", "x")
+        write(rdir / "only/deep/c.tmp", "x")
+        init_git(rdir / "vendored/a")
+        plan, problems = pipeline.compact_plan(rdir)
+        self.assertEqual(problems, [])
+        self.assertEqual((plan["remove"], plan["ignored"]), (["retro.md"], ["only/", "vendored/"]))
+        write(rdir / "mixed/a.tmp", "x")
+        write(rdir / "mixed/new.md", "x")
+        self.assertEqual(pipeline.compact_plan(rdir), (None, [
+            "pipeline: docs/features/demo/mixed/new.md is not tracked in git (commit at the stage boundary)"]))
 
     def test_compact_plan_refuses_an_unfinished_run(self):
         root = self._repo_with_a_merged_run()
