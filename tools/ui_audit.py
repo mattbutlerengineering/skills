@@ -35,9 +35,14 @@ _TAG_LIMIT = 5000
 _TAG_OPEN = re.compile(r"<(div|span|button|img|input|meta)(?=[\s/>])", re.IGNORECASE)
 _POS_TABINDEX = re.compile(r"\btab[Ii]ndex\s*=\s*(?:\{\s*[1-9]\d*\s*\}|[\"'][1-9]\d*[\"'])")
 _ASSERTIVE = re.compile(r"""aria-live\s*=\s*["']assertive["']|role\s*=\s*["']alert["']""", re.IGNORECASE)
-_CSS_BLOCK = re.compile(r"([^{}]+)\{([^{}]+)\}")
-_FIXED_H_OVERFLOW = re.compile(r"\bheight\s*:\s*\d+(?:px|rem|em)\b", re.IGNORECASE)
-_OVERFLOW_HIDDEN = re.compile(r"\boverflow(?:-[xy])?\s*:\s*hidden\b", re.IGNORECASE)
+# Not `line-height` or `min-height`, which let a box grow, nor `overflow-x`.
+_FIXED_H_OVERFLOW = re.compile(r"(?<![\w-])(?:max-)?height\s*:\s*(\d*\.?\d+)(px|rem|em)\b", re.IGNORECASE)
+_OVERFLOW_HIDDEN = re.compile(r"(?<![\w-])overflow(?:-y)?\s*:\s*hidden\b", re.IGNORECASE)
+_MOVES = re.compile(r"@keyframes\b|\btransition\s*:(?!\s*(?:none|0s?)\s*(?:[;}!]|$))", re.IGNORECASE)
+_STYLE_ELEMENT = re.compile(r"<style\b[^>]*>(.*?)(?:</style\s*>|\Z)", re.IGNORECASE | re.DOTALL)
+# A pseudo-class or -element, its argument one level of brackets deep.
+_PSEUDO = re.compile(r"::?[\w-]+(?:\((?:[^()]|\([^()]*\))*\))?")
+_SELECTOR_PART = re.compile(r"(?:\((?:[^()]|\([^()]*\))*\)|[^,])+")
 
 _PATTERN_PROBES = {
     "destructive": (
@@ -161,6 +166,60 @@ def _copy(value):
     return shown if shown == value or re.search(r"\w", shown) else ""
 
 
+def _clips_text(body):
+    """A set height with the overflow hidden, unless it is next to nothing:
+    that hides text from the eye alone, for a screen reader."""
+    return _OVERFLOW_HIDDEN.search(body) and any(
+        float(size) > (1 if unit.lower() == "px" else 0.1) for size, unit in _FIXED_H_OVERFLOW.findall(body))
+
+
+def _css_of(text):
+    """The CSS of a page: TEXT with all but its <style> elements blanked."""
+    kept, at = [], 0
+    for m in _STYLE_ELEMENT.finditer(text):
+        kept += [re.sub(r"[^\n]", " ", text[at:m.start(1)]), m[1]]
+        at = m.end(1)
+    return "".join(kept)
+
+
+def _css_rules(css):
+    """[(offset, selector, full, body)] for each rule. FULL is the selector
+    with the one around it, as Sass and nested CSS have it, and BODY its own
+    declarations without those of the rules inside it."""
+    css = re.sub(r"/\*.*?\*/|(?<=\s)//[^\n]*", lambda m: re.sub(r"[^\n]", " ", m[0]), css, flags=re.DOTALL)
+    shown = css
+    css = re.sub(r"#\{[^{}]*\}", lambda m: "_" * len(m[0]), css)  # Sass interpolation
+    rules, stack, at = [], [], 0
+    for m in re.finditer(r"[{};]", css):
+        piece, start, at = css[at:m.start()], at, m.end()
+        if m[0] == "{":
+            # A `<style jsx>` holds its CSS in a template string.
+            selector = piece.strip("` \t\r\n\f")
+            around = stack[-1][2] if stack else ""
+            if selector.startswith("@"):
+                full = around
+            elif "&" in selector:
+                full = selector.replace("&", f"({around})" if "," in around else around)
+            else:
+                full = f"{f'({around})' if ',' in around else around} {selector}".strip()
+            stack.append((start + len(piece) - len(piece.lstrip("` \t\r\n\f")), selector, full[:2000], []))
+        elif stack:
+            stack[-1][3].append(piece)
+            if m[0] == "}":
+                offset, selector, full, body = stack.pop()
+                selector = " ".join(shown[offset:offset + len(selector)].split())
+                rules.append((offset, selector, full, ";".join(body)))
+    return sorted(rules)
+
+
+def _states(selector, state):
+    """The parts of a selector list that name a :STATE, each with a mark in
+    its place and its other pseudo-classes left out."""
+    marked = (_PSEUDO.sub(lambda m: "§" if re.match(rf":{state}\b", m[0], re.I) else "", part)
+              for part in _SELECTOR_PART.findall(selector))
+    return {re.sub("§+", "§", " ".join(part.split())) for part in marked if "§" in part}
+
+
 def _labels(text):
     """Yield (offset, name, label) for each button, link and heading whose
     whole label is literal text, inline markup and script around it aside."""
@@ -246,7 +305,7 @@ def scan_polish(root, paths):
                                          "detail": "click handler on div/span without role, tabindex, or key handler"})
                 elif name == "meta":
                     if (re.search(r"name=[\"']viewport[\"']", tag, re.I) and re.search(
-                            r"maximum-scale\s*=\s*1(?:\.0)?\b|user-scalable\s*=\s*no\b", tag, re.I)):
+                            r"maximum-scale\s*=\s*1(?:\.0)?\b|user-scalable\s*=\s*(?:no|0)\b", tag, re.I)):
                         findings.append({"file": rel, "line": line,
                                          "rule": "viewport-zoom-locked", "wcag": "1.4.4",
                                          "detail": "viewport disables pinch zoom"})
@@ -268,17 +327,18 @@ def scan_polish(root, paths):
                                          "rule": "placeholder-only-input", "wcag": "3.3.2",
                                          "detail": "<input> uses placeholder without label/id/aria-label"})
         if is_css or "<style" in text.lower():
-            for m in _CSS_BLOCK.finditer(text):
-                sel, body = m.group(1).strip(), m.group(2)
-                if ":hover" in sel and ":focus" not in sel:
-                    findings.append({"file": rel, "line": _line_of(text, m.start()),
+            rules = _css_rules(text if is_css else _css_of(text))
+            focused = {part for _, _, full, _ in rules for part in _states(full, "focus")}
+            for offset, sel, full, body in rules:
+                if ":hover" in sel and ":focus" not in sel and _states(full, "hover") - focused:
+                    findings.append({"file": rel, "line": _line_of(text, offset),
                                      "rule": "hover-without-focus", "wcag": "1.4.13",
                                      "detail": f"selector '{sel[:50]}' styles :hover without :focus"})
-                if _FIXED_H_OVERFLOW.search(body) and _OVERFLOW_HIDDEN.search(body):
-                    findings.append({"file": rel, "line": _line_of(text, m.start()),
+                if _clips_text(body):
+                    findings.append({"file": rel, "line": _line_of(text, offset),
                                      "rule": "fixed-height-clipped", "wcag": "1.4.4",
                                      "detail": f"selector '{sel[:50]}' pairs fixed height with overflow:hidden"})
-            if (re.search(r"@keyframes\b|\btransition\s*:", text)
+            if (_MOVES.search(text)
                     and "prefers-reduced-motion" not in text):
                 findings.append({"file": rel, "line": 1,
                                  "rule": "missing-reduced-motion", "wcag": "2.3.3",
