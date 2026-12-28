@@ -201,6 +201,24 @@ class TestBacklogWrites(unittest.TestCase):
         self.assertEqual(self.run_backlog(before, "check")[0], 0)
         self.assertEqual(self.run_backlog(before, "claim", "--line", "3", "--by", "product")[0], 1)
 
+    def test_an_append_that_would_hide_a_seed_is_refused(self):
+        before = b"- A (from: product)\n<!-- ideas\n- B (from: product)\n"
+        code, out, after = self.run_backlog(before, "append", "--from", "product", "Support --> arrows")
+        self.assertEqual((code, after), (1, before), out)
+        self.assertIn("pipeline: docs/backlog.md has a comment that is never closed, and '-->' in"
+                      " the seed would close it", out)
+        code, out, after = self.run_backlog(before, "append", "--from", "product", "Support arrows")
+        self.assertEqual((code, after), (0, before + b"- Support arrows (from: product)\n"), out)
+        code, out, _after = self.run_backlog(before[:20], "append", "--from", "product", "Support --> arrows")
+        self.assertEqual(code, 0, out)
+
+    def test_dedupe_brings_back_no_dropped_or_claimed_seed(self):
+        for before in (b"<!--\n- A (from: product)\n-->\n", b"- A (from: product) (claimed: feature:a)\r\n",
+                       b"- A (from: product)\n"):
+            with self.subTest(before=before):
+                code, out, after = self.run_backlog(before, "append", "--from", "product", "--dedupe", "A")
+                self.assertEqual((code, after), (0, before), out)
+
 
 class TestCommentedOutItems(unittest.TestCase):
     ITEMS = """- [x] **Export CSV**

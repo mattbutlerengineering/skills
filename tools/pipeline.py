@@ -425,13 +425,17 @@ def _backlog_append(root, origin, text, dedupe=False):
     else:
         path.parent.mkdir(parents=True, exist_ok=True)
         existing = _BACKLOG_HEADER
-    if dedupe:
-        for e in protocol.parse_backlog(existing):
-            if e["origin"] == origin and e["text"] == clean:
-                return []
+    # Every line counts here: a commented-out seed was dropped on purpose.
+    if dedupe and any(line == entry or line.startswith(f"{entry} (claimed: ")
+                      for line in existing.splitlines()):
+        return []
     eol = (re.findall(r"\r?\n", existing) or ["\n"])[-1]
     sep = "" if (not existing or existing.endswith("\n")) else eol
-    path.write_bytes((existing + sep + entry + eol).encode("utf-8"))
+    updated = existing + sep + entry + eol
+    if len(protocol.parse_backlog(updated)) != len(protocol.parse_backlog(existing)) + 1:
+        return [f"{LABEL}: docs/backlog.md has a comment that is never closed, and '-->' in"
+                " the seed would close it and hide seeds — close the comment first"]
+    path.write_bytes(updated.encode("utf-8"))
     return []
 
 
