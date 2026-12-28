@@ -1,7 +1,7 @@
 ---
-summary: How outside repos prove work done versus our verify stage and gates; ranked gaps (no automated vacuous-test canary, coarse kb staleness, env-vs-patch failures), each with its ADR-0135 metric.
-sources: skills/verify/SKILL.md, tools/run_tests.py#discover, docs/adr/0135-project-goal-and-prioritization.md
-verified: 6637b04e
+summary: How outside repos prove work done versus our verify stage and gates; its top three gaps (vacuous-test canary, kb staleness, env-vs-patch failures) have shipped.
+sources: skills/verify/SKILL.md, tools/run_tests.py#discover, tools/test_canary.py#run_canary, tools/kb.py#_extract_symbol, skills/implement-queue/references/merge-train.md, docs/adr/0135-project-goal-and-prioritization.md
+verified: fd31fe92
 related: cross-pr-merge-hazards, main-unprotected
 ---
 
@@ -30,7 +30,10 @@ Fetched pages were thin; where a page was silent the row says so, and silence is
 | StrykerJS | Mutation score against thresholds | The tool | break defaults to null, so the build never fails on the score; set it and a low score exits 1. high and low only color reports. |
 | mini-swe-agent | Not stated; points to SWE-bench for scoring | External | Not stated. |
 
-## Ours, with evidence from this repo's history
+## Ours on 2026-12-12, with evidence from this repo's history
+
+Ranked improvements 1 to 3 below have shipped since. The lettered detectors
+and `gates.py` are gone (ADR-0145).
 
 - verify stage: criteria list, quoted evidence, NOT RUN named in the Summary
   (skills/verify/SKILL.md; detectors H and the fail-closed roll-up). Strong on

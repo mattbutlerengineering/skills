@@ -77,13 +77,16 @@ _REF = r"(?:\[ADR-\d{1,6}\]\([^()\s]*\)|ADR-\d{1,6}\b)"
 # may follow but what another ADR amends. Any other word may limit it.
 _SUPERSEDES = re.compile(
     rf" {{0,3}}(?:[-*+]\s+)?[*_]*(?:(?:this (?:adr|decision)|it)\s+)?supersedes[\s*_:]+"
-    rf"(?P<refs>{_REF}(?:(?:\s*(?:,|&|\band\b))+\s*{_REF})*)\s*\.?(?:\s+amends\s(?:[^.]|\.(?!\s))*)?\s*", re.IGNORECASE)
+    rf"(?P<refs>{_REF}(?:(?:\s*(?:,|&|\band\b))+\s*{_REF})*)\s*\.?(?:\s+amends\s(?:[^.;]|\.(?!\s))*)?\s*", re.IGNORECASE)
 _REF_PARTS = re.compile(r"ADR-(\d+)(?:\]\((?:\./)?([^()#]*))?", re.IGNORECASE)
 
+_STATEMENT = re.compile(r" {0,3}[*_]*(?:(?:this (?:adr|decision)|it)\s+)?supersedes(?P<field>[*_]*:)?", re.IGNORECASE)
 
 def _header_blocks(lines):
     """Each paragraph, list item and field above the first section, joined
-    to one line; an indented line stays with the item it is under."""
+    to one line. An indented line stays with the item it is under, past a
+    blank line too. A list or a field right under a statement stays with
+    the statement, which it may limit."""
     blocks, titled, matter = [""], False, (frontmatter_end(lines) or -1) + 1
     for number, line in unfenced(drop_commented_lines(lines)):
         line = re.sub(r"(?<=\S)\s+", " ", line).rstrip()
@@ -96,7 +99,14 @@ def _header_blocks(lines):
             titled = True
         elif rule and blocks[-1]:
             return blocks[:-1]  # the last block was a section's heading
-        if rule or not line.strip() or re.match(r"[-*+]\s|#|\||[*_]*\w+:", line):
+        above = blocks[-1] or blocks[-2:][0]  # no two in a row are empty
+        starts = re.match(r"(?P<item>[-*+]\s)|(?P<field>[*_]*\w+:)|#{1,6}\s|\|", line)
+        stated = number > matter and _STATEMENT.match(blocks[-1])
+        if re.match(r"\s{2}|\t", line) and re.match(r"[-*+]\s", above):
+            blocks = blocks if blocks[-1] else blocks[:-1]
+        elif starts and stated and (starts["item"] or starts["field"] and not stated["field"]):
+            pass
+        elif blocks[-1] and (rule or not line.strip() or starts or blocks[-1].startswith("# ")):
             blocks.append("")
         if not rule:
             blocks[-1] += f" {line.strip()}" if blocks[-1] else line
@@ -108,7 +118,7 @@ def _unmarked(root, records):
     own status still reads as live. Two files can share a number: then only
     a link says which one is meant."""
     successor = {}
-    for later in records:
+    for later in sorted(records, key=lambda record: int(record["number"])):
         if later["standing"] == "unrecognized":  # proposed or rejected: not in force
             continue
         for match in filter(None, map(_SUPERSEDES.fullmatch, _header_blocks(later["lines"]))):
