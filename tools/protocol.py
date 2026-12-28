@@ -413,20 +413,25 @@ def drop_commented_lines(lines):
     return lines
 
 
+def _indent(line):
+    """The columns LINE is indented, a tab reaching the next multiple of 4
+    as Markdown counts it."""
+    return len(line[:len(line) - len(line.lstrip(" \t"))].expandtabs(4))
+
+
 def _comment_end(lines, at):
     """The index of the line closing the comment that starts lines[at], or
     AT itself when it hides no further line: the comment does not start its
     line, another one opens before it closes, or a line in it is indented
     less, which ends the list item it sits in."""
-    text = lines[at].lstrip()
+    text = lines[at].lstrip(" \t")
     if not text.startswith("<!--") or "-->" in text:
         return at
-    indent = len(lines[at]) - len(text)
+    indent = _indent(lines[at])
     for index in range(at + 1, len(lines)):
         line = lines[index]
         inside, close, _rest = line.partition("-->")
-        if "<!--" in inside or (
-                line.strip() and len(line) - len(line.lstrip()) < indent):
+        if "<!--" in inside or (line.strip() and _indent(line) < indent):
             return at
         if close:
             return index

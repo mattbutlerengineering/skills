@@ -200,6 +200,8 @@ class TestCommentedOutItems(unittest.TestCase):
                                 ("```\n<!--\n```\n- [ ] a\n<!-- x -->\n", [4]),
                                 ("- [x] a <!-- ask Sam\n- [ ] b\n\n<!-- note -->\n", [1, 2]),
                                 ("- [x] a\n  <!-- ask Sam\n- [ ] b\ntext -->\n", [1, 3]),
+                                ("- [x] a\n\t<!-- ask Sam\n - [ ] b\n\t-->\n", [1, 3]),
+                                ("\u00a0<!--\n\u00a0- [ ] a\n-->\n", [2]),
                                 ("<!-- ask Sam\n- [ ] a\n<!-- note -->\n", [2]),
                                 ("<!-->\n- [ ] a\n<!-- note -->\n", [2]),
                                 ("<!--->\n- [ ] a\n-->\n", [2]),
