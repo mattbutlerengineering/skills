@@ -514,6 +514,50 @@ class TestCheckStoryboard(unittest.TestCase):
         board["steps"][1]["do"] = ""
         self.assertEqual(self.check(board, "browser"), [])
 
+    COPY = """# Launch: X
+
+## What it is
+X finds broken
+links. It is fast.
+## What it does
+- It reads every page.
+* It lists what
+  is broken. It says where.
+1. It asks first.
+2) It fixes them.
+
+## How it helps
+You ship "working links." Nothing breaks (or almost.) It speaks many languages, e.g. French. **It is free.** Try it.
+
+> It just works.
+> People like it.
+It took from 2019 to
+2024. Then it shipped.
+"""
+
+    def test_a_sentence_is_one_whatever_markdown_stands_around_it(self):
+        for line in ("X finds broken links.", "It is fast.", "It reads every page.", "It lists what is broken.",
+                     "It says where.", "It asks first.", "It fixes them.", 'You ship "working links."',
+                     "Nothing breaks (or almost.)", "It speaks many languages, e.g. French.", "Try it.",
+                     "It just works.", "People like it.", "It took from 2019 to 2024.", "Then it shipped."):
+            with self.subTest(line):
+                self.assertEqual(launch_demo.check_storyboard(
+                    storyboard(intro=line, outro=line, steps=[{"say": line}]), self.COPY, "terminal"), [])
+
+    def test_a_line_that_keeps_its_list_marker_still_passes(self):
+        line = "- It reads every page."
+        self.assertEqual(launch_demo.check_storyboard(
+            storyboard(intro=line, outro=line, steps=[{"say": line}]), f"## What it does\n\n{line}\n", "terminal"), [])
+
+    def test_a_piece_or_a_join_is_still_no_sentence(self):
+        for line in ("X finds broken", "links.", "is broken.", "It reads every page. It lists what is broken.",
+                     "What it is X finds broken links.", "X finds broken links. It is fast.", "French. It is free.",
+                     "It fixes them. How it helps", "-", ">", "2)"):
+            with self.subTest(line):
+                self.assertEqual(launch_demo.check_storyboard(
+                    storyboard(intro=line, outro="Try it.", steps=[{"say": "Try it."}]), self.COPY, "terminal"),
+                    [f"{SB} intro is not a sentence of launch.md"])
+
     def test_empty_and_fragment_narration_is_not_a_sentence(self):
         for bad in ("", "   ", "unch"):
             with self.subTest(line=bad):
