@@ -121,10 +121,11 @@ pre-pass, deliberately **not** a gate:
   Absent `docs/spec/` reports 0 problems and exits 0; exit 1 on problems,
   2 on bad usage. Free and offline, outside `make check`.
   `python3 tools/factory.py spec-lint` is the same tool.
-- `python3 tools/svg_check.py <file.svg> [--embed-width PX]` — refuses a DTD or
+- `python3 tools/svg_check.py <file.svg|file.html> [--embed-width PX] [--animated]` — refuses a DTD or
   entity without expanding it, names every duplicate id, dangling
   `url(#…)` or `href`, external link and missing root `width`/`height` in
-  a diagram SVG, and reports its smallest text size at the embed width
+  a diagram SVG (or in each SVG inlined in an HTML page, which needs no
+  root size), and reports its smallest text size at the embed width
   (default 830px). Exit 0 clean, 1 with defects, 2 when the file was not
   checked. Free and offline, outside every gate and outside `make check`,
   like the four above. The size is a report, never a failure.

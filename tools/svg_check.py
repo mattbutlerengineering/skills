@@ -16,6 +16,7 @@ import sys
 from collections import Counter
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
+from html.entities import html5
 from xml.parsers import expat
 
 LABEL = "svg-check"
@@ -25,7 +26,13 @@ DEFAULT_EMBED = 830.0
 REFUSED = ("refused: the file declares a DTD or an entity (remove the"
            " <!DOCTYPE>; the check does not expand either)")
 DOT_BUDGET = 6
-_INLINE_SVG_RE = re.compile(r"<svg\b[^>]*>.*?</svg>", re.I | re.S)
+# HTML runs an unclosed comment, script or style to the end of the file.
+_SVG_TAG_RE = re.compile(r"""<svg\b(?:"[^"]*"|'[^']*'|[^<>"'])*>|</svg\s*>""", re.I)
+_HTML_HIDDEN_RE = re.compile(r"<!--.*?(?:-->|\Z)|<script\b.*?(?:</script\s*>|\Z)", re.I | re.S)
+_HTML_COMMENT_RE = re.compile(r"<!--.*?(?:-->|\Z)", re.S)
+_HTML_STYLE_RE = re.compile(r"<style\b[^<>]*>(.*?)(?:</style\s*>|\Z)", re.I | re.S)
+_HTML_ENTITY_RE = re.compile(r"&(?!(?:lt|gt|amp|quot|apos);)(\w+;)")
+_ID_RE = re.compile(r"""(?<![\w:.-])id\s*=\s*(?:"([^"]*)"|'([^']*)')""")
 _DOCTYPE_ENTITY_RE = re.compile(r"<!(?:DOCTYPE|ENTITY)\b", re.I)
 _KEYFRAMES_RE = re.compile(r"@keyframes\s+([\w-]+)\s*\{((?:[^{}]|\{[^{}]*\})*)\}", re.S)
 _ANIM_NAME_RE = re.compile(r"\banimation(?:-name)?\s*:\s*([^;}]+)")
@@ -44,6 +51,14 @@ class Report:
     unread: int = 0
     skipped_rules: int = 0
     note: "str | None" = None  # why smallest_px is unset: "no text" or a reason
+
+
+@dataclass
+class Page:
+    """What an HTML page gives the SVGs inlined in it."""
+    css: str = ""
+    ids: frozenset = frozenset()
+    reduced_motion: bool = False
 
 
 SVG_NS = "http://www.w3.org/2000/svg"
@@ -93,8 +108,9 @@ def _refusal(data):
     return None
 
 
-def check(data, embed_width=DEFAULT_EMBED):
-    """Check one SVG's bytes; never raises on file content. A non-positive
+def check(data, embed_width=DEFAULT_EMBED, page=None):
+    """Check one SVG's bytes, inlined in PAGE when it is given; never
+    raises on file content. A non-positive
     or non-finite embed_width is a caller bug and raises ValueError."""
     if not (isinstance(embed_width, (int, float))
             and math.isfinite(embed_width) and embed_width > 0):
@@ -109,9 +125,9 @@ def check(data, embed_width=DEFAULT_EMBED):
     except ET.ParseError as e:
         report.refusal = f"not well-formed: {e}"
         return report
-    _defects(root, report.problems)
+    _defects(root, report.problems, page)
     if root.tag == f"{{{SVG_NS}}}svg":
-        _reading(root, report)
+        _reading(root, report, page)
     else:
         report.note = "the root is not svg"
     return report
@@ -156,12 +172,13 @@ def _urls(text):
             for m in URL_RE.finditer(text)]
 
 
-def _defects(root, problems):
+def _defects(root, problems, page):
     """Append one problem string per defect found in the parsed tree."""
     if root.tag != f"{{{SVG_NS}}}svg":
         problems.append(f"root element is {root.tag}, not svg")
         return
-    for dim in ("width", "height"):
+    # A page may size an inline SVG with CSS; an <img> needs the attributes.
+    for dim in () if page else ("width", "height"):
         value = root.get(dim)
         if value is None:
             problems.append(f"root {dim} missing")
@@ -169,7 +186,7 @@ def _defects(root, problems):
             problems.append(f'root {dim} "{value}" is not a px length')
     elements = list(root.iter())
     counts = Counter(e.get("id") for e in elements if e.get("id") is not None)
-    ids = set(counts)
+    ids = set(counts) | (page.ids if page else set())
     for name, n in counts.items():
         if n > 1:
             problems.append(f'duplicate id "{name}" on {n} elements')
@@ -195,15 +212,18 @@ def _timing(problems, ids, tag, attr, value):
                             f"in {tag} {attr}")
 
 
-def _scale(root, embed):
+def _scale(root, embed, page):
     """(content scale, None), or (None, why it cannot be computed). An
     <img> is scaled down to the column and never up, so the rendered width
     is min(root width, embed); the smaller axis scale is the `meet` fit."""
     w, h = _px(root.get("width")), _px(root.get("height"))
-    if w is None or h is None:
-        return None, "root width and height are needed to scale text"
     box = root.get("viewBox")
+    unsized = w is None or h is None
+    if unsized and not page:
+        return None, "root width and height are needed to scale text"
     if box is None:
+        if unsized:
+            return None, "the svg has neither a size nor a viewBox"
         vb_w, vb_h = w, h  # no viewBox: user units are px
     else:
         try:
@@ -215,18 +235,24 @@ def _scale(root, embed):
             return None, ("viewBox is not four numbers with a positive"
                           " width and height")
         vb_w, vb_h = nums[2], nums[3]
+        if unsized:
+            w, h = vb_w, vb_h
     rendered = min(w, embed)
     return min(rendered / vb_w, rendered * (h / w) / vb_h), None
 
 
-def _font_rules(root):
+def _style_text(root, page):
+    """The CSS that reaches the SVG, comments dropped: the page's, then its own."""
+    return CSS_COMMENT_RE.sub("", "\n".join([page.css if page else "", *(
+        "".join(e.itertext()) for e in root.iter() if _local(e.tag) == "style")]))
+
+
+def _font_rules(root, page):
     """(rules, skipped). A rule is (specificity, order, tag, class, value)
     for a `tag`, `.class`, `tag.class` or comma-list selector. A <style>
     rule carrying font-size under any other selector, or inside an at-rule,
     is counted in skipped, never silently ignored."""
-    css = CSS_COMMENT_RE.sub("", "\n".join(
-        "".join(e.itertext()) for e in root.iter()
-        if _local(e.tag) == "style"))
+    css = _style_text(root, page)
     rules, skipped, i = [], 0, 0
     while True:
         brace = css.find("{", i)
@@ -320,15 +346,15 @@ def _text_runs(root):
     return runs
 
 
-def _reading(root, report):
+def _reading(root, report, page):
     """Fill the text fields of report: the smallest text size at the embed
     width, or the reason it was not read."""
-    rules, report.skipped_rules = _font_rules(root)
+    rules, report.skipped_rules = _font_rules(root, page)
     texts = _text_runs(root)
     by_node = _font_sizes(root, rules)
     sizes = [by_node[e] for e in texts]
     report.unread = sizes.count(None)
-    scale, why = _scale(root, report.embed_px)
+    scale, why = _scale(root, report.embed_px, page)
     if not texts:
         report.note = "no text"
     elif why:
@@ -400,17 +426,16 @@ def _keyframe_delta(body):
     return vals[-1] - vals[0]
 
 
-def _animated_defects(root, problems):
+def _animated_defects(root, problems, page):
     """Check animation contracts: reduced-motion, mpath targets, dash seams, dot budget."""
-    style_text = CSS_COMMENT_RE.sub("", "\n".join(
-        "".join(e.itertext()) for e in root.iter()
-        if _local(e.tag) == "style"))
+    style_text = _style_text(root, page)
+    gated = "prefers-reduced-motion" in style_text or page and page.reduced_motion
     elements = list(root.iter())
     by_id = {e.get("id"): e for e in elements if e.get("id")}
     has_smil = any(_local(e.tag) in ("animate", "animateMotion", "animateTransform")
                    for e in elements)
     has_keyframes = bool(_KEYFRAMES_RE.search(style_text))
-    if (has_smil or has_keyframes) and "prefers-reduced-motion" not in style_text:
+    if (has_smil or has_keyframes) and not gated:
         problems.append("animated diagram lacks prefers-reduced-motion media query")
     dots = sum(1 for e in elements if _local(e.tag) == "animateMotion")
     if dots > DOT_BUDGET:
@@ -432,9 +457,9 @@ def _animated_defects(root, problems):
         dash_m = _DASHARRAY_RE.search(body)
         anim_m = _ANIM_NAME_RE.search(body)
         for sel in prelude.split(","):
-            sel = sel.strip()
-            if sel.startswith("."):
-                cls = sel[1:].split(":")[0].split()[0]
+            simple = re.fullmatch(r"\.([\w-]+)", sel.strip())
+            if simple:
+                cls = simple[1]
                 if fill_m:
                     class_fills[cls] = fill_m.group(1).lower()
                 if dash_m:
@@ -480,9 +505,9 @@ def _animated_defects(root, problems):
             problems.append(f'mpath target "{href}" must have fill="none" (got {eff_fill or "default"})')
 
 
-def check_animated(data, embed_width=DEFAULT_EMBED):
+def check_animated(data, embed_width=DEFAULT_EMBED, page=None):
     """Like check(), plus animation contract checks."""
-    report = check(data, embed_width)
+    report = check(data, embed_width, page)
     if report.refusal:
         return report
     try:
@@ -490,22 +515,49 @@ def check_animated(data, embed_width=DEFAULT_EMBED):
     except ET.ParseError:
         return report
     if root.tag == f"{{{SVG_NS}}}svg":
-        _animated_defects(root, report.problems)
+        _animated_defects(root, report.problems, page)
     return report
 
 
+def _as_xml(snippet):
+    """An inline SVG as a file of its own: HTML binds the namespaces and
+    knows its named characters without a declaration."""
+    root = snippet.split(">", 1)[0]
+    declared = "" if re.search(r"\sxmlns\s*=", root) else f' xmlns="{SVG_NS}"'
+    if "xlink:" in snippet and "xmlns:xlink" not in root:
+        declared += ' xmlns:xlink="http://www.w3.org/1999/xlink"'
+    return _HTML_ENTITY_RE.sub(
+        lambda m: "".join(f"&#{ord(c)};" for c in html5.get(m[1], "")) or m[0],
+        snippet[:4] + declared + snippet[4:])
+
+
 def extract_inline_svgs(html_bytes):
-    """([svg_bytes, ...], refusal_or_None) from HTML bytes."""
-    text = html_bytes.decode("utf-8", errors="replace")
-    blocks = []
-    for match in _INLINE_SVG_RE.finditer(text):
-        snippet = match.group(0)
-        if _DOCTYPE_ENTITY_RE.search(snippet):
-            return [], REFUSED
-        if "xmlns=" not in snippet.split(">", 1)[0]:
-            snippet = snippet.replace("<svg", f'<svg xmlns="{SVG_NS}"', 1)
-        blocks.append(snippet.encode("utf-8"))
-    return blocks, None
+    """([svg_bytes, ...], Page, refusal_or_None) from HTML bytes. A nested
+    svg belongs to the one around it; comments and scripts hold none."""
+    source = html_bytes.decode("utf-8", errors="replace")
+    text = _HTML_HIDDEN_RE.sub("", source)
+    blocks, outside, depth, start, end = [], [], 0, 0, 0
+    for tag in _SVG_TAG_RE.finditer(text):
+        closes = tag[0].startswith("</")
+        if closes and not depth:
+            continue  # a stray end tag
+        if not depth:
+            start = tag.start()
+            outside.append(text[end:start])
+        depth += -1 if closes else not tag[0].endswith("/>")
+        if not depth:
+            end = tag.end()
+            blocks.append(text[start:end])
+    if depth:  # never closed: its own parse says so
+        blocks.append(text[start:])
+    else:
+        outside.append(text[end:])
+    if any(map(_DOCTYPE_ENTITY_RE.search, blocks)):
+        return [], Page(), REFUSED
+    page = Page("\n".join(_HTML_STYLE_RE.findall("\n".join(outside))),
+                frozenset(a or b for block in blocks for a, b in _ID_RE.findall(block)),
+                "prefers-reduced-motion" in _HTML_COMMENT_RE.sub("", source))
+    return [_as_xml(block).encode("utf-8") for block in blocks], page, None
 
 
 def _usage(argv):
@@ -551,7 +603,7 @@ def main(argv):
         return 2
     checker = check_animated if animated else check
     if path.lower().endswith((".html", ".htm")):
-        blocks, refusal = extract_inline_svgs(data)
+        blocks, page, refusal = extract_inline_svgs(data)
         if refusal:
             print(f"{LABEL}: {path}: {refusal}")
             return 2
@@ -560,7 +612,7 @@ def main(argv):
             return 1
         any_problem = False
         for idx, block in enumerate(blocks, 1):
-            report = checker(block, embed)
+            report = checker(block, embed, page)
             tag = f"{path} [svg #{idx}]" if len(blocks) > 1 else path
             if report.refusal:
                 print(f"{LABEL}: {tag}: {report.refusal}")

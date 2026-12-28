@@ -7,6 +7,7 @@ the network.
 """
 import io
 import tempfile
+import time
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
@@ -535,6 +536,76 @@ class TestHtmlAndAnimated(unittest.TestCase):
             code, lines = run_main(str(no_svg))
             self.assertEqual(code, 1)
             self.assertIn("no inline <svg>", lines[0])
+
+    SIZE = 'width="80" height="40" viewBox="0 0 80 40"'
+
+    def page(self, body, *argv, head=""):
+        """(exit code, lines without the label and path) for an HTML page."""
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "p.html"
+            path.write_text(f"<!DOCTYPE html><html><head>{head}</head><body>{body}</body></html>", encoding="utf-8")
+            code, lines = run_main(str(path), *argv)
+            return code, [line.replace(f"svg-check: {path}", "").lstrip(": ") for line in lines]
+
+    def test_the_html_scaffold_passes_and_its_text_is_read(self):
+        code, lines = run_main(str(ROOT / "skills/animated-diagram/assets/boilerplate.html"), "--animated")
+        self.assertEqual((code, len(lines)), (0, 1), lines)
+        # The skipped rule is the page's own `#toggle`, its pause button.
+        self.assertTrue(lines[0].endswith(
+            "pass — smallest text 8.5px at 830px embed width (1 style rules skipped)"), lines)
+
+    def test_the_page_stylesheet_reaches_the_svg(self):
+        path = '<path id="p" class="flow" d="M0 0 H10"/><circle r="2"><animateMotion><mpath href="#p"/></animateMotion></circle>'
+        svg = f'<svg viewBox="0 0 80 40"><text class="t">a</text>{path}</svg>'
+        css = ".t{font-size:9px} .flow{fill:none} .flow:hover{fill:red} .x .flow{fill:red}"
+        motion = "@media (prefers-reduced-motion: reduce){*{animation:none}}"
+        self.assertEqual(self.page(svg, "--animated", head=f"<style>{css}{motion}</style>"),
+                         (0, ["pass — smallest text 9px at 830px embed width"]))
+        self.assertEqual(self.page(svg, "--animated", head=f"<!-- {motion} --><style>{css}</style>")[1][0],
+                         "animated diagram lacks prefers-reduced-motion media query")
+        self.assertEqual(self.page(svg + "<script>matchMedia('(prefers-reduced-motion: reduce)')</script>",
+                                   "--animated", head=f"<style>{css}</style>")[0], 0)
+
+    def test_a_page_may_size_its_svg_with_css_but_a_file_may_not(self):
+        text = '<text font-size="9">a</text>'
+        read = (0, ["pass — smallest text 9px at 830px embed width"])
+        for size in ('viewBox="0 0 80 40"', 'width="100%" viewBox="0 0 80 40"', 'width="100%" height="auto" viewBox="0 0 80 40"',
+                     self.SIZE):
+            self.assertEqual(self.page(f"<svg {size}>{text}</svg>"), read, size)
+        self.assertEqual(self.page(f'<svg viewBox="0 0 1660 800">{text}</svg>'),
+                         (0, ["pass — smallest text 4.5px at 830px embed width"]))
+        self.assertEqual(self.page(f"<svg>{text}</svg>"),
+                         (0, ["pass — smallest text not read: the svg has neither a size nor a viewBox"]))
+
+    def test_what_html_allows_in_an_inline_svg_is_not_refused(self):
+        read = (0, ["pass — smallest text 9px at 830px embed width"])
+        text = '<text font-size="9">a</text>'
+        for body in (f'<svg {self.SIZE}><path id="p"/><use xlink:href="#p"/>{text}</svg>',
+                     f'<svg {self.SIZE}><text font-size="9">a&nbsp;b &mdash; &lt;c&gt; &amp; &LT;</text></svg>',
+                     f'<svg {self.SIZE}><svg {self.SIZE}>{text}</svg><svg/><rect/></svg>',
+                     f'<svg {self.SIZE} aria-label="a > b">{text}</svg>',
+                     f'<!-- <svg><use href="#q"/></svg> --><script>s = \'<svg><use href="#k"/></svg>\'</script>'
+                     f'<svg {self.SIZE}>{text}</svg>'):
+            self.assertEqual(self.page(body), read, body)
+        self.assertEqual(self.page(f'<svg {self.SIZE}><svg>{text}</svg><use href="#zz"/></svg>')[1][0],
+                         'dangling href "#zz" on use')
+        self.assertEqual(self.page(f"<svg {self.SIZE}><rect>")[0], 2)
+
+    def test_a_stray_or_unclosed_tag_neither_hides_nor_slows_the_check(self):
+        svg = f'<svg {self.SIZE}/>'
+        self.assertEqual(self.page(f"</svg><p></p></svg>{svg}</svg>{svg}</svg>"),
+                         (0, ["[svg #1]: pass — no text", "[svg #2]: pass — no text"]))
+        for junk in ("<svg ", "<!--", "<script ", "<style>", "<svg><svg/>", "</svg>"):
+            with self.subTest(junk):
+                start = time.monotonic()
+                svg_check.extract_inline_svgs(junk.encode() * 20000)
+                self.assertLess(time.monotonic() - start, 5)
+
+    def test_one_svg_may_use_what_another_defines(self):
+        sprite = '<svg width="0" height="0"><linearGradient id="g"/></svg>'
+        user = f'<svg {self.SIZE}><rect data-id="h" fill="url(#g)" stroke="url(#h)"/></svg>'
+        self.assertEqual(self.page(sprite + user), (1, [
+            "[svg #1]: pass — no text", "[svg #2]: dangling url(#h) in rect stroke", "[svg #2]: no text"]))
 
     def test_animated_checks_reduced_motion_mpath_and_dash_seam(self):
         bad = wrap(
