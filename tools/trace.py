@@ -938,15 +938,23 @@ def change_commits(root, key, git):
     closed issue KEY; [(how it bears on them, commit)] for each other that
     cites it), oldest first."""
     cites = _cites_number(key)
-    commits = [c for c in read_commits(root, ["--topo-order", "--fixed-strings", f"--grep={key}"], git) if cites(None, c["message"])]
+    commits = [c for c in read_commits(root, ["--fixed-strings", f"--grep={key}"], git) if cites(None, c["message"])]
     landed = [c for c in commits if c["subject"].endswith(f"({key})")
               or c["subject"].startswith(f"Merge pull request {key} ")]
     closing = [c for c in commits if key[1:] in CLOSES_TOKEN.findall(c["message"])]
     landed = landed or closing
-    # By place in history: a rebased commit keeps an older date.
-    return landed, [(f"{'earlier' if at < commits.index(landed[0]) else 'later'} commit"
-                     f" {'closes' if c in closing else 'cites'} it", c)
-                    for at, c in enumerate(commits) if landed and c not in landed]
+    others = [c for c in commits if landed and c not in landed]
+    if not others:
+        return landed, []
+
+    # By ancestry: a rebased commit keeps an older date, and one on a
+    # parallel branch came neither before nor after.
+    def shas(*chosen):
+        return set(git(["-C", str(root), "rev-list", "--abbrev-commit", *chosen]).split())
+    before = shas(landed[0]["sha"])
+    after = shas("--ancestry-path", f"{landed[0]['sha']}..HEAD")
+    return landed, [(("earlier " if c["sha"] in before else "later " if c["sha"] in after else "")
+                     + f"commit {'closes' if c in closing else 'cites'} it", c) for c in others]
 
 
 def _cites_number(key):

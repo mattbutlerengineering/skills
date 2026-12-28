@@ -850,6 +850,33 @@ class TestChangeView(Repo):
                       f"  2026-01-08  later commit cites it: after  {last}\n"
                       f"  2026-01-09  earlier commit cites it: part  {first}\n", out)
 
+    def test_a_citing_commit_on_a_parallel_branch_is_not_placed(self):
+        git = ["git", "-C", str(self.root), "-c", "user.email=t@example.com", "-c", "user.name=T", "-c", "commit.gpgsign=false"]
+
+        def run(*args):
+            subprocess.run([*git, *args], check=True, capture_output=True)
+        run("branch", "main-line")
+        run("checkout", "-q", "-b", "feat")
+        self.change("start, for #90", "src/feat.py")
+        run("checkout", "-q", "main-line")
+        self.change("land base (#90)", "src/base.py")
+        run("checkout", "-q", "feat")
+        self.change("go on, for #90", "src/feat.py")
+        run("merge", "-q", "--no-ff", "-m", "Merge main into feat", "main-line")
+        self.change("use it, from #90", "src/feat.py")
+        run("checkout", "-q", "main-line")
+        run("merge", "-q", "--no-ff", "-m", "Merge pull request #91 from t/feat", "feat")
+        _, out = self.trace("#90")
+        for line in ("  commit cites it: start, for #90", "  commit cites it: go on, for #90", "  later commit cites it: use it, from #90"):
+            self.assertIn(line, out)
+
+    def test_a_run_and_a_meeting_are_reached_through_the_change(self):
+        write(self.root / "docs" / "meetings" / "2026-01-04-old.md", "# Old plan\n\nLed to ADR-0001.\n")
+        write(self.root / "docs" / "fixes" / "bug" / "review.md", "# R\n\nSee #50.\n")
+        _, out = self.trace("#50")
+        self.assertIn("  Old plan (cites ADR-0001)\n", out)
+        self.assertIn("note: cited, but not changed, by maintenance:bug\n", out)
+
     def test_a_commit_that_closes_what_another_landed_says_so(self):
         self.change("start (#82)")
         self.change("finish (#83)\n\nCloses #82")
