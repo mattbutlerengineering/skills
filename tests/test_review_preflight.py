@@ -897,7 +897,7 @@ class TestReviewPreflight(cli_contract.ReportContract,
         ("GitHub token", "ghs_" + MIXED[:36]), ("GitHub token", "ghu_" + MIXED[:36]), ("GitHub token", "ghr_" + MIXED[:36]),
         ("GitHub token", "ghs_" + "123456_ey" + "JhbGciOiJSUzI1NiJ9.ey" + "JpYXQiOjE3MH0.c2ln-bmF0dXJl_x"),
         ("GitLab token", "glpat-" + "a1B2-c3D4_e5F6g7H8i9"), ("GitLab token", "glpat-" + MIXED[:27] + ".01.0z1abcdef"),
-        ("GitHub token", "gho_" + MIXED[:36]), ("private key block", "-----BEGIN " + "PGP PRIVATE KEY-----"),
+        ("GitHub token", "gho_" + MIXED[:36]), ("private key block", "-----BEGIN " + "PGP PRIVATE KEY BLOCK-----"),
         ("npm token", "npm_" + MIXED[:36]), ("PyPI token", "pypi-" + "AgEIcHlwaS5vcmc" + MIXED + MIXED),
         ("OpenAI service or admin key", "sk-svcacct-" + MIXED), ("OpenAI service or admin key", "sk-admin-" + MIXED),
         ("Hugging Face token", "hf_" + "abcdefghijklmnopqrstuvwxyzABCDEFGH"),
@@ -954,6 +954,7 @@ class TestReviewPreflight(cli_contract.ReportContract,
         gh, jwt = "ghp_" + self.MIXED[:36], "eyJ" + "a1" * 20 + ".eyJ" + "b2" * 20 + "." + "c3" * 20
         begin, end = "-----BEGIN " + "EC PRIVATE KEY-----", "-----END " + "EC PRIVATE KEY-----"
         key = begin + "\\nMHcCAQEE" + self.MIXED + "\\n" + self.MIXED + "\\n"
+        pgp = "-----BEGIN " + "PGP PRIVATE KEY BLOCK-----\\n\\n" + self.MIXED + "\\n-----END " + "PGP PRIVATE KEY BLOCK-----"
         slack = "xoxb-" + "12345678901-12345678901-" + self.MIXED[:24]
         plain = "0123456789" * 12
         for line, shown in (
@@ -966,6 +967,10 @@ class TestReviewPreflight(cli_contract.ReportContract,
                 (f'e("{key}{end}", 1)', 'e("[private key block]'),
                 (f'e("{key}', 'e("[private key block]'),
                 (f'e("{begin}{end}", 1)', 'e("[private key block]", 1)'),
+                (f'e("{pgp}", 1)', 'e("[private key block]'),
+                (f"{begin} {'ASIA' + 'ABCDEFGHIJKLMNOP'} {self.MIXED}{end}", "[private key block]"),
+                (f"{slack},{gh}", "[Slack token],[GitHub token]"),
+                (plain[:79] + " " + gh, plain[:79] + " "),
                 (f"{slack}_x = 1", "[Slack token] = 1"),
                 ("glpat-" + self.MIXED[:27] + ".01.0z1abcdef;", "[GitLab token];"),
                 ("ghs_12_ey" + "Jhb.eyJ" + "b2" * 6 + ".c3", "[GitHub token]")):
@@ -983,7 +988,8 @@ class TestReviewPreflight(cli_contract.ReportContract,
         lines = ["npm_config_registry_and_a_long_variable_name", "npm_lifecycle_event", "hf_hub_download(repo_id)",
                  "dapi_" + self.HEX, "SG.Foo.bar", "ghs_token", "glpat-short", "my_ghs_" + self.MIXED[:36],
                  "sk-admin-panel", "sk-admin-dashboard-sidebar-toggle", "glpat-your-personal-access-token",
-                 "glpat-xxxx-xxxx-xxxx-xxxx-xxxx", "https://hooks.slack.com/services", "BEGIN PRIVATE KEY"]
+                 "glpat-xxxx-xxxx-xxxx-xxxx-xxxx", "https://hooks.slack.com/services", "BEGIN PRIVATE KEY",
+                 "-----BEGIN " + "PGP PUBLIC KEY BLOCK-----", "-----BEGIN " + "PUBLIC KEY-----"]
         self.assertEqual(self.secrets_in(lines), [[]] * len(lines))
 
     def test_secret_detection_openai_google_stripe_jwt_no_echo(self):
