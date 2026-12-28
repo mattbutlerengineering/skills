@@ -6,6 +6,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import unicodedata
 import unittest
 from pathlib import Path
 
@@ -594,6 +595,28 @@ class TestQueueHelper(unittest.TestCase):
             with self.subTest(profile):
                 self.assertEqual(self.held(["a.py"], profile=profile)[1], 0)
 
+    def test_held_files_matches_a_name_however_it_is_encoded_or_cased(self):
+        nfd = lambda text: unicodedata.normalize("NFD", text)
+        for pattern, path in (("caf\u00e9/**", nfd("caf\u00e9/a")), (nfd("caf\u00e9/**"), "caf\u00e9/a"),
+                              (nfd("caf\u00e9/**"), nfd("CAF\u00c9/a")), ("caf?/**", nfd("caf\u00e9/a")),
+                              ("caf??/**", nfd("caf\u00e9/a")), ("stra\u00dfe/**", "STRASSE/x"),
+                              ("strasse/**", "stra\u00dfe/x"), ("stra?e/**", "stra\u00dfe/x"),
+                              ("\u039f\u0394\u039f\u03a3*", "\u039f\u0394\u039f\u03a3\u0391/x"),
+                              ("{\u0928\u0940\u0924\u093f,x}/**", "\u0928\u0940\u0924\u093f/a")):
+            with self.subTest(pattern, path=path):
+                self.assertEqual(self.held([path], profile=f'---\ngate_paths: ["{pattern}"]\n---\n')[1], 1)
+        for pattern, path in (("caf\u00e9/**", "cafe/a"), ("cafe/**", nfd("caf\u00e9/a")), ("strase/**", "stra\u00dfe/x")):
+            with self.subTest(pattern, path=path):
+                self.assertEqual(self.held([path], profile=f'---\ngate_paths: ["{pattern}"]\n---\n')[1], 0)
+
+    def test_held_files_refuses_a_mark_that_is_no_part_of_a_letter(self):
+        for pattern in ("infra\ufe0f/**", "in\u034ffra/**", "infra\U000e0100/**", "{e,a}\u0301/**", "*\u0301/**",
+                        "?\u0301/**", "a/\u0301b/**", "{\u0301a,b}/**", "\u0301a/**", "a/**/\u0301b"):
+            with self.subTest(ascii(pattern)):
+                self.assertEqual(self.held(["infra/a"], profile=f'---\ngate_paths: ["{pattern}"]\n---\n')[1], 2)
+        two = "e\u0323\u0302"  # two marks on one letter
+        self.assertEqual(self.held([f"{two}/a"], profile=f'---\ngate_paths: ["{two}/**", "x\u0323\u0302/**"]\n---\n')[1], 1)
+
     def test_held_files_finds_the_profile_from_anywhere_in_the_repo(self):
         listed = json.dumps([{"filename": "infra/a.tf", "status": "added"}])
         with tempfile.TemporaryDirectory() as tmp:
@@ -668,6 +691,8 @@ class TestPipedInput(unittest.TestCase):
                     self.assertEqual((code, out.split(" \u2014 ")[0]), (0, "queue-helper: patch"))
             self.assertEqual(self.run_piped(b"", "classify-ci", str(path) + "x"), (2, "queue-helper: no input\n"))
             self.assertEqual(self.run_piped(b"", "classify-ci", tmp)[0], 2)
+            self.assertEqual(self.run_piped(b"", "classify-ci", "x" * 5000)[0], 2)
+        self.assertIn("patch", self.run_piped(b"50%\rnot ok 3\r", "classify-ci")[1])  # a progress bar
 
     def test_other_input_that_is_not_utf8_is_a_problem(self):
         for argv in (("parse-verdict",), ("batch-plan", "-"), ("held-files", "--count", "1")):
@@ -676,9 +701,9 @@ class TestPipedInput(unittest.TestCase):
                 self.assertEqual((code, out[:39]), (2, "queue-helper: cannot read stdin: 'utf-8'"[:39]))
 
     def test_windows_line_ends_are_read_as_line_ends(self):
-        body = "reviewer-verdict: flag\n\n## Issues\n\n- The \u201cname\u201d is wrong\n- Slow\n"
+        body = "reviewer-verdict: flag\n\n## Issues\n\n- The \u201cname\u201d is\n  wrong\n- Slow\n"
         plain = self.run_piped(body.encode("utf-8"), "parse-verdict")
-        self.assertIn("\\u201cname\\u201d", plain[1])
+        self.assertIn("\\u201cname\\u201d is wrong", plain[1])
         self.assertEqual(self.run_piped(body.replace("\n", "\r\n").encode("utf-8"), "parse-verdict"), plain)
 
 if __name__ == "__main__":

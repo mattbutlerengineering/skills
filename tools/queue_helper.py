@@ -9,6 +9,7 @@ import difflib
 import json
 import re
 import sys
+import unicodedata
 from pathlib import Path
 
 import cli
@@ -33,6 +34,8 @@ _KEY_ROW = re.compile(r"^\|\s*`([a-z][a-z0-9_-]*)`\s*\|\s*([^|]*?)\s*\|(.*)\|\s*
 _GLOB = re.compile(r"(\*\*/|\*\*|\*|\?|\{(?:(?!\.\.)[\w.@+~%=,-])*\})")
 _NO_PATTERN = {"default", "defaults", "all", "any", "true", "false", "yes", "no", "on", "off"}
 _PLAIN = re.compile(r"(?:(?!\.\.)[\w.@+/~%=-])*")
+_MARKED = re.compile(r"([^\W_])([^\w\x00-\x7f]+)")
+_INVISIBLE = re.compile("[\u034f\u17b4\u17b5\u180b-\u180f\ufe00-\ufe0f\U000e0100-\U000e01ef]")
 _GATE_PATHS = re.compile(r"gate[a-z]*[\W_]{0,3}paths?", re.IGNORECASE)
 _GATE_PATHS_KEY = re.compile(r"""^[ "'{]*gate[_-]?paths?["']?\s*[:=]""", re.MULTILINE | re.IGNORECASE)
 _COMMENTS = re.compile(r"(?:<!--(?:(?!-->).)*(?:-->|$)\s*)+")
@@ -250,21 +253,51 @@ def check_profile(profile_path, skill_root=None):
     }, [f"{LABEL}: {problem}" for problem in problems]
 
 
+def _fold(text):
+    """TEXT in each form that names are compared in: only lower case; with an
+    accent as one character, not two (macOS may write two); and with letters
+    that differ in case by more than one character alike (\u00df and SS)."""
+    return (text.lower(), unicodedata.normalize("NFC", text).lower(),
+            unicodedata.normalize("NFC", unicodedata.normalize("NFD", text).casefold()))
+
+
 def _glob(pattern):
-    """The parts of PATTERN, plain names and wildcards in turn, else None
-    when it holds anything the message in held_files does not name."""
-    text = pattern.removeprefix("./").strip("/").lower()
-    parts = [part for part in _GLOB.split(text) if part]
+    """The parts of PATTERN, plain names and wildcards in turn, for each form
+    _fold gives, else None when it holds anything the message in held_files
+    does not name."""
+    globs = [_glob_parts(text) for text in _fold(pattern.removeprefix("./").strip("/"))]
+    return None if None in globs else globs
+
+
+def _marks_as_letters(match):
+    """A letter and the combining marks on it, no letters to `re`, as so
+    many letters. A character that is no mark, or shows nothing, stays."""
+    return match[1] + "".join("x" if unicodedata.category(char)[0] == "M" and not _INVISIBLE.match(char) else char
+                              for char in match[2])
+
+
+def _glob_parts(text):
     if {"", "."} & set(text.split("/")) or text in _NO_PATTERN:
         return None  # it would match nothing
-    return parts if all(_GLOB.fullmatch(part) or _PLAIN.fullmatch(part) for part in parts) else None
+    parts, at = [], 0
+    letters = _MARKED.sub(_marks_as_letters, text)
+    for part in _GLOB.split(letters):
+        if not (_GLOB.fullmatch(part) or _PLAIN.fullmatch(part)):
+            return None
+        parts += [text[at:at + len(part)]] if part else []
+        at += len(part)
+    return parts
 
 
-def _glob_matches(parts, path):
+def _glob_matches(globs, path):
+    """True when PATTERN, as _glob gives it, matches PATH in any form."""
+    return any(_parts_match(*pair) for pair in {(tuple(parts), name) for parts, name in zip(globs, _fold(path))})
+
+
+def _parts_match(parts, path):
     """True when the pattern PARTS match PATH or a directory above it. A
     pattern with no `/` matches at any depth: when in doubt a file is held.
     It follows every place a part can end at once, so none is slow."""
-    path = path.lower()
     starts = [0] + [at + 1 for at, char in enumerate(path) if char == "/"]
     ends = {0} if any("/" in part for part in parts) else set(starts)
     for part in parts:
@@ -352,13 +385,13 @@ def held_files(text, profile_path, count):
         default = f"---\ngate_paths: {keys['gate_paths'][0].strip('`')}\n---\n"
         patterns, source = protocol.frontmatter_list(default, "gate_paths"), ""
     gates = {pattern: _glob(pattern) for pattern in patterns}
-    bad = next((pattern for pattern, parts in gates.items() if parts is None), None)
+    bad = next((pattern for pattern, globs in gates.items() if globs is None), None)
     if bad is not None:
         return [f"{LABEL}: cannot read the gate path {bad!r}: write plain names, `*`, `**`,"
                 " `?` (any one character) and `{a,b}`"], 2
     held = []
     for path in dict.fromkeys(paths):
-        matched = next((pattern for pattern, parts in gates.items() if _glob_matches(parts, path)), None)
+        matched = next((pattern for pattern, globs in gates.items() if _glob_matches(globs, path)), None)
         if matched:
             held.append(f"gate-paths: human ({path} matches {matched})")
     named = f"{'' if source else 'the '}{len(gates)}{source and ' pattern(s)' or ' default pattern(s)'}{source}"
@@ -551,11 +584,12 @@ def batch_plan(issues, priorities=(), max_items=3):
 def _read_input(arg, errors="strict"):
     """(text, problem) of the file ARG or, for "-", of stdin. Both are read
     as UTF-8, which gh and git write: Python's own choice for a pipe on
-    Windows is an older code page, in which no name matches a gate path."""
+    Windows is an older code page, in which a name that is not ASCII matches
+    no gate path."""
     piped = not arg or arg == "-"
-    if not piped and (errors == "strict" or not Path(arg).is_file()):
-        return cli.read_file(arg, arg, str)
     try:
+        if not piped and (errors == "strict" or not Path(arg).is_file()):
+            return cli.read_file(arg, arg, str)
         data = sys.stdin.buffer.read() if piped else Path(arg).read_bytes()
         text = data.decode("utf-8-sig", errors)
     except (OSError, UnicodeDecodeError) as err:
