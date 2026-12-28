@@ -1429,8 +1429,15 @@ def compact_plan(run_dir, git=None):
         if text and any(kp.row_work_order(row["block"].splitlines()[0])
                         for row in kp.breakdown_rows(text.splitlines())):
             keep.add("breakdown.md")
+    # `git rm` leaves a file git ignores (.DS_Store), so it blocks nothing.
+    try:
+        listed = (git or cli.runner("git"))(["-C", str(rdir), "ls-files", "-z", "--others", "--ignored",
+                                             "--exclude-standard"]).stdout
+    except cli.CLI_FAILURES as err:
+        return None, [f"{LABEL}: git ls-files failed for {rel_dir}: {cli.detail(err)}"]
+    ignored = sorted(filter(None, listed.split("\0")))
     present = sorted(p.relative_to(rdir).as_posix() for p in rdir.rglob("*") if p.is_file())
-    remove = [name for name in present if name not in keep]
+    remove = [name for name in present if name not in keep and name not in ignored]
     # Deleting is safe only because git history restores the file.
     unsaved = [p for name in remove if name != "retro.md"
                for p in _git_clean_artifact(repo_root, f"{rel_dir}/{name}", git=git)[1]]
@@ -1438,7 +1445,7 @@ def compact_plan(run_dir, git=None):
         return None, unsaved
     inbound = []
     for doc in sorted(repo_root.rglob("*.md")):
-        if rdir in doc.parents or doc.parent == rdir or ".git" in doc.parts:
+        if ".git" in doc.parts or rdir in doc.parents and doc.relative_to(rdir).as_posix() not in keep:
             continue
         doc_rel = doc.relative_to(repo_root).as_posix()
         text, prob = cli.read_file(doc, doc_rel, str)
@@ -1456,6 +1463,7 @@ def compact_plan(run_dir, git=None):
         "run_dir": rel_dir,
         "keep": sorted(keep),
         "remove": remove,
+        "ignored": ignored,
         "inbound_links": inbound,
     }, []
 
@@ -1689,6 +1697,7 @@ def _run(argv):
             print(f"{LABEL}: compact-plan {m['run_dir']}"),
             print(f"  keep: {', '.join(m['keep'])}"),
             print(f"  remove: {', '.join(m['remove'])}"),
+            m["ignored"] and print(f"  left, git ignores it: {', '.join(m['ignored'])}"),
             [print(f"  inbound: {lnk['from']} -> {lnk['target']} ({lnk['file']})") for lnk in m["inbound_links"]],
         ))
         return 0

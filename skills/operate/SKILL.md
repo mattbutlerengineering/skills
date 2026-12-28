@@ -119,9 +119,9 @@ they soon hold most of the markdown under `docs/` (#2058).
   `breakdown.md` when a row carries a work-order id, because a
   `WO-####` citation resolves only against breakdown rows. `retro.md`
   declares no typed id, so it goes with the rest.
-- **Repoint links before deleting.** Search the repo outside the run
-  for links and path citations into the run directory, since each one
-  dangles once its file is gone. `compact-plan` lists the inline
+- **Repoint links before deleting.** Search the repo outside the run,
+  and the files the run keeps, for links and path citations into the run
+  directory, since each one dangles once its file is gone. `compact-plan` lists the inline
   Markdown links in `.md` files; search for the run's slug to find the
   rest (reference-style links, plain text, code). Point each one at
   `summary.md`, or keep the file it names.
@@ -130,7 +130,8 @@ they soon hold most of the markdown under `docs/` (#2058).
   following
   `../architect/references/readable-design.md`, and
   run the publishing README's check.
-- **Delete everything else** with `git rm` (git history keeps it).
+- **Delete everything else** with `git rm` (git history keeps it). A
+  file git ignores stays; `compact-plan` names it.
   Commit on the run's branch with the subject
   `docs(<slug>): compact — <one line>`.
 
