@@ -19,6 +19,7 @@ On demand only, never a CI gate. Exits 0 when every target is killed,
 """
 import argparse
 import json
+import os
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
@@ -135,6 +136,7 @@ def _run_child(root, module, attr, test_modules, timeout, intact=False):
             [sys.executable, "-c", _CHILD, str(root), module, attr,
              json.dumps(list(test_modules)), "intact" if intact else ""],
             cwd=str(root), capture_output=True, text=True,
+            env={**os.environ, "PYTHON_COLORS": "0"},
             encoding="utf-8", timeout=timeout)
     except subprocess.TimeoutExpired:
         return {"status": "error", "detail": f"timed out after {timeout}s"}

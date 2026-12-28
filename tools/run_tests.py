@@ -12,7 +12,8 @@ the slowest module starts early and the wall time approaches the
 longest module rather than the sum; without a readable timings file the
 order is alphabetical.
 
-The child command is the literal `python3 -m unittest tests.<module>`,
+The child command is `python3 -m unittest tests.<module>`, with the
+Python this runner was started with (not whichever is first on PATH),
 so a module here collects exactly what discover collects there, and the
 total printed equals discover's count on the same tree.
 
@@ -158,7 +159,7 @@ def spawn_child(cmd, cwd, env):
 
 def run_module(module, spawn, root, env):
     started = time.monotonic()
-    code, output = spawn(["python3", "-m", "unittest", module], root, env)
+    code, output = spawn([sys.executable, "-m", "unittest", module], root, env)
     return Result(module, code, output, time.monotonic() - started)
 
 
@@ -209,7 +210,10 @@ def run_in_scratch(modules, spawn, workers, root, environ, shm):
                 lambda m: run_module_in(scratch, m, spawn, root, environ),
                 modules))
     finally:
-        shutil.rmtree(scratch, ignore_errors=True)
+        try:
+            shutil.rmtree(scratch, ignore_errors=True)
+        except RecursionError:  # rmtree() recurses before Python 3.13
+            print(f"tests: cannot remove {scratch}: too deep")
 
 
 def record_timings(path, results):

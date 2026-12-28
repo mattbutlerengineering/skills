@@ -11,6 +11,7 @@ executable name the fake shadows comes from the registry's own binary
 field (ADR-0053), so the contract exercises the same name the runner
 invokes.
 """
+import multiprocessing
 import os
 import shutil
 import stat
@@ -44,6 +45,12 @@ class RunEvalContract:
         fake = self.dir / binary
         fake.write_text(self.FAKE, encoding="utf-8")
         fake.chmod(fake.stat().st_mode | stat.S_IEXEC)
+        # A fork server (the default on Linux from Python 3.14) keeps the
+        # PATH of the first test that started it.
+        method = multiprocessing.get_start_method()
+        if method == "forkserver":
+            multiprocessing.set_start_method("spawn", force=True)
+            self.addCleanup(multiprocessing.set_start_method, method, True)
         self.old_path = os.environ["PATH"]
         os.environ["PATH"] = f"{self.dir}:{self.old_path}"
         self.addCleanup(self._cleanup)
