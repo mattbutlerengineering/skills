@@ -306,13 +306,19 @@ def _check_adr_rewrites(root, base, head, include_worktree, untracked, raw):
 
 
 def _words(text):
-    return set(re.findall(r"[^\W_]+", text.lower()))
+    """The words of a domain or a path; `c++` and `c#` are one each."""
+    return set(re.findall(r"[^\W_]+(?:\+\+|#)?", text.lower()))
+
+
+# A status that says on purpose that an entry does not hold.
+_NOT_IN_FORCE = {"deprecated", "retired", "superseded", "draft", "proposed", "disabled", "off"}
 
 
 def _load_standards(root, paths):
     """(standards that apply to PATHS, those of other domains, entries left
     out, why nothing could be read or None). A standard applies when it names
-    no domain or `all`, or when a path holds every word of its domain. A repo
+    no domain, `*` or `all`, or when a path holds every word of one of its
+    domains, which are a list or a text with commas, `|`, `;` or ` / `. A repo
     without docs/standards.json has none."""
     rel = "docs/standards.json"
     text, problem = cli.read_file(Path(root) / rel, rel, str)
@@ -339,11 +345,14 @@ def _load_standards(root, paths):
         name = entry.get("id") or entry.get("slug")
         status = str(entry.get("status", "")).lower()
         if status not in ("enforced", "advisory"):
-            left_out.append(str(name or f"entry {number}"))
+            if status not in _NOT_IN_FORCE:
+                left_out.append(" ".join(str(name or f"entry {number}").split())[:80])
             continue
-        domains = entry.get("domain") or "all"
-        domains = [str(domain).lower() for domain in (domains if isinstance(domains, list) else [domains])]
-        fits = "all" in domains or any(_words(domain) <= words for domain in domains for words in touched)
+        given = entry.get("domain")
+        given = given if isinstance(given, list) else [given or ""]
+        domains = [part.strip().lower() for domain in given for part in re.split(r"[,|;]| / ", str(domain)) if part.strip()] or ["all"]
+        wanted = [_words(domain) for domain in domains]
+        fits = "*" in domains or any("all" in need or need and any(need <= words for words in touched) for need in wanted)
         (applies if fits else others).append({
             "id": name,
             "status": status,
@@ -656,7 +665,8 @@ def run(base, head="HEAD", root=".", run_dir=None, committed_only=False, git=Non
 
     standards, other_standards, left_out, no_standards = _load_standards(root, paths)
     if left_out:
-        unread.append(f"standards not checked: {len(left_out)} without the status enforced or advisory: {', '.join(left_out)}")
+        unread.append(f"standards not checked: {len(left_out)} without the status enforced or advisory: "
+                      f"{', '.join(left_out[:10])}{f' and {len(left_out) - 10} more' if len(left_out) > 10 else ''}")
     problems = [f"{LABEL}: standards not checked: {no_standards}"] if no_standards else []
     problems.extend(map(_printable, _check_adr_rewrites(root, base, head, include_worktree, untracked, raw)))
     stale, not_checked = _check_stale_verification(root, run_dir, head, include_worktree, untracked, git)
