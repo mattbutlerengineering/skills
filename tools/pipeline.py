@@ -396,6 +396,12 @@ def _backlog_check(root):
     return [f"{LABEL}: {p}" for p in protocol.check_backlog(text)]
 
 
+def _read_backlog(path):
+    """(text, problem), line endings kept, so a write changes no other line."""
+    _text, problem = cli.read_file(path, "docs/backlog.md", str)
+    return (None, problem) if problem else (path.read_bytes().decode("utf-8"), None)
+
+
 def _backlog_append(root, origin, text, dedupe=False):
     root = Path(root)
     if not protocol._BACKLOG_RUN_REF.fullmatch(origin):
@@ -413,7 +419,7 @@ def _backlog_append(root, origin, text, dedupe=False):
         return [f"{LABEL}: {p}" for p in check_probs]
     path = root / "docs" / "backlog.md"
     if path.is_file():
-        existing, problem = cli.read_file(path, "docs/backlog.md", str)
+        existing, problem = _read_backlog(path)
         if problem:
             return [f"{LABEL}: {problem}"]
     else:
@@ -423,12 +429,9 @@ def _backlog_append(root, origin, text, dedupe=False):
         for e in protocol.parse_backlog(existing):
             if e["origin"] == origin and e["text"] == clean:
                 return []
-    sep = "" if (not existing or existing.endswith("\n")) else "\n"
-    updated = existing + sep + entry + "\n"
-    probs = protocol.check_backlog(updated)
-    if probs:
-        return [f"{LABEL}: refused malformed write: {p}" for p in probs]
-    path.write_text(updated, encoding="utf-8")
+    eol = (re.findall(r"\r?\n", existing) or ["\n"])[-1]
+    sep = "" if (not existing or existing.endswith("\n")) else eol
+    path.write_bytes((existing + sep + entry + eol).encode("utf-8"))
     return []
 
 
@@ -439,7 +442,7 @@ def _backlog_claim(root, line_no, by_ref):
     path = root / "docs" / "backlog.md"
     if not path.is_file():
         return [f"{LABEL}: missing docs/backlog.md"]
-    text, problem = cli.read_file(path, "docs/backlog.md", str)
+    text, problem = _read_backlog(path)
     if problem:
         return [f"{LABEL}: {problem}"]
     entries = {e["line"]: e for e in protocol.parse_backlog(text)}
@@ -449,14 +452,12 @@ def _backlog_claim(root, line_no, by_ref):
     if entry["claimed"] is not None:
         return [f"{LABEL}: line {line_no} is already claimed by {entry['claimed']}"]
     lines = text.splitlines(keepends=True)
+    # The entry parsed and by_ref is a run-ref, so the claimed line is valid;
+    # another line's problem is `backlog check`'s to report, not a reason to stop.
     raw = lines[line_no - 1]
-    eol = "\n" if raw.endswith("\n") else ""
-    lines[line_no - 1] = raw.rstrip("\r\n") + f" (claimed: {by_ref}){eol}"
-    updated = "".join(lines)
-    probs = protocol.check_backlog(updated)
-    if probs:
-        return [f"{LABEL}: refused malformed claim: {p}" for p in probs]
-    path.write_text(updated, encoding="utf-8")
+    bare = raw.splitlines()[0]
+    lines[line_no - 1] = f"{bare} (claimed: {by_ref}){raw[len(bare):]}"
+    path.write_bytes("".join(lines).encode("utf-8"))
     return []
 
 

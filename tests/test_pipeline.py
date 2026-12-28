@@ -160,6 +160,48 @@ class TestHtmlComments(unittest.TestCase):
         self.assertLess(time.monotonic() - started, 5)
 
 
+class TestBacklogWrites(unittest.TestCase):
+    def run_backlog(self, before, *args):
+        """(exit code, output, the file's bytes after) of one command."""
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "docs/backlog.md"
+            path.parent.mkdir()
+            path.write_bytes(before)
+            code, out = cli_contract.capture(pipeline.main, ["backlog", args[0], tmp, *args[1:]])
+            return code, out, path.read_bytes()
+
+    def test_a_stray_line_blocks_no_other_seed(self):
+        before = b"# Seeds\n\n- a note I typed\n- Dark mode (from: product)\n"
+        code, out, after = self.run_backlog(before, "append", "--from", "product", "New idea")
+        self.assertEqual((code, after), (0, before + b"- New idea (from: product)\n"), out)
+        code, out, after = self.run_backlog(before, "claim", "--line", "4", "--by", "feature:dark")
+        self.assertEqual((code, after), (0, before[:-1] + b" (claimed: feature:dark)\n"), out)
+        code, out, after = self.run_backlog(before, "claim", "--line", "3", "--by", "feature:dark")
+        self.assertEqual((code, after), (1, before), out)
+        code, out, _after = self.run_backlog(before, "check")
+        self.assertEqual(code, 1, out)
+
+    def test_other_lines_keep_their_bytes(self):
+        before = b"# Seeds\r\n\r\n- A (from: product)\r\n- B (from: product)"
+        code, out, after = self.run_backlog(before, "append", "--from", "product", "C")
+        self.assertEqual((code, after), (0, before + b"\r\n- C (from: product)\r\n"), out)
+        code, out, after = self.run_backlog(before, "claim", "--line", "3", "--by", "feature:a")
+        self.assertEqual((code, after), (0, before.replace(b"- A (from: product)",
+                                                           b"- A (from: product) (claimed: feature:a)")), out)
+        code, out, after = self.run_backlog(before, "claim", "--line", "4", "--by", "feature:b")
+        self.assertEqual((code, after), (0, before + b" (claimed: feature:b)"), out)
+        mixed = b"- A (from: product)\r\n- B (from: product)\n"
+        code, out, after = self.run_backlog(mixed, "append", "--from", "product", "C")
+        self.assertEqual((code, after), (0, mixed + b"- C (from: product)\n"), out)
+
+    def test_a_commented_out_seed_is_not_proposed(self):
+        before = b"- A (from: product)\n<!--\n- Old (from: product)\nany note\n- loose\n-->\n- B (from: product)\n"
+        code, out, _after = self.run_backlog(before, "list")
+        self.assertEqual((code, out), (0, "L1: A (from: product)\nL7: B (from: product)\n"))
+        self.assertEqual(self.run_backlog(before, "check")[0], 0)
+        self.assertEqual(self.run_backlog(before, "claim", "--line", "3", "--by", "product")[0], 1)
+
+
 class TestCommentedOutItems(unittest.TestCase):
     ITEMS = """- [x] **Export CSV**
   - Accept: AC-1 file downloads
