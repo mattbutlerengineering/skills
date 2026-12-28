@@ -924,16 +924,28 @@ class TestReviewPreflight(cli_contract.ReportContract,
                 self.assertEqual(notes, [])
 
     def test_a_domain_may_be_written_in_more_than_one_way(self):
-        for domain, path, fits in (
-                ("api, web", "src/web/a.ts", True), ("api / web", "src/api/a.ts", True), ("api|web", "web/a.ts", True), ("api|web", "lib/a.ts", False), (["x", "b;web"], "web/a", True),
-                ("all files", "a.ts", True), ("ALL ", "a.ts", True), ("api, all", "a.ts", True), ("overall", "a.ts", False),
-                ("all except tests", "a.ts", False), ("src/all", "a.ts", False), ("all code", "a.ts", True),
-                ("*", "a.ts", True), ("**", "a.ts", True), ("**/*", "a.ts", True), ("*.*", "a.ts", True), ("src/**", "a.ts", False), ("???", "a.ts", False), ("-", "a.ts", False), (", ", "a.ts", True), (["", "api"], "a.ts", False),
-                ("C/C++", "src/a.c", True), ("C & C++", "src/a.c", True), ("API", "src/API/a", True), (7, "api/7/a", True),
-                ("src/api", "src/web/a.ts", False), ("src/api", "src/api/a.ts", True)):
-            with self.subTest(domain=domain, path=path):
-                found, others, _ = self._standards([{"slug": "a", "status": "enforced", "domain": domain}], path)
-                self.assertEqual((found, others), (["a"], []) if fits else ([], ["a"]))
+        for path, fit, others in (
+                ("src/web/a.ts", ["api, web"],
+                 ["src/api"]),
+                ("src/api/a.ts", ["api / web", "src/api"],
+                 []),
+                ("web/a.ts", ["api|web"],
+                 []),
+                ("lib/a.ts", [],
+                 ["api|web"]),
+                ("web/a", [["x", "b;web"]],
+                 []),
+                ("a.ts", ["all files", "ALL ", "api, all", "all code", "*", "**", "**/*", "*.*", ", "],
+                 ["overall", "all except tests", "src/all", "src/**", "???", "-", ["", "api"]]),
+                ("src/a.c", ["C/C++", "C & C++"],
+                 []),
+                ("src/API/a", ["API"],
+                 []),
+                ("api/7/a", [7],
+                 [])):
+            with self.subTest(path=path):
+                entries = [{"slug": str(domain), "status": "enforced", "domain": domain} for domain in fit + others]
+                self.assertEqual(self._standards(entries, path)[:2], (list(map(str, fit)), list(map(str, others))))
 
     def test_the_standards_of_other_domains_are_counted(self):
         root = self._repo()
@@ -1513,26 +1525,25 @@ class TestReviewPreflight(cli_contract.ReportContract,
             self.assertIn("review-preflight: security leads (5):", out_h)
             self.assertIn("review-preflight: silent-failure leads (3):", out_h)
 
-    def _silent(self, name, text, before=None):
-        """The (kind, snippet) of each silent-failure lead when TEXT is added
-        in NAME, as a new file and as a change."""
+    def _silent(self, files, before=()):
+        """The (kind, snippet) of each silent-failure lead in FILES, a list of
+        (name, text), when they are added to a repo that has those BEFORE."""
         root = self._repo()
-        if before is None:
-            write(root / name, text)
-            found = rp.run("HEAD", root=root)[0]["silent_failures"]
-            git(root, "add", "-A")
-            self.assertEqual(rp.run("HEAD", root=root)[0]["silent_failures"], found)
-        else:
-            write(root / name, before)
-            git(root, "add", "-A")
-            git(root, "commit", "-m", "before")
-            write(root / name, text)
-            found = rp.run("HEAD", root=root)[0]["silent_failures"]
-        return [(lead["kind"], lead["snippet"]) for lead in found]
+        for number, (name, text) in enumerate(before):
+            write(root / str(number) / name, text)
+        git(root, "add", "-A")
+        git(root, "commit", "--allow-empty", "-m", "before")
+        for number, (name, text) in enumerate(files):
+            write(root / str(number) / name, text)
+        leads = rp.run("HEAD", root=root)[0]["silent_failures"]
+        git(root, "add", "-A")
+        self.assertCountEqual(rp.run("HEAD", root=root)[0]["silent_failures"], leads)
+        return [[(lead["kind"], lead["snippet"]) for lead in leads if lead["file"] == f"{number}/{name}"]
+                for number, (name, _) in enumerate(files)]
 
     def test_an_error_dropped_over_more_than_one_line_is_a_lead(self):
         block, passed, promise, rescue = "empty catch block", "except: pass", "empty promise catch", "rescue of any error into nothing"
-        for name, text, found in (
+        cases = (
                 ("a.py", "try:\n    f()\nexcept Exception:\n    pass\n", (passed, "except Exception:")),
                 ("a.py", "try:\r\n    f()\r\nexcept Exception:\r\n    pass\r\n", (passed, "except Exception:")),
                 ("a.py", "except BaseException as err:  # noqa\n\n    pass  # fine\n", (passed, "except BaseException as err:  # noqa")),
@@ -1558,29 +1569,39 @@ class TestReviewPreflight(cli_contract.ReportContract,
                 ("a.rb", "rescue StandardError\n  nil\nend\n", (rescue, "rescue StandardError")),
                 ("a.rb", "rescue NotFound\nend\n", None),
                 ("a.rb", "rescue => e\n  log(e)\nend\n", None),
-                ("a.txt", "except Exception:\n    pass\n", None)):
+                ("a.txt", "except Exception:\n    pass\n", None))
+        for (name, text, expected), found in zip(cases, self._silent([case[:2] for case in cases]), strict=True):
             with self.subTest(name=name, text=text):
-                self.assertEqual(self._silent(name, text), [found] if found else [])
+                self.assertEqual(found, [expected] if expected else [])
 
     def test_a_silent_failure_needs_lines_that_are_next_to_each_other(self):
         rest = "".join(f"    x{n}()\n" for n in range(5))
-        self.assertEqual(self._silent(
-            "A.java", "} catch (B e) {\n" + rest + "}\n", "} catch (A e) {\n" + rest + "  }\n"), [])
-        self.assertEqual(self._silent("a.py", "except Exception:\n" + rest + "pass\n", "except A:\n" + rest + "x\n"), [])
-        self.assertEqual(self._silent("a.py", "except:\n" + rest + "pass\n", "except A:\n" + rest + "x\n"), [("bare except:", "except:")])
-        # Only the rest of the block is new.
-        self.assertEqual(self._silent("a.py", "except Exception:\n    pass\n", "except Exception:\n    log()\n"), [])
+        cases = (  # name, before, after, leads
+            ("A.java", "} catch (A e) {\n" + rest + "  }\n", "} catch (B e) {\n" + rest + "}\n", []),
+            ("a.py", "except A:\n" + rest + "x\n", "except Exception:\n" + rest + "pass\n", []),
+            ("a.py", "except A:\n" + rest + "x\n", "except:\n" + rest + "pass\n", [("bare except:", "except:")]),
+            # Only the rest of the block is new.
+            ("a.py", "except Exception:\n    log()\n", "except Exception:\n    pass\n", []))
+        found = self._silent([(name, after) for name, _, after, _ in cases], [(name, before) for name, before, _, _ in cases])
+        self.assertEqual(found, [leads for *_, leads in cases])
 
     def test_a_silent_failure_in_a_test_of_any_stack_is_no_lead(self):
-        for name in ("src/test/java/ATest.java", "tests/helper.py", "spec/a_spec.rb", "cypress/a.cy.ts", "ATests.cs", "a/__tests__/b.js"):
-            with self.subTest(name=name):
-                self.assertEqual(self._silent(name, "} catch (E e) {}\neval(x)\n"), [])
+        names = ("src/test/java/ATest.java", "tests/helper.py", "spec/a_spec.rb", "cypress/a.cy.ts", "ATests.cs", "a/__tests__/b.js", "a/b.js")
+        text = "} catch (E e) {}\neval(x)\n"
+        found = self._silent([(name, text) for name in names])
+        self.assertEqual([name for name, leads in zip(names, found, strict=True) if leads], ["a/b.js"])
+        root = self._repo()
+        for name in names:
+            write(root / name, text)
+        self.assertEqual([lead["file"] for lead in rp.run("HEAD", root=root)[0]["security_hazards"]], ["a/b.js"])
 
     def test_leads_are_found_in_linear_time(self):
+        root = self._repo()
         for line in ("catch" + " " * 100_000, "catch(" * 20_000, ".catch(" * 20_000, "catch\n" * 20_000, "except Exception:" + "\n" * 100_000,
                      "rescue" + "\n" * 100_000, ".catch((" + "a" * 100_000, ".catch(" + " " * 100_000):
+            write(root / "a.py", line)
             with self.subTest(line=line[:20]), linear_time.quick(2):
-                self.assertEqual(self._silent("a.py", line), [])
+                self.assertEqual(rp.run("HEAD", root=root)[0]["silent_failures"], [])
 
     def test_usage_error(self):
         for argv in ([], ["--unknown"], ["main", "--bogus"], ["main", "--root"],
