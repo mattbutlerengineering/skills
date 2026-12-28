@@ -25,7 +25,7 @@ _TABLE_ROW = re.compile(r"^\|\s*`([a-z][a-z0-9_-]*)`\s*\|", re.MULTILINE)
 _HOOK_HEADING = re.compile(r"^##\s+([a-z][a-z0-9_-]*)\s*$", re.MULTILINE)
 # The comment's header lines, bare or in the Markdown people add: a bullet,
 # bold, code marks.
-_MARKS = r"[*_`]*"
+_MARKS = r"[*_`]{0,6}"
 _HEAD_SHA = re.compile(rf"Head{_MARKS}:{_MARKS}\s*{_MARKS}([0-9a-f]{{7,40}})\b", re.IGNORECASE)
 _REV_VERDICT = re.compile(
     rf"reviewer[- ]verdict{_MARKS}:{_MARKS}\s*{_MARKS}(pass|flag|error)\b(?!\s*(?:[|/]|or\b))"
@@ -35,15 +35,18 @@ _SPEC_VERDICT = re.compile(
 _BULLET = re.compile(r"\s*(?:[-*+]|\d+[.)])\s+")
 # All that may follow a verdict on a line with a bullet or emphasis, such as
 # the reviewer's name; more makes it a finding that quotes the marker.
-_VERDICT_END = re.compile(r"(?:ed)?[*_`]*\s*(?:\([\w-]+(?: [\w-]+)?\)|[\u2014\u2013-] ?[\w-]+(?: [\w-]+)?)?[*_`.]*\s*")
+_VERDICT_END = re.compile(r"(?:ed)?[*_`]*\s*(?:\([\w-]+(?:(?: and | & |, | )[\w-]+)?\)|[\u2014\u2013-] ?[\w-]+(?: [\w-]+)?)?[*_`.]*\s*")
 # Where a verdict comment's header lines end: its first heading or finding.
 _HEADER_END = re.compile(r"[ \t]*(?:#{1,6}\s|\*\*|[-*+]\s|\d+[.)]\s|```|~~~|>)")
 _HEADING = re.compile(r" {0,3}(#{1,6})\s+(.*)")
 # The sections of a verdict comment, under any heading or none.
 _SECTION = re.compile(r"[*_]*(issues|findings|resolutions|deferred)\b[*_:]*\s*(?:\([^()]*\))?[*_:#\s]*", re.IGNORECASE)
-_OTHER_SECTION = re.compile(r"[*_]*(?:resolutions|deferred)\b", re.IGNORECASE)
+# `Resolutions of prior issues`, `Findings resolved`: not this review's.
+_OTHER_SECTION = re.compile(
+    r"[*_]*(?:(?:resolutions|deferred)\b|(?:issues|findings)\b[^(]*\b(?:resolved|fixed|addressed|prior|previous|earlier)\b)",
+    re.IGNORECASE)
 _FENCE = re.compile(r"\s*(?:`{3,}[^`]*|~{3,}.*)")
-_LONG = 300  # no heading or verdict line is longer
+_LONG = 300  # no heading, nor a verdict with a bullet or bold, is longer
 _NO_ISSUES = ("none", "no issues", "no issues found", "n/a", "nothing")
 # `Depends on: #1, #2`, and the Markdown people write around it: bold, no
 # colon, linked references, "and", a bullet list on the next lines.
@@ -129,19 +132,21 @@ def check_profile(profile_path, skill_root=None):
 
 def _header_matches(text):
     """[(pattern, match)] for the header lines of a verdict comment."""
-    found, lines = [], text.splitlines()
-    for line, below in zip(lines, [*lines[1:], ""]):
+    def read(line):
+        """(the match a line starts with, whether it has a bullet or bold)"""
         bullet = _BULLET.match(line)
         body = line[bullet.end() if bullet else 0:].lstrip(" \t*_`")
-        match = None
-        if len(line) <= _LONG:
-            patterns = (_SPEC_VERDICT,) if bullet else (_HEAD_SHA, _REV_VERDICT, _SPEC_VERDICT)
-            match = next(((p, m) for p in patterns if (m := p.match(body))), None)
-        if match and body != line.lstrip():
-            # A finding wraps onto the next line; a header line does not.
-            wraps = bullet and below.strip() and not _HEADER_END.match(below) and "verdict" not in below and "Head" not in below
-            rest = _VERDICT_END.fullmatch(body, match[1].end())
-            if match[0] is not _HEAD_SHA and (wraps or not rest):
+        patterns = (_SPEC_VERDICT,) if bullet else (_HEAD_SHA, _REV_VERDICT, _SPEC_VERDICT)
+        match = next(((p, m) for p in patterns if (m := p.match(body))), None)
+        return match, bullet, body
+
+    found, lines = [], text.splitlines()
+    for line, below in zip(lines, [*lines[1:], ""]):
+        match, bullet, body = read(line)
+        if match and match[0] is not _HEAD_SHA and body != line.lstrip():
+            # A finding that quotes the marker says more, or wraps.
+            wraps = bullet and below.strip() and not _HEADER_END.match(below) and not read(below)[0]
+            if wraps or len(line) > _LONG or not _VERDICT_END.fullmatch(body, match[1].end()):
                 match = None
         if match:
             found.append(match)
@@ -152,17 +157,20 @@ def _header_matches(text):
 
 def _issues(text):
     """The findings under a comment's Issues heading, each whole."""
-    issues, level, fence, gap = [], 0, False, False
+    issues, level, fence, gap = [], 0, False, True
     for line in text.splitlines():
         if fence and line[:1].strip() and not _FENCE.fullmatch(line):
             fence = False  # a line that leaves the item leaves its fence too
         heading = None if fence else _HEADING.match(line)
         depth, title = (len(heading[1]), heading[2]) if heading else (7, line)
-        section = None if fence or len(line) > _LONG else _SECTION.fullmatch(title)
-        if section or (heading and re.match(r"(?:issues|findings)\b", title, re.IGNORECASE)):
-            level = depth if not section or section[1].lower() in ("issues", "findings") else 0
-        elif not fence and _OTHER_SECTION.match(title) and (heading or re.fullmatch(r"\*\*[^*]+\*\*:?\s*", line)):
+        titled = heading or line.startswith(("*", "_")) or line.rstrip().endswith((":", ")")) or gap
+        section = _SECTION.fullmatch(title) if titled and not fence and len(line) <= _LONG else None
+        other = not fence and _OTHER_SECTION.match(title) and (
+            section or heading or re.fullmatch(r"\*\*[^*]+\*\*:?\s*(?:\([^()]*\))?\s*", line))
+        if other:
             section, level = True, 0
+        elif section or (heading and re.match(r"(?:issues|findings)\b", title, re.IGNORECASE)):
+            level = depth if not section or section[1].lower() in ("issues", "findings") else 0
         elif heading and depth <= level:
             level = 0
         if section or heading or not level or (not fence and not line.strip("-*_ \t")):
