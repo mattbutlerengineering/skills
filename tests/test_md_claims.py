@@ -55,6 +55,20 @@ class LinkClaims(Tree):
             "md-claims: README.md:1: link target 'docs/setup.md' does not"
             " exist"])
 
+    def test_a_link_from_the_root_of_the_docs_passes(self):
+        write(self.root / "docs" / "use" / "a.md", "[b](/use/b.md#x) [c](/c.md) [d](/docs/use/b.md)\n[e](/b.md)[f](/use/c.md)\n")
+        write(self.root / "docs" / "use" / "b.md", "[c](/c.md)")
+        write(self.root / "c.md", "[b](/use/b.md)")
+        self.assertEqual(self.check(), ["md-claims: c.md:1: link target '/use/b.md' does not exist",
+                                        "md-claims: docs/use/a.md:2: link target '/use/c.md' does not exist"])
+
+    def test_a_link_to_a_sphinx_label_passes(self):
+        write(self.root / "docs" / "a.md", "(labels/exit-code)=\n## Exit code\n\n  (Two words)=\n\nSee (none)= here.\n")
+        write(self.root / "docs" / "b.rst", ".. _from-rst:\n\nText\n\n.. _`Quoted One`:\n\n.. _site: https://x.io\n")
+        self.readme("[a](labels/exit-code) [b](<two words>) [c](from-rst) [d](<quoted one>)\n[e](labels/exit) [f](none) [g](site)\n")
+        self.assertEqual(self.check(), [f"md-claims: README.md:2: link target {name!r} does not exist"
+                                        for name in ("labels/exit", "none", "site")])
+
     def test_present_links_urls_and_anchors_pass(self):
         write(self.root / "docs" / "setup.md", "# Setup\n")
         self.readme("[a](docs/setup.md#install) [b](https://x.io/y)"
@@ -511,6 +525,19 @@ class Scope(Tree):
         with contextlib.redirect_stdout(out):
             self.assertEqual(md_claims.main(["check", str(self.root)]), 0)
         self.assertEqual(out.getvalue(), "md-claims: 0 problem(s) across 13 doc(s), 7 record(s) left out\n")
+
+    def test_a_changelog_is_a_record(self):
+        for name in ("CHANGELOG.md", "CHANGES.md", "History.md", "NEWS.md", "RELEASE_NOTES.md", "docs/release-notes.md", "docs/changelog/1.0.md"):
+            write(self.root / name, "Removed `src/old.py`.\n")
+        living = ("RELEASING.md", "docs/changes-to-make.md", "docs/releases.md", "docs/history-api.md")
+        for name in living:
+            write(self.root / name, "Edit `src/old.py`.\n")
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(md_claims.main(["check", str(self.root)]), 1)
+        self.assertEqual(out.getvalue().splitlines(), [f"md-claims: {name}:1: path 'src/old.py' does not exist" for name in sorted(living)]
+                         + ["md-claims: 4 problem(s) across 4 doc(s), 7 record(s) left out"])
+        self.assertEqual(len(self.check(["CHANGELOG.md"])), 1)
 
     def test_a_record_that_is_named_is_read(self):
         write(self.root / "docs/features/login/prd.md", self.RUN.format("prd"))

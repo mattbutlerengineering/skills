@@ -9,7 +9,8 @@ after this one and never re-reports what it found.
 Three claim kinds, each checked against the tree and never executed:
 
   link     a markdown link outside code: the target exists, relative to
-           the linking doc (or the root, for a leading /)
+           the linking doc (for a leading /, to the root or a folder
+           above the doc), or is a label of the Sphinx docs here
   path     an inline-code path (`src/app.py`, `docs/`, `tool.py:12`): it
            exists at the root, beside the doc, or as the tail of a real
            path; a bare filename may exist anywhere in the tree
@@ -32,9 +33,10 @@ Root defaults to the working directory. Paths (docs or directories,
 relative to root) replace the default set: README and the other root
 *.md except the agent-instruction files, plus docs/**/*.md, minus
 records, which say what was true when they were written: date-prefixed
-snapshots, ADRs, the backlog and pipeline runs. The last line counts the
-last three. A record named as a path, or under one, is read.
+snapshots, changelogs, ADRs, the backlog and pipeline runs. The last line
+counts all but the snapshots. A record named as a path, or under one, is read.
 """
+import functools
 import itertools
 import json
 import os
@@ -55,6 +57,9 @@ IGNORE = "<!-- md-claims: ignore -->"
 AGENT_FILES = ("CLAUDE.md", "AGENTS.md", "GEMINI.md")
 STAGES = {stage for stage, _ in STAGE_ARTIFACTS + MAINTENANCE_STAGE_ARTIFACTS}
 SNAPSHOT = re.compile(r"^\d{4}-\d{2}-\d{2}-")
+CHANGELOG = re.compile(r"(?:changelogs?|changes|history|news|release[-_]?notes)(?:\.md)?", re.IGNORECASE)
+# `(label)=` in MyST markdown and `.. _label:` in reStructuredText.
+SPHINX_LABEL = re.compile(r"^[ \t]*(?:\(([^()\n]+)\)=|\.\. _`?([^:`\n]+)`?:)[ \t]*$", re.M)
 SKIP_DIRS = {".git", "node_modules", "__pycache__", ".venv", "venv"}
 SHELL_LANGS = {"sh", "bash", "shell", "zsh"}
 PROMPT_LANGS = {"console", "shell-session"}
@@ -128,14 +133,14 @@ def doc_set(root, paths=None):
         return docs, problems
     docs = [p.name for p in sorted(root.glob("*.md"))
             if p.name not in AGENT_FILES]
-    docs = [name for name in docs if not SNAPSHOT.match(name)]
+    docs = [name for name in docs if not SNAPSHOT.match(name) and not CHANGELOG.fullmatch(name)]
     records = set(_records(root))
     return docs + [doc for doc in _walk_md(root, root / "docs") if doc not in records], []
 
 
 def _records(root):
-    """The docs under docs/ that record a decision, an idea or a pipeline
-    run. A run is a folder, or docs/ itself, with an artifact whose
+    """The changelogs, and the docs under docs/ that record a decision, an
+    idea or a pipeline run. A run is a folder, or docs/ itself, with an artifact whose
     frontmatter names one of its stages; all of a run's folder is record, and
     of docs/ only the artifacts."""
     root, runs = Path(root), {}
@@ -151,6 +156,8 @@ def _records(root):
 
     def is_record(doc):
         _, *folders, name = Path(doc).parts
+        if any(map(CHANGELOG.fullmatch, (*folders, name))):
+            return True
         if not folders:
             return name == "backlog.md" or artifact(root / doc)
         if folders == ["adr"]:
@@ -162,7 +169,8 @@ def _records(root):
             runs[run] = any(artifact(run / name) for name in RUN_ARTIFACTS)
         return runs[run]
 
-    return [doc for doc in _walk_md(root, root / "docs") if is_record(doc)]
+    return [p.name for p in root.glob("*.md") if CHANGELOG.fullmatch(p.name)] + [
+        doc for doc in _walk_md(root, root / "docs") if is_record(doc)]
 
 
 def _walk_md(root, top):
@@ -302,6 +310,7 @@ def check(root, paths=None):
     root = Path(root)
     docs, problems = doc_set(root, paths)
     index = _tree_index(root)
+    labels = functools.cache(lambda: _sphinx_labels(root, index[0]))
     for doc in docs:
         text, unreadable = _read(root, doc)
         if unreadable:
@@ -320,7 +329,7 @@ def check(root, paths=None):
                     found = _verify_command(root, root, doc, claim)[0]
                 cwd = _settle(root, after)
             else:
-                found = _verify(root, index, doc, kind, claim)
+                found = _verify(root, index, doc, kind, claim, labels)
             problems += [f"{LABEL}: {doc}:{line}: {each}" for each in found]
     return problems
 
@@ -338,13 +347,23 @@ def _tree_index(root):
     return rels, names
 
 
-def _verify(root, index, doc, kind, text):
+def _sphinx_labels(root, rels):
+    """The labels, in lower case, that a Sphinx doc here may link to by name."""
+    return {" ".join((myst or rst).lower().split())
+            for rel in rels if rel.endswith((".md", ".rst")) and (root / rel).is_file()
+            for myst, rst in SPHINX_LABEL.findall(_read(root, rel)[0] or "")}
+
+
+def _verify(root, index, doc, kind, text, labels):
     doc_dir = (root / doc).parent
     if kind == "link":
-        resolved = resolve_link(root, root / doc, text)
-        if resolved is not None and not os.path.exists(resolved):
-            return [f"link target {text.split('#', 1)[0]!r} does not exist"]
-        return []
+        # Docs that are a site of their own read a leading `/` from their folder.
+        bases = [root / folder for folder in Path(doc).parents] if text.startswith("/") else [root]
+        resolved = [resolve_link(base, root / doc, text) for base in bases]
+        if None in resolved or any(map(os.path.exists, resolved)):
+            return []
+        target = text.split("#", 1)[0]
+        return [] if unquote(target).lower() in labels() else [f"link target {target!r} does not exist"]
     return [] if _path_exists(root, index, doc_dir, text) else [
         f"path {text!r} does not exist"]
 
