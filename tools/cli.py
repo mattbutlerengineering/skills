@@ -20,7 +20,8 @@ problems, print `<label>: N problem(s)` with a computed count, return the
 exit code (ADR-0051). read_file is the guarded local-file read (ADR-0075):
 unreadable, undecodable, unparsable, or the wrong top-level shape is an
 unlabelled problem string, and absence is left to the caller.
-project_root is the root a tool reads when it is given none.
+project_root is the root a tool reads when it is given none. Importing this
+module makes stdout escape a character its encoding lacks.
 """
 import codecs
 import contextlib
@@ -35,6 +36,12 @@ import tempfile
 import time
 from collections import namedtuple
 from pathlib import Path
+
+# Every tool that prints imports this module, and a repo's own text may hold a
+# character its output cannot (an arrow, where Windows pipes cp1252): escape
+# it, not end in a traceback whose exit code 1 reads as "problems found".
+if getattr(sys.stdout, "errors", None) == "strict" and hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(errors="backslashreplace")
 
 # A failed or missing binary raises one of these, as does one that
 # outlives its runner's timeout, or whose output is not UTF-8 (runner

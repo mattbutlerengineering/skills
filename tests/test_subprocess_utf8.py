@@ -62,5 +62,45 @@ class TestAdaptersReadUtf8UnderAnAsciiLocale(unittest.TestCase):
         self.assertEqual(got, {name: DASH for name in got})
 
 
+class TestOutputThatTheEncodingCannotHold(unittest.TestCase):
+    """Windows writes a pipe in an older code page, cp1252 for one. A tool
+    that prints an arrow there ended in a traceback, and exit 1 with it,
+    which reads as "problems found"."""
+
+    TEXT = "\u2192 \u65e5\u672c caf\u00e9"
+
+    def run_tool(self, *argv, encoding):
+        env = {**os.environ, "PYTHONUTF8": "0", "PYTHONIOENCODING": encoding}
+        return subprocess.run([sys.executable, *argv], capture_output=True, env=env)
+
+    def test_the_character_is_escaped_and_the_exit_code_kept(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "docs").mkdir()
+            (Path(tmp) / "docs" / "backlog.md").write_text(
+                f"- {self.TEXT} (from: feature:a)\n", encoding="utf-8")
+            for encoding, text in (("cp1252", "\\u2192 \\u65e5\\u672c caf\u00e9"),
+                                   ("ascii", "\\u2192 \\u65e5\\u672c caf\\xe9"),
+                                   ("utf-8", self.TEXT)):
+                with self.subTest(encoding):
+                    run = self.run_tool(str(ROOT / "tools" / "pipeline.py"), "backlog", "list", tmp, encoding=encoding)
+                    self.assertEqual((run.returncode, run.stderr), (0, b""))
+                    self.assertIn(text, run.stdout.decode(encoding))
+
+    def test_a_choice_the_user_made_is_kept(self):
+        code = "import sys; sys.path.insert(0, sys.argv[1]); import cli; print(sys.stdout.errors)"
+        for encoding, errors in (("ascii:replace", "replace"), ("ascii", "backslashreplace")):
+            with self.subTest(encoding):
+                run = self.run_tool("-c", code, str(ROOT / "tools"), encoding=encoding)
+                self.assertEqual(run.stdout.decode().strip(), errors)
+
+    def test_a_stream_that_is_not_a_file_is_left_alone(self):
+        code = ("import io, sys; sys.path.insert(0, sys.argv[1]); sys.stdout = {}; import cli;"
+                " cli.runner")
+        for stream in ("io.StringIO()", "None"):
+            with self.subTest(stream):
+                run = self.run_tool("-c", code.format(stream), str(ROOT / "tools"), encoding="ascii")
+                self.assertEqual((run.returncode, run.stderr), (0, b""))
+
+
 if __name__ == "__main__":
     unittest.main()
