@@ -41,10 +41,7 @@ _HEADER_END = re.compile(r"[ \t]*(?:#{1,6}\s|\*\*|[-*+]\s|\d+[.)]\s|```|~~~|>)")
 _HEADING = re.compile(r" {0,3}(#{1,6})\s+(.*)")
 # The sections of a verdict comment, under any heading or none.
 _SECTION = re.compile(r"[*_]*(issues|findings|resolutions|deferred)\b[*_:]*\s*(?:\([^()]*\))?[*_:#\s]*", re.IGNORECASE)
-# `Resolutions of prior issues`, `Findings resolved`: not this review's.
-_OTHER_SECTION = re.compile(
-    r"[*_]*(?:(?:resolutions|deferred)\b|(?:issues|findings)\b[^(]*\b(?:resolved|fixed|addressed|prior|previous|earlier)\b)",
-    re.IGNORECASE)
+_OTHER_SECTION = re.compile(r"[*_]*(?:resolutions|deferred)\b", re.IGNORECASE)
 _FENCE = re.compile(r"\s*(?:`{3,}[^`]*|~{3,}.*)")
 _LONG = 300  # no heading, nor a verdict with a bullet or bold, is longer
 _NO_ISSUES = ("none", "no issues", "no issues found", "n/a", "nothing")
@@ -169,8 +166,9 @@ def _issues(text):
             section or heading or re.fullmatch(r"\*\*[^*]+\*\*:?\s*(?:\([^()]*\))?\s*", line))
         if other:
             section, level = True, 0
-        elif section or (heading and re.match(r"(?:issues|findings)\b", title, re.IGNORECASE)):
-            level = depth if not section or section[1].lower() in ("issues", "findings") else 0
+        elif section or (heading and re.match(r"issues\b", title, re.IGNORECASE)):
+            opens = not section or section[1].lower() in ("issues", "findings")
+            level = min(level or depth, depth) if opens else 0  # a subheading leaves the outer one in charge
         elif heading and depth <= level:
             level = 0
         if section or heading or not level or (not fence and not line.strip("-*_ \t")):
