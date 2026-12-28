@@ -95,9 +95,10 @@ _PATCH_PATTERNS = re.compile(
 # What says that the outage on this line, or one of the two above, was tried again.
 _RETRIED = re.compile(
     r"\b(?:will retry|retrying|retries left|before retry|trying again|tries remaining|have been ignored|attempt \d+ failed)\b", re.IGNORECASE)
-_STEP_END = re.compile(r"Process completed with exit code \d")
+_STEP_END = re.compile(r"##\[error\]|Process completed with exit code \d")
 _STEP_START = re.compile(r"##\[group\]Run ")
-_STAMP = re.compile(r"^\ufeff?\d{4}-\d\d-\d\dT[\d:.]+Z ?", re.MULTILINE)
+# The time, after the job and step in what `gh run view --log` prints.
+_STAMP = re.compile(r"^(?:[^\t\n]*\t[^\t\n]*\t)?\ufeff?\d{4}-\d\d-\d\dT[\d:.]+Z ?", re.MULTILINE)
 _NEAR_END = 20  # lines; an outage that ends a step is among its last
 _FAILED = re.compile(r"\bFAILED\b")
 # How a failed step ends whatever the cause, so weaker than a named outage.
@@ -255,11 +256,9 @@ def check_update_branch(old_head, new_head, origin_main, root=".", git=None):
 def classify_ci(text):
     text = _STAMP.sub("", re.sub(r"\x1b\[[0-9;]*m", "", text))  # colours hide word boundaries
     lines = [line for line in text.splitlines() if line.strip()]
-    ends = [at for at, line in enumerate(lines) if _STEP_END.search(line)]
-    if ends:
-        lines = lines[max(ends[-1] - _NEAR_END, 0):ends[-1] + 1]
-        starts = [at for at, line in enumerate(lines) if _STEP_START.search(line)]
-        lines = lines[starts[-1] if starts else 0:]
+    end = max((at for at, line in enumerate(lines) if _STEP_END.search(line)), default=len(lines) - 1)
+    lines = lines[max(end - _NEAR_END, 0):end + 1]
+    lines = lines[max((at for at, line in enumerate(lines) if _STEP_START.search(line)), default=0):]
     outage = any(_OUTAGE.search(line) and not _RETRIED.search("\n".join(lines[at:at + 3]))
                  for at, line in enumerate(lines))
     env_hit = outage or bool(_ENV_PATTERNS.search(text))

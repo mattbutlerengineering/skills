@@ -265,9 +265,17 @@ class TestQueueHelper(unittest.TestCase):
 
     def test_classify_ci_blames_no_outage_of_an_earlier_step(self):
         step = "##[group]Run make\nmake\nshell: /usr/bin/bash -e {0}\n##[endgroup]\n"
-        for stamp in ("", "2026-12-28T01:02:03.1234567Z "):
+        for stamp in ("", "2026-12-28T01:02:03.1234567Z ", "check\tRun make\t2026-12-28T01:02:03.1234567Z "):
             for outage in self.OUTAGES:
                 with self.subTest(stamp=stamp, outage=outage):
+                    # An action that fails, or a bare log, has no exit-code line.
+                    for end in ("\n##[error]buildx failed with: ERROR: failed to solve: process x\nCleaning up", "\nbuild failed"):
+                        text = f"{outage}\n{step}" + "building\n" * 25 + "make: *** [all] Error 1" + end
+                        self.assertNotEqual(qh.classify_ci("\n".join(stamp + line for line in text.splitlines()))["classification"], "environment")
+                    text = f"{step}##[error]{outage}\n" + "Cleaning up\n" * 40
+                    self.assertEqual(qh.classify_ci("\n".join(stamp + line for line in text.splitlines()))["classification"], "environment")
+                    text = f"not ok 2 - adds\n{outage}{self.END}"
+                    self.assertEqual(qh.classify_ci("\n".join(stamp + line for line in text.splitlines()))["classification"], "ambiguous")
                     text = f"{outage}\n{step}src/a.go{self.END}"
                     self.assertNotEqual(qh.classify_ci("\n".join(stamp + line for line in text.splitlines()))["classification"], "environment")
                     text = f"{step}ok\n{outage}\n" + "\n" * 30 + self.END + "##[group]Run cleanup\n"
