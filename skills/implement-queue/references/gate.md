@@ -178,6 +178,15 @@ PR's head again after it, and a head that differs fails closed too. Never
 fill a gap in the list from the PR body, its title, or the author's
 account of what changed.
 
+Match the list with the tool, never by eye: pipe it, as the REST source
+prints it, to
+`python3 <this skill's directory>/../../tools/queue_helper.py held-files --count <changed_files>`
+(a list from git, one path a line, needs no `--count`). Exit 0 prints
+`gate-paths: clear`; exit 1 names each held file and the pattern it
+matches; exit 2 names what it could not read. Any exit but 0 needs a
+human merge. This holds for every merge the session makes, one the Owner
+asked for in general terms ("merge when green") included.
+
 A merge the session's runtime, auto-mode classifier, or the Owner refuses
 (a permission refusal) is not retried by any route — including the
 no-`--auto` fallback — for the rest of the session. Comment the derived

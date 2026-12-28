@@ -3,7 +3,7 @@
 
 Covers profile validation (deriving canonical keys/hooks from SKILL.md),
 reviewer-comment parsing, update-branch parent checks, CI outcome
-classification, and non-overlapping batch planning. Stdlib only, portable.
+classification, the changed files a human must merge, and non-overlapping batch planning. Stdlib only, portable.
 """
 import difflib
 import json
@@ -21,6 +21,7 @@ USAGE = """queue-helper: usage:
   python3 tools/queue_helper.py parse-verdict [file|-] [--json]
   python3 tools/queue_helper.py check-update-branch <old-head> <new-head> <origin-main> [root]
   python3 tools/queue_helper.py classify-ci [file|-] [--json]
+  python3 tools/queue_helper.py held-files [file|-] [--profile PATH] [--count N]
   python3 tools/queue_helper.py batch-plan [file|-] [--priorities p1,p2] [--max N] [--json]"""
 
 _TABLE_ROW = re.compile(r"^\|\s*`([a-z][a-z0-9_-]*)`\s*\|", re.MULTILINE)
@@ -28,6 +29,8 @@ _SLUG = re.compile(r"[a-z][a-z0-9_-]*")
 # SKILL.md's two profile tables, a key's row, and a value its meaning names.
 _PROFILE_TABLES = re.compile(r"Frontmatter keys \(all optional\):(.*?)Hooks \(each(.*?)\*\*Cloud sessions\.\*\*", re.S)
 _KEY_ROW = re.compile(r"^\|\s*`([a-z][a-z0-9_-]*)`\s*\|\s*([^|]*?)\s*\|(.*)\|\s*$", re.MULTILINE)
+# What a gate path may hold beside plain text.
+_GLOB = re.compile(r"(\*\*/|\*\*|\*|\?|\{[^{}]*\})")
 _COMMENTS = re.compile(r"(?:<!--(?:(?!-->).)*(?:-->|$)\s*)+")
 _NAMED_VALUE = re.compile(r"`([\w-]+)`: ")
 # The comment's header lines, bare or in the Markdown people add: a bullet,
@@ -241,6 +244,86 @@ def check_profile(profile_path, skill_root=None):
         "unknown_keys": sorted(set(found_keys) - keys.keys()),
         "unknown_hooks": sorted(set(found) - set(hooks)),
     }, [f"{LABEL}: {problem}" for problem in problems]
+
+
+def _glob(pattern):
+    """PATTERN as a regex, else None when it uses more than `*`, `**`, `?`
+    and `{a,b}`. A name with no `/` matches at any depth and a directory
+    all it holds: when in doubt a file is held."""
+    text = pattern.removeprefix("./").strip("/")
+    wild = {"**/": "(?:.*/)?", "**": ".*", "*": "[^/]*", "?": "[^/]"}
+    parts = []
+    for part in _GLOB.split(text):
+        if part.startswith("{") and part.endswith("}") and "*" not in part:
+            parts.append(f"(?:{'|'.join(map(re.escape, part[1:-1].split(',')))})")
+        elif part not in wild and re.search(r"[\[\]{}!\\]", part):
+            return None
+        else:
+            parts.append(wild.get(part) or re.escape(part))
+    return re.compile(f"{'' if '/' in text else '(?:.*/)?'}{''.join(parts)}(?:/.*)?", re.IGNORECASE) if text else None
+
+
+def _changed_files(text, count):
+    """(every path the list TEXT names, problem). TEXT is a path a line (or NUL), or
+    the pages of the REST file list, whose entries must number COUNT."""
+    if not text.lstrip().startswith(("[", "{")):
+        paths = [line for line in re.split(r"[\0\r\n]+", text) if line.strip()]
+        if any(line.startswith('"') for line in paths):
+            return None, "git quoted a path: list the files with `-z` or from the REST list"
+        return paths, None if paths else "the list of changed files is empty"
+    entries, at, text = [], 0, text.strip()
+    try:
+        while at < len(text):
+            page, at = json.JSONDecoder().raw_decode(text, at)
+            entries += page if isinstance(page, list) else [page]
+            at += len(text[at:]) - len(text[at:].lstrip())
+    except ValueError:
+        entries = [{"message": ""}]
+    if any(not isinstance(entry, dict) or "message" in entry for entry in entries):
+        return None, "the list of changed files is not valid JSON"
+    if count is None:
+        return None, "pass --count with the PR's `changed_files`"
+    if len(entries) != count:
+        return None, f"the list has {len(entries)} of the PR's {count} changed files"
+    paths = []
+    for entry in entries:
+        name, old = entry.get("filename"), entry.get("previous_filename")
+        if not isinstance(name, str):
+            return None, "an entry in the list has no `filename`"
+        if entry.get("status") == "renamed" and not old:
+            return None, f"{name} was renamed, but its old path is not listed"
+        paths += [old, name] if old else [name]
+    return paths, None if paths else "the list of changed files is empty"
+
+
+def held_files(text, profile_path, count=None):
+    """(what to print, exit code): 0 when no file a PR changes is one the
+    profile's `gate_paths`, else the skill's defaults, leave to a human; 1
+    naming each that is; 2 when that cannot be told, which holds it too."""
+    paths, problem = _changed_files(text, count)
+    if problem:
+        return [f"{LABEL}: {problem}"], 2
+    keys, _, problems = _canonical_profile_schema(Path(__file__).resolve().parent.parent)
+    if problems:
+        return problems, 2
+    profile, unread = cli.read_file(Path(profile_path), str(profile_path), str)
+    if unread:
+        return [f"{LABEL}: {unread}"], 2
+    default = f"---\ngate_paths: {keys['gate_paths'][0].strip('`')}\n---\n"
+    patterns = protocol.frontmatter_list(profile or "", "gate_paths")
+    if not patterns and re.search(r"""^[ "'{]*gate[_-]?paths?["']?\s*:""", profile or "", re.MULTILINE | re.IGNORECASE):
+        return [f"{LABEL}: the profile writes `gate_paths` where it cannot be read, or empty: run check-profile"], 2
+    patterns = patterns or protocol.frontmatter_list(default, "gate_paths")
+    gates = {pattern: _glob(pattern) for pattern in patterns}
+    if None in gates.values():
+        bad = next(pattern for pattern, regex in gates.items() if regex is None)
+        return [f"{LABEL}: cannot read the gate path {bad!r}: use only `*`, `**`, `?` and `{{a,b}}`"], 2
+    held = [(path, pattern) for path in dict.fromkeys(paths)
+            for pattern in [next((p for p, regex in gates.items() if regex.fullmatch(path.removeprefix("./"))), None)]
+            if pattern]
+    if held:
+        return [f"gate-paths: human ({path} matches {pattern})" for path, pattern in held], 1
+    return [f"gate-paths: clear ({len(paths)} path(s), {len(gates)} pattern(s))"], 0
 
 
 def _header_matches(text):
@@ -491,6 +574,28 @@ def main(argv):
         else:
             print(f"{LABEL}: {result['classification']} — {result['reason']}")
         return 0
+
+    if cmd == "held-files":
+        options = {"--profile": ".claude/implement-queue.md", "--count": None}
+        for name in options:
+            if name in rest:
+                i = rest.index(name)
+                if i + 1 >= len(rest) or (name == "--count" and not rest[i + 1].isdigit()):
+                    print(USAGE)
+                    return 2
+                options[name] = rest[i + 1]
+                del rest[i:i + 2]
+        if len(rest) > 1:
+            print(USAGE)
+            return 2
+        text, prob = _read_input(rest[0] if rest else "-")
+        if prob or text is None:
+            print(f"{LABEL}: {prob or 'no input'}")
+            return 2
+        count = options["--count"]
+        lines, code = held_files(text, options["--profile"], None if count is None else int(count))
+        print("\n".join(lines))
+        return code
 
     if cmd == "batch-plan":
         priorities = ()
