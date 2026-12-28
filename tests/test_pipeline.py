@@ -13,6 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import cli_contract  # noqa: E402
 import git_repo  # noqa: E402
 import knowledge_plane  # noqa: E402
+import locked  # noqa: E402
 import pipeline  # noqa: E402
 import protocol  # noqa: E402
 
@@ -47,6 +48,23 @@ class TestOrientAndGate(unittest.TestCase):
             model = json.loads(out)
             self.assertEqual(len(model["runs"]), 1)
             self.assertEqual(model["runs"][0]["next_stage"], "prd")
+
+    def test_assumptions_says_when_the_decisions_cannot_be_read(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            init_git(root)
+            write(root / "docs/adr/0001-a.md", "# A\n\n- Status: provisional\n")
+            write(root / "docs/features/x/idea.md", "---\nassumptions: [a]\n---\n")
+            argv = ["assumptions", str(root / "docs/features/x")]
+            _, before = cli_contract.capture(pipeline.main, argv)
+            self.assertIn("  provisional ADR-0001: A (docs/adr/0001-a.md)\n", before)
+            problem = f"cannot read docs/adr: [Errno 13] Permission denied: '{root}/docs/adr'"
+            for silent, lock in locked.both(root / "docs/adr"):
+                with self.subTest(silent=silent), lock:
+                    self.assertEqual(cli_contract.capture(pipeline.main, argv), (
+                        0, f"  idea.md: a\n  note: {problem}, so provisional ADRs may be missing here\n"))
+                    code, out = cli_contract.capture(pipeline.main, [*argv, "--json"])
+                    self.assertEqual((code, json.loads(out)["unread_adrs"]), (0, [problem]))
 
     def test_orient_says_when_its_list_of_seeds_is_cut(self):
         with tempfile.TemporaryDirectory() as tmp:

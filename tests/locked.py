@@ -15,9 +15,12 @@ def folder(locked, silent=False):
     questions answer False instead, as they do from Python 3.14."""
     locked = os.path.abspath(locked)
 
-    def inside(path):
+    def text(path):  # not a file descriptor or bytes
         path = os.fspath(path) if isinstance(path, (str, os.PathLike)) else ""
-        path = path if isinstance(path, str) else ""
+        return path if isinstance(path, str) else ""
+
+    def inside(path):
+        path = text(path)
         return os.path.abspath(path).startswith(locked + os.sep) or (
             os.path.abspath(path) == locked and path.endswith(os.sep + os.curdir))
 
@@ -25,7 +28,7 @@ def folder(locked, silent=False):
         real = getattr(owner, name)
 
         def call(path, *args, **kwargs):
-            if inside(path) or (itself and os.path.abspath(path) == locked):
+            if inside(path) or (itself and os.path.abspath(text(path)) == locked):
                 if says_no:
                     return False
                 raise PermissionError(13, "Permission denied", str(path))
@@ -40,6 +43,7 @@ def folder(locked, silent=False):
         for name in ("stat", "open", "read_text", "read_bytes"):
             stack.enter_context(guard(Path, name))
         stack.enter_context(guard(os, "stat"))
+        stack.enter_context(guard(os, "scandir", itself=True))
         stack.enter_context(guard(Path, "iterdir", itself=True))
         yield
 

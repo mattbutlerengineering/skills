@@ -77,7 +77,8 @@ from cli import CLI_FAILURES, checkout, detail, gh_read, read_file, report, runn
 from knowledge_plane import (ADR_TOKEN, CLOSES_TOKEN, PRD_TOKEN, WO_TOKEN,
                              adr_file_number, adr_paths, adr_records,
                              breakdown_rows, enter, local_link_targets,
-                             parse_run, resolve_link, run_dirs, sanitize, status_head,
+                             parse_run, read_adrs, refused, resolve_link, run_dirs,
+                             sanitize, status_head,
                              unfenced,
                              work_orders)
 from protocol import (MAINTENANCE_STAGE_ARTIFACTS, STAGE_ARTIFACTS,
@@ -229,22 +230,22 @@ def read_runs(root, notes):
     notes += parsed["folder_problems"]
     for entry in parsed["runs"]:
         path = entry["path"]
-        artifacts, refused = {}, False
+        artifacts, unread = {}, False
         try:
             enter(path)
         except OSError as err:
             notes.append(f"cannot read {path.relative_to(root).as_posix()}: {err}")
-            refused = True
-        for name, _ in [] if refused else artifact_sections():
+            unread = True
+        for name, _ in [] if unread else artifact_sections():
             text, problem = read_file(
                 path / name, (path / name).relative_to(root).as_posix(), str)
             if problem:
                 notes.append(problem)
-                refused = True
+                unread = True
             elif text is not None:
                 lines = text.splitlines()
                 artifacts[name] = {"lines": lines, "ids": _tokens(lines)}
-        if not artifacts and not refused:
+        if not artifacts and not unread:
             # A candidate directory with no run artifact (docs/ in a repo
             # with no product run) is no run: its key must fall through
             # to "names no run directory", not an empty view and exit 0.
@@ -497,10 +498,12 @@ def _adr_head(record, records):
     return head
 
 
-def adr_events(root, run):
+def adr_events(root, run, notes):
     """Each ADR the run cites, at its own date, with its status and the
     date of the ADR that superseded or amended it."""
-    records = {f"ADR-{r['number']}": r for r in adr_records(root)[0]}
+    found, problems = adr_records(root)
+    notes += problems
+    records = {f"ADR-{r['number']}": r for r in found}
     events = []
     for key in sorted({i for a in run["artifacts"].values()
                        for i in a["ids"] if i.startswith("ADR-")}):
@@ -527,7 +530,10 @@ def read_meetings(root, notes):
     notes, except a README."""
     found = []
     folder = root / MEETINGS_DIR
-    for path in sorted(folder.glob("*.md")) if folder.is_dir() else []:
+    err = refused(folder)
+    if err:
+        notes.append(f"cannot read {MEETINGS_DIR}: {err}")
+    for path in [] if err else sorted(folder.glob("*.md")):
         rel = path.relative_to(root).as_posix()
         match = MEETING_FILE.fullmatch(path.name)
         if not match or not valid_day(match.group(1)):
@@ -1193,7 +1199,7 @@ def file_for(root, key, runs):
 
 def build(root, key, record, notes, state, run, since, git, runs):
     sections, changes = artifact_events(root, record, git)
-    sections["decisions"] += adr_events(root, record)
+    sections["decisions"] += adr_events(root, record, state["notes"])
     state["notes"].extend(_missing(root, {i for a in record["artifacts"].values() for i in a["ids"]}, "", runs))
     sections["meetings"] = meeting_events(
         read_meetings(root, state["notes"]),
@@ -1324,11 +1330,11 @@ def main(argv, run=None, environ=os.environ, git=_git):
             view = None if problems else build(
                 root, args.key, record, notes, state, run, args.since, git, runs)
     except CLI_FAILURES as err:
-        refused = isinstance(err, PermissionError) and err.filename != "git"
-        return report(LABEL, [f"{LABEL}: {'cannot read' if refused else 'git is unavailable'}:"
+        denied = isinstance(err, PermissionError) and err.filename != "git"
+        return report(LABEL, [f"{LABEL}: {'cannot read' if denied else 'git is unavailable'}:"
                               f" {detail(err)}"])
     if problems:  # the key may be in what could not be read
-        return report(LABEL, problems + unread)
+        return report(LABEL, problems + unread + [f"{LABEL}: {problem}" for problem in read_adrs(root)[1]])
     if args.json:
         print(json.dumps(view, indent=2))
     else:
