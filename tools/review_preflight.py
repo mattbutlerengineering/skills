@@ -306,8 +306,14 @@ def _check_adr_rewrites(root, base, head, include_worktree, untracked, raw):
 
 
 def _words(text):
-    """The words of a domain or a path; `c++` and `c#` are one each."""
-    return set(re.findall(r"[^\W_]+(?:\+\+|#)?", text.lower()))
+    return set(re.findall(r"[^\W_]+", text.lower()))
+
+
+def _is_everything(domain):
+    """Whether DOMAIN, in lower case, is a way to write `all`, such as `**`."""
+    words = _words(domain)
+    return "all" in words and words <= {"all", "files", "code", "paths", "changes", "domains"} or (
+        "*" in domain and not domain.strip("*/."))
 
 
 # A status that says on purpose that an entry does not hold.
@@ -317,7 +323,7 @@ _NOT_IN_FORCE = {"deprecated", "retired", "superseded", "draft", "proposed", "di
 def _load_standards(root, paths):
     """(standards that apply to PATHS, those of other domains, entries left
     out, why nothing could be read or None). A standard applies when it names
-    no domain, `*` or `all`, or when a path holds every word of one of its
+    no domain or all of them, or when a path holds every word of one of its
     domains, which are a list or a text with commas, `|`, `;` or ` / `. A repo
     without docs/standards.json has none."""
     rel = "docs/standards.json"
@@ -346,13 +352,13 @@ def _load_standards(root, paths):
         status = str(entry.get("status", "")).lower()
         if status not in ("enforced", "advisory"):
             if status not in _NOT_IN_FORCE:
-                left_out.append(" ".join(str(name or f"entry {number}").split())[:80])
+                left_out.append((" ".join(str(name or "").split()) or f"entry {number}")[:80])
             continue
         given = entry.get("domain")
         given = given if isinstance(given, list) else [given or ""]
         domains = [part.strip().lower() for domain in given for part in re.split(r"[,|;]| / ", str(domain)) if part.strip()] or ["all"]
-        wanted = [_words(domain) for domain in domains]
-        fits = "*" in domains or any("all" in need or need and any(need <= words for words in touched) for need in wanted)
+        wanted = [words for words in map(_words, domains) if words]
+        fits = any(map(_is_everything, domains)) or any(need <= words for need in wanted for words in touched)
         (applies if fits else others).append({
             "id": name,
             "status": status,

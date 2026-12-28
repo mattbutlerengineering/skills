@@ -925,10 +925,11 @@ class TestReviewPreflight(cli_contract.ReportContract,
 
     def test_a_domain_may_be_written_in_more_than_one_way(self):
         for domain, path, fits in (
-                ("api, web", "src/web/a.ts", True), ("api / web", "src/api/a.ts", True), ("api|web", "lib/a.ts", False), (["a", "b;web"], "web/a", True),
+                ("api, web", "src/web/a.ts", True), ("api / web", "src/api/a.ts", True), ("api|web", "web/a.ts", True), ("api|web", "lib/a.ts", False), (["x", "b;web"], "web/a", True),
                 ("all files", "a.ts", True), ("ALL ", "a.ts", True), ("api, all", "a.ts", True), ("overall", "a.ts", False),
-                ("*", "a.ts", True), ("???", "a.ts", False), ("-", "a.ts", False), (", ", "a.ts", True), (["", "api"], "a.ts", False),
-                ("c++", "src/a.c", False), ("C++", "src/c++/a", True), ("c#", "c/a", False), ("API", "src/API/a", True), (7, "api/7/a", True),
+                ("all except tests", "a.ts", False), ("src/all", "a.ts", False), ("all code", "a.ts", True),
+                ("*", "a.ts", True), ("**", "a.ts", True), ("**/*", "a.ts", True), ("*.*", "a.ts", True), ("src/**", "a.ts", False), ("???", "a.ts", False), ("-", "a.ts", False), (", ", "a.ts", True), (["", "api"], "a.ts", False),
+                ("C/C++", "src/a.c", True), ("C & C++", "src/a.c", True), ("API", "src/API/a", True), (7, "api/7/a", True),
                 ("src/api", "src/web/a.ts", False), ("src/api", "src/api/a.ts", True)):
             with self.subTest(domain=domain, path=path):
                 found, others, _ = self._standards([{"slug": "a", "status": "enforced", "domain": domain}], path)
@@ -951,7 +952,10 @@ class TestReviewPreflight(cli_contract.ReportContract,
         many = [{"slug": f"s{n}"} for n in range(12)] + [{"slug": "x\ny" * 99}]
         self.assertEqual(self._standards(many, "a.py")[2], [
             "standards not checked: 13 without the status enforced or advisory: s0, s1, s2, s3, s4, s5, s6, s7, s8, s9 and 3 more"])
-        self.assertEqual(len(self._standards(many[-1:], "a.py")[2][0].splitlines()), 1)
+        self.assertEqual(self._standards(many[:10], "a.py")[2], [
+            "standards not checked: 10 without the status enforced or advisory: s0, s1, s2, s3, s4, s5, s6, s7, s8, s9"])
+        self.assertEqual(self._standards(many[-1:] + [{"slug": " "}], "a.py")[2], [
+            f"standards not checked: 2 without the status enforced or advisory: {('x y' * 99)[:80]}, entry 2"])
 
     def test_a_dropped_ui_signal_is_found_from_a_subfolder(self):
         root = self._repo()
