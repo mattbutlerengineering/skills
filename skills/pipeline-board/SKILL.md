@@ -35,7 +35,7 @@ directory in the same checkout:
 
 (Drop `--svg` for the JSON model, or pass `--out <path.svg>` outside the
 repo's tracked tree to choose the destination.) The repo root defaults to
-the working directory. With `--svg`, the tool derives run placement from
+the project around the working directory. With `--svg`, the tool derives run placement from
 `protocol.py`, XML-escapes every model string, renders a self-contained
 SVG matching `references/board-grammar.md` and `assets/boilerplate.svg`,
 and prints its absolute path.

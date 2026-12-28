@@ -57,7 +57,7 @@ from datetime import date, datetime, timezone
 from pathlib import Path
 from urllib.parse import unquote
 
-from cli import CLI_FAILURES, detail, gh_read, read_file, report, runner
+from cli import CLI_FAILURES, checkout, detail, gh_read, read_file, report, runner
 from knowledge_plane import (ADR_TOKEN, CLOSES_TOKEN, PRD_TOKEN, WO_TOKEN,
                              adr_file_number, adr_paths, adr_records,
                              breakdown_rows, local_link_targets,
@@ -680,13 +680,6 @@ def read_key(root, folder, typed, runs, git):
     return rel if folder != root and rel and os.path.isdir(root / rel) else typed, None
 
 
-def checkout():
-    """(the checkout around the working directory, else that directory; the
-    working directory)"""
-    here = Path.cwd()
-    return next((folder for folder in (here, *here.parents) if (folder / ".git").exists()), here), here
-
-
 def file_key(root, key):
     """The key as a path under root (posix, relative), or None when it
     lies outside. It need not exist: git may know a deleted file."""
@@ -1026,7 +1019,8 @@ def main(argv, run=None, environ=os.environ, git=_git):
         return report(LABEL, [f"{LABEL}: --since takes YYYY-MM-DD, not"
                               f" {args.since!r}"])
     if args.root is None:
-        root, folder = checkout()
+        folder = Path.cwd()
+        root = checkout() or folder
     else:
         root = folder = Path(args.root).resolve()
     if not root.is_dir():

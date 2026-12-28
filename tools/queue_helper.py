@@ -368,8 +368,7 @@ def held_files(text, profile_path, count):
 def _repo_profile():
     """(the queue profile of the checkout around the working directory, None
     when it has none; problem)"""
-    here = Path.cwd()
-    top = next((folder for folder in (here, *here.parents) if (folder / ".git").exists()), None)
+    top = cli.checkout()
     if top is None:
         return None, f"{LABEL}: not in a git checkout: run it in the PR's repo, or pass --profile"
     profile = top / ".claude" / "implement-queue.md"
@@ -577,7 +576,8 @@ def main(argv):
         if len(rest) > 1:
             print(USAGE)
             return 2
-        profile_path = rest[0] if rest else ".claude/implement-queue.md"
+        name = ".claude/implement-queue.md"
+        profile_path = rest[0] if rest else str(Path(cli.project_root(name)) / name)
         model, problems = check_profile(profile_path, skill_root=skill_root)
         if as_json and model is not None:
             model["problems"] = problems

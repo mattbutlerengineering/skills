@@ -1494,7 +1494,7 @@ def _run(argv):
         if len(rest) > 1:
             print(USAGE)
             return 2
-        root = rest[0] if rest else "."
+        root = rest[0] if rest else cli.project_root("docs")
         model, problems = orient(root, run_arg=run_arg, awaiting_retro=awaiting_retro)
         if model is None:
             return cli.report(LABEL, problems)
@@ -1536,7 +1536,7 @@ def _run(argv):
             return 2
         sub, args = rest[0], rest[1:]
         if sub == "list":
-            root = args[0] if args else "."
+            root = args[0] if args else cli.project_root("docs")
             model, _ = _backlog_list(root)
             _emit(model, as_json, lambda m: [
                 print(f"L{s['line']}: {s['text']} (from: {s['origin']})")
@@ -1544,7 +1544,7 @@ def _run(argv):
             ] or print(f"{LABEL}: no unclaimed seeds"))
             return 0
         if sub == "check":
-            root = args[0] if args else "."
+            root = args[0] if args else cli.project_root("docs")
             return cli.report(LABEL, _backlog_check(root))
         if sub == "append":
             origin, dedupe = None, False
@@ -1561,7 +1561,7 @@ def _run(argv):
             if not origin or len(args) not in (1, 2):
                 print(USAGE)
                 return 2
-            root, text = (".", args[0]) if len(args) == 1 else (args[0], args[1])
+            root, text = (cli.project_root("docs"), args[0]) if len(args) == 1 else (args[0], args[1])
             return cli.report(LABEL, _backlog_append(root, origin, text, dedupe=dedupe))
         if sub == "claim":
             line_no, by_ref = None, None
@@ -1582,7 +1582,7 @@ def _run(argv):
             if not line_no or not by_ref or len(args) > 1:
                 print(USAGE)
                 return 2
-            root = args[0] if args else "."
+            root = args[0] if args else cli.project_root("docs")
             return cli.report(LABEL, _backlog_claim(root, line_no, by_ref))
         print(USAGE)
         return 2
@@ -1599,7 +1599,7 @@ def _run(argv):
         if len(rest) > 1:
             print(USAGE)
             return 2
-        root = rest[0] if rest else "."
+        root = rest[0] if rest else cli.project_root("docs")
         model = in_flight(root, base=base)
         _emit(model, as_json, lambda m: (
             print(f"{LABEL}: in-flight {m['status']} (branches: {len(m['branches'])} [{m['branches_status']}], "

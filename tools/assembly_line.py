@@ -261,14 +261,14 @@ def main(argv):
     writes the page (default: a new file in the system temp directory,
     outside the repo's tracked tree) and prints its absolute path."""
     parser = argparse.ArgumentParser(prog="python3 tools/assembly_line.py")
-    parser.add_argument("root", nargs="?", default=".")
+    parser.add_argument("root", nargs="?")
     parser.add_argument("--summary", action="store_true",
                         help="print a JSON summary line after the page path")
     where = parser.add_mutually_exclusive_group()
     where.add_argument("--out")
     where.add_argument("--publish")
     args = parser.parse_args(argv)
-    model, problems = gather(args.root)
+    model, problems = gather(args.root or cli.project_root("docs"))
     if problems:
         # board's problems carry board's label; this summary counts them,
         # so they carry this tool's (#2301).
