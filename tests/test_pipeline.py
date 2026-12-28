@@ -881,6 +881,7 @@ class TestCheckArtifactAndHelpers(unittest.TestCase):
         links = ["../features/demo/retro.md", '../features/demo/retro.md "T"', "/docs/notes/../features/demo/retro.md#x",
                  "../features/demo/shots/a%20b.png", "../features/demo/shots", "../features/demo/shots/prd.md"]
         others = ["../features/demo/prd.md", "../features/demo/", "../features/demo/gone.md", "../features/demo-2/retro.md",
+                  "../features/demo/sho",
                   "../../../retro.md"]
         write(root / "docs/notes/n.md", "\n".join(f"[x]({link})" for link in links + others))
         write(root / "docs/features/other/prd.md", "[a](../demo/retro.md)\n")
@@ -892,6 +893,58 @@ class TestCheckArtifactAndHelpers(unittest.TestCase):
         self.assertEqual([(link["from"], link["file"]) for link in plan["inbound_links"]], [
             ("docs/features/other/prd.md", "retro.md"), *[(note, "retro.md")] * 3,
             (note, "shots/a b.png"), (note, "shots"), (note, "shots/prd.md")])
+
+    def test_compact_plan_names_a_link_from_a_file_the_run_keeps(self):
+        root = self._repo_with_a_merged_run()
+        rdir = root / "docs/features/demo"
+        link = "[r](review.md) and [p](prd.md)\n"
+        write(rdir / "prd.md", f"---\nstage: prd\nrun: feature:demo\nid: PRD-0001\n---\n{link}")
+        write(rdir / "retro.md", self._RETRO.format(0) + link)
+        write(rdir / "review.md", link)
+        self._commit(root)
+        self.assertEqual(pipeline.compact_plan(rdir)[0]["inbound_links"], [
+            {"from": "docs/features/demo/prd.md", "target": "review.md", "file": "review.md"}])
+
+    def test_compact_plan_leaves_a_file_git_ignores(self):
+        root = self._repo_with_a_merged_run()
+        rdir = root / "docs/features/demo"
+        write(root / ".gitignore", "*.tmp\nkept.log\n")
+        write(rdir / "retro.md", self._RETRO.format(0))
+        write(rdir / "kept.log", "tracked although a rule matches it\n")
+        self._git(root, "add", "-f", "docs/features/demo/kept.log")
+        self._commit(root)
+        write(rdir / "shots/a.png", "x")
+        self._commit(root)
+        for name in ("a.tmp", "shots/é b.tmp"):
+            write(rdir / name, "x")
+        plan, problems = pipeline.compact_plan(rdir)
+        self.assertEqual(problems, [])
+        self.assertEqual((plan["remove"], plan["ignored"]), (["kept.log", "retro.md", "shots/a.png"], ["a.tmp", "shots/é b.tmp"]))
+        code, out = cli_contract.capture(pipeline.main, ["compact-plan", str(rdir)])
+        self.assertEqual(code, 0)
+        self.assertIn("  left, git ignores it: a.tmp, shots/é b.tmp\n", out)
+        for name in ("a.tmp", "shots/é b.tmp"):
+            (rdir / name).unlink()
+        self.assertNotIn("left", cli_contract.capture(pipeline.main, ["compact-plan", str(rdir)])[1])
+
+    def test_compact_plan_names_an_ignored_folder_once(self):
+        root = self._repo_with_a_merged_run()
+        rdir = root / "docs/features/demo"
+        write(root / ".gitignore", "vendored/\n*.tmp\n")
+        write(rdir / "retro.md", self._RETRO.format(0))
+        self._commit(root)
+        write(rdir / "vendored/a/x.md", "x")
+        write(rdir / "vendored/y.md", "x")
+        write(rdir / "only/b.tmp", "x")
+        write(rdir / "only/deep/c.tmp", "x")
+        init_git(rdir / "vendored/a")
+        plan, problems = pipeline.compact_plan(rdir)
+        self.assertEqual(problems, [])
+        self.assertEqual((plan["remove"], plan["ignored"]), (["retro.md"], ["only/", "vendored/"]))
+        write(rdir / "mixed/a.tmp", "x")
+        write(rdir / "mixed/new.md", "x")
+        self.assertEqual(pipeline.compact_plan(rdir), (None, [
+            "pipeline: docs/features/demo/mixed/new.md is not tracked in git (commit at the stage boundary)"]))
 
     def test_compact_plan_refuses_an_unfinished_run(self):
         root = self._repo_with_a_merged_run()
