@@ -78,10 +78,11 @@ document — the code is the artifact, and progress is the checkboxes.
    design names that file as its `source`, update it in that commit too,
    following
    `../architect/references/readable-design.md`:
-   re-apply its "Whether to write it" to the changed content. A
-   deviation from `architecture.md` that passes the protocol's "When to
-   write an ADR" test gets an ADR (superseding or amending one it
-   contradicts), cited from the Notes entry — never a silent divergence.
+   re-apply its "Whether to write it" to the changed content. For a
+   deviation from `architecture.md`, read the protocol's "When to write an
+   ADR" section; one that passes its test gets an ADR (superseding or
+   amending one it contradicts), cited from the Notes entry — never a
+   silent divergence.
 
 6. **Hand off.** Run
    `python3 <this skill's directory>/../../tools/pipeline.py next-item <run-dir>`

@@ -55,9 +55,9 @@ trade-off exists. Technical design only: no UX (upstream), no scheduling
    genuinely could have gone another way, each with your recommendation.
    Revise on feedback.
 
-7. **Write ADRs sparingly.** Apply the protocol's "When to write an ADR"
-   test to each decision in the draft. Write an ADR for each one that
-   passes all three legs, following the protocol's placement, status and
+7. **Write ADRs sparingly.** Read the protocol's "When to write an ADR"
+   section and apply its test to each decision in the draft. Write an ADR for each one that
+   passes all three legs, following its shape, placement, status and
    numbering rules — run
    `python3 <this skill's directory>/../../tools/adr_status.py --next-number`
    for the next free number and `adr_status.py` to check existing ADRs —
