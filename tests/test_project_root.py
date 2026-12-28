@@ -3,11 +3,13 @@ not that folder: an empty answer there read as "nothing is wrong", and
 `adr_status.py --next-number` said 0001."""
 import contextlib
 import io
+import os
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools"))
@@ -87,6 +89,22 @@ class TestTools(Repo):
         write(self.root / "docs/spec/app/Bad_Name.md", "y\n")
         self.assertIn("Bad_Name", self.run_in("src/deep", review_preflight.main, "HEAD")[1])
 
+    def test_a_run_is_named_from_where_the_tool_runs_or_from_the_top(self):
+        want = self.run_in(".", pipeline.main, "orient", "--run", "docs/features/demo")
+        self.assertIn("feature:demo", want[1])
+        for where, name in (("src", "../docs/features/demo"), ("docs", "features/demo"), ("docs/features/demo", "."),
+                            ("src/deep", "docs/features/demo"), ("src", str(self.root / "docs/features/demo"))):
+            with self.subTest(where=where, name=name):
+                self.assertEqual(self.run_in(where, pipeline.main, "orient", "--run", name), want)
+        self.assertEqual(self.run_in("src", pipeline.main, "orient", "--run", "docs/features/none")[0], 1)
+
+    def test_a_package_with_any_instruction_file_is_the_one_audited(self):
+        for name in ("CLAUDE.md", "AGENTS.md", "GEMINI.md", ".claude/CLAUDE.md", ".claude/rules/a.md", ".agents/rules/a.md"):
+            package = self.root / "packages" / name.replace("/", "_")
+            write(package / name, "Read `src/package_only.py`.\n")
+            with self.subTest(name):
+                self.assertIn("package_only", self.run_in(package.relative_to(self.root), kb.main, "drift")[1])
+
     def test_the_move_is_said_on_stderr_only(self):
         self.run_in("src/deep", adr_status.main, "--next-number")
         self.run_in(".", adr_status.main, "--next-number")
@@ -116,6 +134,14 @@ class TestProjectRoot(Repo):
         inner.mkdir()
         write(inner / ".git", "gitdir: elsewhere\n")  # a worktree or submodule
         self.assertEqual(self.at(inner, "docs/adr"), ".")
+        with mock.patch.dict(os.environ, HOME=str(self.root)):  # a home folder kept in git
+            self.assertEqual(self.at(self.root / "src", "docs/adr"), ".")
+        gone = self.root / "gone"
+        gone.mkdir()
+        with contextlib.chdir(gone):
+            gone.rmdir()
+            self.assertEqual(cli.project_root("docs/adr"), ".")
+            os.chdir(self.root)
         outside = self.root.parent / "plain"
         outside.mkdir()
         self.assertEqual(self.at(outside, "docs/adr"), ".")

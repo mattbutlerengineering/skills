@@ -330,7 +330,10 @@ def read_file(path, shown, kind):
 def checkout():
     """The top of the git checkout around the working directory, None
     outside one. A worktree or a submodule is a checkout of its own."""
-    here = Path.cwd()
+    try:
+        here = Path.cwd()
+    except OSError:  # the working directory is gone
+        return None
     return next((folder for folder in (here, *here.parents) if (folder / ".git").exists()), None)
 
 
@@ -338,9 +341,10 @@ def project_root(*holds):
     """The root a tool reads when it is given none: the working directory
     when it holds one of HOLDS, else the nearest folder above it in the same
     checkout that does, else the checkout's top. A move is said on stderr, so
-    an empty answer is never about a folder nobody named."""
-    here, top = Path.cwd(), checkout()
-    if top in (None, here):
+    an empty answer is never about a folder nobody named. A home folder kept
+    in git is not the project of the folders in it."""
+    top = checkout()
+    if top is None or top in (here := Path.cwd(), Path(os.path.realpath(os.path.expanduser("~")))):
         return "."
     inside = [here, *here.parents]
     inside = inside[:inside.index(top) + 1]

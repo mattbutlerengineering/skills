@@ -1494,7 +1494,9 @@ def _run(argv):
         if len(rest) > 1:
             print(USAGE)
             return 2
-        root = rest[0] if rest else cli.project_root("docs")
+        # A --run that is a folder from here is that run; else it is the root's.
+        here = not rest and run_arg is not None and os.path.isdir(run_arg)
+        root = rest[0] if rest else "." if here else cli.project_root("docs")
         model, problems = orient(root, run_arg=run_arg, awaiting_retro=awaiting_retro)
         if model is None:
             return cli.report(LABEL, problems)
