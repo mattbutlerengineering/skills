@@ -153,21 +153,24 @@ def _collect_changes(root, base, head, include_worktree, git):
     return paths, untracked, merge_base, full_diff, None
 
 
-def _decision_text(text):
-    """The lines of an ADR's `## Decision` section, its heading included and
-    blank lines left out."""
-    kept, inside = [], False
+def _decisions(text):
+    """The lines of each `## Decision…` section of an ADR that says
+    something, its heading first and blank lines left out."""
+    found, inside = [], False
     for line in text.splitlines():
         if line.startswith("## "):
             inside = line[3:].strip().lower().startswith("decision")
+            if inside:
+                found.append([])
         if inside and line.strip():
-            kept.append(line.rstrip())
-    return kept
+            found[-1].append(line.rstrip())
+    return [section for section in found if len(section) > 1]
 
 
 def _check_adr_rewrites(root, base, head, include_worktree, untracked, git):
-    """A problem for each ADR of the base whose Decision text this change
-    does not keep: edited, also under a new name, or gone."""
+    """A problem for each ADR of the base that lost a Decision section, word
+    for word: edited, also under a new name, or gone. What is added beside
+    those sections rewrites nothing."""
     def now(rel):
         if include_worktree:
             return (Path(root) / rel).read_text(encoding="utf-8")
@@ -176,31 +179,43 @@ def _check_adr_rewrites(root, base, head, include_worktree, untracked, git):
     def is_adr(rel):
         return Path(rel).parts[:2] == ("docs", "adr") and kp.adr_file_number(Path(rel).name)
 
-    problems = []
+    def holds(rel, text):
+        """True when the ADR at REL is TEXT, or has each of its decisions."""
+        new = now(rel)
+        wanted, there = _decisions(text), _decisions(new)
+        return new == text or bool(wanted) and all(section in there for section in wanted)
+
     never = "(ADRs are never rewritten — supersede instead)"
+    failures = (OSError, UnicodeDecodeError, *cli.CLI_FAILURES)
     try:
         fork = git(["-C", str(root), "merge-base", base, head]).stdout.strip()
         fields = iter(git(["-C", str(root), "diff", "--name-status", "-z", "-M", "--relative", fork,
                            *([] if include_worktree else [head])]).stdout.split("\0"))
-        changed, added = [], [rel for rel in untracked if is_adr(rel)] if include_worktree else []
-        for status in fields:
-            if not status:
-                break
-            old = next(fields)
-            new = next(fields) if status[0] in "RC" else old
-            if status[0] in "AC":
-                added += [new] if is_adr(new) else []
-            elif is_adr(old):
-                changed.append((old, None if status[0] == "D" else new))
-        for old, new in changed:
-            text = _decision_text(git(["-C", str(root), "show", f"{fork}:./{old}"]).stdout)
-            if new is None:
-                if not any(_decision_text(now(rel)) == text for rel in added):
-                    problems.append(f"{LABEL}: {old} is removed {never}")
-            elif _decision_text(now(new)) != text:
-                problems.append(f"{LABEL}: {new} modifies existing ## Decision section {never}")
-    except (OSError, UnicodeDecodeError, *cli.CLI_FAILURES) as err:
-        problems.append(f"{LABEL}: ADR check failed: {cli.detail(err)}")
+    except failures as err:
+        return [f"{LABEL}: ADR check failed: {cli.detail(err)}"]
+    changed, added = [], [rel for rel in untracked if is_adr(rel)]
+    for status in fields:
+        if not status:
+            break
+        old = next(fields)
+        new = next(fields) if status[0] in "RC" else old
+        if new != old or status[0] == "A":
+            added += [new] if is_adr(new) else []
+        if status[0] not in "AC" and is_adr(old):
+            changed.append((old, None if status[0] == "D" else new))
+    problems = []
+    for old, new in changed:
+        try:
+            text = git(["-C", str(root), "show", f"{fork}:./{old}"]).stdout
+            # An edited ADR answers for itself; one that left its name may
+            # stand in any new file, whichever git took for its copy.
+            places = [new] if new == old else [*([new] if new else []), *added]
+            if (new and not _decisions(text)) or any(holds(rel, text) for rel in places):
+                continue
+            problems.append(f"{LABEL}: {new} modifies existing ## Decision section {never}" if new
+                            else f"{LABEL}: {old} is removed {never}")
+        except failures as err:
+            problems.append(f"{LABEL}: {old} cannot be compared: {cli.detail(err)}")
     return problems
 
 
