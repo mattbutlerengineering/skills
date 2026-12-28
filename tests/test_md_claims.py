@@ -285,6 +285,24 @@ class CommandClaims(Tree):
         self.readme(shell("make lint"))
         self.assertEqual(self.check(), [])
 
+    def test_a_target_make_builds_with_no_rule_passes(self):
+        write(self.root / "Makefile", "CFLAGS = -O2\n")
+        write(self.root / "sub" / "Makefile", "x:\n")
+        for name in ("hello.c", "notes.txt", "sub/deep.c", "test/a.txt"):
+            write(self.root / name, "")
+        self.readme(shell("make hello", "make hello.o", "make notes.txt", "make -C sub deep", "make gone", "make deep",
+                          "make gone.o", "make test"))
+        self.assertEqual(self.check(), [
+            f"md-claims: README.md:{line}: make target '{name}' is not defined in Makefile"
+            for line, name in ((6, "gone"), (7, "deep"), (8, "gone.o"), (9, "test"))])
+
+    def test_many_variables_in_a_target_are_quick(self):
+        write(self.root / "Makefile", "".join(f"$(V{n})" for n in range(16)) + "x:\n")
+        self.readme(shell("make " + "a" * 24))
+        started = time.perf_counter()
+        self.assertEqual(len(self.check()), 1)
+        self.assertLess(time.perf_counter() - started, 5)
+
     def test_a_root_with_odd_characters_is_still_checked(self):
         for name in ("My Project", "repo[1]", "proj~1"):
             with self.subTest(name=name):

@@ -468,6 +468,7 @@ class TestTasks(Tree):
         steps = ["1. `cd ../api`\n2. `make gone`\n", "1. `cd ../api`\n\n2. `make gone`\n",
                  "1. In api:\n\n   ```sh\n   cd ../api\n   ```\n\n2. Then:\n\n   ```sh\n   make gone\n   ```\n",
                  "First `cd ../api`, then:\n\n```sh\nmake gone\n```\n", "`{ cd ../api; make gone; }`\n",
+                 "## API\n\n`cd ../api`\n\n### Migrate\n\n`make gone`\n\n#### More\n\n`make gone`\n", "`Configure && make gone`\n",
                  "`for d in *; do (cd $d && make gone); done`\n", "`sudo cmake .`, `make gone`\n", "`phpize && make gone`\n"]
         for text in steps + [f"`{span}`\n" for span in spans] + [f"```sh\n{fence}\n```\n" for fence in fences]:
             with self.subTest(text):
@@ -476,10 +477,18 @@ class TestTasks(Tree):
         self.file("CLAUDE.md", "```sh\nmake gone\ncd x\nmake gone\n# no heading\n```\n\n`make gone`\n\n## Next\n\n`make gone`\n")
         self.assertEqual([p.split()[1] for p in self.drift()], ["CLAUDE.md:2", "CLAUDE.md:12"])
 
+    def test_a_change_of_folder_ends_with_its_section(self):
+        for text, lines in (("### A\n\n`make gone`\n\n`cd x`\n\n# B\n\n`make gone`\n\n#### C\n\n`make gone`\n", [3, 9, 13]),
+                            ("## A\n\n`cd x`\n\n### B\n\n`make gone`\n\n## C\n\n`make gone`\n", [11]),
+                            ("# Title\n\n`git clone x && cd x`\n\n## Commands\n\n`make gone`\n", [7])):
+            with self.subTest(text):
+                self.file("CLAUDE.md", text)
+                self.assertEqual([p.split()[1] for p in self.drift()], [f"CLAUDE.md:{n}" for n in lines])
+
     def test_a_word_that_may_be_no_task_is_not_judged(self):
         for span in ("make --jobs 4 check", "make -j 4 check", "make TARGET", "npm run SCRIPT", "npm run env", "npm run start", "make a/b",
                      "make main.o", "npm run build:", "npm run gone, npm run old", 'pnpm run "/^gone:/"', "npm run --loglevel silent gone",
-                     "make hello", "npm run gone/x", "make test-PKG", "npm run --workspace a gone", "npm run gone --workspace a", "make V=1"):
+                     "make hello", "npm run gone/x", "make test-PKG", "make N", "npm run --workspace a gone", "npm run gone --workspace a", "make V=1"):
             with self.subTest(span):
                 self.file("hello.c", "")
                 self.file("CLAUDE.md", f"`{span}`\n")
@@ -496,11 +505,13 @@ class TestTasks(Tree):
         self.file("CLAUDE.md", "`make build-api`\n")
         for line in ("$(addprefix build-,$(S)):", "$(addprefix build-,$(S)): build-%:", "$(patsubst %,build-%,$(S)):",
                      "$(S:%=build-%): build-%:", "${S:%=build-%}: build-%:", "build-$(firstword $(sort $(S))):", "$(shell (echo a)): b", "$(sort (a) $(S)): b",
-                     "$(foreach s,$(S),$(eval build-$(s): ;))", "$(foreach s,$(S),$(call one,$(s)))", ".PHONY: build-api"):
+                     "$(foreach s,$(S),$(eval build-$(s): ;))", "$(foreach s,$(S),$(call one,$(s)))",
+                     "X := $(foreach s,$(S),$(eval build-$(s): ;))", "$(strip $(foreach s,$(S),${eval build-$(s): ;}))", ".PHONY: build-api"):
             with self.subTest(line):
                 self.file("Makefile", line + "\n\techo\n")
                 self.assertEqual(self.drift(), [])
-        for line in ("X := $(call f,$(S))", "X = $(S:%=build-%)", "x: $(S:%=build-%)", "build-apix:", "\t$(call f,x)", "build-$(S)-x:"):
+        for line in ("X := $(call f,$(S))", "X = $(S:%=build-%)", "x: $(S:%=build-%)", "build-apix:", "\t$(call f,x)", "\t$(eval X := 1)", "build-$(S)-x:",
+                     "build-${S}-x:", "build-$(sort $(S))-x:"):
             with self.subTest(line):
                 self.file("Makefile", line + "\n")
                 self.assertEqual(len(self.drift()), 1)
