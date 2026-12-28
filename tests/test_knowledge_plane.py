@@ -965,7 +965,23 @@ class TestOtherTemplatesStatus(unittest.TestCase):
         ("## Status\n\nSuperseded by ADR-0003 for new services only\n", "Superseded by ADR-0003 for new services only", OTHER),
         ("## Status\n\nNot superseded by ADR-0003\n", "Not superseded by ADR-0003", OTHER),
         ("## Status\n\nSuperseded by ADR-0003 (partially)\n", "Superseded by ADR-0003 (partially)", OTHER),
+        ("## Status\n\nSuperseded by ADR-0003 (for new services only)\n", "Superseded by ADR-0003 (for new services only)", OTHER),
+        ("# X\n\n- Status: Superseded by ADR-0003 (auth section only)\n", "Superseded by ADR-0003 (auth section only)", OTHER),
+        ("# X\n\n- Status: Accepted (superseded by ADR-0003)\n", "Accepted (superseded by ADR-0003)", OTHER),
+        ("# X\n\n- Status: Accepted (deprecated)\n", "Accepted (deprecated)", OTHER),
+        ("# X\n\n- Status: Accepted (2024-01-01)\n", "Accepted (2024-01-01)", ACTIVE),
+        # The replacing ADR is named by the link's text, else by its file.
+        ("## Status\n\nSuperseded by [ADR-0003](https://github.com/o/r/pull/45)\n", "Superseded by [ADR-0003](https://github.com/o/r/pull/45)", RETIRED),
+        ("## Status\n\nSuperseded by [Use Y](../adr/ADR-003-y.md)\n", "Superseded by [Use Y](../adr/ADR-003-y.md)", RETIRED),
+        ("## Status\n\nSuperseded by [Use Y](2024-05-01-y.md)\n", "Superseded by [Use Y](2024-05-01-y.md)", OTHER),
+        ("## Status\n\nSuperseded by [Use Y](https://x.org/45)\n", "Superseded by [Use Y](https://x.org/45)", OTHER),
+        ("## Status\n\nSuperseded by [ADR-0004](0003-y.md)\n", "Superseded by [ADR-0004](0003-y.md)", OTHER),
+        ("# X\n\n**Status:** Accepted\n**Superseded by:** ADR-0003\n", "Accepted Superseded by: ADR-0003", RETIRED),
+        ("# X\n\n**Status:** Accepted\n**Superseded by:** none\n", "Accepted", ACTIVE),
+        ("# X\n\nStatus: Accepted\nStatus: Deprecated\n", "Accepted Deprecated", OTHER),
+        ("# X\n\n**Status:** **Accepted**\n", "**Accepted**", ACTIVE),
         # Not the ADR's own status.
+        ("# X\n\n## Context\n\n### Status\n\nAccepted\n", None, OTHER), ("# X\n\n**Status:**\n\n## Context\n", None, OTHER),
         ("# X\n\n## Context\n\nStatus: 404 is returned\n", None, OTHER), ("# X\n\n```\n## Status\nAccepted\n```\n", None, OTHER),
         ("# X\n\n## Status codes\n\nAccepted\n", None, OTHER), ("# X\n\n| Status | Date |\n|---|---|\n| Accepted | 2024 |\n", None, OTHER),
     ]

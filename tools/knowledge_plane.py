@@ -17,7 +17,7 @@ from pathlib import Path
 from urllib.parse import unquote
 
 from cli import read_file
-from protocol import (RUN_ARTIFACTS, drop_commented_lines, frontmatter_end, next_stage,
+from protocol import (HEADING, RUN_ARTIFACTS, drop_commented_lines, frontmatter_end, next_stage,
                       parse_frontmatter)
 
 PRD_TOKEN = re.compile(r"\bPRD-\d{4}\b")
@@ -728,15 +728,23 @@ def adr_paths(root):
 
 
 # The same two states as other templates write them (Nygard, adr-tools,
-# MADR). Whatever follows must be a date, a note in brackets or the ADRs
-# this one replaced or was amended by; any other words may qualify the
-# state, so the text is left for the reader to judge.
-_ADR_REF = r"(?:\[[^\]\n]*\]\((?:[^()\s]*/)?(?:ADR-?)?0*(?P<{0}link>\d+)\b[^()\s]*\)|(?:ADR[- ]?)0*(?P<{0}id>\d+)\b)"
-_NOTE = r"(?:[\s,.;:]|on\b|\((?![^()]*\bpart)[^()]*\)|\d{4}-\d{2}-\d{2}\b)*"
-_OTHER_ACCEPTED = re.compile(
-    rf"accepted{_NOTE}(?:(?:supersedes|amends|amended by)\s+{_ADR_REF.format('x')}{_NOTE})?", re.IGNORECASE)
-_OTHER_RETIRED = re.compile(
-    rf"(?:accepted{_NOTE})?super[sc]eded by\s+{_ADR_REF.format('')}{_NOTE}", re.IGNORECASE)
+# MADR). Only a date, or the ADRs this one replaced or was amended by, may
+# follow: any other words may qualify the state, so the text is left for the
+# reader to judge.
+_ADR_REF = r"(?:\[[^\]\[\n]*\]\([^()\s]*\)|ADR[- ]?\d{1,6}\b)"
+_NOTE = r"(?:[\s,.;:]|on\b|\((?:on )?\d{4}-\d{2}-\d{2}\)|\d{4}-\d{2}-\d{2}\b)*"
+_OTHER_ACCEPTED = re.compile(rf"accepted{_NOTE}(?:(?:supersedes|amends|amended by)\s+{_ADR_REF}{_NOTE})?", re.IGNORECASE)
+_OTHER_RETIRED = re.compile(rf"(?:accepted{_NOTE})?super[sc]eded by:?\s+({_ADR_REF}){_NOTE}", re.IGNORECASE)
+_ADR_NAMED = re.compile(r"(?:ADR[- ]?)?(\d{1,6})\b(?!-\d\d-\d\d\b)", re.IGNORECASE)
+
+
+def _ref_number(ref):
+    """The ADR number a reference names, by a link's text or else its file;
+    None when neither does, or they differ."""
+    text, _, target = ref.strip("[)").partition("](")
+    file = target.split("#")[0].rsplit("/", 1)[-1]
+    named = {int(m[1]) for m in (_ADR_NAMED.match(text), file.endswith(".md") and _ADR_NAMED.match(file)) if m}
+    return f"{named.pop():04d}" if len(named) == 1 else None
 
 
 def _read_status(text):
@@ -746,8 +754,8 @@ def _read_status(text):
         return match.group(1), match.group("by")
     plain = re.sub(r"[*`\"']|(?<!\w)_|_(?!\w)", "", text or "").strip()
     retired = _OTHER_RETIRED.fullmatch(plain)
-    if retired:
-        by = f"{int(retired.group('link') or retired.group('id')):04d}"
+    by = _ref_number(retired[1]) if retired else None
+    if by:
         return f"superseded by ADR-{by}", by
     return ("accepted" if _OTHER_ACCEPTED.fullmatch(plain) else None), None
 
@@ -795,11 +803,11 @@ def _declared_status(lines):
     return _template_status(lines[end or 0:], end or 0)
 
 
-_ADR_HEADING = re.compile(r" {0,3}#{1,6}\s+(.*?)$")
 _STATUS_HEADING = re.compile(r"[*_]*status[*_]*:?[*_]*(?:(?<=[:*_])\s*(\S.*))?", re.IGNORECASE)
 _STATUS_FIELD = re.compile(
-    r"\s*(?:[-*+]\s+)?(?:[*_]*status[*_]*:[*_]*\s*(?P<text>\S.*)|\|\s*[*_]*status[*_:]*\s*\|(?P<cell>[^|]*)\|.*)",
+    r"\s*(?:[-*+]\s+)?(?:[*_]{0,3}status[*_]{0,3}:[*_]{0,3}\s*(?P<text>(?=\S)(?=.*\w).*)|\|\s*[*_]*status[*_:]*\s*\|(?P<cell>[^|]*)\|.*)",
     re.IGNORECASE)
+_REPLACED_FIELD = re.compile(r"\s*(?:[-*+]\s+)?[*_]*(super[sc]eded by)[*_]*:[*_]*\s*(\S.*)", re.IGNORECASE)
 _STATUS_WORD = re.compile(
     r"accept|approv|activ|propos|draft|provision|reject|deprecat|super[sc]ed|replac|withdr|obsolet|retire|amend|implement",
     re.IGNORECASE)
@@ -810,25 +818,30 @@ def _template_status(lines, before):
     section, bare, bold or in a table, or from a Status section, whole;
     BEFORE is the number of lines above LINES. A bare lower-case `status:`
     is a frontmatter key out of place, no declaration (ADR-0118)."""
-    kept, text = dict(unfenced(drop_commented_lines(lines))), []
-    found, section = 0, None
-    for number, line in kept.items():
+    text, found, section, outer = [], 0, None, 6
+    for number, line in unfenced(drop_commented_lines(lines)):
         line = re.sub(r"<!--(?:(?!<!--).)*?-->", "", line).rstrip()
-        heading = _ADR_HEADING.match(line)
+        heading = HEADING.match(line)
         if heading:
-            if section:
+            if section or text:
                 break
-            title = _STATUS_HEADING.fullmatch(heading[1].rstrip("# \t"))
+            level, title = len(heading[1]), _STATUS_HEADING.fullmatch(heading[2].rstrip("# \t"))
+            if level > outer:
+                continue  # inside another section, so about its subject
             if title and title[1]:
                 return before + number, title[1].strip()
-            section = bool(title) if title or line.lstrip().startswith("##") else section
+            section = bool(title) if title or level > 1 else section
+            outer = level if level > 1 and not title else outer
         elif section and line.strip():
             found = found or number
             text.append(re.sub(r"^\s*[-*+]\s+", "", line).strip())
         elif section is None and not line.lstrip().startswith("status"):
-            field = _STATUS_FIELD.fullmatch(line)
+            field, replaced = _STATUS_FIELD.fullmatch(line), _REPLACED_FIELD.fullmatch(line)
             if field and (field["text"] or _STATUS_WORD.search(field["cell"] or "")):
-                return before + number, field["text"] or field["cell"].strip()
+                found = found or number
+                text.append(field["text"] or field["cell"].strip())
+            elif text and replaced and re.search(r"\d", replaced[2]):
+                text.append(f"{replaced[1]}: {replaced[2]}")
     return (before + found, " ".join(text)) if text else (0, None)
 
 
