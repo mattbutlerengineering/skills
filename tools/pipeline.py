@@ -52,9 +52,15 @@ _RESOLVED_STATUS = re.compile(r"[(\[;,\u2013\u2014-]\s*(?:fixed|resolved|address
 _DECISION_LINE = re.compile(r"^\s*[-*+]\s+\**Decision:?\**:?\s*(.*)$", re.IGNORECASE)
 _SIGNAL_STRENGTH = re.compile(r"\bSignal strength:\s*(strong|moderate|weak|unobserved)\b", re.IGNORECASE)
 _DOOR_LINE = re.compile(r"\bDoor:\s*(one-way|two-way)\b", re.IGNORECASE)
-# A line that sets stop-after, behind any list or quote marker and emphasis.
-_STOP_AFTER_LINE = re.compile(
-    r"^\s*(?:(?:[-*+>]|\d+[.)])\s+)*[*_`]*stop[-_ ]after[*_`]*\s*:(?P<rest>.*)$", re.IGNORECASE)
+# Where a line sets stop-after: at its start, behind any list, heading or quote
+# marker and emphasis; after a `;`, `,` or `.`; or as the first cell of a table.
+_STOP_AFTER = re.compile(
+    r"(?:^\s*(?:(?:[-*+>\u2022]|\d+[.)]|#{1,6}|\[[ xX]\])\s+)*[*_`]*stop[-_ ]after[*_`]*\s*:"
+    r"|[;,.]\s+[*_`]*stop[-_]after[*_`]*\s*:"
+    r"|^\s*\|\s*[*_`]*stop[-_ ]after[*_`:]*\s*\|)", re.IGNORECASE)
+# "`stop-after:` is unset." names the setting; it does not set it.
+_STOP_AFTER_MENTION = re.compile(
+    r"`[*_]*\s+(?:is|was|isn't|are|has|had|may|can|must|should|lines?|settings?)\b", re.IGNORECASE)
 _OPERATE_LINE = re.compile(r"^\s*operate:\s*(.*)$", re.MULTILINE | re.IGNORECASE)
 _BACKLOG_HEADER = (
     "Seed inbox — advisory only, never orientation state; grammar and read"
@@ -799,15 +805,12 @@ def _stop_after_stages(text):
     a line that names none. A run that misses its stop goes on to Ship, so
     every way of writing the line is read, not only the bare one."""
     for _, line in kp.unfenced(protocol.drop_commented_lines(text.splitlines())):
-        match = _STOP_AFTER_LINE.match(line)
-        if not match:
-            continue
-        rest = match["rest"]
-        words = rest.strip("*_`").split()
-        # "`stop-after:` is unset." names the setting; it does not set it.
-        if rest.startswith("`") and len(words) > 1 and words[0].isalpha() and words[1][0].isalpha():
-            continue
-        yield words[0].strip("*_`\"'.,;").lower() if words else ""
+        for match in _STOP_AFTER.finditer(line):
+            rest = line[match.end():match.end() + 200]
+            if _STOP_AFTER_MENTION.match(rest):
+                continue
+            words = re.split(r"[\s|\u2013\u2014]+", rest.strip("*_`| "))
+            yield "" if words[0].startswith("#") else words[0].strip("*_`\"'.,;").lower()
 
 
 def _check_autorun_brief(path, rel, fm, text, problems):

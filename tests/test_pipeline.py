@@ -164,7 +164,10 @@ class TestStopAfter(unittest.TestCase):
     FORMS = ("stop-after: {}", "- stop-after: {}", "**stop-after:** {}", "* **stop-after**: {}",
              "1. stop-after: `{}`", "`stop-after: {}`", "- `stop-after:` {}", "`stop-after:` `{}` then stop", "`stop-after:` {} (gate)", "Stop after: {}.",
              "stop-after: {} (do not ship)", "stop-after: {} # why", "> stop-after: {}",
-             "stop_after: **{}**", "stop-after : {}")
+             "stop_after: **{}**", "stop-after : {}", "- [ ] stop-after: {}", "### stop-after: {}",
+             "\u2022 stop-after: {}", "`stop-after:` {} then stop", "- **`stop-after:`** {} then stop for review",
+             "`stop-after:` {} as the human gate", "stop-after: {}\u2014gate", "Release: no; stop-after: {}",
+             "Skip Operate, `stop-after: {}`", "| stop-after | {} |", "| `stop-after:` | **{}** | why |")
 
     def problems(self, text, kind="features"):
         with tempfile.TemporaryDirectory() as tmp:
@@ -187,16 +190,21 @@ class TestStopAfter(unittest.TestCase):
         self.assertEqual(len(self.problems("---\nstop-after: verfy\n---\n")), 1)
 
     def test_an_empty_or_second_different_stop_is_refused(self):
-        for text in ("stop-after:\n", "- **stop-after:**\n\nMore.\n", "---\nstop-after:\n---\n"):
+        for text in ("stop-after:\n", "- **stop-after:**\n\nMore.\n", "stop-after: # todo\n",
+                     "| stop-after | |\n", "---\nstop-after:\n---\n"):
             with self.subTest(text=text):
                 self.assertEqual(self.problems(text), ["stop-after: names no stage"])
         self.assertEqual(self.problems("stop-after: verify\n\nstop-after: ship\n"),
+                         ["stop-after: names more than one stage (ship, verify)"])
+        self.assertEqual(self.problems("stop-after: ship\n\n`stop-after:` verify then stop\n"),
                          ["stop-after: names more than one stage (ship, verify)"])
         self.assertEqual(self.problems("---\nstop-after: ship\n---\n- stop-after: ship\n"), [])
 
     def test_prose_and_quoted_examples_are_not_a_stop(self):
         for text in ("`stop-after:` is unset.", "The `stop-after: x` line is not used.",
-                     "```\nstop-after: x\n```", "<!--\nstop-after: x\n-->", "We stop after lunch: x"):
+                     "```\nstop-after: x\n```", "<!--\nstop-after: x\n-->", "We stop after lunch: x",
+                     "Its `stop-after:` line is absent.", "- `stop-after:` was not given.",
+                     "`stop-after:` lines are not used", "| setting | stop-after |"):
             with self.subTest(text=text):
                 self.assertEqual(self.problems(text + "\n"), [])
 
