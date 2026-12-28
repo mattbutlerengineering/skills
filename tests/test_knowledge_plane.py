@@ -7,6 +7,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import knowledge_plane
 from knowledge_plane import (ADR_TOKEN, CLOSES_TOKEN, FIELD_LIMIT,
@@ -20,6 +21,7 @@ from knowledge_plane import (ADR_TOKEN, CLOSES_TOKEN, FIELD_LIMIT,
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from frontmatter_shapes import SHAPES  # noqa: E402
+import locked  # noqa: E402
 
 
 class TestTokens(unittest.TestCase):
@@ -258,6 +260,36 @@ class TestRunDirs(unittest.TestCase):
             self.assertTrue(problems[0].startswith(
                 "cannot read docs/features/x/breakdown.md:"), problems)
             self.assertEqual(list(breakdown_files(root)), [])
+
+    def test_a_locked_parent_is_a_problem_and_the_rest_are_read(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for rel in ("docs/features/a", "docs/fixes/z"):
+                (root / rel).mkdir(parents=True)
+                (root / rel / "breakdown.md").write_text("# B\n", encoding="utf-8")
+            for silent, lock in locked.both(root / "docs/features"):
+                with self.subTest(silent=silent):
+                    problems = []
+                    with lock:
+                        found = list(breakdown_files(root, problems))
+                        with self.assertRaises(PermissionError):
+                            list(breakdown_files(root))
+                    self.assertEqual(found, [(root / "docs/fixes/z/breakdown.md", ["# B"])])
+                    self.assertEqual(problems, [
+                        f"cannot read docs/features: [Errno 13] Permission denied: '{root / 'docs/features'}'"])
+
+    def test_a_folder_that_lists_but_cannot_be_entered_is_unlisted(self):
+        # chmod 444: iterdir names the runs, and no Python can look at one.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            features = root / "docs/features"
+            (features / "a").mkdir(parents=True)
+            real = Path.iterdir
+            for silent, lock in locked.both(features):
+                with self.subTest(silent=silent), lock, mock.patch.object(Path, "iterdir", real):
+                    unlisted = []
+                    self.assertEqual(run_dirs(root, unlisted), [root / "docs"])
+                    self.assertEqual([path for path, _ in unlisted], [features])
 
     def test_a_tree_without_docs_walks_to_nothing(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -549,7 +581,7 @@ class TestParseRun(unittest.TestCase):
                              {"runs": [], "adr_files": [], "adr_problems": [],
                               "adr_readme": None, "scannable": [],
                               "scannable_problems": [],
-                              "artifact_problems": []})
+                              "artifact_problems": [], "folder_problems": []})
 
     def test_scannable_defaults_to_empty_and_pays_no_i_o(self):
         with tempfile.TemporaryDirectory() as tmp:

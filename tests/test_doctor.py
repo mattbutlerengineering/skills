@@ -10,6 +10,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
 import cli_contract  # noqa: E402
 import doctor  # noqa: E402
+import locked  # noqa: E402
 import protocol  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -63,6 +64,27 @@ class TestDoctor(cli_contract.ReportContract,
             self.assertEqual(code, 0, out)
             self.assertIn("plugin: idea-to-prod ", out)
             self.assertEqual(out.splitlines()[-1], "doctor: 0 problem(s) — tier 0 ok")
+
+    def test_a_folder_that_cannot_be_opened_is_a_problem(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            write(root / "docs/fixes/bug/defect.md",
+                  "---\nstage: capture\nrun: maintenance:bug\ndate: 2026-12-20\nre-entry: implement\n---\n")
+            for rel in ("docs/fixes", "docs/fixes/bug"):
+                for silent, lock in locked.both(root / rel):
+                    with self.subTest(rel, silent=silent), lock:
+                        code, out = cli_contract.capture(doctor.main, [str(root), "--plugin-root", str(ROOT)])
+                        self.assertEqual(code, 1, out)
+                        self.assertIn(f"\nDOCTOR [tier 0]: cannot open {rel}: [Errno 13] Permission denied:"
+                                      f" '{root / rel}' — make the folder readable\n", out)
+                        self.assertIn("orient: no active runs that can be read\n", out)
+                        self.assertTrue(out.endswith("doctor: 1 problem(s) — tier 0 1 problem(s)\n"), out)
+
+    def test_a_repo_whose_folders_all_open_has_no_active_run(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "docs").mkdir()
+            _, out = cli_contract.capture(doctor.main, [tmp, "--plugin-root", str(ROOT)])
+            self.assertIn("orient: no active runs -> idea\n", out)
 
     def test_flags_bad_artifact_and_bad_backlog_and_skips_complete(self):
         with tempfile.TemporaryDirectory() as tmp:

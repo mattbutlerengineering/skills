@@ -76,7 +76,7 @@ from urllib.parse import unquote
 from cli import CLI_FAILURES, checkout, detail, gh_read, read_file, report, runner
 from knowledge_plane import (ADR_TOKEN, CLOSES_TOKEN, PRD_TOKEN, WO_TOKEN,
                              adr_file_number, adr_paths, adr_records,
-                             breakdown_rows, local_link_targets,
+                             breakdown_rows, enter, local_link_targets,
                              parse_run, resolve_link, run_dirs, sanitize, status_head,
                              unfenced,
                              work_orders)
@@ -223,12 +223,19 @@ def _tokens(lines):
 def read_runs(root, notes):
     """One record per run_dirs run, from parse_run: its run ref, PRD id,
     breakdown lines, and each present artifact's lines and cited ids. An
-    artifact the guarded read refuses is skipped and named in notes."""
-    runs = []
-    for entry in parse_run(root)["runs"]:
+    artifact the guarded read refuses is skipped and named in notes, as is
+    a folder that cannot be opened."""
+    runs, parsed = [], parse_run(root)
+    notes += parsed["folder_problems"]
+    for entry in parsed["runs"]:
         path = entry["path"]
         artifacts, refused = {}, False
-        for name, _ in artifact_sections():
+        try:
+            enter(path)
+        except OSError as err:
+            notes.append(f"cannot read {path.relative_to(root).as_posix()}: {err}")
+            refused = True
+        for name, _ in [] if refused else artifact_sections():
             text, problem = read_file(
                 path / name, (path / name).relative_to(root).as_posix(), str)
             if problem:
@@ -881,6 +888,15 @@ def file_tickets(commits, by="a commit to this file"):
     return events
 
 
+def _absent(path):
+    """Whether PATH is surely not there: in a locked folder nobody knows."""
+    try:
+        path.stat()
+    except OSError as err:
+        return isinstance(err, (FileNotFoundError, NotADirectoryError))
+    return False
+
+
 def _missing(root, ids, text, runs):
     """[a note] naming the ADRs and PRDs of IDS, and the run refs in TEXT,
     that are not here. What is here but cannot be read is no wrong id, and
@@ -890,7 +906,7 @@ def _missing(root, ids, text, runs):
     unlisted = []
     folders = [path for path in run_dirs(root, unlisted) if path != root / "docs"]
     read = {run["path"] for run in runs if "prd.md" in run["artifacts"]}
-    if runs and not unlisted and all(path in read or not (path / "prd.md").exists() for path in (root / "docs", *folders)):
+    if runs and not unlisted and all(path in read or _absent(path / "prd.md") for path in (root / "docs", *folders)):
         missing |= {i for i in ids if PRD_TOKEN.fullmatch(i)} - {run["prd"] for run in runs}
     if folders and not unlisted:  # a compacted run is a folder with no artifact
         missing |= set(RUN_REF.findall(text)) - {run_ref(root, path) for path in folders}
@@ -914,9 +930,9 @@ def build_file(root, key, rel, runs, notes, since, git):
     """(view, problems) for one file, from files and git alone."""
     commits = file_commits(root, rel, git)
     path = root / rel
-    if path.is_dir():
+    if os.path.isdir(path):
         return None, [f"{LABEL}: {key} is a directory; name one file"]
-    if not commits and not path.is_file():
+    if not commits and not os.path.isfile(path):
         return None, [f"{LABEL}: {sanitize(key)} is not a run ref, typed id,"
                       " issue number (#N), docs/kb/ page or file git"
                       " knows"]
@@ -924,7 +940,12 @@ def build_file(root, key, rel, runs, notes, since, git):
     if problem:
         notes.append(problem)
     elif text is None:
-        notes.append(f"{rel} is no longer in the tree")
+        try:
+            path.stat()
+        except PermissionError as err:  # read_file says None from Python 3.14
+            notes.append(f"cannot read {rel}: {err}")
+        except OSError:
+            notes.append(f"{rel} is no longer in the tree")
     if not commits:
         notes.append(f"{rel} is not committed")
     notes.extend(_shallow(root, git))
@@ -1281,6 +1302,7 @@ def main(argv, run=None, environ=os.environ, git=_git):
     run = run or root_gh(root)
     state = gh_state(environ)
     runs = read_runs(root, state["notes"])
+    unread = [f"{LABEL}: {note}" for note in state["notes"]]
     try:
         args.key, problem = read_key(root, folder, args.key, runs, git)
         if problem:
@@ -1302,10 +1324,11 @@ def main(argv, run=None, environ=os.environ, git=_git):
             view = None if problems else build(
                 root, args.key, record, notes, state, run, args.since, git, runs)
     except CLI_FAILURES as err:
-        return report(LABEL, [f"{LABEL}: git is unavailable:"
+        refused = isinstance(err, PermissionError) and err.filename != "git"
+        return report(LABEL, [f"{LABEL}: {'cannot read' if refused else 'git is unavailable'}:"
                               f" {detail(err)}"])
-    if problems:
-        return report(LABEL, problems)
+    if problems:  # the key may be in what could not be read
+        return report(LABEL, problems + unread)
     if args.json:
         print(json.dumps(view, indent=2))
     else:

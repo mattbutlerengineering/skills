@@ -26,6 +26,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from fake_gh import FakeGh  # noqa: E402
 import git_repo  # noqa: E402
+import locked  # noqa: E402
 
 # Loaded by path: the stdlib has a `trace` module, and a plain import
 # would take whichever one sys.path or sys.modules reached first.
@@ -419,6 +420,62 @@ class TestNonUtf8Artifact(Repo):
         self.assertIn("note: cannot read docs/features/demo/architecture.md:"
                       " 'utf-8' codec can't decode byte 0xe9 in position 5:"
                       " invalid continuation byte", out.splitlines())
+
+
+class TestLockedFolder(Repo):
+    """A folder that cannot be opened is named, and the rest is traced."""
+
+    def locked(self, rel, *argv):
+        """(exit code, report lines), the same on each kind of Python."""
+        found = []
+        for silent, lock in locked.both(self.root / rel):
+            with self.subTest(rel, silent=silent), lock:
+                code, out = self.trace(*argv)
+                found.append((code, out.replace(str(self.root), "ROOT").splitlines()))
+        self.assertEqual(found[0], found[1])
+        return found[0]
+
+    def denied(self, rel):
+        return f"cannot read {rel}: [Errno 13] Permission denied: 'ROOT/{rel}'"
+
+    def test_a_locked_folder_is_one_note(self):
+        _, before = self.trace("feature:demo")
+        for rel in ("docs/fixes", "docs/fixes/bug"):
+            code, lines = self.locked(rel, "feature:demo")
+            note = f"note: {self.denied(rel)}"
+            self.assertEqual((code, lines.count(note)), (0, 1), lines)
+            self.assertEqual([line for line in lines if line != note], before.splitlines())
+
+    def test_a_locked_run_is_still_a_run(self):
+        code, lines = self.locked("docs/fixes/bug", "maintenance:bug")
+        self.assertEqual(code, 0, lines)
+        self.assertIn(f"note: {self.denied('docs/fixes/bug')}", lines)
+
+    def test_a_key_that_may_be_in_a_locked_folder_says_so(self):
+        for key in ("maintenance:bug", "bug", "zebra words"):
+            code, lines = self.locked("docs/fixes", key)
+            self.assertEqual((code, lines[1:]), (1, [
+                f"trace: {self.denied('docs/fixes')}", "trace: 2 problem(s)"]), lines)
+
+    def test_a_file_in_a_locked_folder_is_traced_from_git(self):
+        rel = "docs/fixes/bug/defect.md"
+        code, lines = self.locked("docs/fixes", rel)
+        self.assertEqual(code, 0, lines)
+        self.assertIn(f"note: {self.denied(rel)}", lines)
+        self.assertNotIn(f"note: {rel} is no longer in the tree", lines)
+
+    def test_a_refusal_is_not_called_a_missing_git(self):
+        with mock.patch.object(trace_view, "read_key", side_effect=PermissionError(13, "Permission denied", "/x")):
+            code, out = self.trace("feature:demo")
+        self.assertEqual((code, out.splitlines()[0]), (1, "trace: cannot read: [Errno 13] Permission denied: '/x'"))
+
+    def test_only_what_is_surely_not_there_is_called_missing(self):
+        write(self.root / "notes.md", "See maintenance:bug, maintenance:no and PRD-0099.\n")
+        said = "note: it cites {}: not among the ADRs in docs/adr/ and the runs here"
+        for rel, note in (("docs/none", [said.format("PRD-0099 and maintenance:no")]), ("docs/fixes", []),
+                          ("docs/fixes/bug", [said.format("maintenance:no")])):
+            code, lines = self.locked(rel, "notes.md")
+            self.assertEqual((code, [line for line in lines if "it cites" in line]), (0, note))
 
 
 class TestIssueHistory(Repo):
