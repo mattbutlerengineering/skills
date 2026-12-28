@@ -14,7 +14,7 @@ import re
 import stat
 import sys
 from collections import Counter
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 import cli
 
@@ -278,6 +278,18 @@ def _css_rules(css):
     return sorted(rules)
 
 
+# One element that is both, not `:is(:disabled, .b):hover` or `.b\:disabled`.
+_DISABLED = re.compile(r"\[disabled(?:=[^\]]*)?\]|(?<!\\):disabled(?![\w-])", re.IGNORECASE)
+_HOVER = re.compile(r"(?<!\\):hover(?![\w-])", re.IGNORECASE)
+
+
+def _hovers_disabled(selector):
+    """Whether SELECTOR's :hover is on a disabled control."""
+    return "disabled" in selector.lower() and any(
+        _HOVER.search(element) and _DISABLED.search(element)
+        for element in re.split(r"[\s>+~(),]", _NOT.sub("", selector)))
+
+
 def _states(selector, state):
     """The parts of a selector list that name a :STATE, each with a mark in
     its place. `:not(...)` and the plain pseudo-classes and -elements are left
@@ -433,8 +445,11 @@ def scan_polish(root, paths, unread=None):
             rules = _css_rules(text if is_css else _css_of(text))
             focused = {part for _, _, full, _ in rules for part in _states(full, "focus")}
             for offset, sel, full, body in rules:
+                # A disabled control cannot take the focus.
                 if (re.search(":hover", sel, re.I) and ":focus" not in sel
-                        and not re.match(r"@(?!at-root|nest\b|\{)", sel) and _states(full, "hover") - focused):
+                        and not re.match(r"@(?!at-root|nest\b|\{)", sel)
+                        and _states(",".join(part for part in _selectors(full)
+                                             if not _hovers_disabled(part)), "hover") - focused):
                     findings.append({"file": rel, "line": _line_of(text, offset),
                                      "rule": "hover-without-focus", "wcag": "1.4.13",
                                      "detail": f"selector '{sel[:50]}' styles :hover without :focus"})
@@ -576,6 +591,9 @@ def _json_catalogue(text, is_arb, rel, unread):
             yield line, key, value
 
 
+_ENGLISH = re.compile(r"(?:^|[/_.-])en[/_.-]")
+
+
 def _po_catalogue(text, rel):
     """Each translation; the source text of an entry without one only in an
     English file or one with no translation at all, or every language would
@@ -595,13 +613,39 @@ def _po_catalogue(text, rel):
             field[-1][1] += m[2]
     # An empty msgid holds the file's header.
     entries = [e for e in entries if e.get("msgid", [[0, ""]])[0][1]]
-    is_source = re.search(r"(?:^|[/_.-])en[/_.-]", rel) or not any(
+    is_source = _ENGLISH.search(rel) or not any(
         value for e in entries for _, value in e.get("msgstr", []))
     for entry in entries:
         told = [t for t in entry.get("msgstr", []) if t[1]]
         rest = entry["msgid"] + entry.get("msgid_plural", []) if is_source else []
         for lineno, value in told or rest:
             yield lineno, _unescape(entry["msgid"][0][1]), _unescape(value)
+
+
+def _po_folder(rel):
+    """The folder that holds every language of the .po or .pot file at REL."""
+    path = PurePosixPath(rel)
+    folder, code = path.parent, r"[a-z]{2}(?:[_@.-]\w+)*"
+    if folder.name == "LC_MESSAGES":
+        folder, code = folder.parent, r"[a-z]{2,3}(?:[_@.-]\w+)*"
+    in_name = path.suffix.lower() == ".pot" or re.fullmatch(r"[a-z]{2,3}(?:[_@.-]\w+)*", path.stem)
+    return folder.parent if re.fullmatch(code, folder.name) and not in_name else folder
+
+
+def _one_language(inventory):
+    """INVENTORY with a .po message that has the same text in many languages
+    of a folder only once: in the template, else in English, else the first."""
+    def rank(rel):
+        return not rel.lower().endswith(".pot"), not _ENGLISH.search(rel)
+
+    kept = {}
+    for item in inventory:
+        if item["file"].lower().endswith((".po", ".pot")):
+            same = (_po_folder(item["file"]), item["key"], item["text"])
+            item["same"] = same
+            if same not in kept or rank(item["file"]) < rank(kept[same]):
+                kept[same] = item["file"]
+    return [item for item in inventory if kept.get(item.pop("same", None), item["file"]) == item["file"]]
 
 
 def _ftl_catalogue(text):
@@ -672,6 +716,7 @@ def scan_writing(root, paths, glossary_path=None, unread=None):
                 findings.append({"file": rel, "line": _line_of(text, m.start()),
                                  "rule": "concat-count", "wcag": "-",
                                  "detail": "concatenated count string breaks word order in translation"})
+    inventory = _one_language(inventory)
     for item in inventory:
         s = item["text"]
         if item["kind"] == "alt" and _ALT_FILENAME_RE.search(s):
