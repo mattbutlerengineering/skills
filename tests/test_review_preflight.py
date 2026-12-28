@@ -923,6 +923,18 @@ class TestReviewPreflight(cli_contract.ReportContract,
                 self.assertEqual(sorted(found + others), sorted(map(str, names)))
                 self.assertEqual(notes, [])
 
+    def test_a_domain_may_be_written_in_more_than_one_way(self):
+        for domain, path, fits in (
+                ("api, web", "src/web/a.ts", True), ("api / web", "src/api/a.ts", True), ("api|web", "web/a.ts", True), ("api|web", "lib/a.ts", False), (["x", "b;web"], "web/a", True),
+                ("all files", "a.ts", True), ("ALL ", "a.ts", True), ("api, all", "a.ts", True), ("overall", "a.ts", False),
+                ("all except tests", "a.ts", False), ("src/all", "a.ts", False), ("all code", "a.ts", True),
+                ("*", "a.ts", True), ("**", "a.ts", True), ("**/*", "a.ts", True), ("*.*", "a.ts", True), ("src/**", "a.ts", False), ("???", "a.ts", False), ("-", "a.ts", False), (", ", "a.ts", True), (["", "api"], "a.ts", False),
+                ("C/C++", "src/a.c", True), ("C & C++", "src/a.c", True), ("API", "src/API/a", True), (7, "api/7/a", True),
+                ("src/api", "src/web/a.ts", False), ("src/api", "src/api/a.ts", True)):
+            with self.subTest(domain=domain, path=path):
+                found, others, _ = self._standards([{"slug": "a", "status": "enforced", "domain": domain}], path)
+                self.assertEqual((found, others), (["a"], []) if fits else ([], ["a"]))
+
     def test_the_standards_of_other_domains_are_counted(self):
         root = self._repo()
         write(root / "docs/standards.json", json.dumps([
@@ -935,6 +947,15 @@ class TestReviewPreflight(cli_contract.ReportContract,
             {"slug": "a", "status": "enforce"}, {"id": "b"}, "c", {"status": None, "domain": "api"}, {"slug": "d", "status": "Enforced"}], "a.py")
         self.assertEqual((found, others), (["d"], []))
         self.assertEqual(notes, ["standards not checked: 4 without the status enforced or advisory: a, b, entry 3, entry 4"])
+        retired = [{"slug": status, "status": status} for status in ("deprecated", "Retired", "superseded", "draft", "proposed", "disabled", "off")]
+        self.assertEqual(self._standards(retired, "a.py"), ([], [], []))
+        many = [{"slug": f"s{n}"} for n in range(12)] + [{"slug": "x\ny" * 99}]
+        self.assertEqual(self._standards(many, "a.py")[2], [
+            "standards not checked: 13 without the status enforced or advisory: s0, s1, s2, s3, s4, s5, s6, s7, s8, s9 and 3 more"])
+        self.assertEqual(self._standards(many[:10], "a.py")[2], [
+            "standards not checked: 10 without the status enforced or advisory: s0, s1, s2, s3, s4, s5, s6, s7, s8, s9"])
+        self.assertEqual(self._standards(many[-1:] + [{"slug": " "}], "a.py")[2], [
+            f"standards not checked: 2 without the status enforced or advisory: {('x y' * 99)[:80]}, entry 2"])
 
     def test_a_dropped_ui_signal_is_found_from_a_subfolder(self):
         root = self._repo()
