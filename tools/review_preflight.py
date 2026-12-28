@@ -57,17 +57,35 @@ _SKIP_TEST = re.compile(
     r"|\bt\.Skip(?:f|Now)?\(|#\[ignore\b|except\s+AssertionError\b"
 )
 _SECRET_PATTERNS = (
-    (re.compile(r"\bAKIA[0-9A-Z]{16}\b"), "AWS access key ID"),
-    (re.compile(r"\bgh[po]_[A-Za-z0-9]{36}\b"), "GitHub token"),
+    (re.compile(r"\bA[KS]IA[0-9A-Z]{16}\b"), "AWS access key ID"),
+    # An app's ghs_ token may be `ghs_<app id>_<JWT>` since April 2026.
+    (re.compile(r"\bgh[oprsu]_[A-Za-z0-9]{36}\b|\bghs_[A-Za-z0-9]{1,20}_eyJ[\w-]{1,4000}\.[\w-]+\.[\w-]+"), "GitHub token"),
     (re.compile(r"\bgithub_pat_[A-Za-z0-9_]{20,}\b"), "GitHub fine-grained token"),
     (re.compile(r"\bsk-ant-[A-Za-z0-9_-]{20,}\b"), "Anthropic API key"),
     (re.compile(r"\bsk-proj-[A-Za-z0-9_-]{20,}\b"), "OpenAI project API key"),
+    # A lowercase word list (`sk-admin-dashboard-sidebar-toggle`) is no key.
+    (re.compile(r"\bsk-(?:svcacct|admin)-(?=[a-z_-]{0,60}[A-Z0-9])[A-Za-z0-9_-]{20,}\b"), "OpenAI service or admin key"),
     (re.compile(r"\bAIza[0-9A-Za-z_-]{35}\b"), "Google API key"),
     (re.compile(r"\b[sr]k_live_[0-9A-Za-z]{20,}\b"), "Stripe live secret key"),
     (re.compile(r"\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{20,}\b"), "JWT bearer token"),
-    (re.compile(r"-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP )?PRIVATE KEY-----"), "private key block"),
-    (re.compile(r"\bxox[baprs]-[A-Za-z0-9-]{10,}\b"), "Slack token"),
+    (re.compile(r"-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP |ENCRYPTED )?PRIVATE KEY-----"), "private key block"),
+    (re.compile(r"\bxox[baprs]-[A-Za-z0-9-]{10,}\b|\bxapp-\d-[A-Z0-9]+-\d+-[a-z0-9]{20,}\b"), "Slack token"),
+    (re.compile(r"\bhooks\.slack\.com/services/T\w+/B\w+/[A-Za-z0-9]{24}\b"), "Slack webhook URL"),
+    (re.compile(r"\bglpat-(?=[a-z_-]{0,60}[A-Z0-9])[A-Za-z0-9_-]{20,}(?:\.[a-z0-9]+)*"), "GitLab token"),
+    (re.compile(r"\bnpm_[A-Za-z0-9]{36}\b"), "npm token"),
+    (re.compile(r"\bpypi-AgEIcHlwaS5vcmc[A-Za-z0-9_-]{50,}"), "PyPI token"),
+    (re.compile(r"\bhf_[A-Za-z]{34}\b"), "Hugging Face token"),
+    (re.compile(r"\bSG\.[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43}(?![A-Za-z0-9_-])"), "SendGrid API key"),
+    (re.compile(r"\bdop_v1_[a-f0-9]{64}\b"), "DigitalOcean token"),
+    (re.compile(r"\bdapi[a-f0-9]{32}\b"), "Databricks token"),
+    (re.compile(r"\bshpat_[a-fA-F0-9]{32}\b"), "Shopify token"),
+    (re.compile(r"\blin_api_[A-Za-z0-9]{40}\b"), "Linear API key"),
 )
+# What to hide after a match: the rest of its word, or of a key block.
+_SECRET_REST = re.compile(r"[\w-]*")
+_KEY_REST = re.compile(r".*?(?:-----END[\w ]*-----|\Z)", re.DOTALL)
+# The end of a made-up token, as in `ghp_xxxxxxxx`.
+_PLACEHOLDER = re.compile(r"([A-Za-z0-9])\1{7}$")
 _INTERFACE_DROPPED = (
     "aria-label", "alt=", ":focus-visible", "outline", "tabindex",
     "prefers-reduced-motion", "margin-inline", "padding-inline",
@@ -106,6 +124,23 @@ _SILENT_EXCEPT_PASS_RE = re.compile(r"^\s*except(?:\s+Exception)?\s*:\s*pass\b")
 _BARE_EXCEPT_RE = re.compile(r"^\s*except\s*:\s*(?:#.*)?$")
 _PASS_ONLY_RE = re.compile(r"^\s*pass\s*(?:#.*)?$")
 _EMPTY_JS_CATCH_RE = re.compile(r"\bcatch\s*(?:\([^)]*\))?\s*\{\s*\}")
+
+
+def _shown(text):
+    """The first 80 characters of a line of the diff, each secret that starts
+    in them replaced by its kind. The cut is made in the line as it was, so
+    that hiding a secret brings no other text into view."""
+    text, shown, at = text.strip(), "", 0
+    for start, end, kind in sorted((*found.span(), kind) for pat, kind in _SECRET_PATTERNS
+                                   for found in pat.finditer(text)):
+        if start >= 80:
+            break
+        if start >= at:
+            shown += f"{text[at:start]}[{kind}]"
+        at = max(at, _SECRET_REST.match(text, end).end())
+        if text.startswith("-----BEGIN", start):
+            at = _KEY_REST.match(text, end).end()
+    return shown + text[at:80]
 
 
 def classify_domains(paths):
@@ -461,7 +496,7 @@ def _check_lean_markers(root, head, include_worktree, untracked, lean_lines, git
             if not has_trigger and lines[lineno - 1] in added:
                 added.remove(lines[lineno - 1])
                 problems.append(
-                    f"{LABEL}: lean: marker in {rel} lacks trigger/upgrade clause: {marker[:80]}")
+                    f"{LABEL}: lean: marker in {rel} lacks trigger/upgrade clause: {_shown(marker)}")
     return problems
 
 
@@ -562,11 +597,12 @@ def run(base, head="HEAD", root=".", run_dir=None, committed_only=False, git=Non
         key = (fpath, kind)
         if key not in seen:
             seen.add(key)
-            target.append({"file": fpath, "kind": kind, "snippet": snippet[:80]})
+            target.append({"file": fpath, "kind": kind, "snippet": _shown(snippet)})
 
     def _scan_secrets(fpath, text):
         for pat, kind in _SECRET_PATTERNS:
-            if pat.search(text) and (fpath, kind) not in seen_secrets:
+            if (fpath, kind) not in seen_secrets and any(
+                    not _PLACEHOLDER.search(found[0]) for found in pat.finditer(text)):
                 seen_secrets.add((fpath, kind))
                 problems.append(f"{LABEL}: potential secret added in {fpath}: {kind} (remove and rotate)")
 
@@ -576,7 +612,7 @@ def run(base, head="HEAD", root=".", run_dir=None, committed_only=False, git=Non
 
     for fpath, text in _iter_added_lines(root, full_diff, untracked):
         if fpath and _TEST_FILE.search(fpath) and _SKIP_TEST.search(text):
-            problems.append(f"{LABEL}: broken-verification gap in {fpath}: {text.strip()[:80]}")
+            problems.append(f"{LABEL}: broken-verification gap in {fpath}: {_shown(text)}")
         if fpath and not fpath.endswith(".md") and "lean:" in text.lower():
             lean_lines.setdefault(fpath, []).append(text)
         if fpath:
@@ -609,7 +645,7 @@ def run(base, head="HEAD", root=".", run_dir=None, committed_only=False, git=Non
                 elif _EMPTY_JS_CATCH_RE.search(text):
                     _add_lead(silent_failures, seen_silent_leads, fpath, "empty catch block", stripped)
         if fpath in ui_set and _INTERFACE_ADDED_BAD.search(text):
-            problems.append(f"{LABEL}: interface anti-pattern added in {fpath}: {text.strip()[:80]}")
+            problems.append(f"{LABEL}: interface anti-pattern added in {fpath}: {_shown(text)}")
         if fpath in mig_set:
             for pat, label in _MIGRATION_BAD:
                 if pat.search(text):
