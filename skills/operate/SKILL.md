@@ -63,7 +63,7 @@ Scoped to feedback capture and retrospective — not monitoring infrastructure.
    maintenance run with `re-entry: implement`). For each mistake, name the check, pointer or
    rule that would have caught it, and classify it: **mechanical** (a
    deterministic check would have caught it — a lint rule, a hook, a CI
-   job, a gate detector) or **judgement** (only a reader could — a
+   job) or **judgement** (only a reader could — a
    `CLAUDE.md` or `AGENTS.md` line, or a standards statement). A
    mechanical mistake gets a check, never a prose rule; a prose rule is
    what the mistake already slipped past. Propose the carrier as an
@@ -114,15 +114,16 @@ they soon hold most of the markdown under `docs/` (#2058).
   and seeds. Name the commit the compaction starts from, so
   `git show <sha>:<path>` restores any deleted artifact.
 - **Keep the files that resolve typed ids.** Keep `prd.md` when its
-  frontmatter declares an `id:`, because gate detector C resolves a
-  `PRD-####` citation only against `prd.md` frontmatter. Keep
-  `breakdown.md` when a row carries a work-order id, because detector
-  C resolves a `WO-####` citation only against breakdown rows, and the
-  reconcile sweep judges each `wo:*` issue against its row. `retro.md`
+  frontmatter declares an `id:`, because `trace.py` and a reader
+  resolve a `PRD-####` citation only against `prd.md` frontmatter. Keep
+  `breakdown.md` when a row carries a work-order id, because a
+  `WO-####` citation resolves only against breakdown rows. `retro.md`
   declares no typed id, so it goes with the rest.
 - **Repoint links before deleting.** Search the repo outside the run
-  for links and path citations into the run directory (detector I
-  fails a knowledge-plane link to a missing path). Point each one at
+  for links and path citations into the run directory, since each one
+  dangles once its file is gone. `compact-plan` lists the inline
+  Markdown links in `.md` files; search for the run's slug to find the
+  rest (reference-style links, plain text, code). Point each one at
   `summary.md`, or keep the file it names.
 - **Detach a readable design** whose `source:` names the run's
   `architecture.md`: replace `source` and `source-sha256` with `origin:`,
@@ -135,7 +136,7 @@ they soon hold most of the markdown under `docs/` (#2058).
 
 A run directory holding `summary.md` and no `retro.md` is complete
 (the protocol's "Artifacts are the state"). Orientation never reads it
-as a fresh run: `next`, `board.py` and the dashboard leave it out, and
+as a fresh run: `next` and `board.py` leave it out, and
 `assembly_line.py` places it under Completed only while it keeps
 `prd.md` or `breakdown.md`, since a directory holding no stage
 artifact is no run to it. These tools still read a compacted run:
