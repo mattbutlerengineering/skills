@@ -9,6 +9,7 @@ Interface and Migrations diffs. Includes staged, unstaged, and untracked
 working-tree changes by default when head is HEAD (pass --committed-only
 for base...head only). Stdlib only, portable.
 """
+import codecs
 import json
 import os
 import re
@@ -22,6 +23,9 @@ import lean_markers
 import spec_lint
 
 LABEL = "review-preflight"
+# A file no diff shows is read whole; past this it is only named.
+HIDDEN_LIMIT = 20_000_000
+_UTF16 = (codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)
 USAGE = (f"{LABEL}: usage: python3 tools/review_preflight.py <base> [head]"
          " [--root DIR] [--run-dir DIR] [--committed-only] [--json]")
 
@@ -176,9 +180,16 @@ def _check_adr_rewrites(root, base, head, include_worktree, untracked, git):
     for word: edited, also under a new name, or gone. What is added beside
     those sections rewrites nothing."""
     def now(rel):
-        if include_worktree:
-            return (Path(root) / rel).read_text(encoding="utf-8", errors="replace")
-        return git(["-C", str(root), "show", f"{head}:./{rel}"]).stdout
+        return text_of((Path(root) / rel).read_bytes() if include_worktree else shown(head, rel))
+
+    def shown(ref, rel):
+        return _bytes(git(["-C", str(root), "show", f"{ref}:./{rel}"]).stdout)
+
+    def text_of(data):
+        text = _text(data)
+        if text is None:
+            raise OSError("not a text file")
+        return text
 
     def is_adr(rel):
         return Path(rel).parts[:2] == ("docs", "adr") and kp.adr_file_number(Path(rel).name)
@@ -221,7 +232,7 @@ def _check_adr_rewrites(root, base, head, include_worktree, untracked, git):
     problems = []
     for old, new in changed:
         try:
-            text = git(["-C", str(root), "show", f"{fork}:./{old}"]).stdout
+            text = text_of(shown(fork, old))
             # An edited ADR answers for itself; one that left its name may
             # stand in any new file, whichever git took for its copy.
             places = [new] if new == old else [*([new] if new else []), *added]
@@ -304,44 +315,90 @@ def _scan_diff(diff_text, sign):
             cur = _header_path(line[4:])
 
 
-def _plain(text):
-    """TEXT, decoded as UTF-8 with replacements, as its lines read: UTF-16
-    without the bytes between its characters, a binary file as nothing."""
-    if text[:2] == "\ufffd\ufffd" and "\0" in text[2:4]:
-        return text.replace("\0", "").replace("\ufffd", "")
-    return "" if "\0" in text and "\ufffd" in text else text
+def _text(data):
+    """The text of a file's bytes, None for a binary file: UTF-16 by its byte
+    order mark, else UTF-8, else, with no NUL in it, Latin-1."""
+    if data.startswith(_UTF16):
+        text = data.decode("utf-16", "replace")
+    else:
+        try:
+            text = data.decode("utf-8")
+        except UnicodeDecodeError:
+            if b"\0" in data:
+                return None
+            text = data.decode("latin-1")
+    return text.replace("\r\n", "\n").replace("\r", "\n")
 
 
-def _hidden_lines(root, base, head, include_worktree, git):
-    """[(file path, added line)] of the text files a diff says nothing of:
-    UTF-16, which git takes for binary, and files marked `-diff`."""
-    fork = git(["-C", str(root), "merge-base", base, head]).stdout.strip()
-    fields = iter(git(["-C", str(root), "diff", "--numstat", "-z", "-M", "--diff-filter=d", "--no-ext-diff",
+def _bytes(output):
+    """What git wrote, from output decoded with surrogateescape."""
+    return output.encode("utf-8", "surrogateescape")
+
+
+def _printable(text):
+    """TEXT that may name a file whose name is not UTF-8."""
+    return _bytes(text).decode("utf-8", "replace")
+
+
+def _hidden_lines(root, base, head, include_worktree, untracked, raw):
+    """([(file path, added line)], [why a file was not read]) of the text
+    files a diff says nothing of: UTF-16, which git takes for binary, and
+    files marked `-diff`. RAW is git with every byte kept."""
+    in_repo = ["-C", str(root)]
+    found, unread, top = [], [], None
+
+    def blob(ref, rel):
+        """(size, reader) of the regular file REL of REF, or None."""
+        entry = raw([*in_repo, "ls-tree", "-l", "-z", "--full-tree", ref, "--", rel]).stdout.partition("\t")[0].split()
+        if len(entry) != 4 or not entry[0].startswith("100"):
+            return None
+        return int(entry[3]), lambda: _bytes(raw([*in_repo, "cat-file", "blob", entry[2]]).stdout)
+
+    def on_disk(path):
+        if path.is_symlink() or not path.is_file():
+            return None
+        return path.stat().st_size, path.read_bytes
+
+    def lines(file, shown=None):
+        if file is None:
+            return []
+        size, read = file
+        if size > HIDDEN_LIMIT:
+            if shown:
+                unread.append(f"secrets not scanned: {shown} is over {HIDDEN_LIMIT} bytes")
+            return []
+        return (_text(read()) or "").split("\n")
+
+    fork = raw([*in_repo, "merge-base", base, head]).stdout.strip()
+    fields = iter(raw([*in_repo, "diff", "--numstat", "-z", "-M", "--no-ext-diff", "--no-relative",
                        fork, *([] if include_worktree else [head])]).stdout.split("\0"))
-    top, found = None, []
     for field in fields:
-        added, _, name = field.partition("\t-\t")
-        old = new = name
-        if field.endswith("\t"):  # a rename: its two names follow
-            old, new = next(fields), next(fields)
+        if not field:
+            break
+        added, _, name = field.split("\t", 2)
+        old, new = (name, name) if name else (next(fields), next(fields))  # a rename: two names follow
         if added != "-":
             continue
         if include_worktree:
-            top = top or Path(git(["-C", str(root), "rev-parse", "--show-toplevel"]).stdout.rstrip("\n"))
-            if not (top / new).is_file():
-                continue
-            text = (top / new).read_text(encoding="utf-8", errors="replace")
-        else:
-            text = git(["-C", str(root), "show", f"{head}:{new}"]).stdout
-        text = _plain(text)
-        if not text:
-            continue
-        try:
-            before = set(_plain(git(["-C", str(root), "show", f"{fork}:{old}"]).stdout).split("\n"))
-        except cli.CLI_FAILURES:  # a new file
-            before = set()
-        found += [(new, line) for line in text.split("\n") if line not in before]
-    return found
+            top = top or Path(raw([*in_repo, "rev-parse", "--show-toplevel"]).stdout.rstrip("\n"))
+        shown = _printable(new)
+        now = [line for line in lines(on_disk(top / new) if include_worktree else blob(head, new), shown) if line]
+        if now:
+            before = set(lines(blob(fork, old)))
+            found += [(shown, line) for line in now if line not in before]
+    for rel in untracked:
+        path = Path(root) / rel
+        if _is_utf16(path):
+            found += [(rel, line) for line in lines(on_disk(path), rel)]
+    return found, unread
+
+
+def _is_utf16(path):
+    try:
+        with open(path, "rb") as file:
+            return file.read(2) in _UTF16
+    except OSError:
+        return False
 
 
 def _iter_added_lines(root, diff_text, untracked):
@@ -352,8 +409,10 @@ def _iter_added_lines(root, diff_text, untracked):
         if not p.is_file():
             continue
         try:
-            text = _plain(p.read_text(encoding="utf-8", errors="replace"))
+            text = None if _is_utf16(p) else _text(p.read_bytes())  # else _hidden_lines has it
         except OSError:
+            continue
+        if text is None:
             continue
         for line in text.split("\n"):  # as _scan_diff splits a diff
             yield rel, line
@@ -445,6 +504,7 @@ def _check_stale_verification(root, run_dir, head, include_worktree, untracked, 
 def run(base, head="HEAD", root=".", run_dir=None, committed_only=False, git=None):
     """(model, problems, exit_code)."""
     root = Path(root).resolve()
+    raw = git or cli.runner("git", errors="surrogateescape")
     git = git or cli.runner("git", errors="replace")
     include_worktree = (head == "HEAD" and not committed_only)
     paths, untracked, merge_base, full_diff, err_prob = _collect_changes(
@@ -454,14 +514,14 @@ def run(base, head="HEAD", root=".", run_dir=None, committed_only=False, git=Non
         return None, [err_prob], 2
 
     try:
-        hidden = _hidden_lines(root, base, head, include_worktree, git)
+        hidden, unread = _hidden_lines(root, base, head, include_worktree, untracked, raw)
     except (OSError, *cli.CLI_FAILURES) as err:
         return None, [f"{LABEL}: git diff failed: {cli.detail(err)}"], 2
 
     domains = classify_domains(paths)
     standards = _load_standards(root, paths)
     problems = []
-    problems.extend(_check_adr_rewrites(root, base, head, include_worktree, untracked, git))
+    problems.extend(map(_printable, _check_adr_rewrites(root, base, head, include_worktree, untracked, raw)))
     stale, not_checked = _check_stale_verification(root, run_dir, head, include_worktree, untracked, git)
     problems.extend(stale)
 
@@ -568,7 +628,7 @@ def run(base, head="HEAD", root=".", run_dir=None, committed_only=False, git=Non
         "standards": standards,
         "security_hazards": security_hazards,
         "silent_failures": silent_failures,
-        "not_checked": [not_checked] if not_checked else [],
+        "not_checked": [*([not_checked] if not_checked else []), *unread],
         "problems": problems,
     }
     return model, problems, (1 if problems else 0)

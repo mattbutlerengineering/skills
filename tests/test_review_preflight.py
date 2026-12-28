@@ -2,11 +2,13 @@
 import contextlib
 import io
 import json
+import os
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
@@ -387,7 +389,9 @@ class TestReviewPreflight(cli_contract.ReportContract,
         utf16 = f"caf\u00e9\r\n{self.KEY}\r\n"
         for why, data, found in (
                 ("latin-1", b"# caf\xe9\n" + key + b"\n", True), ("utf-16 le", b"\xff\xfe" + utf16.encode("utf-16-le"), True),
-                ("utf-16 be", b"\xfe\xff" + utf16.encode("utf-16-be"), True), ("marked -diff", key + b"\n", True),
+                ("utf-16 be", b"\xfe\xff" + utf16.encode("utf-16-be"), True),
+                ("utf-16 cyrillic", ("\u0436\u201c \n" + utf16).encode("utf-16"), True),
+                ("utf-16 be cjk", b"\xfe\xff" + ("\u4e2d\u6587\n" + utf16).encode("utf-16-be"), True), ("marked -diff", key + b"\n", True),
                 ("binary", b"\x89PNG\0\xff\xfe" + key + b"\n", False)):
             root = self.verified()
             git(root, "checkout", "-q", "--", ".")
@@ -410,6 +414,92 @@ class TestReviewPreflight(cli_contract.ReportContract,
             with self.subTest(why, state="named head"):
                 self.assertEqual(rp.run("main", "feat", root=root)[1], want)
 
+    def test_a_utf16_adr_is_compared_as_any_other(self):
+        for encoding in ("utf-16", "latin-1"):
+            root = self.verified()
+            text = self.ADR.replace("a queue", "a queue caf\u00e9")
+            adr = root / "docs/adr/0001-a.md"
+            adr.parent.mkdir()
+            adr.write_bytes(text.encode(encoding))
+            git(root, "add", ".")
+            git(root, "commit", "-qm", "adr")
+            git(root, "checkout", "-qb", "feat")
+            for new, bad in (("a cron caf\u00e9", True), ("a queue caf\u00e8", True), ("a queue caf\u00e9", False)):
+                adr.write_bytes(text.replace("a queue caf\u00e9", new).replace("Why.", "Because.").encode(encoding))
+                git(root, "commit", "-qam", "edit")
+                for committed in (False, True):
+                    with self.subTest(encoding, new=new, committed=committed):
+                        said = rp.run("main", root=root, committed_only=committed)[1]
+                        self.assertEqual(["modifies existing" in p for p in said], [True] * bad)
+        adr.write_bytes(b"\0\xff\0")
+        self.assertIn("0001-a.md cannot be compared: not a text file", str(rp.run("main", root=root)[1]))
+
+    def test_utf16_is_scanned_for_secrets_only_staged_or_not(self):
+        root = self.verified()
+        git(root, "checkout", "-q", "--", ".")
+        (root / "app.test.js").write_bytes(("it." + "skip('x'); eval" + "(a); // lean" + ": later\n").encode("utf-16"))
+        for state in ("untracked", "staged"):
+            with self.subTest(state):
+                model, problems, _ = rp.run("main", root=root)
+                self.assertEqual((problems, model["security_hazards"]), ([], []))
+            git(root, "add", ".")
+
+    def test_odd_names_and_kinds_do_not_stop_the_check(self):
+        root = self.verified()
+        git(root, "checkout", "-q", "--", ".")
+        for name in ("sub.bin", "link.bin", "gone.bin"):
+            (root / name).write_bytes(b"\0\xff")
+        git(root, "add", ".")
+        git(root, "commit", "-qm", "binaries")
+        head = subprocess.run(["git", "-C", str(root), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+        git(root, "checkout", "-qb", "feat")
+        write(root.parent / "outside.txt", self.KEY)
+        for name in ("sub.bin", "link.bin", "gone.bin"):
+            (root / name).unlink()
+        (root / "link.bin").symlink_to("../outside.txt")
+        secret = f"{self.KEY}\n".encode("utf-16")
+        with open(os.path.join(os.fsencode(root), b"caf\xe9.bin"), "wb") as out:
+            out.write(secret)
+        (root / "tab\t").write_bytes(secret)
+        git(root, "add", ".")
+        git(root, "update-index", "--add", "--cacheinfo", f"160000,{head},sub.bin")
+        git(root, "commit", "-qm", "odd")
+        write(root / "app/x.py", "x\n")
+        git(root, "config", "diff.relative", "true")
+        said = "potential secret added in {}: AWS"
+        for where in (root, root / "app"):
+            for committed in (False, True):
+                with self.subTest(where.name, committed=committed):
+                    model, problems, code = rp.run("main", root=where, committed_only=committed)
+                    self.assertEqual(code, 1, problems)
+                    self.assertEqual(sorted(p.partition(": ")[2][:len(said) + 4].partition(": ")[0] for p in problems), [
+                        "potential secret added in caf\ufffd.bin", "potential secret added in tab\t"])
+                    "\n".join(problems).encode("utf-8")  # can be printed
+
+    def test_an_adr_whose_name_is_not_utf8_can_be_reported(self):
+        root = self.verified()
+        write(root / "docs/adr/0002-b.md", "x\n")
+        with open(os.path.join(os.fsencode(root), b"docs/adr/0001-caf\xe9.md"), "w") as out:
+            out.write(self.ADR)
+        git(root, "add", ".")
+        git(root, "commit", "-qm", "adr")
+        os.unlink(os.path.join(os.fsencode(root), b"docs/adr/0001-caf\xe9.md"))
+        code, out = self.preflight(root, "HEAD")
+        self.assertIn("0001-caf\ufffd.md is removed", out)
+        out.encode("utf-8")
+
+    def test_a_very_large_hidden_file_is_named_not_read(self):
+        root = self.verified()
+        git(root, "checkout", "-q", "--", ".")
+        git(root, "checkout", "-qb", "feat")
+        (root / "a.bin").write_bytes(f"{self.KEY}\n".encode("utf-16"))
+        git(root, "add", ".")
+        git(root, "commit", "-qm", "big")
+        with mock.patch.object(rp, "HIDDEN_LIMIT", 10):
+            for committed in (False, True):
+                model, problems, _ = rp.run("main", root=root, committed_only=committed)
+                self.assertEqual((problems, model["not_checked"]), ([], ["secrets not scanned: a.bin is over 10 bytes"]))
+
     def test_a_generated_file_is_scanned_for_secrets_only(self):
         root = self.verified()
         git(root, "checkout", "-q", "--", ".")
@@ -425,6 +515,7 @@ class TestReviewPreflight(cli_contract.ReportContract,
         git(root, "add", ".")
         git(root, "commit", "-qm", "old")
         git(root, "checkout", "-qb", "feat")
+        git(root, "config", "diff.renames", "false")
         (root / "a.env").rename(root / "b.env")
         (root / "b.env").write_bytes(f"{self.KEY}\nmore\n".encode("utf-16"))
         git(root, "add", ".")
