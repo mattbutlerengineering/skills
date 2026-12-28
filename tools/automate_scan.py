@@ -210,7 +210,7 @@ def _recon(root, git):
     return info
 
 
-_AGENT_FILES = ".claude/agents/**/*.md"
+_TEAM_FILES = ".claude/agents/*/**/*.md"  # Claude Code reads subfolders too
 _FILES = (
     "CLAUDE.md", "AGENTS.md", "GEMINI.md", "CONTEXT.md", "GLOSSARY.md",
     ".mcp.json", "Makefile", ".agents/hooks.json", ".agents/mcp_config.json",
@@ -238,28 +238,29 @@ _GLOBS = (
 )
 
 
+def _entries(folder):
+    """What is in FOLDER, but for its plain files. A link is there even if
+    nobody can tell what it points at."""
+    if not folder.is_dir():
+        return []
+    with os.scandir(folder) as entries:
+        return [folder / entry.name for entry in entries if not entry.is_file(follow_symlinks=False)]
+
+
 def _closed(root, patterns):
     """The problem of each folder that a look for PATTERNS under ROOT cannot
     open: what it holds is missing from the scan. A folder is listed only
     where a pattern has a wildcard; a name is looked up without that."""
-    found = {}
-
-    def look(folder, parts):
-        if folder in found:
-            return
-        part, *rest = parts
-        err = refused(folder, listing="*" in part)
+    found, looks = {}, [(root, pattern.split("/")) for pattern in patterns]
+    while looks:
+        folder, (part, *rest) = looks.pop()
+        err = found.get(folder) or refused(folder, listing="*" in part)
         if err:
             found[folder] = err
-        elif part == "**" or rest:
-            below = folder.glob("*") if "*" in part else [folder / part]
-            for path in below:
-                if not os.path.isdir(path) or (part == "**" and path.is_symlink()):
-                    continue
-                look(path, parts if part == "**" else rest)
-
-    for pattern in patterns:
-        look(root, pattern.split("/"))
+        elif part == "**":  # goes through no link, as glob() does
+            looks += [(path, [part, *rest]) for path in _entries(folder) if not path.is_symlink()]
+        elif rest:
+            looks += [(path, rest) for path in (_entries(folder) if "*" in part else [folder / part])]
     return [f"{LABEL}: cannot open {folder.relative_to(root).as_posix()}: {err}" for folder, err in sorted(found.items())]
 
 
@@ -519,8 +520,9 @@ def _check_agents(root, agent_files, problems):
             problems.append(f"{LABEL}: {rel} lacks frontmatter 'name:' (agent is inert in Claude Code)")
         else:
             declared.add(str(fm["name"]).strip().lower())
-    # Claude Code reads subfolders too; a file there may be plain notes.
-    for path in sorted((root / ".claude/agents").glob("*/**/*.md")):
+    if _closed(root, (_TEAM_FILES,)):  # glob() raises there on Python 3.12
+        return declared
+    for path in sorted(root.glob(_TEAM_FILES)):  # a file there may be plain notes
         text, _prob = cli.read_file(path, path.name, str)
         fm = protocol.parse_frontmatter(text or "")
         if fm and fm.get("name"):
@@ -529,7 +531,7 @@ def _check_agents(root, agent_files, problems):
 
 
 def _check_subagent_refs(root, declared, problems):
-    if not declared or _closed(root, (_AGENT_FILES,)):  # an agent may be in there
+    if not declared or _closed(root, (_TEAM_FILES,)):  # an agent may be in there
         return
     for rel_dir in (".claude", ".agents"):
         d = root / rel_dir
@@ -933,7 +935,7 @@ def _detect_companion_tools(root, which):
         if not os.path.isdir(skills_dir) or refused(skills_dir):
             continue
         for entry in skills_dir.iterdir():
-            if entry.is_dir() and entry.name in known_skills:
+            if entry.name in known_skills and os.path.isdir(entry):
                 found_skills.add(entry.name)
     return {
         "installed_cli": installed_cli,
@@ -959,7 +961,7 @@ def scan(root, git=None, which=shutil.which, target_cli="all"):
             seen.add(msg)
             problems.append(msg)
 
-    for problem in _closed(root, (*_FILES, *(p for _, patterns in _GLOBS for p in patterns), _AGENT_FILES)):
+    for problem in _closed(root, (*_FILES, *(p for _, patterns in _GLOBS for p in patterns), _TEAM_FILES)):
         add_problem(problem)
     active = SUPPORTED_CLIS if target_cli == "all" else (target_cli,)
     if "claude" in active:

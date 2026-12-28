@@ -762,6 +762,64 @@ class TestALockedFolder(unittest.TestCase):
                     with self.subTest(rel, silent=silent), lock:
                         self.assertEqual(self.scan(root), [self.denied(root, rel)])
 
+    def test_a_link_into_a_locked_folder(self):
+        for rel in ("docs", ".claude", ".claude/agents", ".claude/skills", "skills/a", ".claude/skills/graphify"):
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp).resolve() / "repo"
+                (root.parent / "private/x").mkdir(parents=True)
+                (root / rel).parent.mkdir(parents=True)
+                (root / rel).symlink_to(root.parent / "private/x")
+                self.assertEqual(self.scan(root), [])
+                for silent, lock in locked.both(root.parent / "private"):
+                    with self.subTest(rel, silent=silent), lock:
+                        self.assertEqual(self.scan(root), [self.denied(root, rel)])
+
+    def test_a_linked_team_of_agents_is_read_and_a_link_in_docs_is_not(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve() / "repo"
+            write(root.parent / "private/two.md", "---\nname: two\ndescription: x\n---\n")
+            write(root / ".claude/agents/one.md", "---\nname: one\ndescription: x\n---\n")
+            write(root / ".claude/skills/a/SKILL.md", '---\nname: a\ndescription: x\n---\nsubagent_type: "two"\n')
+            write(root / "docs/a.md", "x")
+            for link in (root / ".claude/agents/team", root / "docs/team"):
+                link.symlink_to(root.parent / "private")
+            self.assertEqual(self.scan(root), [])
+            for silent, lock in locked.both(root.parent / "private"):
+                with self.subTest(silent=silent), lock:
+                    self.assertEqual(self.scan(root), [self.denied(root, ".claude/agents/team")])
+
+    def test_links_to_nowhere_and_files_are_no_folders(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            write(root / "skills/README.md", "x")
+            write(root / ".claude", "x")
+            (root / "skills/gone").symlink_to(root / "nowhere")
+            self.assertEqual(self.scan(root), [])
+            (root / "docs").symlink_to("docs")
+            self.assertRegex("\n".join(self.scan(root)), r"^automate-scan: cannot open docs: \[Errno \d+\] Too many levels[^\n]*$")
+
+    def test_a_very_deep_tree(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            here = os.open(tmp, os.O_RDONLY)
+            try:
+                for name in ["docs"] + ["d"] * 1200:
+                    os.mkdir(name, dir_fd=here)
+                    below = os.open(name, os.O_RDONLY, dir_fd=here)
+                    os.close(here)
+                    here = below
+            finally:
+                os.close(here)
+            self.assertEqual(automate_scan._closed(Path(tmp), ["docs/**/retro.md"]), [])
+
+    def test_what_is_known_to_be_absent(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            write(root / "file", "x")
+            (root / "loop").symlink_to("loop")
+            for name, missing in (("file", False), ("gone", True), ("file/x", True), ("loop", True), ("a\0b", True)):
+                with self.subTest(name):
+                    self.assertIs(automate_scan._is_missing(root / name), missing)
+
     def test_a_listing_is_asked_for_only_where_names_are_looked_for(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp).resolve()
