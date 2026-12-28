@@ -14,6 +14,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -928,6 +929,166 @@ class TestChangeView(Repo):
     def test_a_message_cannot_steer_the_terminal(self):
         self.change("c \x1b[31mred (#70)\n\nred \x1b[31mtext", "src/a\x1bb.py")
         self.assertNotIn("\x1b", self.trace("#70")[1])
+
+
+class TestTopicView(Repo):
+    """Words that name no key lead to the keys that hold them."""
+
+    def setUp(self):
+        super().setUp()
+        adrs = self.root / "docs" / "adr"
+        write(adrs / "0003-q.md", adr("accepted", "2026-01-03", "Use a merge queue"))
+        write(adrs / "0004-two.md", adr("accepted", "2026-01-04", "Other").replace("Body.", "Merge-queue, merge\nqueue."))
+        write(adrs / "0005-one.md", adr("accepted", "2026-01-05", "Another").replace("Body.", "The Merge Queues wait."))
+        write(adrs / "0006-half.md", adr("accepted", "2026-01-06", "Merge, then queue").replace("Body.", "submerge queue"))
+        write(self.run_dir / "idea.md", "# Idea\n\nA merge queue.\n")
+        write(self.root / "docs" / "meetings" / "2026-01-05-plan.md", "# Merge queue plan\n\nAgreed.\n")
+        self.e = commit(self.root, "2026-01-06T10:00:00+00:00", "turn on the merge queue (#50)")
+
+    def test_words_lead_to_what_holds_them_titles_first(self):
+        gh = FakeGh()
+        code, out = self.trace("merge-queue", run=gh, environ={})
+        self.assertEqual(code, 0, out)
+        self.assertEqual(gh.calls, [])
+        self.assertEqual(out.splitlines(), [
+            f"merge-queue as of {self.e}",
+            "note: merge-queue is no key, so these are what holds its words; trace one for its history",
+            "DECISIONS",
+            "  2026-01-03  ADR-0003 accepted: Use a merge queue (in its title)",
+            "  2026-01-04  ADR-0004 accepted: Other (in its text)",
+            "  2026-01-05  ADR-0005 accepted: Another (in its text)",
+            "REQUIREMENTS",
+            f"  2026-01-01  feature:demo (PRD-0001): Idea (in its text)  {self.a}",
+            "MEETINGS",
+            "  2026-01-05  Merge queue plan (in its title)",
+            "CHANGES SINCE 2026-01-06",
+            f"  2026-01-06  turn on the merge queue (#50)  {self.e}",
+        ])
+
+    def test_every_word_must_be_there_in_any_order(self):
+        _, out = self.trace("queue merge")
+        self.assertIn("ADR-0006", out)
+        self.assertIn("ADR-0003", out)
+        self.assertEqual(self.trace("merge zebra")[0], 1)
+
+    def test_what_is_written_as_a_key_is_not_read_as_words(self):
+        self.change("Merge queue: src/queue.py and queue.py:12, docs, _ x_y, feature:queue, ADR-0099", "src/x.py")
+        for key in ("src/queue.py", "queue.py", "`queue.py`", "queue.py:12", "`queue.py:12`", '"queue.py"', "queue.py,", "src\\queue", "feature:queue",
+                    "`feature:queue`", "Feature:queue", "ADR-0099", "docs/queue", "#77", "...", "docs", "_"):
+            with self.subTest(key):
+                code, out = self.trace(key)
+                self.assertEqual(code, 1, out)
+                self.assertNotIn("DECISIONS", out)
+
+    def change(self, message, name="src/cache.py", when="2026-01-08T10:00:00+00:00"):
+        write(self.root / name, message)
+        return commit(self.root, when, message)
+
+    def test_runs_are_listed_newest_first_and_the_oldest_cut(self):
+        for n in range(1, 13):
+            write(self.root / "docs" / "features" / f"r{n:02}" / "idea.md", f"# Zebra {n:02}\n")
+            self.change(f"run {n}", when=f"2026-02-{n:02}T10:00:00+00:00")
+        moved = self.root / "docs" / "features"
+        (moved / "r12").rename(moved / "a12")
+        self.change("move", when="2026-03-01T10:00:00+00:00")
+        _, out = self.trace("zebra")
+        self.assertEqual([line.split()[0] + line.split("Zebra ")[1][:2] for line in out.splitlines() if "Zebra " in line],
+                         [f"2026-02-{n:02}{n:02}" for n in range(12, 2, -1)])
+        self.assertIn("note: more requirements that hold it: 2\n", out)
+
+    def test_a_number_after_a_colon_is_a_word(self):
+        self.change("run on zebra:18")
+        self.assertEqual(self.trace("zebra:20")[0], 1)
+        self.assertEqual(self.trace("zebra:18")[0], 0)
+
+    def test_a_run_that_takes_a_dead_ones_name_has_its_own_date(self):
+        runs = self.root / "docs" / "features"
+        write(runs / "x" / "idea.md", "# Lion\n")
+        self.change("a", when="2026-02-01T10:00:00+00:00")
+        write(runs / "new" / "idea.md", "# Zebra new\n\nLong enough to be told from the other.\n")
+        self.change("b", when="2026-02-02T10:00:00+00:00")
+        (runs / "x" / "idea.md").unlink()
+        self.change("c", when="2026-02-03T10:00:00+00:00")
+        (runs / "x").rmdir()
+        (runs / "new").rename(runs / "x")
+        self.change("d", when="2026-02-04T10:00:00+00:00")
+        self.assertIn("  2026-02-02  feature:x: Zebra new", self.trace("zebra")[1])
+
+    def test_history_is_read_for_dates_only_when_a_run_holds_it(self):
+        calls = []
+
+        def git(args):
+            calls.append(args)
+            return trace_view._git(args)
+        self.change("zebra")
+        with contextlib.redirect_stdout(io.StringIO()):
+            for key in ("zebra", "merge queue"):
+                trace_view.main([key, "--root", str(self.root)], run=FakeGh(), environ=CI, git=git)
+                calls.append(key)
+        dated = ["--name-status" in args for args in calls]
+        self.assertFalse(any(dated[:calls.index("zebra")]))
+        self.assertEqual(dated.count(True), 1)
+
+    def test_words_may_be_shared_by_the_name_and_the_title(self):
+        self.assertIn("ADR-0003 accepted: Use a merge queue (in its name)", self.trace("0003 merge")[1])
+
+    def test_a_topic_only_a_meeting_holds_is_found(self):
+        write(self.root / "docs" / "meetings" / "2026-01-06-zebra.md", "# Plan\n\nx\n")
+        self.assertIn("  2026-01-06  Plan (in its name)\n", self.trace("zebra")[1])
+
+    def test_commits_keep_the_newest_and_count_the_rest(self):
+        for n in range(1, 13):
+            self.change(f"zebra {n:02}", when=f"2026-02-{n:02}T10:00:00+00:00")
+        _, out = self.trace("zebra")
+        self.assertIn("note: older commits that hold it: 2\n", out)
+        self.assertEqual([line.split()[2] for line in out.splitlines() if "  zebra " in line], [f"{n:02}" for n in range(3, 13)])
+
+    def test_a_number_or_a_file_name_finds_what_it_names(self):
+        write(self.run_dir.parent / "lion-tamer" / "idea.md", "# Untitled\n")
+        self.assertIn("  ADR-0004 accepted: Other (in its name)\n", self.trace("0004")[1])
+        self.assertIn("  ADR-0004 accepted: Other (in its name)\n", self.trace("0004-two")[1])
+        self.assertIn("  feature:lion-tamer: Untitled (in its name)\n", self.trace("lion")[1])
+
+    def test_a_subject_with_odd_characters_is_read(self):
+        self.change("zebra \u2028 one \x0b two\x0c")
+        code, out = self.trace("zebra")
+        self.assertEqual(code, 0, out)
+        self.assertIn("  zebra one two  ", out)
+
+    def test_a_subfolder_lists_only_its_own_commits(self):
+        self.change("zebra out", "other/a.py")
+        self.change("zebra in", "pkg/a.py")
+        self.root = self.root / "pkg"
+        write(self.root / "docs" / "features" / "zed" / "idea.md", "# Zebra\n")
+        self.change("run", when="2026-02-01T10:00:00+00:00")
+        _, out = self.trace("zebra")
+        self.assertIn("  2026-02-01  feature:zed: Zebra", out)
+        self.assertIn("zebra in", out)
+        self.assertNotIn("zebra out", out)
+
+    def test_a_hostile_key_is_quick(self):
+        self.change("x", "docs/fixes/bug/review.md")
+        write(self.root / "docs" / "fixes" / "bug" / "review.md", "_" * 2000 + "\n" + "a " * 100_000)
+        started = time.perf_counter()
+        for key in ("_-_-_-_-_-x", " ".join(["a"] * 200), " ".join(f"a{n}" for n in range(200))):
+            self.trace(key)
+        self.assertLess(time.perf_counter() - started, 10)
+
+    def test_a_long_list_is_cut_and_says_so(self):
+        for n in range(10, 25):
+            write(self.root / "docs" / "adr" / f"00{n}-z.md", adr("accepted", "2026-01-02", f"Zebra {n}"))
+        _, out = self.trace("zebra")
+        self.assertEqual(out.count("Zebra "), 10)
+        self.assertIn("note: more decisions that hold it: 5\n", out)
+
+    def test_since_and_json_apply(self):
+        self.assertNotIn("turn on", self.trace("merge queue", "--since", "2026-02-01")[1])
+        view = json.loads(self.trace("merge queue", "--json")[1])
+        self.assertEqual([e["ref"] for e in view["decisions"]], ["ADR-0006", "ADR-0003", "ADR-0004", "ADR-0005"])
+        self.assertEqual(view["changes"][0]["ref"], "#50")
+
+    def test_a_topic_cannot_steer_the_terminal(self):
+        self.assertNotIn("\x1b", self.trace("merge\x1b[31m queue")[1])
 
 
 class TestMeetings(Repo):

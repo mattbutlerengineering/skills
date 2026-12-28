@@ -232,6 +232,10 @@ citing the ADR. A superseded ADR explains the past, not the present. A
 shared commit is weak evidence: say so. When nothing explains the file,
 answer that no reason was recorded, and never infer one.
 
+For "what did we decide about X", pass the words themselves, quoted
+(`"merge queue"`). It lists what holds all of them, titles and names first. That is
+a list to choose from, not an answer: open or trace the ones that fit.
+
 For "why was this line changed", run `git blame` and trace the `(#N)` its
 commit names. The report ends with the commit's MESSAGE and FILES.
 

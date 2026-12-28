@@ -28,6 +28,12 @@ those whose message closes issue `#N`. The report links them as it does a
 file's commits, lists the other commits that cite `#N` as FEEDBACK, and ends
 with the commits' MESSAGE and FILES.
 
+Words that are no key at all (`merge queue`) list the ADRs, runs,
+meetings and commit subjects that hold every one of them, so that a key
+can be picked. A word matches the start of a word in any case, and
+`merge-queue` only the two together. A key that has a `/`, ends in a file
+extension or starts with a run's prefix is never read as words.
+
 MEETINGS lists the `docs/meetings/YYYY-MM-DD-<slug>.md` records that
 cite the run, its PRD or an ADR in the view; it is left out when there
 are none.
@@ -89,6 +95,8 @@ NO_DATE = "-" * 10
 # Code cloud sessions refuse. gh fills in the braces from the checkout.
 REPO = "repos/{owner}/{repo}"
 NAMED_OTHERS = 5
+# How many of a kind a topic lists.
+TOPIC_SHOWN = 10
 SECTIONS = ("tickets", "requirements", "meetings", "decisions", "feedback")
 # A file view answers "why" first: the byte cap cuts from the bottom.
 FILE_SECTIONS = ("decisions", "requirements", "meetings", "tickets",
@@ -616,10 +624,12 @@ def citing_events(record, tickets, state, run):
             for i in items if i["number"] not in tickets]
 
 
+def _plain(events):
+    return [{k: v for k, v in e.items() if k != "sort"} for e in events]
+
+
 def _ordered(events):
-    return [{k: v for k, v in e.items() if k != "sort"}
-            for _, e in sorted(enumerate(events),
-                               key=lambda pair: (pair[1]["sort"], pair[0]))]
+    return _plain(sorted(events, key=lambda e: e["sort"]))
 
 
 # --- the file view (ADR-0150) -----------------------------------------
@@ -804,6 +814,10 @@ def file_decisions(records, own, cited, names, commits, named="it names the file
     return [r[3] for r in ranked]
 
 
+def _run_title(run):
+    return next((t for a in run["artifacts"].values() if (t := _title(a["lines"]))), None)
+
+
 def file_runs(root, runs, cited, text, names, commits, citer="the file"):
     """(requirement events, feedback events, refs only mentioning it):
     the runs linked to a file, by changing in the same commit or by the
@@ -830,8 +844,7 @@ def file_runs(root, runs, cited, text, names, commits, citer="the file"):
                 mentions.append(run["ref"])
             continue
         label = run["ref"] + (f" ({run['prd']})" if run["prd"] else "")
-        title = next((t for a in run["artifacts"].values()
-                      if (t := _title(a["lines"]))), None)
+        title = _run_title(run)
         when = hits[0]["when"] if hits else ""
         wanted.append(event(
             when, when[:10] or None,
@@ -876,7 +889,7 @@ def build_file(root, key, rel, runs, notes, since, git):
     if path.is_dir():
         return None, [f"{LABEL}: {key} is a directory; name one file"]
     if not commits and not path.is_file():
-        return None, [f"{LABEL}: {key} is not a run ref, typed id,"
+        return None, [f"{LABEL}: {sanitize(key)} is not a run ref, typed id,"
                       " issue number (#N), docs/kb/ page or file git"
                       " knows"]
     text, problem = read_file(path, rel, str)
@@ -925,8 +938,7 @@ def build_file(root, key, rel, runs, notes, since, git):
         "tickets": _ordered(file_tickets(commits)),
         "requirements": _ordered(wanted),
         "meetings": _ordered(meetings),
-        "decisions": [{k: v for k, v in e.items() if k != "sort"}
-                      for e in decisions],
+        "decisions": _plain(decisions),
         "feedback": _ordered(feedback),
         "changes": _ordered([c for c in changes
                              if start is None or c["date"] >= start]),
@@ -989,13 +1001,126 @@ def build_change(root, key, commits, others, runs, notes, since, git):
         "tickets": _ordered(file_tickets(commits, "this change")),
         "requirements": _ordered(wanted),
         "meetings": _ordered(meeting_events(read_meetings(root, notes), ids, refs, names, said)),
-        "decisions": [{k: v for k, v in e.items() if k != "sort"} for e in decisions],
+        "decisions": _plain(decisions),
         "feedback": _ordered(feedback + [
             event(c["when"], c["when"][:10], f"{how}: {sanitize(c['subject'])}", c["sha"], key)
             for how, c in others]),
         "changes": _ordered([c for c in changes if c["date"] >= start]),
         "message": [said for line in lines if (said := sanitize(line, 1000)) and not TRAILER.fullmatch(said)],
         "files": sorted({sanitize(f, 1000) for c in commits for f in c["files"]}),
+    }
+
+
+def topic_words(key):
+    """A pattern for each word of KEY, [] when it is written as a path or a
+    run."""
+    bare = AT_LINE.sub("", key.strip("`\"' ,;")).lower()
+    if "/" in bare or "\\" in bare or re.search(r"\w\.\w+$", bare) or bare.startswith(SCALES):
+        return []
+    parts = dict.fromkeys(tuple(re.findall(r"[^\W_]+", word)) for word in key.lower().split())
+    return [re.compile(r"(?<![^\W_])" + r"[\W_]+".join(part), re.IGNORECASE) for part in parts if part]
+
+
+def born(root, git):
+    """{path: (short sha, ISO author date)} of the commit that added each
+    file in docs/, through its renames, in one read of git."""
+    log = git(["-C", str(root), "-c", "log.showSignature=false", "-c", "log.showRoot=true", "log", "-z", "--relative",
+               "--encoding=UTF-8", "-M", "--diff-filter=AR", "--name-status", "--format=%x01%h %aI", "--", "docs"])
+    found, now, commit = {}, {}, None
+    words = iter(log.split("\0"))
+    # Newest first. NOW is each older path's name today, "" once an older
+    # file of that name can only be another, since deleted.
+    for word in words:
+        word = word.lstrip("\n")
+        if word.startswith("\x01"):
+            commit = tuple(word[1:].split())
+        elif word.startswith("R"):
+            old, new = next(words), next(words)
+            now[old] = now.get(new, new)
+            now[new] = ""
+        elif word == "A":
+            path = next(words)
+            found.setdefault(now.get(path, path), commit)
+    return found
+
+
+def build_topic(root, key, words, runs, notes, since, git):
+    """The view of what holds every one of WORDS, from files and git alone;
+    None when nothing does."""
+    def hold(text):
+        times = 0
+        for word in words:
+            found = len(word.findall(text))
+            if not found:
+                return 0
+            times += found
+        return times
+
+    def best(kind, items):
+        """The items that hold the words: in the title or name first, newest
+        first, then by how often. ITEMS: (title, name, text, date, the event
+        for a reason)."""
+        held = []
+        for title, name, text, date, make in items:
+            why = "in its title" if hold(title) else "in its name" if hold(f"{name} {title}") else ""
+            times = 0 if why else hold(f"{name} {text}")
+            if why or times:
+                held.append((bool(why), times, (date() if callable(date) else date) or "", why or "in its text", make))
+        held.sort(key=lambda each: each[:3], reverse=True)
+        if len(held) > TOPIC_SHOWN:
+            notes.append(f"more {kind} that hold it: {len(held) - TOPIC_SHOWN}")
+        return [make(why) for *_, why, make in held[:TOPIC_SHOWN]]
+
+    def started(run):
+        nonlocal made
+        made = born(root, git) if made is None else made
+        paths = [(run["path"] / name).relative_to(root).as_posix() for name in run["artifacts"]]
+        return min((made[path] for path in paths if path in made),
+                   key=lambda each: _utc(each[1]), default=(None, ""))
+
+    def run_event(run, why):
+        title = _run_title(run)
+        sha, when = started(run)
+        label = run["ref"] + (f" ({run['prd']})" if run["prd"] else "")
+        return event(when, when[:10] or None, f"{label}{f': {title}' if title else ''} ({why})", sha, run["ref"])
+    notes.append(f"{key} is no key, so these are what holds its words; trace one for its history")
+    found, problems = adr_records(root)
+    records = {f"ADR-{r['number']}": r for r in found}
+    made = None
+    decisions = best("decisions", [
+        (r["title"], f"{ref} {r['path'].stem}", "\n".join(r["lines"]), _adr_date(r), lambda why, ref=ref, r=r: event(
+            "", _adr_date(r), f"{ref} {_adr_head(r, records)}: {sanitize(r['title'])} ({why})", ref=ref))
+        for ref, r in records.items()])
+    wanted = best("requirements", [
+        (_run_title(run) or "", run["ref"], "\n".join(line for a in run["artifacts"].values() for line in a["lines"]),
+         lambda run=run: _utc(started(run)[1]),
+         lambda why, run=run: run_event(run, why)) for run in runs if run["artifacts"]])
+    meetings = best("meetings", [
+        (m["title"], m["path"].stem, m["text"], m["date"],
+         lambda why, m=m: event(m["date"], m["date"], f"{m['title']} ({why})", ref=m["rel"]))
+        for m in read_meetings(root, notes)])
+    changes = []
+    below = git(["-C", str(root), "rev-parse", "--show-prefix"]).strip()
+    log = git(["-C", str(root), "-c", "log.showSignature=false", "log", "-z", "--encoding=UTF-8",
+               "--format=%h%x09%aI%x09%s", *(["--", "."] if below else [])])
+    for line in filter(None, log.split("\0")):
+        sha, when, subject = line.split("\t", 2)
+        if hold(subject) and (since is None or _utc(when)[:10] >= since):
+            number = re.search(r"\((#[1-9][0-9]*)\)$", subject)
+            changes.append(event(when, when[:10], sanitize(subject), sha, number and number[1]))
+    if len(changes) > TOPIC_SHOWN:
+        notes.append(f"older commits that hold it: {len(changes) - TOPIC_SHOWN}")
+    changes = changes[:TOPIC_SHOWN]
+    if not (decisions or wanted or meetings or changes):
+        return None
+    return {
+        "key": key, "run": None, "prd": None,
+        "head": git(["-C", str(root), "rev-parse", "--short", "HEAD"]).strip(),
+        "since": since or min((c["date"] for c in changes), default=None),
+        "issue_history": "not read (a topic view reads git only)",
+        "notes": notes + problems + _shallow(root, git),
+        "requirements": _plain(wanted), "meetings": _plain(meetings), "decisions": _plain(decisions),
+        "changes": _ordered(changes),
     }
 
 
@@ -1054,7 +1179,7 @@ def render(view):
     lines = [f"{view['run'] or view['key']}{prd} as of {view['head']}"]
     lines += [f"note: {n}" for n in view["notes"]]
     for name in SECTIONS if view["run"] else FILE_SECTIONS:
-        if name == "meetings" and not view[name]:
+        if name not in view or name == "meetings" and not view[name]:
             continue
         lines.append(name.upper())
         lines += [_line(e) for e in view[name]]
@@ -1134,6 +1259,10 @@ def main(argv, run=None, environ=os.environ, git=_git):
         if rel:
             view, problems = build_file(root, args.key, rel, runs,
                                         state["notes"], args.since, git)
+            words = [] if view or os.path.isdir(root / rel) else topic_words(args.key)
+            topic = words and build_topic(root, sanitize(args.key), words, runs, state["notes"], args.since, git)
+            if topic:
+                view, problems = topic, []
         elif ISSUE_KEY.fullmatch(args.key) and not tracked_by(root, int(args.key[1:]), runs)[0] and (
                 change := change_commits(root, args.key, git))[0]:
             view, problems = build_change(root, args.key, *change, runs, state["notes"], args.since, git), []
