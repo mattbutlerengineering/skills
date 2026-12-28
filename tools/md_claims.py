@@ -31,7 +31,9 @@ skipped; on the line before a fence it skips the whole block.
 Root defaults to the working directory. Paths (docs or directories,
 relative to root) replace the default set: README and the other root
 *.md except the agent-instruction files, plus docs/**/*.md, minus
-date-prefixed snapshots, which record what was true on their date.
+records, which say what was true when they were written: date-prefixed
+snapshots, ADRs, the backlog and pipeline runs. The last line counts the
+last three. A record named as a path, or under one, is read.
 """
 import itertools
 import json
@@ -43,13 +45,15 @@ from pathlib import Path
 from urllib.parse import unquote
 
 import cli
-from knowledge_plane import fenced, local_link_targets, repo_path, resolve_link
+from knowledge_plane import adr_file_number, fenced, local_link_targets, repo_path, resolve_link
+from protocol import MAINTENANCE_STAGE_ARTIFACTS, RUN_ARTIFACTS, STAGE_ARTIFACTS, read_frontmatter
 
 LABEL = "md-claims"
 USAGE = "usage: python3 tools/md_claims.py check|extract [root] [path ...]"
 IGNORE = "<!-- md-claims: ignore -->"
 # one-owner: kb.TARGETS (ADR-0061) — independent standalone shipped tool with no shared seam
 AGENT_FILES = ("CLAUDE.md", "AGENTS.md", "GEMINI.md")
+STAGES = {stage for stage, _ in STAGE_ARTIFACTS + MAINTENANCE_STAGE_ARTIFACTS}
 SNAPSHOT = re.compile(r"^\d{4}-\d{2}-\d{2}-")
 SKIP_DIRS = {".git", "node_modules", "__pycache__", ".venv", "venv"}
 SHELL_LANGS = {"sh", "bash", "shell", "zsh"}
@@ -115,9 +119,40 @@ def doc_set(root, paths=None):
     docs = [p.name for p in sorted(root.glob("*.md"))
             if p.name not in AGENT_FILES]
     docs = [name for name in docs if not SNAPSHOT.match(name)]
-    if (root / "docs").is_dir():
-        docs += _walk_md(root, root / "docs")
-    return docs, []
+    records = set(_records(root))
+    return docs + [doc for doc in _walk_md(root, root / "docs") if doc not in records], []
+
+
+def _records(root):
+    """The docs under docs/ that record a decision, an idea or a pipeline
+    run. A run is a folder, or docs/ itself, with an artifact whose
+    frontmatter names one of its stages; all of a run's folder is record, and
+    of docs/ only the artifacts."""
+    root, runs = Path(root), {}
+
+    def artifact(path):
+        if path.name not in RUN_ARTIFACTS:
+            return False
+        try:
+            stage = path.is_file() and (read_frontmatter(path) or {}).get("stage")
+            return isinstance(stage, str) and stage in STAGES
+        except (OSError, UnicodeDecodeError):
+            return False
+
+    def is_record(doc):
+        _, *folders, name = Path(doc).parts
+        if not folders:
+            return name == "backlog.md" or artifact(root / doc)
+        if folders == ["adr"]:
+            return adr_file_number(name) is not None
+        if folders[0] not in ("features", "fixes") or len(folders) < 2:
+            return False
+        run = root / "docs" / folders[0] / folders[1]
+        if run not in runs:
+            runs[run] = any(artifact(run / name) for name in RUN_ARTIFACTS)
+        return runs[run]
+
+    return [doc for doc in _walk_md(root, root / "docs") if is_record(doc)]
 
 
 def _walk_md(root, top):
@@ -624,8 +659,9 @@ def main(argv):
         print(json.dumps(extract(root, paths), indent=2))
         return 0
     docs, _ = doc_set(root, paths)
-    return cli.report(LABEL, check(root, paths),
-                      suffix=f" across {len(docs)} doc(s)")
+    left_out = 0 if paths else len(_records(root))
+    return cli.report(LABEL, check(root, paths), suffix=f" across {len(docs)} doc(s)"
+                      + (f", {left_out} record(s) left out" if left_out else ""))
 
 
 if __name__ == "__main__":

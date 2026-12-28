@@ -26,14 +26,16 @@ its arguments on (`manage.py`, `"$@"`), a package script run in another
 workspace, and a make target an unread include may define.
 
 `check` prints one problem per contradicted claim and
-`md-claims: N problem(s) across M doc(s)`, exiting 1 when N > 0.
+`md-claims: N problem(s) across M doc(s)`, exiting 1 when N > 0; with no
+paths it adds how many records it left out.
 `extract` prints every claim it found as JSON — the inventory this mode
 judges; a path that names no doc is reported instead, exiting 1, so a
 typo never reads as "no claims". With no paths it reads the root `*.md` (minus the
-agent-instruction files) and `docs/**/*.md` (minus date-prefixed
-snapshots). Pass paths to narrow it when `docs/` also holds records — run
-artifacts, ADRs, research notes — which describe what was true when they
-were written and are not corrected. A claim that is right but unprovable
+agent-instruction files) and `docs/**/*.md`, minus records, which
+describe what was true when they were written and are not corrected:
+date-prefixed snapshots (not counted), ADRs, `docs/backlog.md` and the
+whole folder of a pipeline run. Pass paths to narrow it further when `docs/` holds other records, such as research notes, or to
+read one record on purpose. A claim that is right but unprovable
 by lookup (a path in the repo the doc is *about*, not this one) is
 silenced with `<!-- md-claims: ignore -->` on its line or the line
 before; above a fence it covers the whole block.
@@ -42,8 +44,8 @@ before; above a fence it covers the whole block.
 
 In: `README.md`, `CONTRIBUTING.md`, `SECURITY.md`, `docs/**`, package and
 service READMEs. Out: `CLAUDE.md`, `AGENTS.md` and other agent-instruction
-files (a separate concern with its own reader), and date-prefixed or
-run-record docs (they are records, and "correcting" one destroys it).
+files (a separate concern with its own reader), and records: ADRs, the
+backlog, date-prefixed and run-record docs (they are records, and "correcting" one destroys it).
 
 ## Process
 

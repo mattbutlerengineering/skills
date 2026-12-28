@@ -16,6 +16,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools"))
@@ -463,6 +464,58 @@ class Scope(Tree):
         write(self.root / "2026-01-01-snapshot.md", "`c/gone.md`\n")
         self.readme("\n")
         self.assertEqual(self.check(), [])
+
+    RUN = "---\nstage: {}\ndate: 2026-01-01\n---\n\n`c/gone.md`\n"
+
+    def docs(self, *paths):
+        return md_claims.doc_set(self.root, paths)[0]
+
+    def test_records_are_not_in_the_default_set(self):
+        records = {"docs/features/login/prd.md": self.RUN.format("prd"),
+                   "docs/features/login/notes/more.md": "`c/gone.md`\n",
+                   "docs/fixes/crash/defect.md": self.RUN.format("capture"),
+                   "docs/prd.md": self.RUN.format("prd"),
+                   "docs/adr/0001-x.md": "`c/gone.md`\n", "docs/adr/ADR-002-y.md": "`c/gone.md`\n",
+                   "docs/backlog.md": "- `c/gone.md` (from: feature:login)\n"}
+        living = {"README.md": "x\n", "docs/setup.md": "x\n", "docs/adr/README.md": "x\n",
+                  "docs/architecture.md": "# How it fits together\n",
+                  "docs/features/export.md": "# Export\n", "docs/features/search/guide.md": "# Search\n",
+                  "docs/features/search/release.md": "---\ntitle: Releases\n---\n",
+                  "docs/features/theme/idea.md": "---\nstage: beta\n---\n",
+                  "docs/features/map/idea.md": "---\nstage:\n  # one of: beta, ga\n---\n",
+                  "docs/guides/login/prd.md": self.RUN.format("prd").replace("c/gone.md", "docs"),
+                  "docs/process.md": "---\nstage: prd\n---\n",
+                  "docs/adr/old/0001-x.md": "x\n", "docs/guides/backlog.md": "x\n"}
+        for name, text in {**records, **living}.items():
+            write(self.root / name, text)
+        self.assertEqual(sorted(self.docs()), sorted(living))
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(md_claims.main(["check", str(self.root)]), 0)
+        self.assertEqual(out.getvalue(), "md-claims: 0 problem(s) across 13 doc(s), 7 record(s) left out\n")
+
+    def test_a_record_that_is_named_is_read(self):
+        write(self.root / "docs/features/login/prd.md", self.RUN.format("prd"))
+        write(self.root / "docs/adr/0001-x.md", "x\n")
+        for path in ("docs/features/login/prd.md", "docs/features", "docs/features/login"):
+            self.assertEqual(self.docs(path), ["docs/features/login/prd.md"])
+        self.assertEqual(self.docs("docs/adr"), ["docs/adr/0001-x.md"])
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            md_claims.main(["check", str(self.root), "docs/adr"])
+        self.assertEqual(out.getvalue(), "md-claims: 0 problem(s) across 1 doc(s)\n")
+
+    def test_a_folder_that_cannot_be_searched_is_no_crash(self):
+        write(self.root / "docs/features/login/prd.md", self.RUN.format("prd"))
+        for name in ("is_file", "open"):
+            with self.subTest(name), mock.patch.object(Path, name, side_effect=PermissionError(13, "no")):
+                self.assertEqual(self.docs(), ["docs/features/login/prd.md"])
+
+    def test_a_run_that_cannot_be_read_is_still_checked(self):
+        path = self.root / "docs/features/login/prd.md"
+        write(path, "")
+        path.write_bytes(b"---\nstage: prd\n---\n\xff\n")
+        self.assertEqual(len(self.check()), 1)
 
     def test_explicit_paths_replace_the_default_set(self):
         write(self.root / "CLAUDE.md", "`d/gone.md`\n")
