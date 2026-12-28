@@ -68,7 +68,7 @@ _SECRET_PATTERNS = (
     (re.compile(r"\bAIza[0-9A-Za-z_-]{35}\b"), "Google API key"),
     (re.compile(r"\b[sr]k_live_[0-9A-Za-z]{20,}\b"), "Stripe live secret key"),
     (re.compile(r"\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{20,}\b"), "JWT bearer token"),
-    (re.compile(r"-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP |ENCRYPTED )?PRIVATE KEY-----"), "private key block"),
+    (re.compile(r"-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP |ENCRYPTED )?PRIVATE KEY(?: BLOCK)?-----"), "private key block"),
     (re.compile(r"\bxox[baprs]-[A-Za-z0-9-]{10,}\b|\bxapp-\d-[A-Z0-9]+-\d+-[a-z0-9]{20,}\b"), "Slack token"),
     (re.compile(r"\bhooks\.slack\.com/services/T\w+/B\w+/[A-Za-z0-9]{24}\b"), "Slack webhook URL"),
     (re.compile(r"\bglpat-(?=[a-z_-]{0,60}[A-Z0-9])[A-Za-z0-9_-]{20,}(?:\.[a-z0-9]+)*"), "GitLab token"),
