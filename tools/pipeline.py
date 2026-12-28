@@ -601,19 +601,98 @@ def in_flight(root, base=None, git=None, gh=None):
     return result
 
 
-def _blocker_done(blocker, keys):
-    """True when the item BLOCKER names is done. KEYS maps an item's lowercased
-    label, title or ID to its done state. An exact name wins, then the longest
-    key BLOCKER starts with, so `Item 10` is never read as `Item 1` nor
+_CHECKBOX = re.compile(r"^\s*[-*+]\s+\[.\]\s*")
+_BLOCKED_BEFORE = re.compile(
+    r"[(\[,;*\u2014\u2013-]\s*(?:blocked[ -]by|depends on)\b|\bblocked[ -]by\**\s*:", re.IGNORECASE)
+_ALSO = re.compile(r"[\s*_\"'\]]*(?:\b(?:and also|and|or|then|plus|as well as)\b|&|\+|\s/\s"
+                   r"|(?<=\d)/(?=[a-z]+-?\d))[\s*]*")
+_LEAD_IN = re.compile(r"[\s*]*(?:(?:both|all of|items?)\s+)+")
+_ITEM_ID = re.compile(r"[A-Z]{1,4}-?\d+[a-z]?\b")
+# What follows these is what comes after the item, not what blocks it.
+_NEXT = re.compile(r"\b(?:(?:un)?blocks?|enables?|allows?|lets|before|so|not|needed by|used by)\b")
+_AFTER_ID = re.compile(rf"{_ITEM_ID.pattern}\s*[\u2014\u2013:.-]?\s*(\w.*)")
+_ID = re.compile(r"\b[a-z]{1,4}-?\d+[a-z]?\b")
+_ID_RANGE = re.compile(r"\b([a-z]{1,4}-?)(\d+)[\s*]*(?:[-\u2013\u2014\u2192]|\.{2,3}|\u2026|(?:up to|to|until|thru|through)\b)"
+                       r"[\s*]*(?:\1)?(\d+)\b")
+
+
+def _range_done(match, keys, own):
+    """Whether both ends of a range such as `i1–i3`, and each item between
+    them, are done."""
+    head, low, high = match.groups()
+    ends = [f"{head}{n.zfill(len(low))}" for n in (low, high)]
+    first, last = sorted((int(low), int(high)))
+    return all(keys.get(k) or k in own for k in ends) and all(
+        keys.get(k, True) or k in own
+        for k in (f"{head}{str(n).zfill(len(low))}" for n in range(first, last)))
+
+
+def _blocker_done(blocker, keys, own=()):
+    """Whether the item BLOCKER names is done, or None when it names none.
+    KEYS maps an item's lowercased label, title or ID to its done state; OWN
+    is the keys of the item that waits. `A and B` needs both, but `A and its
+    tests` only A. The ID of an item counts wherever it stands, but for what
+    A unblocks, and `I1–I3` is all three."""
+    text = blocker.replace("`", "").strip(" .*").lower()
+    if text not in keys:
+        for match in _ID_RANGE.finditer(text):
+            if match[0] not in keys and f"{match[1]}{match[2]}" in keys and not _range_done(match, keys, own):
+                return False
+        text = _ID_RANGE.sub(lambda m: m[0] if m[0] in keys else m[1] + m[2], text)
+    done = None
+    while text:
+        found, rest = _first_item(text, keys)
+        if found is None:
+            if done and _ITEM_ID.match(text.lstrip(" *").upper()):
+                return False  # an ID no item has
+            rest = text
+        elif not found:
+            return False
+        also = _ALSO.match(rest) if found else None
+        if not also:
+            before, *after = _NEXT.split(rest, maxsplit=1)
+            named = [i for i in _ID.findall(before) if i in keys]
+            if not all(keys[i] or i in own for i in named):
+                return False
+            beside = not before.strip(" *-\u2013\u2014") and any(i in keys for i in _ID.findall("".join(after)))
+            return True if found or named or beside else done
+        done, text = True, rest[also.end():]
+        if not text.strip():
+            return False  # `A and`, then nothing this can read
+    return done
+
+
+def _first_item(text, keys):
+    """(done, rest): the state of the item TEXT starts with, None when it
+    names none, and the text after its name. An exact name wins, then the
+    longest key TEXT starts with, so `Item 10` is never read as `Item 1` nor
     `API routes` as `API`; a shortened name needs every item it fits done."""
-    name = blocker.replace("`", "").strip().lower()
-    if name in keys:
-        return keys[name]
-    named = [k for k in keys if decompose_grade._resolves(name, k)]
-    if named:
-        return keys[max(named, key=len)]
-    fits = [k for k in keys if decompose_grade._resolves(k, name)]
-    return bool(fits) and all(keys[k] for k in fits)
+    text = text.strip(" .*")
+    bare = _ALSO.sub("", text, count=1) if _ALSO.match(text) else text
+    for name in dict.fromkeys((text, bare, bare.strip("_\"'[]"), _LEAD_IN.sub("", bare, count=1))):
+        if name in keys:
+            return keys[name], ""
+        named = [k for k in keys if decompose_grade._resolves(name, k)]
+        if named:
+            first = max(named, key=len)
+            return keys[first], name[len(first):]
+        also = _ALSO.search(name)
+        for part, rest in ((name, ""), (name[:also.start()], name[also.start():]) if also else ("", "")):
+            fits = [k for k in keys if part and decompose_grade._resolves(k, part)]
+            if fits:
+                return all(keys[k] for k in fits), rest
+    return None, ""
+
+
+def _item_names(title, label):
+    """Every way another item may name this one: its bold label or title,
+    whole, up to its dash, or as a Blocked by clause reads it, and an ID at
+    its start, alone or left out."""
+    names = [n for name in (title, label) for n in (name, name.split(" — ")[0])]
+    names += [found[0] for found in map(_ITEM_ID.match, (label, title.lstrip("*"))) if found]
+    names += [rest[1] for rest in map(_AFTER_ID.match, (label, title)) if rest]
+    return dict.fromkeys(n for name in names for n in (
+        name, name.strip(" .*"), decompose_grade.clause_text(name)) if n)
 
 
 def next_item(run_dir):
@@ -629,14 +708,18 @@ def next_item(run_dir):
     rows = kp.breakdown_rows(lines)
     items = []
     all_keys = {}
-    comma_labels = [label for label in
-                    (decompose_grade._label({"block": row["block"]}) for row in rows)
-                    if "," in label]
+    names, own_ids = [], []
     for row in rows:
-        head = row["block"].splitlines()[0]
-        title = kp.row_title(head) or head.strip()
-        label = decompose_grade._label({"block": row["block"]})
-        wo = kp.row_work_order(head)
+        head = own = row["block"].splitlines()[0]
+        cut = _BLOCKED_BEFORE.search(head)
+        if cut and "**" not in head[:cut.start()].rstrip("*"):
+            # Bold names and IDs after the cut are the blockers'.
+            own = head[:cut.start()].rstrip(" (*—–-")
+        title = kp.row_title(own) or _CHECKBOX.sub("", own).strip()
+        label = decompose_grade._label({"block": own})
+        wo = kp.row_work_order(own)
+        if wo and cut and head.find(wo) > cut.start():
+            wo = None
         is_done = kp.row_done(head)
         tracker = kp.row_tracker_issue(head)
         entry = {
@@ -646,18 +729,24 @@ def next_item(run_dir):
             "wo": wo,
             "done": is_done,
             "tracker": f"#{tracker}" if tracker else None,
-            "blockers": decompose_grade.blockers(row["block"], comma_labels),
         }
         items.append(entry)
-        for key in (title, label, wo, entry["tracker"]):
+        names += _item_names(title, label)
+        own_ids.append({n.lower() for n in (*_item_names(title, label), wo) if n and _ITEM_ID.fullmatch(n)})
+        for key in (*_item_names(title, label), wo, entry["tracker"]):
             key = (key or "").replace("`", "").strip().lower()
             if key:
                 all_keys[key] = is_done and all_keys.get(key, True)
+    comma_names = {name for name in names if "," in name or ";" in name}
+    for item, row in zip(items, rows):
+        block = "\n".join(text for _, text in kp.unfenced(row["block"].splitlines()))
+        item["blockers"] = decompose_grade.blockers(
+            block, comma_names, lambda name: _blocker_done(name, all_keys) is not None)
     ready = []
-    for item in items:
+    for item, own in zip(items, own_ids):
         if item["done"]:
             continue
-        unmet = [b for b in item["blockers"] if not _blocker_done(b, all_keys)]
+        unmet = [b for b in item["blockers"] if not _blocker_done(b, all_keys, own)]
         if not unmet:
             ready.append(item)
         item["unmet_blockers"] = unmet
@@ -1271,7 +1360,7 @@ def criteria(run_dir):
                 acc = decompose_grade.accept_text(row["block"])
                 if acc:
                     head = row["block"].splitlines()[0]
-                    title = kp.row_title(head) or head.strip()
+                    title = kp.row_title(head) or _CHECKBOX.sub("", head).strip()
                     accept_items.append({"item": title, "accept": acc})
     if problems:
         return None, list(dict.fromkeys(problems))

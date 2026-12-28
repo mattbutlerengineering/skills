@@ -1,5 +1,6 @@
 """Unit tests for tools/pipeline.py."""
 import json
+import random
 import re
 import subprocess
 import sys
@@ -158,6 +159,180 @@ class TestHtmlComments(unittest.TestCase):
         started = time.monotonic()
         pipeline._uncomment("<!-- a\n" * 40_000)
         self.assertLess(time.monotonic() - started, 5)
+
+
+class TestNextItemBlockers(unittest.TestCase):
+    def ready(self, under, row="- [ ] **C**", rows="- [x] **A one**\n- [ ] **B two**\n"):
+        with tempfile.TemporaryDirectory() as tmp:
+            write(Path(tmp) / "breakdown.md", f"# Breakdown\n\n{rows}{row}\n{under}")
+            model, problems = pipeline.next_item(tmp)
+            self.assertEqual(problems, [])
+            last = model["open"][-1]
+            return last["unmet_blockers"], last in model["ready"]
+
+    def test_an_open_blocker_holds_the_item_however_it_is_written(self):
+        for under in ("  - Blocked by: B two\n", "  - **Blocked by:** B two\n", "  - **Blocked by**: B two\n",
+                      "  - _Blocked by:_ B two\n", "  Blocked by: B two\n", "  **Blocked by**: B two\n",
+                      "  - Blocked-by: B two\n", "  - Blocked by B two\n", "  - Blocked by **B two**\n",
+                      "  - Depends on: B two\n", "  - Blocked by: [B two](#b-two)\n", '  - Blocked by: "B two"\n',
+                      "  - Blocked by:\n    - A one\n    - B two\n", "  - Blocked by: A one\n  - Blocked by: B two\n",
+                      "  - Blocked by: A one,\n    B two\n", "  - Blocked by: A one (the API), B two\n",
+                      "  - Blocked by: [A one](#a), [B two](#b)\n", "  - Blocked by: A one and B two\n",
+                      "  - Blocked by: A one & B two\n", "  - Blocked by:\n\n    - A one\n    - B two\n",
+                      "  - Blocked by:\n    1. A one\n    2. B two\n",
+                      "  - Blocked by: [A one, B two]\n"):
+            with self.subTest(under=under):
+                self.assertEqual(self.ready(under)[1], False)
+        self.assertEqual(self.ready("  - Blocked by:\n    - A one\n    - B two\n")[0], ["B two"])
+
+    def test_an_open_blocker_on_the_row_holds_the_item(self):
+        for tail in (" — blocked by: B two", " (blocked by: B two)", " (blocked by B two)", " — blocked by B two",
+                     " — size:S, **blocked by**: B two"):
+            with self.subTest(tail=tail):
+                self.assertEqual(self.ready("", "- [ ] **C**" + tail), (["B two"], False))
+        self.assertEqual(self.ready("  - Blocked by: B two\n", "- [ ] **C** — blocked by: A one"), (["B two"], False))
+
+    def test_a_done_or_absent_blocker_does_not(self):
+        for under in ("", "  - Blocked by: —\n", "  - Blocked by: –\n", "  - Blocked by: nothing.\n", "  - Blocked by: N/A\n",
+                      "  - Blocked by:\n", "  - Blocked by:\n  - Accept: B two still works\n",
+                      "  - Blocked by: None — can start now\n", "  - Blocked by: None. Start any time.\n",
+                      "  - Blocked by: none\n    needs nothing\n", "  - Blocked by: A one\n    for its API\n",
+                      "  - Blocked by: A one\n    - B two is not needed\n", "  - Blocked by: A one and its tests\n",
+                      "  - Not blocked by: B two\n", "  - Blocked by: —\n\n    B two is separate\n",
+                      "  - Accept: users blocked by B two see why\n", "  - Accept: `blocked by: B two` is read\n"):
+            with self.subTest(under=under):
+                self.assertEqual(self.ready(under), ([], True))
+
+    def test_loose_words_count_only_when_they_name_an_item(self):
+        for under in ("  - Blocked by: A one\n    for its table, which it reads\n", "  - Blocked by default until opted in\n",
+                      "  - Depends on: the config format, mostly\n", "  - Accept: the total depends on: B two\n",
+                      "  - Blocked by: A one\n    ```\n    x, y\n    ```\n", "  ```\n  - Blocked by: B two\n  ```\n"):
+            with self.subTest(under=under):
+                self.assertEqual(self.ready(under), ([], True))
+        self.assertEqual(self.ready("", "- [ ] **C** (blocked by default)"), ([], True))
+        for under in ("  - Blocked by: A one, B\n    two\n", "  - Blocked by: A one\n    for its API, B two\n",
+                      "  - Blocked by: None — B two\n", "  - Blocked by: A one / B two\n"):
+            with self.subTest(under=under):
+                self.assertEqual(self.ready(under)[1], False)
+        for tail in (" [blocked by B two]", " (S, blocked by B two)", " *(blocked by B two)*", " — size:S, blocked by B two"):
+            with self.subTest(tail=tail):
+                self.assertEqual(self.ready("", "- [ ] **C**" + tail), (["B two"], False))
+        self.assertEqual(self.ready("  - Blocked by: Zed\n"), (["Zed"], False))
+
+    def test_ids_at_the_start_of_a_title_can_be_joined(self):
+        for two in ("x", " "):
+            rows = f"- [x] **I1 — read, parse** *(S)*\n- [{two}] **I2 — write** *(blocked by I1)*\n"
+            for tail in (" *(blocked by I1 and I2)*", " — **Blocked by**: I1 and I2", " — blocked by: I1 (first) and I2"):
+                with self.subTest(two=two, tail=tail):
+                    self.assertEqual(self.ready("", "- [ ] **I3 — x**" + tail, rows)[1], two == "x")
+
+    def test_an_id_or_title_is_found_in_every_list_and_before_a_reason(self):
+        lists = ("I1, I2, and I3", "I1, I2 and I3", "I1; I2; and I3", "I1 — read, I2 — write, and I3 — send",
+                 "I1–I3", "I1-I3", "I1..I3", "I1 to I3", "I1 through I3", "I1-3", "I1 – I3 (all)", "**I1**–**I3**", "I1, I2–I3",
+                 "both I1 and I3", "I1 I3", "I1 then I3", "I1 plus I3", "items I1 and I3", "all of I1–I3",
+                 "I1 for its loader and I3 for its writer", "I1's tests and I3's parser", "I1 and also I3", "I1 as well as I3",
+                 "read, send", "read and send", "I1 and send", "I1 — read, send",
+                 "I1 thru I3", "I1 up to I3", "I1 until I3", "I1 → I3", "I1 (the reader) plus I3", "I1 — read as well as I3", "I3's reader, after I1",
+                 "I1 — read as well as I3 — send", "I1's own tests; also I3",
+                 "I1/I2/I3", "I1 and I2, and I3 for its loader", "I1, I2, I3 because it, too, loads", "I1 & I2 & I3")
+        places = ("\n  - Blocked by: {}", "\n  - **Blocked by**: {}", "\n  - Blocked by {}", "\n  - Depends on: {}",
+                  " *(blocked by {})*", " (blocked by: {})", " — **blocked by** {}")
+        for third in ("x", " "):
+            rows = f"- [x] **I1 — read** *(S)*\n- [x] **I2 — write**\n- [{third}] **I3 — send**\n"
+            for names in lists:
+                if "too" in names and third == "x":
+                    continue  # `too` could name an item, so it waits
+                for place in places:
+                    with self.subTest(names=names, place=place, third=third):
+                        self.assertEqual(self.ready("", "- [ ] **I4 — x**" + place.format(names), rows)[1], third == "x")
+        self.assertEqual(self.ready("  - Blocked by: A one (tracker: #4), size:S\n"), ([], True))
+        self.assertEqual(self.ready("  - Blocked by: A one" + " and A one" * 3000 + "\n"), ([], True))
+
+    def test_id_ranges_and_unknown_ids(self):
+        rows = "".join(f"- [{'x' if n != 11 else ' '}] **WO-{n:04}** Do {n}\n" for n in range(8, 13))
+        for clause, unmet in (("WO-0008–WO-0010", False), ("WO-0008–WO-0012", True), ("WO-0008-0012", True), ("WO-0012–WO-0008", True),
+                              ("WO-0008 and WO-0099", True), ("WO-0008 so WO-0011 can use it", False)):
+            with self.subTest(clause=clause):
+                self.assertEqual(self.ready(f"  - Blocked by: {clause}\n", rows=rows)[1], not unmet)
+        self.assertEqual(self.ready("  - Blocked by: I1, so I4 can use it\n  - Blocked by: I1 before I4\n", "- [ ] **I4 — x**",
+                                    "- [x] **I1 — read**\n"), ([], True))
+        for bold in ("**WO-0008**, **WO-0011**", "**WO-0008**, **WO-0010**"):
+            with self.subTest(bold=bold):
+                self.assertEqual(self.ready("", f"- [ ] C — blocked by: {bold}", rows)[1], "11" not in bold)
+        self.assertEqual(self.ready("  - Blocked by: A1-3\n", rows="- [x] **A1-3**\n- [ ] **A2**\n"), ([], True))
+
+    def test_an_item_named_as_what_comes_next_is_no_blocker(self):
+        later = "- [x] **A1** parse\n- [ ] **A3** docs — size:S, blocked by: A2\n"
+        for note in ("A1 — unblocks A3", "A1 — blocks A3", "A1 so A3 can start", "A1, so that A3 can start", "A1 before A3",
+                     "A1 (needed by A3)", "A1 — needed by A3", "A1, not A3", "A1; enables A3"):
+            for place in (" — size:S, blocked by: {}", " *(blocked by {})*", "\n  - Blocked by: {}", "\n  - **Blocked by**: {}"):
+                with self.subTest(note=note, place=place):
+                    self.assertEqual(self.ready("", "- [ ] **A2** write" + place.format(note), later), ([], True))
+        self.assertEqual(self.ready("  - Blocked by: A1 before lunch, A3\n", rows=later)[1], False)
+        self.assertEqual(self.ready("  - Blocked by: A1 and (A3)\n", rows=later)[1], False)
+
+    def test_a_title_may_speak_of_being_blocked(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            write(Path(tmp) / "breakdown.md", "- [ ] Show why a task is blocked by another\n- [ ] Plain — size:S, blocked by: Zed\n")
+            self.assertEqual([i["title"] for i in pipeline.next_item(tmp)[0]["open"]],
+                             ["Show why a task is blocked by another", "Plain — size:S"])
+
+    def test_two_blockers_in_any_words(self):
+        pick = random.Random(3).choice
+        titles = ("parse input", "write rows", "send mail")
+        styles = {"**{0} — {1}**": ("{0}", "{1}", "{0} — {1}"), "**{0}** {1}": ("{0}",), "**{0}: {1}**": ("{0}", "{0}: {1}"),
+                  "**{1}**": ("{1}",), "{1}": ("{1}",), "**{0} {1}**": ("{0}", "{1}", "{0} {1}")}
+        glues = (", ", " and ", ", and ", "; ", " (why) and ", " (why), ", " plus ", " / ", " & ", " as well as ", " or ")
+        after_id = (" ", " for its loader and ", " because of x, then ", ": x, ")
+        places = ("\n  - Blocked by: {}", "\n  - **Blocked by**: {}", " — size:S, blocked by: {}", " *(blocked by {})*", "\n  - Blocked by {}")
+        for _ in range(1500):
+            style, prefix = pick(sorted(styles)), pick(("S", "WO-000", "A-"))
+            done = [pick(" x") for _ in titles]
+            one, two = pick(((0, 1), (0, 2), (1, 0), (1, 2), (2, 0), (2, 1)))
+            refs = [pick(styles[style]) for _ in "12"]
+            named = [ref.format(f"{prefix}{n + 1}", titles[n]) for ref, n in zip(refs, (one, two))]
+            glue = pick(glues + after_id if all("{0}" in ref for ref in refs) else glues)
+            rows = "".join(f"- [{done[n]}] {style.format(f'{prefix}{n + 1}', title)}\n" for n, title in enumerate(titles))
+            row = "- [ ] **Last**" + pick(places).format(glue.join(named))
+            with self.subTest(rows=rows, row=row):
+                self.assertEqual(self.ready("", row, rows)[1], done[one] == done[two] == "x")
+
+    def test_awkward_titles_in_every_form(self):
+        titles = ("Retry (3x) and back off", "Parser (v2), lexer", "Export (CSV)", "I1 — read", "A10 write", "Add `x`, y and z",
+                  "_x reads", 'Say "hi" twice', "Use [a] lists", "Save & load", "Export/import", "WO-0007 Go", "No-op path",
+                  "None left", "Up to 3; more", "Read / write", "A1 and A2 swap", '"Quoted" name', "[wip] thing", "Add x.",
+                  "Read or write", "And then some")
+        forms = ("Blocked by: {}", "Blocked by: {}, Zoo", "Blocked by: {}; Zoo", "Blocked by: Zoo, {}", "Blocked by: Zoo and {}",
+                 "Blocked by: Zoo, Zoo, and {}", "Blocked by: {} and Zoo", "Blocked by: `{}`", "Blocked by: {} (why, and how)",
+                 "Blocked by: {}\n    because it does, too", "Blocked by: **{}**", "**Blocked by**: {}",
+                 "Blocked by:\n    - {}\n    - Zoo", "Blocked by {}")
+        for title in titles:
+            for form in forms:
+                for name in ("**{}**", "{}"):
+                    for done in ("x", " "):
+                        with self.subTest(title=title, form=form, name=name, done=done):
+                            rows = f"- [{done}] {name.format(title)}\n- [x] {name.format('Zoo')}\n"
+                            self.assertEqual(self.ready(f"  - {form.format(title)}\n", rows=rows)[1], done == "x")
+
+    def test_a_title_with_a_comma_is_one_name(self):
+        for done, unmet in (("x", []), (" ", ["Pin it, red first"])):
+            rows = f"- [{done}] **WO-0001** Pin it, red first — size:S\n"
+            with self.subTest(done=done):
+                self.assertEqual(self.ready("  - Blocked by: Pin it, red first\n", rows=rows)[0], unmet)
+                self.assertEqual(self.ready("  - Blocked by: WO-0001\n", "- [ ] **C** — blocked by: WO-0001", rows)[0],
+                                 ["WO-0001"] if unmet else [])
+
+    def test_a_name_may_start_with_an_underscore(self):
+        rows = "- [x] **`_unquoted` reads `fence_open`**\n"
+        self.assertEqual(self.ready("  - Blocked by: `_unquoted` reads `fence_open`\n", rows=rows), ([], True))
+        rows = "- [ ] **`api` export**\n- [x] **B**\n"
+        self.assertEqual(self.ready("  - Blocked by: `api` export\n", rows=rows), (["api` export"], False))
+
+    def test_items_without_bold_titles_can_be_named(self):
+        rows = "- [x] A one\n- [ ] B two — size:S\n"
+        self.assertEqual(self.ready("  - Blocked by: A one\n", "- [ ] C", rows), ([], True))
+        self.assertEqual(self.ready("  - Blocked by: B two\n", "- [ ] C", rows), (["B two"], False))
+        self.assertEqual(self.ready("  - Blocked by: B two\n", "- [ ] C", rows.replace("[ ]", "[x]")), ([], True))
 
 
 class TestAssumptions(unittest.TestCase):
