@@ -34,16 +34,22 @@ _PATH = r"""\s*:\s*(["'][^"']{1,200}["']|(?:path\.)?(?:join|resolve)\([^()]{1,20
 _CONFIG_SCHEMA_RE = re.compile(r"\bschema" + _PATH)
 _CONFIG_MIGRATIONS_RE = re.compile(r"\bmigrations\s*:\s*\{[^{}]*?\bpath" + _PATH)
 _UNSAFE_CI_RE = re.compile(
-    r"""(?<![\w-])prisma(?:@[^\s"']+["']?)?\s+(?:migrate\s+(?:dev|reset)|db\s+push)\b""")
-# The three ways a Prisma connection URL carries a secret: (host, secret).
+    r"""(?<![\w-])prisma(?:@(?:\$\{\{[^{}]*\}\}|(?!\$\{\{)[^\s"']){1,80}["']?)?\s+(?:migrate\s+(?:dev|reset)|db\s+push)\b""")
+# The three ways a Prisma connection URL carries a secret. A host list ends
+# where the next URL starts; SQL Server takes a value in braces.
+_HOSTS = r"""(?P<hosts>(?:(?!,[\w+]+://)[^/\s"'?])*)"""
 _SECRET_URL_RES = (
-    re.compile(r"""\b(?:postgres(?:ql)?|mysql|mongodb(?:\+srv)?|sqlserver)://(?P<secret>[^/\s"'$]+:[^@\s"'$]+)@(?P<host>[^/\s"'?,]*)"""),
-    re.compile(r"""\bsqlserver://(?P<host>[^;\s"'$]*)[^\n"']*?;\s*(?:password|pwd)\s*=\s*(?P<secret>[^;\s"'$]+)""", re.IGNORECASE),
-    re.compile(r"""\bprisma(?:\+postgres)?://(?!localhost\b|127\.)(?P<host>[^/\s"'?]*)(?=[/?])[^\s"']*?[?&]api_key=(?P<secret>[^&\s"'$]+)"""),
+    re.compile(r"""\b(?:postgres(?:ql)?|mysql|mongodb(?:\+srv)?)://(?P<user>[^/\s"'$]+):(?P<secret>[^@\s"'$]+)@""" + _HOSTS),
+    re.compile(r"""\bsqlserver://(?P<user>)(?P<hosts>[^;\n"']*);(?:[^\n"']*?;)?\s*(?:password|pwd)\s*=\s*"""
+               r"""(?:\{(?!\$\{)(?P<braced>[^}\n]+)|(?P<secret>[^;\s"'${][^;\s"'$]*))""", re.IGNORECASE),
+    re.compile(r"""\bprisma(?:\+postgres)?://(?!localhost\b|127\.)(?P<user>)""" + _HOSTS
+               + r"""(?=[/?])[^\s"']*?[?&]api_key=(?P<secret><[^>]*>|[\w.~%+/=-]+)"""),
 )
-_PLACEHOLDER_RE = re.compile(r"(?i:user:pass)|<[^>]*>|(?:^|:)\[?(?:YOUR|MY)?[-_]*(?:PASSWORD|API_KEY)[-_]*\]?$")
-# A name without a dot is a service container of the job.
-_LOCAL_HOST_RE = re.compile(r"(?:[\w-]+|127(?:\.\d+){3}|0\.0\.0\.0|\[::1\]|host\.docker\.internal)(?::\d+)?")
+_PLACEHOLDER_RE = re.compile(r"<[^>]*>|[\[{]?(?:(?:YOUR|MY)?[-_]*(?:PASSWORD|API_KEY)|(?:your|my)[-_](?:password|api_key))[-_]*[\]}]?|")
+# A host of the CI job itself: this machine, or a name without a dot, which is
+# a service container.
+_LOCAL_HOST_RE = re.compile(
+    r"(?:(?:localhost|127(?:\.\d+){3}|0\.0\.0\.0|\[::1\]|host\.docker\.internal)(?:\\{1,2}\w+)?|[\w-]+)(?::.*)?")
 _SECRET = "possible hardcoded database URL with credentials"
 _LOCK_MANAGERS = (
     ("pnpm-lock.yaml", "pnpm"),
@@ -251,11 +257,22 @@ def _read(root, rel, problems):
     return text or ""
 
 
+def _is_placeholder(user, secret):
+    """Whether a URL only shows where the secret goes: `<password>`,
+    `YOUR_PASSWORD`, `...`, or `pass` or `password` of `user` or `<user>`."""
+    return bool(_PLACEHOLDER_RE.fullmatch(secret.strip("`),.}"))
+                or re.search(r"(?:user(?:name)?|>)$", user, re.IGNORECASE) and secret.lower().startswith("pass"))
+
+
 def _has_secret(line, in_ci=False):
     """Whether LINE holds a database URL with credentials. In a CI job those
     of a local host or a service container open a throwaway database."""
-    return any(not _PLACEHOLDER_RE.search(m["secret"]) and not (in_ci and _LOCAL_HOST_RE.fullmatch(m["host"]))
-               for url in _SECRET_URL_RES for m in url.finditer(line))
+    for m in (m for url in _SECRET_URL_RES for m in url.finditer(line)):
+        found = m.groupdict()
+        local = all(_LOCAL_HOST_RE.fullmatch(host) for host in m["hosts"].rstrip(",}`)").split(","))
+        if not _is_placeholder(m["user"], found.get("braced") or m["secret"]) and not (in_ci and local):
+            return True
+    return False
 
 
 def _is_migration(rel):
