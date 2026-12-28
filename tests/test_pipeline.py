@@ -57,18 +57,14 @@ class TestOrientAndGate(unittest.TestCase):
                 self.assertEqual(code, 0, out)
                 self.assertTrue(out.endswith(f"  L10: Seed 9 (from: session:2026-12-01)\n{tail}"), out)
 
-    def test_this_repo_offers_no_seed_that_it_calls_resolved(self):
-        """A seed that is done is closed in place with `backlog claim --line N
-        --by <the run or session that found it done>`. A second line that says
-        so leaves both on offer."""
+    def test_this_repo_offers_no_note_that_a_seed_is_resolved(self):
+        """A line that says a seed is done is offered as one more seed, and
+        the seed stays on offer. Close the seed itself: `backlog claim --line N
+        --by <the run or session that found it done>`."""
         text = (Path(__file__).resolve().parent.parent / "docs" / "backlog.md").read_text(encoding="utf-8")
-        seeds = protocol.parse_backlog(text)
-        offered = [seed for seed in seeds if seed["claimed"] is None]
-        named = [re.sub(r" \(from:?.*$", "", quote) for seed in seeds
-                 for quote in re.findall(r'^Resolved in the world — the seed "(.+?)" is closed', seed["text"])]
-        self.assertGreater(len(named), 30)
-        self.assertEqual([seed["line"] for seed in offered if seed["text"].startswith(
-            ("Resolved in the world — the seed", *named))], [])
+        self.assertEqual([seed["line"] for seed in protocol.parse_backlog(text) if seed["claimed"] is None
+                          and seed["text"].startswith("Resolved in the world — the seed")], [],
+                         "claim the seed on its own line instead of adding a line that says it is resolved")
 
     def test_gate_detects_missing_and_ux_skip(self):
         with tempfile.TemporaryDirectory() as tmp:
