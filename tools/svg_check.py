@@ -32,11 +32,11 @@ _SVG_TAG_RE = re.compile(rf"<svg\b{_ATTRS}>|</svg\s*>", re.I)
 # What a page may hold that is no markup: the first group stays, the rest of
 # the match (a comment, the body of a script) goes.
 _HTML_HIDDEN_RE = re.compile(
-    rf"(<(style|title)\b{_ATTRS}>.*?(?:</\2\s*>|\Z)|<script\b{_ATTRS}/>)"
+    rf"(<(?!(?:script|style|title)\b)[a-z]{_ATTRS}>|<(?:script|style|title)\b{_ATTRS}/>|<(style|title)\b{_ATTRS}>.*?(?:</\2\s*>|\Z))"
     rf"|<!--.*?(?:-->|\Z)|(<script\b{_ATTRS}>).*?(</script\s*>|\Z)", re.I | re.S)
 _HTML_STYLE_RE = re.compile(rf"<style\b({_ATTRS})>(.*?)(?:</style\s*>|\Z)", re.I | re.S)
 _HTML_ENTITY_RE = re.compile(r"&(?!(?:lt|gt|amp|quot|apos);)(\w+;)")
-_PRINT_RE = re.compile(r"""\bmedia\s*=\s*["']?\s*print\b""", re.I)
+_PRINT_RE = re.compile(r"""\bmedia\s*=\s*["']?\s*print\b(?![^"'>]*,)""", re.I)
 _DOCTYPE_ENTITY_RE = re.compile(r"<!(?:DOCTYPE|ENTITY)\b", re.I)
 _KEYFRAMES_RE = re.compile(r"@keyframes\s+([\w-]+)\s*\{((?:[^{}]|\{[^{}]*\})*)\}", re.S)
 _ANIM_NAME_RE = re.compile(r"\banimation(?:-name)?\s*:\s*([^;}]+)")
@@ -242,7 +242,13 @@ def _scale(root, embed, page):
             w = w or (h * vb_w / vb_h if h else vb_w)
             h = w * vb_h / vb_w
     rendered = min(w, embed)
-    return min(rendered / vb_w, rendered * (h / w) / vb_h), None
+    try:
+        scale = min(rendered / vb_w, rendered * (h / w) / vb_h)
+    except ZeroDivisionError:
+        scale = 0
+    if not 0 < scale < math.inf:
+        return None, "the viewBox and the size give no usable scale"
+    return scale, None
 
 
 def _style_text(root, page):
@@ -430,6 +436,14 @@ def _keyframe_delta(body):
     return vals[-1] - vals[0]
 
 
+def _reaches(selector, used):
+    """Whether a page's rule can match in an SVG whose elements have the USED
+    classes: by the classes of the selector's last part, else by any."""
+    plain = re.sub(r":[\w-]+(?:\([^)]*\))?", "", selector)
+    last = re.findall(r"\.([\w-]+)", re.split(r"[\s>+~]+", plain.strip())[-1])
+    return used.issuperset(last) if last else bool(used.intersection(re.findall(r"\.([\w-]+)", plain)))
+
+
 def _animated_defects(root, problems, page):
     """Check animation contracts: reduced-motion, mpath targets, dash seams, dot budget."""
     style_text = _style_text(root, page)
@@ -437,12 +451,16 @@ def _animated_defects(root, problems, page):
     by_id = {e.get("id"): e for e in elements if e.get("id")}
     has_smil = any(_local(e.tag) in ("animate", "animateMotion", "animateTransform")
                    for e in elements)
-    blocks = _parse_css_blocks(style_text)
+    # A page's other rules style the page, not this SVG.
+    used = {name for e in elements for name in (e.get("class") or "").split()}
+    blocks = [(prelude, body, used) for prelude, body in _parse_css_blocks(
+        CSS_COMMENT_RE.sub("", page.css if page else ""))]
+    blocks += [(prelude, body, None) for prelude, body in _parse_css_blocks(_style_text(root, None))]
     class_fills = {}
     class_dash = {}
     class_anim = {}
     keyframes = {}
-    for prelude, body in blocks:
+    for prelude, body, used in blocks:
         if prelude.startswith("@keyframes"):
             kf_name = prelude.split(None, 1)[1].strip() if len(prelude.split(None, 1)) > 1 else ""
             if kf_name:
@@ -455,9 +473,9 @@ def _animated_defects(root, problems, page):
         anim_m = _ANIM_NAME_RE.search(body)
         for sel in prelude.split(","):
             sel = sel.strip()
-            if sel.startswith("."):
+            if sel.startswith(".") and (used is None or _reaches(sel, used)):
                 cls = (sel[1:].split(":")[0].split() or [""])[0]
-                if fill_m and re.fullmatch(r"\.[\w-]+", sel):
+                if fill_m and re.fullmatch(r"\.[\w-]+(?::not\([^)]*\))*", sel):
                     class_fills[cls] = fill_m.group(1).lower()
                 if dash_m:
                     p = _dasharray_period(dash_m.group(1))
@@ -466,9 +484,6 @@ def _animated_defects(root, problems, page):
                 if anim_m:
                     token = anim_m.group(1).strip().split()[0]
                     class_anim[cls] = token
-    if page:  # its other rules style the page, not this SVG
-        used = {name for e in elements for name in (e.get("class") or "").split()}
-        class_anim = {cls: name for cls, name in class_anim.items() if used.issuperset(cls.split("."))}
     has_keyframes = bool(_KEYFRAMES_RE.search(_style_text(root, None))) \
         or any(name in keyframes for name in class_anim.values())
     if (has_smil or has_keyframes) and "prefers-reduced-motion" not in style_text:

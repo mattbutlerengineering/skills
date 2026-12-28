@@ -569,6 +569,8 @@ class TestHtmlAndAnimated(unittest.TestCase):
                              "animated diagram lacks prefers-reduced-motion media query")
         self.assertEqual(self.page(svg, "--animated", head=f"<style media='(width > 6px)' id=a>{css}{motion}</style>"
                                    "<style media=print>.t{font-size:3px}</style>")[0], 0)
+        self.assertEqual(self.page(svg, head='<style media="print, screen">.t{font-size:9px}</style>')[1],
+                         ["pass — smallest text 9px at 830px embed width"])
 
     def test_a_page_rule_the_svg_does_not_use_is_no_defect_of_it(self):
         css = ("<style>.spin{stroke-dasharray:3 4;animation:s 1s} @keyframes s{from{stroke-dashoffset:0}"
@@ -578,6 +580,30 @@ class TestHtmlAndAnimated(unittest.TestCase):
         self.assertEqual(self.page(f'<svg {self.SIZE}><rect class="a spin"/></svg>', "--animated", head=css)[1][:2], [
             "animated diagram lacks prefers-reduced-motion media query",
             "stroke-dashoffset delta (-5) on .spin is not a multiple of stroke-dasharray period (7)"])
+
+    def test_a_rule_reaches_the_svg_through_a_class_around_it(self):
+        gate = "@media (prefers-reduced-motion:reduce){}@keyframes m{from{stroke-dashoffset:0}to{stroke-dashoffset:-10}}"
+        svg = f'<svg {self.SIZE}>%s<path class="flow async"/></svg>'
+        for selector, named in ((".wrap .flow", "wrap"), (".flow>path", "flow>path"), (".flow[d]", "flow[d]"),
+                                (".wrap .flow.async:hover", "wrap"), (".flow.async", "flow.async"), (".flow path", "flow")):
+            css = f"<style>{selector}{{stroke-dasharray:6 6;animation:m 1s}}{gate}</style>"
+            seam = f"stroke-dashoffset delta (-10) on .{named} is not a multiple of stroke-dasharray period (12)"
+            self.assertEqual(self.page(svg % css, "--animated")[1][0], seam, selector)
+            self.assertEqual(self.page(svg % "", "--animated", head=css)[1][0], seam, selector)
+        for selector in (".flow .card", ".flow.card", ".card path"):
+            css = f"<style>{selector}{{stroke-dasharray:6 6;animation:m 1s}}{gate}</style>"
+            self.assertEqual(self.page(svg % "", "--animated", head=css), (0, ["pass — no text"]), selector)
+
+    def test_a_not_selector_still_gives_a_path_its_fill(self):
+        svg = wrap('<style>.flow:not(.x){fill:none} .flow:hover{fill:red} @media (prefers-reduced-motion:reduce){}</style>'
+                   '<path id="p" class="flow"/><circle><animateMotion><mpath href="#p"/></animateMotion></circle>')
+        self.assertEqual(svg_check.check_animated(svg).problems, [])
+
+    def test_a_size_no_number_can_hold_is_a_reason_not_a_crash(self):
+        for size in ('height="1" viewBox="0 0 1e-300 1e300"', 'width="1" viewBox="0 0 1e300 1e-300"',
+                     'width="80" height="40" viewBox="0 0 1e-320 1e-320"'):
+            self.assertEqual(self.page(f'<svg {size}><text font-size="9">a</text></svg>'),
+                             (0, ["pass — smallest text not read: the viewBox and the size give no usable scale"]), size)
 
     def test_a_seam_is_checked_under_any_selector_that_opens_with_a_class(self):
         for selector, named in ((".flow", "flow"), (".flow.async", "flow.async"), (".flow .x", "flow"), (".flow:hover", "flow")):
@@ -609,6 +635,7 @@ class TestHtmlAndAnimated(unittest.TestCase):
                      f'<svg {self.SIZE} aria-label="a > b">{text}</svg>',
                      f'<svg aria-label="a > b" {self.SIZE} xmlns="{svg_check.SVG_NS}">{text}</svg>',
                      f'<style>/* the <script> below */</style><title>a <!-- b</title><svg {self.SIZE}>{text}</svg>',
+                     f'<meta content="a <script> b"><svg {self.SIZE}><style/>{text}</svg><!-- <svg><use href="#q"/></svg> -->',
                      f'<!-- <svg><use href="#q"/></svg> --><script>s = \'<svg><use href="#k"/></svg>\'</script>'
                      f'<svg {self.SIZE}>{text}</svg>'):
             self.assertEqual(self.page(body), read, body)
