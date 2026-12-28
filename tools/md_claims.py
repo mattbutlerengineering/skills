@@ -68,6 +68,11 @@ INTERPRETER_VALUES = {"-r", "--require", "-W", "-X"}
 MAKE_VALUES = {"-I", "-o", "-W", "-l"}
 FD_PREFIX = re.compile(r"(?<!\S)\d+(?=[<>])")
 PACKAGE_RUNNERS = {"npm", "pnpm", "yarn"}
+# What `tasks` reads: a name that is no file, number or list; the make
+# options that take no word; and what ends the reader's folder as it was.
+TASK_NAME = re.compile(r"(?!\d+$)\w(?:[\w@+:-]*\w)?")
+MAKE_SWITCH = re.compile(r"-[BeikLnqrRsStwd]*(?:j\d*)?")
+MOVES = re.compile(r"\b(?:cd|pushd|popd|cmake|meson|configure|autoreconf|autogen\.sh|qmake)\b")
 MAKEFILES = ("GNUmakefile", "makefile", "Makefile")
 OPEN, CLOSE = ["("], [")"]
 SEPARATORS = {"&&", "||", ";", "|", "&"}
@@ -97,7 +102,7 @@ ELSEWHERE = re.compile(
     r"|if-present)(?:=.*)?)$")
 MAKE_VARIABLE = re.compile(r"\$(?:\([^)]*\)|\{[^}]*\}|.)")
 MAKE_INCLUDE = re.compile(r"^\s*[-s]?include\s+([^#]+)")
-MAKE_RULE = re.compile(r"^([^\s:=#][^:=#]*?)\s*::?(?!=)")
+MAKE_RULE = re.compile(r"^ *([^\s:=#][^:=#]*?)\s*::?(?!=)")
 
 
 def doc_set(root, paths=None):
@@ -374,25 +379,32 @@ def _tokens(line):
         return []
 
 
-def tasks(line):
-    """[(program, name)]: each make target and package script LINE runs."""
+def tasks(lines):
+    """[(index in LINES, program, name)]: each make target and package script
+    that LINES, run in turn, name for sure and run in the reader's own
+    folder. What follows a change of folder, or a program that writes a
+    Makefile, is left out, and so is a call that names another folder or
+    file, or has an option that may take the next word."""
     found = []
-    for segment in _segments(_tokens(line)):
-        if segment in (OPEN, CLOSE):
-            continue
-        program, args = segment[0], segment[1:]
-        if program == "make":
-            found += [(program, name) for name in _make_arguments(args)[2]
-                      if not PLACEHOLDER.search(name)]
-        elif program in PACKAGE_RUNNERS and _package_script(args):
-            found.append((program, _package_script(args)))
+    for at, line in enumerate(lines):
+        words = _tokens(line)
+        if not words and MOVES.search(line):
+            return found
+        for segment in _segments(words):
+            if segment in (OPEN, CLOSE):
+                continue
+            program, args = segment[0], segment[1:]
+            if MOVES.fullmatch(program.rsplit("/", 1)[-1]):
+                return found
+            names = []
+            if program == "make" and all(not arg.startswith("-") or MAKE_SWITCH.fullmatch(arg) for arg in args):
+                names = [arg for arg in args if "=" not in arg]
+            elif program in PACKAGE_RUNNERS and args[:1] in (["run"], ["run-script"]):
+                args = [arg for arg in _own(args[1:]) if arg not in ("-s", "--silent")]
+                if not any(ELSEWHERE.match(arg) or arg.startswith("-w") for arg in args):
+                    names = args[:1]
+            found += [(at, program, name) for name in names if TASK_NAME.fullmatch(name) and not name.isupper()]
     return found
-
-
-def make_rules(makefile):
-    """A pattern for each target MAKEFILE defines; one that matches anything
-    where it includes a file that cannot be read."""
-    return _make_rules(makefile, makefile.parent, set())
 
 
 def _verify_command(root, cwd, doc, line):
@@ -556,14 +568,15 @@ def _long_flags(args):
             if arg.startswith("--") and not PLACEHOLDER.search(arg.split("=", 1)[0])]
 
 
-def _make_arguments(args):
-    """(each -C folder, the last -f file or None, the targets) of ARGS."""
-    folders, named, targets, at = [], None, [], 0
+def _verify_make(root, cwd, args):
+    targets, at, named = [], 0, None
     args = [part for arg in args for part in _make_option(arg)]
     while at < len(args):
         arg = args[at]
         if arg == "-C" and at + 1 < len(args):
-            folders, at = [*folders, args[at + 1]], at + 2
+            if re.search(r"[$<{*]", args[at + 1]):
+                return []
+            cwd, at = cwd / args[at + 1], at + 2
             continue
         if arg == "-f" and at + 1 < len(args):
             named, at = args[at + 1], at + 2
@@ -575,14 +588,6 @@ def _make_arguments(args):
         if not arg.startswith("-") and "=" not in arg:
             targets.append(arg)
         at += 1
-    return folders, named, targets
-
-
-def _verify_make(root, cwd, args):
-    folders, named, targets = _make_arguments(args)
-    if any(re.search(r"[$<{*]", folder) for folder in folders):
-        return []
-    cwd = cwd.joinpath(*folders)
     where = cwd.relative_to(root).as_posix() if cwd.is_relative_to(root) \
         else str(cwd)
     # Listed, not probed: a case-insensitive filesystem answers is_file()
@@ -625,34 +630,40 @@ def _make_rules(makefile, cwd, seen):
     text, _ = cli.read_file(makefile, makefile.name, str)
     if text is None:
         return [re.compile(".*")]
-    rules = []
-    for line in text.splitlines():
-        include, rule = MAKE_INCLUDE.match(line), MAKE_RULE.match(line)
-        if include:
-            for name in include[1].split():
-                if not Path(name).name.startswith(".env"):
-                    rules += _make_rules(cwd / name, cwd, seen)
-        elif rule:
-            for name in MAKE_VARIABLE.sub("\0", rule[1]).split():
-                rules.append(re.compile(
-                    re.sub("[%\0]", ".*", re.escape(name))))
+    rules, includes = make_rules(text)
+    for name in includes:
+        rules += _make_rules(cwd / name, cwd, seen)
     return rules
 
 
-def _package_script(args):
-    """The script `run` names in ARGS, None when that cannot be told."""
-    if not args or args[0] not in ("run", "run-script"):
-        return None
-    args = _own(args)
-    if any(ELSEWHERE.match(arg) for arg in args):
-        return None
-    name = next((arg for arg in args[1:] if not arg.startswith("-")), None)
-    return None if name is None or PLACEHOLDER.search(name) else name
+def make_rules(text):
+    """(a pattern for each target the Makefile TEXT defines, the files it
+    includes). `%` and a variable match anything; `.DEFAULT` takes any
+    target."""
+    rules, includes = [], []
+    for line in text.replace("\\\n", " ").replace("\\:", "\0").splitlines():
+        include, rule = MAKE_INCLUDE.match(line), MAKE_RULE.match(line)
+        if include:
+            includes += [name for name in include[1].split()
+                         if not Path(name).name.startswith(".env")]
+        elif rule:
+            for name in MAKE_VARIABLE.sub("\0", rule[1].removesuffix("&")).split():
+                rules.append(re.compile(".*" if name == ".DEFAULT" else
+                                        re.sub("[%\0]", ".*", re.escape(name))))
+    return rules, includes
 
 
 def _verify_package(root, cwd, program, args):
-    name = _package_script(args)
-    if name is None:
+    if not args or args[0] not in ("run", "run-script"):
+        return []
+    args = _own(args)
+    if any(ELSEWHERE.match(arg) for arg in args):
+        return []
+    rest = [arg for arg in args[1:] if not arg.startswith("-")]
+    if not rest:
+        return []
+    name = rest[0]
+    if PLACEHOLDER.search(name):
         return []
     package = cwd / "package.json"
     shown = package.relative_to(root).as_posix()

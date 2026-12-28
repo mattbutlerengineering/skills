@@ -6,10 +6,12 @@ problem string is asserted exactly.
 import contextlib
 import io
 import json
+import os
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools"))
@@ -449,7 +451,7 @@ class TestTasks(Tree):
 
     def test_a_task_defined_anywhere_in_the_repo_passes(self):
         self.file("CLAUDE.md", "`npm run test`, `npm run lint:fix -- --x`, `npm run dev`, `make check`, `make plan`,"
-                  " `make release-1.2`, `make -C infra plan V=1`, `cd web && npm run dev`, `make src/app.py`\n")
+                  " `make release-1`, `make -kj8 plan V=1`, `npm run -s dev`, `make app.py`\n")
         self.assertEqual(self.drift(), [])
 
     def test_what_cannot_be_told_is_not_judged(self):
@@ -457,6 +459,62 @@ class TestTasks(Tree):
                   " `make`, `make <target>`, `npm install`, `npm test`, `yarn run ng`, `make-believe`, run make gone.\n"
                   "\n```python\nmake gone\n```\n\n```sh\n# make gone\n```\n")
         self.assertEqual(self.drift(), [])
+
+    def test_a_task_that_may_run_somewhere_else_is_not_judged(self):
+        spans = ("cd ../api && make gone", "cd web && npm run gone", "make -C ../infra gone", "make -C $KDIR gone", "cd <dir>` then `make gone",
+                 "make -f Makefile.dev gone", "make --directory x gone", "pushd x; make gone", "cd build && cmake .. && make gone",
+                 "cmake -B build` and `make gone", "./configure && make gone", "npm run gone -w=web", "npm run --prefix x gone")
+        fences = ("cd /tmp/b\nmake gone", "git clone x /tmp/b\ncd <b>\nmake gone\nnpm run gone", "(cd ../api && make gone)")
+        steps = ["1. `cd ../api`\n2. `make gone`\n"]
+        for text in steps + [f"`{span}`\n" for span in spans] + [f"```sh\n{fence}\n```\n" for fence in fences]:
+            with self.subTest(text):
+                self.file("CLAUDE.md", text)
+                self.assertEqual(self.drift(), [])
+        self.file("CLAUDE.md", "```sh\nmake gone\ncd x\nmake gone\n```\n\n`cd x`\n\n`make gone`\n")
+        self.assertEqual([p.split()[1] for p in self.drift()], ["CLAUDE.md:2", "CLAUDE.md:9"])
+
+    def test_a_word_that_may_be_no_task_is_not_judged(self):
+        for span in ("make --jobs 4 check", "make -j 4 check", "make TARGET", "npm run SCRIPT", "npm run env", "npm run start", "make a/b",
+                     "make main.o", "npm run build:", "npm run gone, npm run old", 'pnpm run "/^gone:/"', "npm run --loglevel silent gone",
+                     "make hello", "npm run gone/x"):
+            with self.subTest(span):
+                self.file("hello.c", "")
+                self.file("CLAUDE.md", f"`{span}`\n")
+                self.assertEqual(self.drift(), [])
+
+    def test_makefile_syntax_is_read(self):
+        self.file("Makefile", "ifeq ($(A),b)\n  spaced:\n\techo\nendif\nfmt vet \\\ntidy:\n\techo\na\\:b:\n\techo\nc d&:\n\techo\n")
+        self.file("CLAUDE.md", "`make spaced fmt vet tidy a:b c d`\n\n`make gone`\n")
+        self.assertEqual(len(self.drift()), 1)
+        self.file("Makefile", ".DEFAULT:\n\techo $@\n")
+        self.assertEqual(self.drift(), [])
+
+    def test_a_definition_in_a_build_or_hidden_folder_counts(self):
+        self.file("build/Makefile", "image:\n\techo\n")
+        self.file(".storybook/package.json", json.dumps({"scripts": {"book": "x"}}))
+        self.file("Makefile.dev", "up:\n\techo\n")
+        self.file("CLAUDE.md", "In build/, `make image`; `npm run book`; `make up`.\n")
+        self.assertEqual(self.drift(), [])
+
+    def test_a_makefile_that_a_tool_writes_is_not_judged(self):
+        for name in ("CMakeLists.txt", "lib/Makefile.am", "configure.ac"):
+            with self.subTest(name):
+                self.file("CLAUDE.md", "`make gone`\n")
+                self.file(name, "")
+                self.assertEqual(self.drift(), [])
+                (self.root / name).unlink()
+        self.assertEqual(len(self.drift()), 1)
+
+    def test_a_folder_that_cannot_be_listed_ends_the_check(self):
+        self.file("CLAUDE.md", "`make gone`, `npm run gone`\n")
+        real = os.scandir
+
+        def scandir(path):
+            if Path(path).name == "infra":
+                raise PermissionError(13, "no")
+            return real(path)
+        with mock.patch("os.scandir", scandir):
+            self.assertEqual(self.drift(), [])
 
     def test_a_file_can_excuse_a_task(self):
         self.file("CLAUDE.md", "Never `npm run gone` or `make old`.\n<!-- drift-ignore: gone old -->\n")
@@ -477,8 +535,13 @@ class TestTasks(Tree):
     def test_an_included_file_of_rules_counts(self):
         self.file("Makefile", "include mk/*.mk\n")
         self.file("mk/a.mk", "deep:\n\techo\n")
-        self.file("CLAUDE.md", "`make deep`\n")
-        self.assertEqual(self.drift(), [])
+        self.file("CLAUDE.md", "`make deep gone`\n")
+        self.assertEqual(self.drift(), ["drift: CLAUDE.md:1 runs make target 'gone', which no Makefile defines"])
+
+    def test_a_package_with_no_scripts_is_read(self):
+        self.file("lib/package.json", '{"name": "lib"}')
+        self.file("CLAUDE.md", "`npm run gone`\n")
+        self.assertEqual(len(self.drift()), 1)
 
 
 if __name__ == "__main__":

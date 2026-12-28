@@ -22,9 +22,11 @@ false, never a matter of style:
 - **tasks** — a make target or an npm, pnpm or yarn `run` script, in a
   span or a shell fence, that no Makefile or package.json in the repo
   defines. One elsewhere in the repo counts, since prose may say where to
-  run it. Not judged: a repo with no such file, or with one that cannot
-  be read; a make call in a fence that names no language; and a yarn
-  script with no `:`, which may be an installed program.
+  run it. Not judged, since it may work: what follows a `cd` in the
+  paragraph, list or fence, a call with `-C`, `-f` or a long option, a target that
+  is a file, a yarn script with no `:` (perhaps an installed program), a
+  make call in a fence that names no language, and any task whose kind of
+  file the repo lacks, cannot be read, or is written by CMake or automake.
 - **table drift** — a markdown table whose first header cell says
   "skill" or "agent": a listed name not on disk, and, once such a table
   exists, an on-disk entry no table of that kind lists. Agents are
@@ -92,6 +94,15 @@ FS_ROOTS = frozenset(("tmp", "usr", "etc", "var", "dev", "opt", "home",
                       "bin", "private", "Users"))
 SKIP_DIRS = frozenset((".git", "node_modules", ".venv", "venv",
                        "__pycache__", "dist", "build"))
+# For tasks: the only folders whose Makefile or package.json is not the
+# repo's own; the files read, and those a tool writes Makefiles from; what
+# make builds with no rule; and what npm runs with no script.
+NOT_OURS = frozenset((".git", "node_modules", ".venv", "venv"))
+GENERATES_MAKEFILES = frozenset(("CMakeLists.txt", "Makefile.am", "Makefile.in", "configure", "configure.ac",
+                                 "Makefile.PL", "meson.build"))
+TASK_FILE = re.compile(r"package\.json|(?:GNU)?[Mm]akefile(?:\..+)?|.+\.mk|CMakeLists\.txt|configure(?:\.ac)?|meson\.build")
+BUILT_BY_MAKE = (".c", ".cc", ".cpp", ".C", ".f", ".F", ".p", ".sh", ".o", ".s", ".S")
+RUN_WITHOUT_SCRIPT = frozenset(("env", "start", "restart"))
 KEPT_HIDDEN = frozenset((".claude", ".github", ".claude-plugin",
                          ".antigravity-plugin", ".codex-plugin", ".agents"))
 # `@path`, its spaces escaped by a backslash; and what an import is not
@@ -140,14 +151,14 @@ def path_token(token):
     return None if named and "path/to/" in named else named
 
 
-def _walk(root):
+def _walk(root, skipped=SKIP_DIRS, hidden=KEPT_HIDDEN, onerror=None):
     """(folder, its folders' names, its files' names) through the repo,
     pruning vendored, build and hidden trees (.claude and .github excepted)
     and Claude Code worktrees, which are whole second checkouts."""
-    for current, dirs, files in os.walk(root):
+    for current, dirs, files in os.walk(root, onerror=onerror):
         here = Path(current)
-        dirs[:] = [d for d in dirs if d not in SKIP_DIRS
-                   and (not d.startswith(".") or d in KEPT_HIDDEN)
+        dirs[:] = [d for d in dirs if d not in skipped
+                   and (hidden is None or not d.startswith(".") or d in hidden)
                    and (here / d).relative_to(root).as_posix()
                    != ".claude/worktrees"]
         yield here, dirs, files
@@ -222,21 +233,19 @@ class Disk:
         """(names of the package scripts, patterns of the make targets) in
         the repo, None for a kind that cannot be told."""
         if self._tasks is None:
-            files = [here / name for here, _, names in _walk(self.root) for name in names]
-            packages = [cli.read_file(path, path.name, dict)[0]
-                        for path in files if path.name == "package.json"]
-            scripts = [package and package.get("scripts", {}) for package in packages]
-            known = bool(scripts) and all(isinstance(each, dict) for each in scripts)
-            rules = [rule for path in files if path.name in md_claims.MAKEFILES or path.suffix == ".mk"
-                     for rule in md_claims.make_rules(path)]
-            self._tasks = {name for each in scripts for name in each} if known else None, rules or None
+            unlisted = []
+            files = [here / name for here, _, names in _walk(self.root, NOT_OURS, None, unlisted.append)
+                     for name in names if TASK_FILE.fullmatch(name)]
+            self._tasks = (None, None) if unlisted else (_scripts(files), _make_targets(files))
         return self._tasks
 
     def defines(self, program, name):
         scripts, rules = self.tasks()
         if program != "make":
-            return scripts is None or name in scripts or program == "yarn" and ":" not in name
-        return rules is None or any(rule.fullmatch(name) for rule in rules) or os.path.exists(self.root / name)
+            return (scripts is None or name in scripts or name in RUN_WITHOUT_SCRIPT
+                    or program == "yarn" and ":" not in name)
+        return (rules is None or any(rule.fullmatch(name) for rule in rules)
+                or any(name + ext in self.names() for ext in ("", *BUILT_BY_MAKE)))
 
     def exists(self, token, base):
         if gitignored(self.ignore, token):
@@ -397,21 +406,55 @@ def _path_problems(disk, rel, number, line, in_fence, doc, ignored):
         disk, rel, number, line, doc, ignored))
 
 
+def _scripts(files):
+    """The scripts of every package.json in FILES, None when it cannot be told."""
+    packages = [cli.read_file(path, path.name, dict)[0] for path in files if path.name == "package.json"]
+    scripts = [package and package.get("scripts", {}) for package in packages]
+    if not scripts or not all(isinstance(each, dict) for each in scripts):
+        return None
+    return {name for each in scripts for name in each}
+
+
+def _make_targets(files):
+    """A pattern for each target of the makefiles in FILES, None when there is
+    no Makefile, one is written by a tool, or one includes a file not here."""
+    names = {path.name for path in files}
+    if names & GENERATES_MAKEFILES or not names & set(md_claims.MAKEFILES):
+        return None
+    rules = []
+    for path in files:
+        if path.name == "package.json":
+            continue
+        text = cli.read_file(path, path.name, str)[0]
+        if text is None:
+            return None
+        found, includes = md_claims.make_rules(text)
+        if any(not fnmatch.filter(names, Path(name).name) for name in includes):
+            return None
+        rules += found
+    return rules
+
+
 def _task_problems(disk, rel, text, prose, ignored):
     """Each make target and package script the file runs, in a span of PROSE
     ({line number: line}) or a shell fence, that nothing in the repo defines."""
-    lines, found = text.splitlines(), []
-    for number, line in prose.items():
-        found += [(number, *task) for span in SPAN.finditer(line) for task in md_claims.tasks(span.group(1))]
+    lines, blocks, start = text.splitlines(), {}, None
+    for number, line in prose.items():  # a paragraph or a list is a block
+        start = None if not line.strip() else start if number - 1 in prose and start else number
+        if start:
+            blocks.setdefault(start, []).extend((number, span) for span in SPAN.findall(line))
     for number, kind, command, fence in md_claims.claims_in(text, unlabelled="sh"):
         if kind == "command":
-            labelled = re.search(r"\w", lines[fence - 1])
-            found += [(number, program, name) for program, name in md_claims.tasks(command)
-                      if labelled or program != "make"]
-    return [f"{LABEL}: {rel}:{number} runs " + (f"make target {name!r}, which no Makefile defines" if program == "make"
-                                                else f"{program} script {name!r}, which no package.json defines")
-            for number, program, name in sorted(found, key=lambda each: each[0])
-            if name not in ignored and not disk.defines(program, name)]
+            blocks.setdefault(fence, []).append((number, command))
+    problems = []
+    for start, block in sorted(blocks.items()):
+        labelled = start in prose or re.search(r"\w", lines[start - 1])
+        for at, program, name in md_claims.tasks([command for _, command in block]):
+            if name not in ignored and (labelled or program != "make") and not disk.defines(program, name):
+                what = (f"make target {name!r}, which no Makefile defines" if program == "make"
+                        else f"{program} script {name!r}, which no package.json defines")
+                problems.append(f"{LABEL}: {rel}:{block[at][0]} runs {what}")
+    return problems
 
 
 def _slash_problems(disk, settings, rel, number, line, ignored):

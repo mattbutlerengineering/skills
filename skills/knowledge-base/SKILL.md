@@ -190,7 +190,8 @@ AGENTS.md, GEMINI.md, .claude/CLAUDE.md or .claude/rules/**:
   others; an import resolves beside the file that holds it.
 - **runs make target / npm script X, which no Makefile / package.json
   defines** — a command an agent will run and fail. Rank it with the
-  paths in commands; propose the target's new name, or removing it.
+  paths in commands; propose the target's new name, or removing it. A
+  command that prose places in another repo is one to excuse.
 - **references /X, which resolves to no skill or command** — an
   instruction a checked-in file gives that a cloud session or worktree
   agent cannot follow. Before proposing a fix, check whether X moved to
