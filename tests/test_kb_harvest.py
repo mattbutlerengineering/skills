@@ -353,6 +353,47 @@ class TestMine(Tree):
         self.assertEqual(result["recurring_errors"], [])
         self.assertEqual(result["arcs"], [])
 
+    def test_a_safety_check_denial_is_not_an_error(self):
+        denied = ("Permission for this command was denied by a built-in Claude"
+                  " Code safety check, not by the user.")
+        for sid in ("s1", "s2"):
+            self.save(Session(sid).bash("rm -rf $x", denied, error=True)
+                      .edit(f"{REPO}/a.py").bash("rm -rf $x", "ok"))
+        result, _ = self.harvest(days=7)
+        self.assertEqual((result["recurring_errors"], result["arcs"]), ([], []))
+
+    def test_a_check_is_found_past_its_set_up(self):
+        for command in ("D=$(mktemp -d) && make check", 'W="a b" make check', "S='x; y'; make check",
+                        "D=$(cd $(dirname x) && pwd)\nmake check", "N=$((1+2)) make check",
+                        "# first, a note; here\nset -e\ncd /work/acme.app\nmake check\nls",
+                        "cd a &&\\\n make \\\n check", "A= B=$C make check", 'A="$(echo "x y")" make check',
+                        "make check\nmake lint", "  make check  "):
+            with self.subTest(command):
+                self.assertEqual(kb_harvest.check_key(command), "make check")
+        for command in ("cd a", "D=$(mktemp -d)", "D=$(mktemp -d"):
+            with self.subTest(command):
+                self.assertTrue(kb_harvest.check_key(command))
+
+    def test_hostile_commands_are_read_quickly(self):
+        for text in ("A=$()", "A=", "$(", "A=$(", '"', "A='", "# ", "; ", "(", "A=(()"):
+            with self.subTest(text):
+                start = time.monotonic()
+                kb_harvest.check_key(text * 20000)
+                kb_harvest.check_key("A=" + text * 20000 + '"')
+                self.assertLess(time.monotonic() - start, 2)
+
+    def test_another_script_that_passes_is_not_the_check_that_failed(self):
+        for first, other in (("python3 - <<'E'\nimport a\nE", "python3 - <<'E'\nimport b\nE"),
+                             ('python3 -c "import a"', 'python3 -c "import a.b"'),
+                             ("cd x; node -e 'a()'", "cd x; node -e 'b()'"),
+                             ("for f in a; do lint $f; done", "for f in b; do ls $f; done"),
+                             ("if make a; then ls; fi", "if make a; then pwd; fi")):
+            for then, count in ((first, 1), (other, 0)):
+                with self.subTest(first=first, then=then):
+                    self.save(Session().bash(first, "Exit code 1\nboom", error=True)
+                              .edit(f"{REPO}/a.py").bash(then, "ok"))
+                    self.assertEqual(len(self.harvest()[0]["arcs"]), count)
+
     def test_malformed_lines_are_counted_not_fatal(self):
         path = self.save(Session().bash("ls", "a"))
         path.write_text(path.read_text(encoding="utf-8") + "{not json\n",

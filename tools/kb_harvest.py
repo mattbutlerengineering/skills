@@ -72,7 +72,8 @@ EXIT_LINE = re.compile(r"^Exit code (\d+)$")
 FAIL_LINE = re.compile(r"error|fail|traceback|problem\(s\)|not found|"
                        r"denied|refus|stale|drift|out of sync", re.I)
 NOT_ERRORS = ("The user doesn't want to proceed", "[Request interrupted",
-              "Permission for this action was denied")
+              "Permission for this action was denied",
+              "Permission for this command was denied")
 QUESTION_TOOL = "AskUserQuestion"
 # A human turn whose opening words push back on what the agent just did.
 CORRECTION = re.compile(
@@ -105,6 +106,15 @@ STOPWORDS = frozenset(("a", "an", "and", "the", "of", "to", "in", "on",
                        "for", "is", "by", "with", "no", "not", "only"))
 TOKEN_SPLIT = re.compile(r"[^A-Za-z0-9]+")
 SEGMENT = re.compile(r"&&|\|\||;|\|")
+# What may stand before a command: separators, a comment line, and
+# assignments, whose value may hold blanks in quotes or in $(...).
+SUBSTITUTION = r"\$\((?:[^()]|\([^()]*\))*\)|\$(?!\()"
+LEAD = re.compile(rf"""[\s;&|]+|\#[^\n]*|[A-Za-z_]\w*=
+    (?:"(?:{SUBSTITUTION}|[^"$])*"|'[^']*'|{SUBSTITUTION}|[^\s;&|"'$])*
+    (?=[\s;&|]|\Z)""", re.VERBOSE)
+# A command that carries its own code, which its first words do not show.
+CARRIES_CODE = re.compile(
+    r"(?:for|while|until|if|case)\b|[^\n]*?(?:<<|\s-[ce]\s+['\"])")
 ENV_ASSIGN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=\S*$")
 SHA = re.compile(r"\b[0-9a-f]{7,40}\b")
 DIGITS = re.compile(r"\d+")
@@ -186,13 +196,28 @@ def select(dirs, days, session, now):
 
 
 def _command_words(command):
-    """The words of command's first segment that is not a `cd`, without
-    env assignments; None when every segment is one."""
-    for segment in SEGMENT.split(command):
-        words = [w for w in segment.split() if not ENV_ASSIGN.match(w)]
+    """(words, code) of command's first segment that is not a `cd`: its
+    words without env assignments, and whether it carries its own code,
+    whose first lines the words then hold; (None, False) when every
+    segment is one."""
+    command = command.replace("\\\n", " ")
+    at = 0
+    while at < len(command):
+        lead = LEAD.match(command, at)
+        if lead:
+            at = lead.end()
+            continue
+        code = bool(CARRIES_CODE.match(command, at))
+        end = SEGMENT.search(command, at)
+        end = end.start() if end else len(command)
+        line = command.find("\n", at, end)
+        if line >= 0 and not code:
+            end = line
+        words = [w for w in command[at:end].split() if not ENV_ASSIGN.match(w)]
         if words and words[0] not in ("cd", "export", "set", "source"):
-            return words
-    return None
+            return words, code
+        at = end
+    return None, False
 
 
 def unworktree(text):
@@ -204,16 +229,24 @@ def check_key(command):
     """A command's identity across retries: its first segment that is
     not a `cd`, without env assignments, cut to three words, its
     worktree name normalized."""
-    words = _command_words(command)
+    words, _ = _command_words(command)
     if words is None:
         return unworktree(command.strip()[:EXCERPT])
     return unworktree(" ".join(words[:3]))
 
 
+def same_check(command):
+    """What two runs of one check share: check_key, or the whole command
+    when it carries its own code (`python3 - <<'E'`, `node -e`, a loop),
+    since any other script would open with the same words."""
+    _, code = _command_words(command)
+    return unworktree(command) if code else check_key(command)
+
+
 def example(command):
     """What a recurring error shows of its command: the whole first
     segment check_key picks, capped, so the failing argument shows."""
-    words = _command_words(command)
+    words, _ = _command_words(command)
     text = " ".join(words) if words else " ".join(command.split())
     return unworktree(text)[:EXCERPT]
 
@@ -253,7 +286,7 @@ def _relative(path, cwd):
 
 def events(records):
     """(kind, detail) per tool call in transcript order: ("bash", dict)
-    with check, command, failed, failure, at, session; ("edit", path);
+    with check, same, failed, failure, at, session; ("edit", path);
     ("error", dict) with tool, error, example, session."""
     uses = {}
     for record in records:
@@ -291,7 +324,8 @@ def _result(use, item, record):
                         "example": example(command) if command else name,
                         "session": session}
     if command:
-        yield "bash", {"check": check_key(command), "failed": failed,
+        yield "bash", {"check": check_key(command),
+                       "same": same_check(command), "failed": failed,
                        "failure": excerpt(text) if failed else "",
                        "at": record.get("timestamp", ""),
                        "session": session}
@@ -306,13 +340,13 @@ def arcs(stream):
                 if detail not in pending["fixed_by"]:
                     pending["fixed_by"].append(detail)
         elif kind == "bash" and detail["failed"]:
-            pending = open_.setdefault(detail["check"], {
+            pending = open_.setdefault(detail["same"], {
                 "check": detail["check"], "failure": detail["failure"],
                 "fixed_by": [], "attempts": 0,
                 "session": detail["session"], "failed_at": detail["at"]})
             pending["attempts"] += 1
-        elif kind == "bash" and detail["check"] in open_:
-            pending = open_.pop(detail["check"])
+        elif kind == "bash" and detail["same"] in open_:
+            pending = open_.pop(detail["same"])
             if pending["fixed_by"]:
                 found.append({**pending, "fixed_by": sorted(
                     pending["fixed_by"]), "passed_at": detail["at"]})
