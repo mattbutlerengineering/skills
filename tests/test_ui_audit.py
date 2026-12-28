@@ -3,11 +3,11 @@ import json
 import os
 import sys
 import tempfile
-import time
 import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import linear_time  # noqa: E402
 import cli_contract  # noqa: E402
 import locked  # noqa: E402
 import ui_audit  # noqa: E402
@@ -303,9 +303,8 @@ class TestUiAudit(unittest.TestCase):
         for text in ("/*", "//", ",", ", ", '"', '\\"', '{"a": "', "/* */", ",\n"):
             with self.subTest(text), tempfile.TemporaryDirectory() as tmp:
                 write(Path(tmp) / "locales/en.json", text * 50000)
-                start = time.monotonic()
-                self.assertEqual(self.audit("writing", tmp)[:2], (1, ["locales/en.json cannot be parsed as JSON"]))
-                self.assertLess(time.monotonic() - start, 5)
+                with linear_time.quick(5):
+                    self.assertEqual(self.audit("writing", tmp)[:2], (1, ["locales/en.json cannot be parsed as JSON"]))
 
     def test_a_byte_order_mark_hides_no_entry(self):
         for name, text in (("locales/a.json", '{"k": "V"}'),
@@ -402,9 +401,8 @@ class TestUiAudit(unittest.TestCase):
             for name in ("de/aa" + "_a" * 60 + "!.po", "aa" + "_a" * 60 + "!/x.po", "aa" + "-AA" * 60 + "!/LC_MESSAGES/x.po"):
                 (Path(tmp) / name).parent.mkdir(parents=True, exist_ok=True)
                 (Path(tmp) / name).write_text('msgid "a"\nmsgstr "b"\n' * 2000, encoding="utf-8")
-            start = time.monotonic()
-            ui_audit.scan_writing(tmp, [])
-            self.assertLess(time.monotonic() - start, 5)
+            with linear_time.quick(5):
+                ui_audit.scan_writing(tmp, [])
 
     def test_an_untranslated_po_plural_reads_its_source(self):
         self.assertEqual(self.catalogue("a.po", (
@@ -537,9 +535,8 @@ class TestUiAudit(unittest.TestCase):
                      "url(" * 20000, "&&{" * 20000 + "}" * 20000, "a:hover," * 20000 + "{}", "a:hover" + "[disabled=" * 20000 + "{}", "<style " * 20000, "<style <%" * 20000, "<style `" * 20001, "<script " * 20000, "<script>" * 20000, "<style>" * 20000,
                      "<style =>" * 20000, "<style {" + "{}" * 20000, "<style " + "{" * 20000, "<style" + " {% %}" * 20000, "<style>{'" * 20000, "<style>{" + "`${" * 20000, "<style>{" + "`${`" * 20000, "<style>{" + "`" * 20001, "<style a=" * 20000):
             for name in ("a.scss", "a.html"):
-                start = time.monotonic()
-                self.css(text, name)
-                self.assertLess(time.monotonic() - start, 5, text[:20])
+                with self.subTest(text=text[:20], name=name), linear_time.quick(5):
+                    self.css(text, name)
 
     def test_a_selector_is_shown_as_written_on_one_line(self):
         found = self.scan(ui_audit.scan_polish, "a.scss", ".a-#{$n} b,\n  i:hover{x:y}")

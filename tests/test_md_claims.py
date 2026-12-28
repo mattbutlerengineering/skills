@@ -13,14 +13,15 @@ import io
 import json
 import sys
 import tempfile
-import time
 import unittest
 from pathlib import Path
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools"))
+sys.path.insert(0, str(ROOT / "tests"))
 
+import linear_time  # noqa: E402
 import md_claims  # noqa: E402
 
 FENCE = "```"
@@ -265,9 +266,8 @@ class CommandClaims(Tree):
     def test_a_long_word_before_the_arguments_is_read_quickly(self):
         write(self.root / "run.sh", "--foo\n" + ("x" * 900 + '; echo "$@"\n') * 200)
         self.readme(shell("bash run.sh --slow"))
-        started = time.monotonic()
-        self.assertEqual(len(self.check()), 1)
-        self.assertLess(time.monotonic() - started, 5)
+        with linear_time.quick(5):
+            self.assertEqual(len(self.check()), 1)
 
     def test_a_message_helper_does_not_pass_arguments_on(self):
         for helper in ('die() { echo "$*" >&2; exit 1; }',
@@ -342,9 +342,8 @@ class CommandClaims(Tree):
     def test_many_variables_in_a_target_are_quick(self):
         write(self.root / "Makefile", "".join(f"$(V{n})" for n in range(16)) + "x:\n")
         self.readme(shell("make " + "a" * 24))
-        started = time.perf_counter()
-        self.assertEqual(len(self.check()), 1)
-        self.assertLess(time.perf_counter() - started, 5)
+        with linear_time.quick(5):
+            self.assertEqual(len(self.check()), 1)
 
     def test_a_root_with_odd_characters_is_still_checked(self):
         for name in ("My Project", "repo[1]", "proj~1"):

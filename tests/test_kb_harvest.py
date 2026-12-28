@@ -23,6 +23,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools"))
 sys.path.insert(0, str(ROOT / "tests"))
 
+import linear_time  # noqa: E402
 import git_repo  # noqa: E402
 import kb  # noqa: E402
 import kb_harvest  # noqa: E402
@@ -378,10 +379,9 @@ class TestMine(Tree):
     def test_hostile_commands_are_read_quickly(self):
         for text in ("A=$()", "A=", "$(", "A=$(", '"', "A='", "# ", "; ", "(", "A=(()", "cd;", "cd ;", "sh -c ", "sh -", "pwd\n"):
             with self.subTest(text):
-                start = time.monotonic()
-                kb_harvest.check_key(text * 20000)
-                kb_harvest.check_key("A=" + text * 20000 + '"')
-                self.assertLess(time.monotonic() - start, 2)
+                with linear_time.quick(2):
+                    kb_harvest.check_key(text * 20000)
+                    kb_harvest.check_key("A=" + text * 20000 + '"')
 
     def test_another_script_that_passes_is_not_the_check_that_failed(self):
         for first, other in (("python3 - <<'E'\nimport a\nE", "python3 - <<'E'\nimport b\nE"),

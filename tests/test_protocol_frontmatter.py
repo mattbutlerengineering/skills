@@ -16,7 +16,6 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import time
 import unittest
 from pathlib import Path
 
@@ -25,6 +24,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 
 sys.path.insert(0, str(ROOT / "tests"))
 
+import linear_time  # noqa: E402
 from frontmatter_shapes import SHAPES  # noqa: E402
 from protocol import (SKILL_DESCRIPTION_LIMIT, frontmatter_end,  # noqa: E402
                       parse_frontmatter, read_frontmatter,
@@ -467,9 +467,8 @@ class TrailingCommentTest(unittest.TestCase):
 
     def test_a_long_run_of_spaces_is_read_at_once(self):
         value = "a" + " " * 200_000 + "b"
-        started = time.monotonic()
-        parse_frontmatter(f"---\nkey: {value}\n---\n")
-        self.assertLess(time.monotonic() - started, 5)
+        with linear_time.quick(5):
+            parse_frontmatter(f"---\nkey: {value}\n---\n")
 
     def test_a_comment_in_a_block_is_text_and_in_a_map_is_not(self):
         self.assertEqual(

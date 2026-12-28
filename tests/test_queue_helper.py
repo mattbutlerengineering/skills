@@ -5,12 +5,12 @@ import os
 import subprocess
 import sys
 import tempfile
-import time
 import unicodedata
 import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import linear_time  # noqa: E402
 import cli_contract  # noqa: E402
 import queue_helper as qh  # noqa: E402
 
@@ -101,9 +101,8 @@ class TestQueueHelper(unittest.TestCase):
         for name, text in (("spaces", "## a" + " " * 200000 + "b"), ("name", "## " + "a-" * 100000),
                            ("hashes", "## " + "# " * 100000 + "x"), ("comments", "## verdict\n" + "<!--" * 50000), ("closed", "## verdict\n" + "<!---->" * 30000)):
             with self.subTest(name):
-                start = time.monotonic()
-                self.profile_problems(f"---\nmerge: off\n---\n{text}\n")
-                self.assertLess(time.monotonic() - start, 2)
+                with linear_time.quick(2):
+                    self.profile_problems(f"---\nmerge: off\n---\n{text}\n")
 
     def test_check_profile_counts_only_a_hook_that_is_there(self):
         for name, body in (("comment", "<!--\n## verdict\nx\n-->\n"),
@@ -297,11 +296,10 @@ class TestQueueHelper(unittest.TestCase):
                     self.assertEqual(qh.parse_verdict(comment)["issues"], issues)
 
     def test_parse_verdict_is_quick_on_blank_lines(self):
-        start = time.monotonic()
-        qh.parse_verdict("\n" * 50_000)
-        for line in ("- specialist-verdict: block", "**Issues", "## Issues (", "reviewer-verdict:"):
-            qh.parse_verdict(line + " " * 50_000 + "x")
-        self.assertLess(time.monotonic() - start, 5)
+        with linear_time.quick(5):
+            qh.parse_verdict("\n" * 50_000)
+            for line in ("- specialist-verdict: block", "**Issues", "## Issues (", "reviewer-verdict:"):
+                qh.parse_verdict(line + " " * 50_000 + "x")
 
     def test_classify_ci_never_reruns_a_failing_test_that_timed_out(self):
         for text in ("panic: test timed out after 10m0s\nFAIL\tgithub.com/x/y\t600s",
@@ -575,9 +573,8 @@ class TestQueueHelper(unittest.TestCase):
         for pattern, path in (("*a*a*a*a*a*b", "a" * 4000), ("**/a*/**/a**/a*/**/a*/b", "a/" * 2000),
                               ("**/**/**/**/x", "a/" * 2000), ("{a,aa}" * 12, "a" * 4000)):
             with self.subTest(pattern):
-                start = time.monotonic()
-                self.assertEqual(self.held([path], f"'{pattern}'")[1], 0)
-                self.assertLess(time.monotonic() - start, 1)
+                with linear_time.quick(2):
+                    self.assertEqual(self.held([path], f"'{pattern}'")[1], 0)
 
     def test_held_files_never_swaps_unread_gate_paths_for_the_defaults(self):
         said = ["queue-helper: the profile writes `gate_paths` where it cannot be read, or empty: run check-profile"]

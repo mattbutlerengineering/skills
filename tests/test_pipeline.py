@@ -5,11 +5,11 @@ import re
 import subprocess
 import sys
 import tempfile
-import time
 import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import linear_time  # noqa: E402
 import cli_contract  # noqa: E402
 import git_repo  # noqa: E402
 import knowledge_plane  # noqa: E402
@@ -219,9 +219,8 @@ class TestHtmlComments(unittest.TestCase):
                 self.assertEqual(pipeline._uncomment(text), kept)
 
     def test_many_unclosed_comments_are_read_at_once(self):
-        started = time.monotonic()
-        pipeline._uncomment("<!-- a\n" * 40_000)
-        self.assertLess(time.monotonic() - started, 5)
+        with linear_time.quick(5):
+            pipeline._uncomment("<!-- a\n" * 40_000)
 
 
 class TestNextItemBlockers(unittest.TestCase):
@@ -479,11 +478,10 @@ class TestAssumptions(unittest.TestCase):
                 self.assertEqual(protocol.frontmatter_list(f"---\n{written}---\n", "assumptions"), [])
 
     def test_a_long_open_quote_is_read_at_once(self):
-        started = time.monotonic()
-        for value in ('\n  - "a\n' + "    b\n" * 50_000, ' "' + "\\" * 50_001 + "\n"):
-            text = f"---\nassumptions:{value}---\n"
-            self.assertEqual(len(protocol.frontmatter_list(text, "assumptions")), 1)
-        self.assertLess(time.monotonic() - started, 5)
+        with linear_time.quick(5):
+            for value in ('\n  - "a\n' + "    b\n" * 50_000, ' "' + "\\" * 50_001 + "\n"):
+                text = f"---\nassumptions:{value}---\n"
+                self.assertEqual(len(protocol.frontmatter_list(text, "assumptions")), 1)
 
     def test_the_command_lists_each_one(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -526,10 +524,9 @@ class TestStopAfter(unittest.TestCase):
 
     def test_an_unfilled_line_and_a_long_line(self):
         self.assertEqual(len(self.problems("stop-after: <stage>\n")), 1)
-        started = time.monotonic()
-        for text in ("; stop-after:" * 20_000, "(" + "*" * 200_000, "," + " " * 200_000, ": " * 100_000):
-            self.problems(text)
-        self.assertLess(time.monotonic() - started, 10)
+        with linear_time.quick(10):
+            for text in ("; stop-after:" * 20_000, "(" + "*" * 200_000, "," + " " * 200_000, ": " * 100_000):
+                self.problems(text)
 
     def test_frontmatter_is_read_the_same_way(self):
         self.assertEqual(self.problems("---\nstop-after: Verify\n---\n"), [])

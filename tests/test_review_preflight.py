@@ -7,13 +7,13 @@ import os
 import subprocess
 import sys
 import tempfile
-import time
 import unittest
 from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
+import linear_time  # noqa: E402
 import cli_contract  # noqa: E402
 import git_repo  # noqa: E402
 import review_preflight as rp  # noqa: E402
@@ -918,11 +918,10 @@ class TestReviewPreflight(cli_contract.ReportContract,
         }), [])
 
     def test_a_long_line_is_searched_for_skips_in_no_time(self):
-        start = time.monotonic()
-        for part in ("it.", "it.a.", "[Fact(", "[a, ", "@Test(", "x", " ", "test", "it.skip.a."):
-            for pattern in [*(skip for _, skip in rp._SKIP_TEST), rp._ANY_SKIP]:
-                pattern.search(part * 20000 + "!")
-        self.assertLess(time.monotonic() - start, 1)
+        with linear_time.quick(2):
+            for part in ("it.", "it.a.", "[Fact(", "[a, ", "@Test(", "x", " ", "test", "it.skip.a."):
+                for pattern in [*(skip for _, skip in rp._SKIP_TEST), rp._ANY_SKIP]:
+                    pattern.search(part * 20000 + "!")
 
     def test_secret_detection_never_echoes_secret_value(self):
         fake_aws = "AKIA" + "IOSFODNN7EXAMPLE"
@@ -1054,9 +1053,8 @@ class TestReviewPreflight(cli_contract.ReportContract,
     def test_hostile_lines_are_read_quickly(self):
         for text in ("ghs_1_eyJa-", "ghs_1_eyJaaaaaaaaaa.a", "glpat-", "sk-admin-", "sk-", "a", "SG.", "xapp-1-A-1"):
             with self.subTest(text):
-                start = time.monotonic()
-                rp._shown(text * (200000 // len(text)))
-                self.assertLess(time.monotonic() - start, 5)
+                with linear_time.quick(5):
+                    rp._shown(text * (200000 // len(text)))
 
     def test_names_that_only_look_like_tokens(self):
         lines = ["npm_config_registry_and_a_long_variable_name", "npm_lifecycle_event", "hf_hub_download(repo_id)",

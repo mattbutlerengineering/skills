@@ -15,7 +15,6 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -24,6 +23,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import linear_time  # noqa: E402
 from fake_gh import FakeGh  # noqa: E402
 import git_repo  # noqa: E402
 import locked  # noqa: E402
@@ -1232,10 +1232,9 @@ class TestTopicView(Repo):
     def test_a_hostile_key_is_quick(self):
         self.change("x", "docs/fixes/bug/review.md")
         write(self.root / "docs" / "fixes" / "bug" / "review.md", "_" * 2000 + "\n" + "a " * 100_000)
-        started = time.perf_counter()
-        for key in ("_-_-_-_-_-x", " ".join(["a"] * 200), " ".join(f"a{n}" for n in range(200))):
-            self.trace(key)
-        self.assertLess(time.perf_counter() - started, 10)
+        with linear_time.quick(10):
+            for key in ("_-_-_-_-_-x", " ".join(["a"] * 200), " ".join(f"a{n}" for n in range(200))):
+                self.trace(key)
 
     def test_a_long_list_is_cut_and_says_so(self):
         for n in range(10, 25):
