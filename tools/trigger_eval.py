@@ -32,16 +32,21 @@ POSIX-only (cli.harness_run selects on pipes). Requires the `claude`
 CLI (or the `omp` CLI with --harness omp).
 """
 import argparse
+import contextlib
 import datetime
 import json
 import math
+import os
 import re
 import shutil
+import signal
+import subprocess
 import sys
 import tempfile
+import threading
 import uuid
 from collections import Counter, namedtuple
-from concurrent.futures import ProcessPoolExecutor, as_completed
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
 import cli
@@ -406,7 +411,7 @@ HARNESSES = {
 
 
 def run_single_query(query, descriptions, timeout, model, isolate,
-                     harness="claude"):
+                     harness="claude", spawn=None):
     """Run one query in a fresh isolated project; return fired slug or None.
 
     cli.harness_run owns the child's whole lifecycle (own process group,
@@ -418,7 +423,8 @@ def run_single_query(query, descriptions, timeout, model, isolate,
     project_dir, cmd = adapter.invocation(query, descriptions, run_id,
                                           model, isolate)
     try:
-        with cli.harness_run(cmd, cwd=project_dir, timeout=timeout) as events:
+        with cli.harness_run(cmd, cwd=project_dir, timeout=timeout,
+                             spawn=spawn) as events:
             return adapter.detect(events, name_to_slug)
     finally:
         shutil.rmtree(project_dir, ignore_errors=True)
@@ -554,13 +560,71 @@ def metrics_report(output, kind=None):
     return lines
 
 
+class _Stopped(BaseException):
+    """The signal in args[0], raised so that every `finally` still runs."""
+
+
+class _Runs:
+    """The harness children under way, each started through spawn."""
+
+    def __init__(self):
+        self._lock, self._children, self._stopped = threading.Lock(), [], False
+
+    def spawn(self, *args, **kwargs):
+        with self._lock:  # so that stop() misses no child
+            if self._stopped:
+                raise RuntimeError("the eval was stopped")
+            self._children = [c for c in self._children if c.returncode is None]
+            self._children.append(subprocess.Popen(*args, **kwargs))
+            return self._children[-1]
+
+    def stop(self):
+        """Start no other child and kill the ones there are; the thread that
+        reads from one then finds its output at an end and cleans up."""
+        with self._lock:
+            self._stopped = True
+            for child in self._children:
+                if child.returncode is None:
+                    with contextlib.suppress(OSError):
+                        os.killpg(child.pid, signal.SIGKILL)
+
+
+@contextlib.contextmanager
+def _pool(workers):
+    """A thread pool and its _Runs. Leaving the block by an exception, a
+    signal or Ctrl-C included, starts no further run and stops those under
+    way: each costs money."""
+    # One that is ignored stays so: nohup, or a job in the background.
+    signums = [signum for signum in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
+               if signal.getsignal(signum) != signal.SIG_IGN]
+
+    def stop(signum, frame):
+        for each in signums:
+            signal.signal(each, lambda signum, frame: None)
+        raise _Stopped(signum)
+
+    runs = _Runs()
+    previous = {signum: signal.signal(signum, stop) for signum in signums}
+    try:
+        with ThreadPoolExecutor(max_workers=workers) as executor:
+            try:
+                yield executor, runs
+            except BaseException:
+                executor.shutdown(wait=False, cancel_futures=True)
+                runs.stop()
+                raise
+    finally:
+        for signum, handler in previous.items():
+            signal.signal(signum, handler)
+
+
 def run_eval(cases, descriptions, workers, runs_per_query, timeout,
              threshold, model, isolate, harness="claude"):
     """Fan out cases x runs_per_query; return per-case results + summary."""
-    with ProcessPoolExecutor(max_workers=workers) as executor:
+    with _pool(workers) as (executor, runs):
         future_to_case = {
             executor.submit(run_single_query, case["query"], descriptions,
-                            timeout, model, isolate, harness): case["id"]
+                            timeout, model, isolate, harness, runs.spawn): case["id"]
             for case in cases
             for _ in range(runs_per_query)
         }
@@ -950,5 +1014,16 @@ def main(argv=None):
     return 0 if output["summary"]["failed"] == 0 else 1
 
 
+def stoppable_main():
+    """main, with one line in place of a traceback when it is stopped."""
+    try:
+        return main()
+    except _Stopped as err:
+        signum = signal.Signals(err.args[0])
+        print(f"\nstopped by {signum.name}: no further run is started and"
+              " nothing is recorded", file=sys.stderr)
+        return 128 + signum
+
+
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(stoppable_main())
