@@ -35,9 +35,32 @@ _TAG_LIMIT = 5000
 _TAG_OPEN = re.compile(r"<(div|span|button|img|input|meta)(?=[\s/>])", re.IGNORECASE)
 _POS_TABINDEX = re.compile(r"\btab[Ii]ndex\s*=\s*(?:\{\s*[1-9]\d*\s*\}|[\"'][1-9]\d*[\"'])")
 _ASSERTIVE = re.compile(r"""aria-live\s*=\s*["']assertive["']|role\s*=\s*["']alert["']""", re.IGNORECASE)
-_CSS_BLOCK = re.compile(r"([^{}]+)\{([^{}]+)\}")
-_FIXED_H_OVERFLOW = re.compile(r"\bheight\s*:\s*\d+(?:px|rem|em)\b", re.IGNORECASE)
-_OVERFLOW_HIDDEN = re.compile(r"\boverflow(?:-[xy])?\s*:\s*hidden\b", re.IGNORECASE)
+# Not `line-height` or `min-height`, which let a box grow, nor `overflow-x`.
+_FIXED_H_OVERFLOW = re.compile(r"(?<![\w-])(?:max-)?height\s*:\s*(\d+(?:\.\d+)?|\.\d+)(px|rem|em)\b", re.IGNORECASE)
+_OVERFLOW_HIDDEN = re.compile(r"(?<![\w-])overflow(?:-y)?\s*:\s*hidden\b", re.IGNORECASE)
+_MOVES = re.compile(r"@keyframes\b|\btransition\s*:(?!\s*(?:none|0m?s?)(?:\s+0m?s)?\s*(?:[;}!]|$))", re.IGNORECASE)
+# A whole <style> tag. A `>` in a quoted value, an arrow function or a
+# template tag does not end it.
+_STRING = r'''"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|`(?:[^`\\]|\\.)*`'''
+_BRACED = r"\{[^{}\"'`]*\}"
+for _ in range(4):  # braces in braces
+    _BRACED = r"\{(?:[^{}\"'`]|" + _STRING + "|" + _BRACED + r")*\}"
+_STYLE_TAG = re.compile(
+    rf"<style(?![\w-])(?:<%[^%]*%>|<\?[^?]*\?>|\{{%[^%]*%\}}|(?!\{{%){_BRACED}|{_STRING}|=>|[^<>{{}}\"'`])*>", re.IGNORECASE | re.DOTALL)
+_STYLE_OPEN = re.compile(r"<style(?![\w-])", re.IGNORECASE)
+_STYLE_CLOSED = re.compile(r"(?<!/)(?:=[^\s\"'{}<>=]*)?/>\Z")
+# A page's script or prose may name a <style>, so the next one ends it too.
+_STYLE_END = re.compile(r"</style\s*>|</script\s*>|<style(?![\w-])|\Z", re.IGNORECASE)
+_JS_ESCAPE = re.compile(r"\\(.)")
+# A template literal may hold others in its `${...}`. A string that is compared
+# with, a key and a comment are no text of the page's.
+_TEMPLATE = (r"`(?:[^`\\$]|\\.|\$(?!\{)|\$" + _BRACED + ")*`")
+_JS_STRING = re.compile(
+    rf"""[=!]=\s*(?:{_STRING})|["']__html["']|({_TEMPLATE}|{_STRING})|/\*.*?\*/|(?<![:\w])//[^\n]*""", re.DOTALL)
+_CSS_ASIDE = re.compile(
+    r"""("(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|\burl\([^()"'\n]*\))|/\*.*?(?:\*/|\Z)|(?:(?<=[\s;{}])|\A)//[^\n]*""", re.DOTALL)
+_NOT = re.compile(r"(?<!\\):not\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)", re.IGNORECASE)
+_PLAIN_PSEUDO = re.compile(r"(?<!\\)::?[\w-]+(?![\w(-])")
 
 _PATTERN_PROBES = {
     "destructive": (
@@ -161,6 +184,103 @@ def _copy(value):
     return shown if shown == value or re.search(r"\w", shown) else ""
 
 
+def _clips_text(body):
+    """A set height with the overflow hidden, unless it is next to nothing:
+    that hides text from the eye alone, for a screen reader."""
+    return _OVERFLOW_HIDDEN.search(body) and any(
+        float(size) > (1 if unit.lower() == "px" else 0.1) for size, unit in _FIXED_H_OVERFLOW.findall(body))
+
+
+def _strings(text, start, end):
+    """The spans of what stands in the JS strings of TEXT[start:end]."""
+    return [(m.start(1) + 1, m.end(1) - 1) for m in _JS_STRING.finditer(text, start, end) if m[1]]
+
+
+def _css_of(text):
+    """The CSS of a page: TEXT with all but its <style> elements blanked. In
+    JSX the CSS is a string, inside the element or set by an attribute."""
+    kept, done, at = [], 0, 0
+    while opened := _STYLE_OPEN.search(text, at):
+        start = opened.start()
+        tag = _STYLE_TAG.match(text, start)
+        # A stray quote or `<` can stand in a tag: then its first `>` ends it.
+        at = tag.end() if tag else text.find(">", start) + 1
+        if not at:
+            break
+        given = re.compile(r"\b(?:dangerouslySetInnerHTML\s*[=:]|children\s*=|set:html\s*=)").search(text, start, at)
+        spans = _strings(text, given.end(), at) if given else []
+        closed = _STYLE_CLOSED.search(text[max(start, at - 200):at])
+        if not closed or closed[0] != "/>":
+            inside, at = at, _STYLE_END.search(text, at).start()
+            is_js = re.compile(r"(?:\s|\{\s*\})*\{(?!\s*\}|[%{#])").match(text, inside, at)
+            spans += is_js and _strings(text, inside, at) or [(inside, at)]
+        for number, (first, last) in enumerate(spans):
+            # A `;` in place of the tag parts one element from the last.
+            cut = done if number else max(start, done)
+            kept += [re.sub(r"[^\n]", " ", text[done:cut]), "" if number else ";",
+                     re.sub(r"[^\n]", " ", text[cut + (not number):first]),
+                     text[first:last] if text[first - 1] not in "\"'" else _JS_ESCAPE.sub(
+                         lambda m: "  " if m[1] in "nrt" else " " + m[1], text[first:last])]
+            done = last
+    return "".join(kept)
+
+
+def _selectors(text):
+    """The parts of a selector list, split at each comma outside brackets."""
+    parts, depth = [""], 0
+    for piece in re.split(r"([(),])", text):
+        depth += (piece == "(") - (piece == ")")
+        if piece == "," and depth <= 0:
+            parts.append("")
+        else:
+            parts[-1] += piece
+    return parts
+
+
+def _css_rules(css):
+    """[(offset, selector, full, body)] for each rule. FULL is the selector
+    with the one around it, as Sass and nested CSS have it, and BODY its own
+    declarations without those of the rules inside it."""
+    shown = _CSS_ASIDE.sub(lambda m: m[1] or re.sub(r"[^\n]", " ", m[0]), css)
+    # Braces that open no rule: in a string, an address, an interpolation.
+    hide = str.maketrans("{};", "\1\2\3")
+    css = _CSS_ASIDE.sub(lambda m: m[0].translate(hide), shown)
+    css = re.sub(r"[#@$]\{[^{}]*\}", lambda m: m[0].translate(hide), css)
+    rules, stack, at = [], [], 0
+    for m in re.finditer(r"[{};]", css):
+        piece, start, at = css[at:m.start()], at, m.end()
+        if m[0] == "{":
+            # A `<style jsx>` holds its CSS in a template string.
+            selector = piece.strip("` \t\r\n\f")
+            # The end of a long selector tells two apart, and nesting stays cheap.
+            around = stack[-1][2][-500:] if stack else ""
+            parent = f"({around})" if "," in around else around
+            own = re.sub(r"^@(?:at-root|nest)\s+", "", selector)
+            if own.startswith("@") and not own.startswith("@\1"):
+                full = around
+            elif "&" in own:
+                full = own.replace("&", parent, 20)
+            else:
+                full = own if own != selector else f"{parent} {own}".strip()
+            stack.append((start + len(piece) - len(piece.lstrip("` \t\r\n\f")), selector, full, []))
+        elif stack:
+            stack[-1][3].append(piece)
+            if m[0] == "}":
+                offset, selector, full, body = stack.pop()
+                selector = " ".join(shown[offset:offset + len(selector)].split())
+                rules.append((offset, selector, full, ";".join(body)))
+    return sorted(rules)
+
+
+def _states(selector, state):
+    """The parts of a selector list that name a :STATE, each with a mark in
+    its place. `:not(...)` and the plain pseudo-classes and -elements are left
+    out; `:global(.b)` and its kind stay, as they say which element it is."""
+    marked = (_PLAIN_PSEUDO.sub("", re.sub(rf"(?<!\\):{state}[\w-]*", "§", _NOT.sub("", part), flags=re.I))
+              for part in _selectors(selector))
+    return {re.sub("§+", "§", " ".join(part.split())) for part in marked if "§" in part}
+
+
 def _labels(text):
     """Yield (offset, name, label) for each button, link and heading whose
     whole label is literal text, inline markup and script around it aside."""
@@ -246,7 +366,7 @@ def scan_polish(root, paths):
                                          "detail": "click handler on div/span without role, tabindex, or key handler"})
                 elif name == "meta":
                     if (re.search(r"name=[\"']viewport[\"']", tag, re.I) and re.search(
-                            r"maximum-scale\s*=\s*1(?:\.0)?\b|user-scalable\s*=\s*no\b", tag, re.I)):
+                            r"maximum-scale\s*=\s*1(?:\.0)?\b|user-scalable\s*=\s*(?:no|0)\b", tag, re.I)):
                         findings.append({"file": rel, "line": line,
                                          "rule": "viewport-zoom-locked", "wcag": "1.4.4",
                                          "detail": "viewport disables pinch zoom"})
@@ -268,17 +388,19 @@ def scan_polish(root, paths):
                                          "rule": "placeholder-only-input", "wcag": "3.3.2",
                                          "detail": "<input> uses placeholder without label/id/aria-label"})
         if is_css or "<style" in text.lower():
-            for m in _CSS_BLOCK.finditer(text):
-                sel, body = m.group(1).strip(), m.group(2)
-                if ":hover" in sel and ":focus" not in sel:
-                    findings.append({"file": rel, "line": _line_of(text, m.start()),
+            rules = _css_rules(text if is_css else _css_of(text))
+            focused = {part for _, _, full, _ in rules for part in _states(full, "focus")}
+            for offset, sel, full, body in rules:
+                if (re.search(":hover", sel, re.I) and ":focus" not in sel
+                        and not re.match(r"@(?!at-root|nest\b|\{)", sel) and _states(full, "hover") - focused):
+                    findings.append({"file": rel, "line": _line_of(text, offset),
                                      "rule": "hover-without-focus", "wcag": "1.4.13",
                                      "detail": f"selector '{sel[:50]}' styles :hover without :focus"})
-                if _FIXED_H_OVERFLOW.search(body) and _OVERFLOW_HIDDEN.search(body):
-                    findings.append({"file": rel, "line": _line_of(text, m.start()),
+                if _clips_text(body):
+                    findings.append({"file": rel, "line": _line_of(text, offset),
                                      "rule": "fixed-height-clipped", "wcag": "1.4.4",
                                      "detail": f"selector '{sel[:50]}' pairs fixed height with overflow:hidden"})
-            if (re.search(r"@keyframes\b|\btransition\s*:", text)
+            if (_MOVES.search(text)
                     and "prefers-reduced-motion" not in text):
                 findings.append({"file": rel, "line": 1,
                                  "rule": "missing-reduced-motion", "wcag": "2.3.3",

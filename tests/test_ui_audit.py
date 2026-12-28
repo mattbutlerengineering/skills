@@ -2,6 +2,7 @@
 import json
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -256,6 +257,126 @@ class TestUiAudit(unittest.TestCase):
         _, findings = self.scan(ui_audit.scan_writing, "a.html",
                                 "<!-- a\nb -->\n<button>Submit</button>")
         self.assertEqual([f["line"] for f in findings], [3])
+
+    def css(self, text, name="a.css"):
+        """[(line, rule)] that polish finds in one file."""
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / name).write_text(text, encoding="utf-8")
+            return [(f["line"], f["rule"]) for f in ui_audit.scan_polish(tmp, [])]
+
+    def test_a_hover_style_is_matched_with_the_focus_style_of_the_same_file(self):
+        hover = "hover-without-focus"
+        for text in (".b:hover{color:red}\n.b:focus-visible{color:red}", ".b:focus{color:red}.b:hover{color:red}",
+                     ".b:hover:not(:disabled){color:red}.b:focus-visible{color:red}", "a:hover, a:focus{color:red}",
+                     ".c:hover .t{color:red}\n.c:focus-within  .t{color:red}", "a:hover,b:hover{x:y}b:focus,a:focus{x:y}",
+                     "@media (hover:hover){a:hover{x:y}}a:focus{x:y}", ".c{&:hover{x:y}&:focus-within{x:y}}",
+                     ".c{.t{&:hover{x:y}}}.c .t:focus{x:y}", ".a,.b{&:hover{x:y}@media print{&:focus{x:y}}}",
+                     ".a-#{$n}{&:hover{x:y}}.a-#{$n}:focus{x:y}", ":global(.b:hover){x:y}:global(.b:focus){x:y}",
+                     ".b:is(:hover,:active){x:y}.b:is(:focus-visible,:active){x:y}", ".b:not(:hover){x:y}", ".b::before:HOVER{x:y}.b:focus{x:y}",
+                     ".a{b,i{&:hover{x:y}}}.a{b,i{&:focus{x:y}}}", ".b:hover:not(:is(.x,.y)){x:y}.b:focus{x:y}",
+                     "@media (hover:hover){.b{x:y}}", ".b{@at-root .c:hover{x:y}}.c:focus{x:y}"):
+            self.assertEqual(self.css(text, "a.scss"), [], text)
+        for text, line in ((".b:hover{x:y}\n.c:focus{x:y}", 1), ("i{x:y}\n\n  .b:hover{x:y}", 3), ("a:hover,\nb:hover{x:y}a:focus{x:y}", 1),
+                           (".c:hover .t{x:y}.c .t:focus{x:y}", 1), (".a{&:hover{x:y}}\n.b{&:focus{x:y}}", 1),
+                           (".a{x:y; // it {\n  &:hover{x:y}\n  w:z /* } */}", 2), ("@import 'x';\na:hover{x:y}", 2),
+                           (":global(.b:hover){x:y}", 1), (":deep(.b:hover){x:y}", 1), (":host(:hover) .a{x:y}", 1), ("::slotted(a:hover){x:y}", 1),
+                           (".a:is(:hover,:active){x:y}", 1), (".a:has(.b:hover){x:y}", 1), (":global(.b):hover{x:y}:global(.c):focus{x:y}", 1),
+                           (":is(.a,.b):hover{x:y}:is(.c,.d):focus{x:y}", 1), (".md\\:a:hover{x:y}.md\\:b:focus{x:y}", 1),
+                           (".a-@{n}:hover{x:y}.a-@{m}:focus{x:y}", 1), ("@{b}:hover{x:y}", 1), (".b{@at-root .c:hover{x:y}}", 1), (".b{@nest .c &:hover{x:y}}", 1),
+                           (".n{a,b{c,d{e,f{&:hover{x:y}}}}}.o{a,b{c,d{e,f{&:focus{x:y}}}}}", 1),
+                           (".a:hover{@media (hover:hover){x:y}}", 1), (".a{x:y}// it's {\n.b:hover{x:y}", 2), (".a{x:y}/* it's { */\n.b:hover{x:y}", 2),
+                           (f"{'.long, ' * 500}.z:hover{{x:y}}", 1), (f"{'.long, ' * 500}.z{{&:hover{{x:y}}}}", 1),
+                           (".a,.b{&:hover{x:y}}.a,.b:focus{x:y}", 1), (".a:hover{b{x:y}c:focus{x:y}}", 1)):
+            self.assertEqual(self.css(text, "a.scss"), [(line, hover)], text)
+
+    def test_only_a_height_that_holds_text_in_is_a_clipped_one(self):
+        for body in ("line-height:20px;overflow:hidden", "min-height:20px;overflow:hidden", "height:20px;overflow-x:hidden",
+                     "height:auto;overflow:hidden", "--height:20px;overflow:hidden", "height:20px", "height:1px;overflow:hidden", "height:.01em;overflow:hidden"):
+            self.assertEqual(self.css(f".a{{{body}}}"), [], body)
+        for body in ("height:20px;overflow:hidden", "overflow-y:hidden;HEIGHT : 1.5em", "max-height:.5rem;overflow:hidden",
+                     "height:20px;b{x:y}overflow:hidden"):
+            self.assertEqual(self.css(f"i{{x:y}}\n.a{{{body}}}"), [(2, "fixed-height-clipped")], body)
+
+    def test_a_string_or_address_in_css_is_no_part_of_it(self):
+        for text in ('a[href="x;y"]:hover{x:y}', "a[t='{']:hover{x:y}"):
+            found = self.scan(ui_audit.scan_polish, "a.css", text)
+            self.assertEqual([f["detail"] for f in found], [f"selector '{text[:-5]}' styles :hover without :focus"])
+        for value in ("url( //x.com/a.png)", "url(//x.com/a.png)", "url(data:a;b,{)", '"//"', '"/*"', "url('//x')"):
+            self.assertEqual(self.css(f"i{{a:b}}\n.a{{b:{value};height:20px;overflow:hidden}}"), [(2, "fixed-height-clipped")], value)
+
+    def test_css_set_as_html_on_a_style_element_is_read(self):
+        css = ".b:hover{x:y}\n.c > i{height:20px;overflow:hidden}${more}"
+        page = "a = <p>\n<style dangerouslySetInnerHTML={{ __html: `\n%s` }} />\n<i>{b ? {c: 1} : {}}</i></p>"
+        self.assertEqual(self.css(page % css, "a.jsx"), [(3, "hover-without-focus"), (4, "fixed-height-clipped")])
+        for given in ("<style dangerouslySetInnerHTML={{__html: css}} />", "<style />", '<style media="(width > 3px)" />'):
+            self.assertEqual(self.css(given + "\n{x}.b:hover{x:y}", "a.jsx"), [], given)
+        self.assertEqual(self.css('<style media="(width > 3px)">\n.b:hover{x:y}</style >.c:hover{x:y}', "a.html"), [(2, "hover-without-focus")])
+        self.assertEqual(self.css("<style>\n.b:hover{x:y}", "a.html"), [(2, "hover-without-focus")])
+
+    def test_every_way_to_put_css_in_a_style_element_is_read(self):
+        css = ".b:hover{x:y} .c > i{height:20px;overflow:hidden}"
+        both = [("hover-without-focus", ".b:hover"), ("fixed-height-clipped", ".c > i")]
+        for page in ('<style dangerouslySetInnerHTML={{ __html: "%s" }} />', "<style dangerouslySetInnerHTML={{'__html': '%s'}}></style>",
+                     "<style nonce={n} dangerouslySetInnerHTML={{__html: css`%s`}}/>", "<style children={`%s`} />", '<style>{"%s"}</style>',
+                     "<style>\n{'%s'}\n</style>", "<style jsx global>{`%s`}</style>", "<style>{css`%s`}</style>", "<style>{String.raw(`%s`)}</style>",
+                     "<script>a = '<style>'</script><style>%s</style>", "<script src=a /><style>%s</style>", "<script>\n<style>%s</style>", "<style>%s</style>",
+                     "<style <%%= nonce_attr %%>>%s</style>", "<style nonce=<%%= a > b %%>>%s</style>", "<style <?= $a->b ?>>%s</style>",
+                     "<style {%% if a > 1 %%}x{%% endif %%}>%s</style>", "<style media='(width > 3px)' lang=\"a>b\">%s</style>", "<STYLE>%s</STYLE >",
+                     "<style type=text/css>%s", "<style nonce={a/b}>%s</style>",
+                     "<Script src='a' onLoad={() => go()} />\n<style>{`%s`}</style><Script>{`x`}</Script>", "<style onLoad={() => go()}>%s</style>",
+                     "useRef<Script>(null)\n<style>%s</style><script></script>", '<p title="<script>">x</p><style>%s</style><script></script>',
+                     "// the <style> tag\n<style>%s</style>", "<style onLoad={() => go()} dangerouslySetInnerHTML={{__html: '%s'}}/>",
+                     '<style>{dark && "%s"}</style>', '<style>{dark ? "%s" : ""}</style>', "<style>{[\n'%s'].join('')}</style>",
+                     "<style>{/* it's */ '%s'}</style>", "<style media=a/>%s</style>", "<style>{`i{x:y}` + '%s'}</style>", "<style>{`i{x:y}`}{\"%s\"}</style>",
+                     "<style>{dark ? `i{x:y}` : '%s'}</style>", "<style>{'i{x:y}' + `%s` + 'i{x:y}'}</style>", "<style>{`i{x:y}` + '%s' + `i{x:y}`}</style>",
+                     "<style dangerouslySetInnerHTML={{__html: `i{x:y}` + '%s'}} />", "<style dangerouslySetInnerHTML={markup(`%s`)} />",
+                     "<style dangerouslySetInnerHTML={a ? {__html: `%s`} : undefined} />", "<style {...{dangerouslySetInnerHTML: {__html: '%s'}}} />",
+                     "<style>{t === 'dark' ? `%s` : ``}</style>", "<style>{`${a ? '}' : `i{${b}}`}%s`}</style>", "<style>{// it's\n`%s`}</style>",
+                     "<script>a = '<style>.q{'</script><style>%s</style>", "<p>a <style> { tag</p><style>%s</style>", "<style-guide>it's { </style-guide><style>%s</style>", "<style nonce={a > b ? {c: '}'} : 2}>%s</style>",
+                     "<style>{/* c */}{'%s'}</style>", "<style>{/* c */}%s</style>", "<style>{'i{x:y}\\n%s'}</style>",
+                     "<style>{'i{content:\\'}\\'}%s'}</style>", "<style set:html={`%s`}></style>",
+                     "<style>{`${a ? `i{}` : ''}%s`}</style>", "<style>{% block a %}%s{% endblock %}</style>".replace("{% ", "{%% ").replace(" %}", " %%}"), "<style title=it's>%s</style>", "<style {%% if a < 1 %%}>%s</style>"):
+            with self.subTest(page):
+                found = self.scan(ui_audit.scan_polish, "a.html", page % css + "\n<i>.z:hover{x:y}</i>"
+                                  if "</" in page.lower() or "/>" in page else page % css)
+                self.assertEqual([(f["rule"], f["detail"].split("'")[1]) for f in found], both)
+
+    def test_css_joined_from_strings_is_read(self):
+        page = "<style>{'.a{x:y}' +\n'.b:hover{x:y}' +\n'.c' + '{height:20px;overflow:hidden}'}</style>"
+        found = self.scan(ui_audit.scan_polish, "a.jsx", page)
+        self.assertEqual([(f["line"], f["detail"].split("'")[1]) for f in found], [(2, ".b:hover"), (3, ".c")])
+
+    def test_a_hostile_stylesheet_is_read_quickly(self):
+        for text in ("a{overflow:hidden;height:" + "1" * 50000, "a{" * 20000, "&:hover{" * 20000 + "}" * 20000, "a /*" * 20000,
+                     "url(" * 20000, "&&{" * 20000 + "}" * 20000, "a:hover," * 20000 + "{}", "<style " * 20000, "<style <%" * 20000, "<style `" * 20001, "<script " * 20000, "<script>" * 20000, "<style>" * 20000,
+                     "<style =>" * 20000, "<style {" + "{}" * 20000, "<style " + "{" * 20000, "<style" + " {% %}" * 20000, "<style>{'" * 20000, "<style>{" + "`${" * 20000, "<style>{" + "`${`" * 20000, "<style>{" + "`" * 20001, "<style a=" * 20000):
+            for name in ("a.scss", "a.html"):
+                start = time.monotonic()
+                self.css(text, name)
+                self.assertLess(time.monotonic() - start, 5, text[:20])
+
+    def test_a_selector_is_shown_as_written_on_one_line(self):
+        found = self.scan(ui_audit.scan_polish, "a.scss", ".a-#{$n} b,\n  i:hover{x:y}")
+        self.assertEqual([f["detail"] for f in found], ["selector '.a-#{$n} b, i:hover' styles :hover without :focus"])
+        for before in ("// it's {\n", "i{x:y}// it's {\n", "@import 'x';// it's {\n", "/* it's { */"):
+            found = self.scan(ui_audit.scan_polish, "a.scss", before + ".b:hover{x:y}")
+            self.assertEqual([f["detail"] for f in found], ["selector '.b:hover' styles :hover without :focus"], before)
+
+    def test_no_transition_is_no_motion(self):
+        for value in ("none", "none !important", "0s", "0", "0ms", "none 0s"):
+            self.assertEqual(self.css(f".a{{transition:{value}}}\n.b{{transition : {value};}}"), [], value)
+        self.assertEqual(self.css("@keyframes a{from{x:y}}"), [(1, "missing-reduced-motion")])
+        for value in ("all 1s", "none, color 1s", "0.2s"):
+            self.assertEqual(self.css(f".a{{transition:{value}}}"), [(1, "missing-reduced-motion")], value)
+
+    def test_a_page_is_judged_by_its_style_elements(self):
+        page = "<script>if (x) { a = {b: 1} }</script>\n<style>\n.b:hover{x:y}\n</style>\n<p>\n<style jsx>{`\n  a:hover{x:y}\n`}</style>"
+        self.assertEqual(self.css(page, "a.html"), [(3, "hover-without-focus"), (7, "hover-without-focus")])
+        self.assertEqual(self.css(page + "<style>.b:focus,a:focus{x:y}</style>", "a.html"), [])
+
+    def test_a_viewport_that_locks_zoom_with_a_zero_is_found(self):
+        for value, found in (("user-scalable=0", 1), ("user-scalable=no", 1), ("maximum-scale=1", 1), ("user-scalable=1", 0)):
+            self.assertEqual(len(self.css(f'<meta name="viewport" content="width=device-width, {value}">', "a.html")), found, value)
 
     def test_polish_judges_no_attribute_it_cannot_see(self):
         for source in ("<img {...props} />", "<img src={u} {alt}>",
