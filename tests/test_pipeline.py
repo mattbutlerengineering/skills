@@ -152,11 +152,11 @@ class TestHtmlComments(unittest.TestCase):
                            ("~~~\n<!-- b -->\n~~~\n<!-- c -->d", "~~~\n<!-- b -->\n~~~\nd"),
                            ("```\n<!-- b -->", "```\n<!-- b -->")):
             with self.subTest(text=text):
-                self.assertEqual(protocol.uncomment(text), kept)
+                self.assertEqual(pipeline._uncomment(text), kept)
 
     def test_many_unclosed_comments_are_read_at_once(self):
         started = time.monotonic()
-        protocol.uncomment("<!-- a\n" * 40_000)
+        pipeline._uncomment("<!-- a\n" * 40_000)
         self.assertLess(time.monotonic() - started, 5)
 
 
@@ -198,6 +198,15 @@ class TestCommentedOutItems(unittest.TestCase):
                                 ("<!--\n- [ ] a\n", [2]),
                                 ("Uses `<!--`.\n- [ ] a\n- [ ] b `-->`\n", [2, 3]),
                                 ("```\n<!--\n```\n- [ ] a\n<!-- x -->\n", [4]),
+                                ("- [x] a <!-- ask Sam\n- [ ] b\n\n<!-- note -->\n", [1, 2]),
+                                ("- [x] a\n  <!-- ask Sam\n- [ ] b\ntext -->\n", [1, 3]),
+                                ("<!-- ask Sam\n- [ ] a\n<!-- note -->\n", [2]),
+                                ("<!-->\n- [ ] a\n<!-- note -->\n", [2]),
+                                ("<!--->\n- [ ] a\n-->\n", [2]),
+                                ("\\<!-- \n- [ ] a\n-->\n", [2]),
+                                ("    <!--\n- [ ] a\n-->\n", [2]),
+                                ("Dropped: <!--\n- [ ] a\n-->\n", [2]),
+                                ("  <!--\n  - [ ] a\n\n    - [ ] b\n  -->\n- [ ] c\n", [6]),
                                 ("- [ ] a <!-- note -->\n- [ ] b\n", [1, 2])):
                 with self.subTest(items=items):
                     found = knowledge_plane.breakdown_rows(items.splitlines())
@@ -235,7 +244,7 @@ class TestTemplatePlaceholders(unittest.TestCase):
             template = self.ROOT / "skills" / stage / "TEMPLATE.md"
             if not template.is_file():
                 continue
-            text = pipeline._strip_code(protocol.uncomment(template.read_text(encoding="utf-8")))
+            text = pipeline._strip_code(pipeline._uncomment(template.read_text(encoding="utf-8")))
             for slot in re.findall(r"<[^<>]+>", text.split("\n---\n", 1)[1]):
                 seen += 1
                 with self.subTest(name=name, slot=slot):

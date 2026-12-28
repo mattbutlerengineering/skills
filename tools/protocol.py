@@ -399,52 +399,38 @@ def _unfenced(lines):
             yield line
 
 
-_SPAN_OR_COMMENT = re.compile(r"`[^`\n]*`|<!--")
-
-
-def _comment_spans(text, keep_rows=False):
-    """(begin, end) of each HTML comment in TEXT. A `<!--` quoted in a code
-    span or a fenced block opens none, nor does one that is never closed.
-    KEEP_ROWS skips table rows, whose quote may hold a comment."""
-    pos, fence, last, quoted = 0, None, text.rfind("-->"), False
-    while pos < len(text):
-        stop = text.find("\n", pos) + 1 or len(text)
-        if not pos or text[pos - 1] == "\n":
-            line = text[pos:stop].rstrip("\r\n")
-            before, fence = fence, _fence_after(line, fence)
-            quoted = (before is not None or fence is not None
-                      or (keep_rows and line.startswith("|")))
-        begin = None if quoted else next(
-            (m.start() for m in _SPAN_OR_COMMENT.finditer(text, pos, stop)
-             if m[0] == "<!--" and m.end() <= last), None)
-        if begin is None:
-            pos = stop
-        else:
-            pos = text.index("-->", begin + 4) + 3
-            yield begin, pos
-
-
-def uncomment(text, keep_rows=False):
-    """TEXT without its HTML comments (_comment_spans)."""
-    out, at = [], 0
-    for begin, end in _comment_spans(text, keep_rows):
-        out.append(text[at:begin])
-        at = end
-    return "".join(out) + text[at:]
-
-
 def drop_commented_lines(lines):
-    """LINES with each one that starts inside an HTML comment blanked, so
-    the numbering holds. A line that only carries a comment stays whole."""
-    lines = list(lines)
-    text = "\n".join(line.rstrip("\r\n") for line in lines)
-    at = number = 0
-    for begin, end in _comment_spans(text):
-        first = number + text.count("\n", at, begin)
-        number = first + text.count("\n", begin, end)
-        lines[first + 1:number + 1] = [""] * (number - first)
-        at = end
+    """LINES with each one a comment has commented out blanked, so the
+    numbering holds. When in doubt a line stays: hiding open work would let
+    a stage pass, so a comment counts only where Markdown hides it
+    (_comment_end)."""
+    lines, fence, at = list(lines), None, 0
+    while at < len(lines):
+        before, fence = fence, _fence_after(lines[at], fence)
+        end = _comment_end(lines, at) if before is None and fence is None else at
+        lines[at + 1:end + 1] = [""] * (end - at)
+        at = end + 1
     return lines
+
+
+def _comment_end(lines, at):
+    """The index of the line closing the comment that starts lines[at], or
+    AT itself when it hides no further line: the comment does not start its
+    line, another one opens before it closes, or a line in it is indented
+    less, which ends the list item it sits in."""
+    text = lines[at].lstrip()
+    if not text.startswith("<!--") or "-->" in text:
+        return at
+    indent = len(lines[at]) - len(text)
+    for index in range(at + 1, len(lines)):
+        line = lines[index]
+        inside, close, _rest = line.partition("-->")
+        if "<!--" in inside or (
+                line.strip() and len(line) - len(line.lstrip()) < indent):
+            return at
+        if close:
+            return index
+    return at
 
 
 def _all_boxes_checked(path):

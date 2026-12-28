@@ -121,7 +121,7 @@ which artifacts exist in the run directory:
 | UX Design | `ux.md` | file exists, **or** stage skipped (see below) |
 | Architect | `architecture.md` | file exists |
 | Decompose | `breakdown.md` | file exists |
-| Implement | code | every checkbox in `breakdown.md` is checked (a breakdown with no checkboxes is not yet implemented) (a box inside a fenced code block or an HTML comment, or one not followed by whitespace, is not a work item) |
+| Implement | code | every checkbox in `breakdown.md` is checked (a breakdown with no checkboxes is not yet implemented) (a box inside a fenced code block or in an HTML comment that starts its own line, or one not followed by whitespace, is not a work item) |
 | Verify | `verification.md` | file exists |
 | Review | `review.md` | file exists |
 | Ship | `release.md` | file exists and its `outcome:` is one the stage reached — `prepared` leaves Ship pending (see The Ship outcome below) |
@@ -228,7 +228,7 @@ for a maintenance run is:
 | Capture | `defect.md` | file exists |
 | Architect | `architecture.md` | file exists — only when `re-entry: architect`, else skipped |
 | Decompose | `breakdown.md` | file exists — only when `re-entry: architect`, else skipped |
-| Implement | code | every checkbox in the run's breakdown is checked (a box inside a fenced code block or an HTML comment, or one not followed by whitespace, is not a work item) |
+| Implement | code | every checkbox in the run's breakdown is checked (a box inside a fenced code block or in an HTML comment that starts its own line, or one not followed by whitespace, is not a work item) |
 | Verify | `verification.md` | file exists — **never skippable**; the regression test is the point |
 | Review | `review.md` | file exists |
 | Ship | `release.md` | file exists and its `outcome:` is one the stage reached — `prepared` leaves Ship pending (The Ship outcome, above) |
