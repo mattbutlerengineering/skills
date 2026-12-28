@@ -74,14 +74,27 @@ _ENV_PATTERNS = re.compile(
     r"could not resolve host|service unavailable)(?![\w/-]|\.\w)",
     re.IGNORECASE,
 )
+# An outage by name, which outweighs the words below that end any failed step.
+_OUTAGE = re.compile(
+    r"(?<![\w/.-])(?:ECONNRESET|ETIMEDOUT|EAI_AGAIN|npm (?:ERR!|error) code ECONNREFUSED|could not resolve host|"
+    r"temporary failure in name resolution|connection reset by peer|RPC failed|GnuTLS recv error|TLS handshake timeout|"
+    r"dial tcp\b.{0,200}i/o timeout|no space left on device|toomanyrequests|pull rate limit|"
+    r"50[234]\s+(?:Bad Gateway|Service|Gateway)|returned error: (?:429|50[234])|"
+    r"\[remote rejected\].{0,200}\(Internal Server Error\)|runner has received a shutdown signal|"
+    r"runner lost communication|not acquired by Runner)(?![\w/-]|\.\w)", re.IGNORECASE)
+# A failure in the code under test, as its tool reports it.
 _PATCH_PATTERNS = re.compile(
-    r"\b(?:AssertionError|FAILED|FAIL(?=:)|TypeError|SyntaxError|NameError|"
-    r"ImportError|ModuleNotFoundError|lint:\s*[1-9]\d*|drift:\s*[1-9]\d*|"
-    r"FAIL(?=[ \t]+\S*[/.])|test timed out|could not compile|[1-9]\d* failing|[1-9]\d* problems? \([1-9]|"
-    r"waiting for expect|error\[E\d+|(?<!\d:)(?<!\d)\d+:\d+:? +error|"
-    r"compile error|type error|error TS\d+|expected .+ got|exit code 1)\b",
-    re.IGNORECASE,
-)
+    r"\b(?:AssertionError|FAIL(?=:)|(?:Type|Syntax|Name|Import|ModuleNotFound|Key|Value|Attribute|Index|Reference|Range)Error|"
+    r"FAIL(?=[ \t]+\S*[/.])|test timed out|tests? failed|could not compile|[1-9]\d* (?:tests? )?(?:failing|failed|failures?)|"
+    r"Failures: *[1-9]\d*|[1-9]\d* problems? \([1-9]|Found [1-9]\d* errors?|panicked at|panic(?=:)|"
+    r"waiting for expect|error\[E\d+|(?<!\d:)(?<!\d)\d+:\d+:? +error|\.\w{1,5}:\d+:\d+: (?:undefined|[A-Z]\d+)|"
+    r"compile error|compilation error|type error|error (?:TS|CS)\d+|expected .{1,200} got|"
+    r"[1-9]\d* files? would be reformatted|code style issues|module not found|coverage threshold|merge conflict|frozen-lockfile)\b"
+    r"|\b[1-9]\d* problem\(s\)|\w:\d+: error:|^[ \t]{0,20}not ok \d|^Failures:[ \t\r]{0,9}\n\s{0,20}1\)",
+    re.IGNORECASE | re.MULTILINE)
+_FAILED = re.compile(r"\bFAILED\b")
+# How a failed step ends whatever the cause, so weaker than a named outage.
+_ENDED = re.compile(r"\b(?<!\b0 )(?:failed|exit code 1)\b", re.IGNORECASE)
 
 
 def _canonical_profile_schema(skill_root):
@@ -234,8 +247,10 @@ def check_update_branch(old_head, new_head, origin_main, root=".", git=None):
 
 def classify_ci(text):
     text = re.sub(r"\x1b\[[0-9;]*m", "", text)  # colours hide word boundaries
-    env_hit = bool(_ENV_PATTERNS.search(text))
-    patch_hit = bool(_PATCH_PATTERNS.search(text))
+    outage = bool(_OUTAGE.search(text))
+    env_hit = outage or bool(_ENV_PATTERNS.search(text))
+    patch_hit = bool(_PATCH_PATTERNS.search(text) or _FAILED.search(text)
+                     or (not outage and _ENDED.search(text)))
     if env_hit and not patch_hit:
         return {"classification": "environment", "reason": "matched transient/environment failure signals only"}
     if patch_hit and not env_hit:

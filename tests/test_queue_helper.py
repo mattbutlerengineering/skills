@@ -205,6 +205,62 @@ class TestQueueHelper(unittest.TestCase):
         text = "TimeoutError: Timed out 5000ms waiting for expect(locator).toBeVisible()"
         self.assertEqual(qh.classify_ci(text)["classification"], "ambiguous")
 
+    # GitHub ends nearly every failed step with this line, outage or not.
+    END = "\n##[error]Process completed with exit code 1.\n"
+    OUTAGES = (
+        "npm error code ECONNRESET", "npm ERR! request to https://registry.npmjs.org/x failed, reason: connect ETIMEDOUT 104.16.0.1:443",
+        "npm ERR! code ECONNREFUSED", "getaddrinfo EAI_AGAIN registry.npmjs.org", "error: RPC failed; curl 56 GnuTLS recv error (-54)",
+        "E: Failed to fetch http://archive.ubuntu.com/x 503  Service Unavailable", "write /tmp/x: No space left on device",
+        "toomanyrequests: You have reached your pull rate limit.", "curl: (56) Recv failure: Connection reset by peer",
+        "fatal: unable to access 'https://github.com/x/y/': The requested URL returned error: 502",
+        "Temporary failure in name resolution", "failed to do request: Head \"https://ghcr.io/v2\": dial tcp 1.2.3.4:443: i/o timeout",
+        "net/http: TLS handshake timeout", "The hosted runner lost communication with the server.",
+        "The runner has received a shutdown signal.", "The job was not acquired by Runner of type hosted even after multiple attempts",
+        " ! [remote rejected] main -> main (Internal Server Error)\nerror: failed to push some refs to 'https://github.com/x/y'")
+    CODE_FAILURES = (
+        "B: PR body has no Closes #N link\ngates: 1 problem(s)\nmake: *** [Makefile:44: check] Error 1",
+        "tests: 2850 tests across 126 modules in 11.0s on 6 workers, 2 problem(s)",
+        "--- FAIL: TestLogin (0.00s)", "panic: runtime error: index out of range [3] with length 3", "./main.go:10:2: undefined: foo",
+        "=== 1 failed, 32 passed in 1.2s ===", "Tests:       1 failed, 4 passed, 5 total", "1 file would be reformatted",
+        "[warn] Code style issues found in the above file. Run Prettier with --write to fix.", "src/a.py:1:1: F401 'os' imported but unused",
+        "src/a.py:3: error: Incompatible return value type\nFound 1 error in 1 file (checked 3 source files)",
+        "thread 'tests::a' panicked at src/lib.rs:4:5:", "[ERROR] Tests run: 5, Failures: 1, Errors: 0, Skipped: 0", "[ERROR] COMPILATION ERROR :",
+        "5 examples, 1 failure", "Failures:\n  1) Cart totals", "Module not found: Error: Can't resolve './x' in '/app/src'",
+        "Coverage threshold for lines (80%) not met: 71%", "CONFLICT (content): Merge conflict in src/a.ts", "src/a.cs(3,5): error CS1002: ; expected",
+        "KeyError: 'total'", "AttributeError: 'NoneType' object has no attribute 'x'", "not ok 1 - adds", "ReferenceError: x is not defined",
+        "ERR_PNPM_OUTDATED_LOCKFILE  Cannot install with \"frozen-lockfile\" because pnpm-lock.yaml is not up to date")
+
+    def test_classify_ci_reads_an_outage_whatever_the_last_line_says(self):
+        for text in self.OUTAGES:
+            for end in ("", self.END):
+                with self.subTest(text=text, end=end):
+                    self.assertEqual(qh.classify_ci(text + end)["classification"], "environment")
+
+    def test_classify_ci_reads_the_failures_common_tools_print(self):
+        for text in self.CODE_FAILURES:
+            for end in ("", self.END):
+                with self.subTest(text=text, end=end):
+                    self.assertEqual(qh.classify_ci(text + end)["classification"], "patch")
+
+    def test_classify_ci_never_reruns_a_code_failure_beside_an_outage(self):
+        for failure in self.CODE_FAILURES:
+            for outage in self.OUTAGES:
+                for text in (f"{failure}\n{outage}", f"{outage}\n{failure}{self.END}"):
+                    with self.subTest(text=text):
+                        self.assertEqual(qh.classify_ci(text)["classification"], "ambiguous")
+
+    def test_classify_ci_needs_a_named_outage_to_rerun_an_unknown_failure(self):
+        for text in ("checking network", "using TLS 1.3", "DNS ok", "chmod: permission denied", "GET /pay HTTP 500", "step timed out", "KeyError: 'network'",
+                     "connect ECONNREFUSED 127.0.0.1:3000"):
+            with self.subTest(text=text):
+                self.assertNotEqual(qh.classify_ci(text + self.END)["classification"], "environment")
+
+    def test_classify_ci_reads_a_clean_count_as_no_failure(self):
+        for text in ("lint: 0 problem(s)", "0 failed", "10 passed, 0 failures", "Failures: 0, Errors: 0", "Found 0 errors", "0 files would be reformatted"):
+            with self.subTest(text=text):
+                self.assertEqual(qh.classify_ci(text)["classification"], "ambiguous")
+                self.assertEqual(qh.classify_ci(text + "\nread ECONNRESET")["classification"], "environment")
+
     def test_classify_ci_ignores_a_signal_word_in_a_name(self):
         for text in ("src/network/client.py ok", "ok tests/dns_test.py", "test_network passed",
                      "building network.ts", "0 failing", "\u2716 0 problems"):
