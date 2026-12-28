@@ -37,11 +37,25 @@ import time
 from collections import namedtuple
 from pathlib import Path
 
-# Every tool that prints imports this module, and a repo's own text may hold a
-# character its output cannot (an arrow, where Windows pipes cp1252): escape
+
+def _escape(err):
+    """The `surrogateescape` handler, with an escape for each character it
+    would raise for."""
+    one = UnicodeEncodeError(err.encoding, err.object, err.start, err.start + 1, err.reason)
+    try:
+        return codecs.lookup_error("surrogateescape")(one)
+    except UnicodeEncodeError:
+        return codecs.lookup_error("backslashreplace")(one)
+
+
+# Almost every tool that prints imports this module, and a repo's own text may
+# hold a character the output's encoding cannot (an arrow, in cp1252): escape
 # it, not end in a traceback whose exit code 1 reads as "problems found".
-if getattr(sys.stdout, "errors", None) == "strict" and hasattr(sys.stdout, "reconfigure"):
-    sys.stdout.reconfigure(errors="backslashreplace")
+# `surrogateescape` is Python's own choice on Windows and in the C locale.
+codecs.register_error("cli.escape", _escape)
+_ERRORS = {"strict": "backslashreplace", "surrogateescape": "cli.escape"}
+if getattr(sys.stdout, "errors", None) in _ERRORS and hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(errors=_ERRORS[sys.stdout.errors])
 
 # A failed or missing binary raises one of these, as does one that
 # outlives its runner's timeout, or whose output is not UTF-8 (runner
