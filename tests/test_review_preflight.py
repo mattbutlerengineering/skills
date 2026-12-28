@@ -1569,7 +1569,19 @@ class TestReviewPreflight(cli_contract.ReportContract,
                 ("a.rb", "rescue StandardError\n  nil\nend\n", (rescue, "rescue StandardError")),
                 ("a.rb", "rescue NotFound\nend\n", None),
                 ("a.rb", "rescue => e\n  log(e)\nend\n", None),
-                ("a.txt", "except Exception:\n    pass\n", None))
+                ("a.txt", "except Exception:\n    pass\n", None),
+                ("bin/deploy", "except Exception: pass\n", (passed, "except Exception: pass")),
+                ("a.pyw", "with suppress(BaseException):\n", (passed, "with suppress(BaseException):")),
+                ("a.py", "    # never use suppress(Exception) here\n", None),
+                ("Gemfile", "rescue Exception\nend\n", (rescue, "rescue Exception")),
+                ("a.rb", "  # never write x rescue nil\n", None),
+                ("a.kt", "flow().catch { }.collect()\n", (block, "flow().catch { }.collect()")),
+                ("a.swift", "p\n  .catch {\n  }\n", (block, ".catch {")),
+                ("a.ts", "// nothing to catch\n{\n}\n", None),
+                ("a.ts", " * p.catch(() => {})\n// p.catch(() => {})\np.catch(async $e => {})\n", (promise, "p.catch(async $e => {})")),
+                ("a.ts", "p.catch((): void => {});\n", (promise, "p.catch((): void => {});")),
+                ("a.js", "p.catch(function () {}.bind(this));\n", (promise, "p.catch(function () {}.bind(this));")),
+                ("a.cc", "#define TRY(x) try { x; } catch (...) {}\n", (block, "#define TRY(x) try { x; } catch (...) {}")))
         for (name, text, expected), found in zip(cases, self._silent([case[:2] for case in cases]), strict=True):
             with self.subTest(name=name, text=text):
                 self.assertEqual(found, [expected] if expected else [])
@@ -1585,20 +1597,10 @@ class TestReviewPreflight(cli_contract.ReportContract,
         found = self._silent([(name, after) for name, _, after, _ in cases], [(name, before) for name, before, _, _ in cases])
         self.assertEqual(found, [leads for *_, leads in cases])
 
-    def test_a_silent_failure_in_a_test_of_any_stack_is_no_lead(self):
-        names = ("src/test/java/ATest.java", "tests/helper.py", "spec/a_spec.rb", "cypress/a.cy.ts", "ATests.cs", "a/__tests__/b.js", "a/b.js")
-        text = "} catch (E e) {}\neval(x)\n"
-        found = self._silent([(name, text) for name in names])
-        self.assertEqual([name for name, leads in zip(names, found, strict=True) if leads], ["a/b.js"])
-        root = self._repo()
-        for name in names:
-            write(root / name, text)
-        self.assertEqual([lead["file"] for lead in rp.run("HEAD", root=root)[0]["security_hazards"]], ["a/b.js"])
-
     def test_leads_are_found_in_linear_time(self):
         root = self._repo()
         for line in ("catch" + " " * 100_000, "catch(" * 20_000, ".catch(" * 20_000, "catch\n" * 20_000, "except Exception:" + "\n" * 100_000,
-                     "rescue" + "\n" * 100_000, ".catch((" + "a" * 100_000, ".catch(" + " " * 100_000):
+                     "rescue" + "\n" * 100_000, "rescue\n" * 20_000, "# rescue nil\n" * 20_000, ".catch((" + "a" * 100_000, ".catch(" + " " * 100_000):
             write(root / "a.py", line)
             with self.subTest(line=line[:20]), linear_time.quick(2):
                 self.assertEqual(rp.run("HEAD", root=root)[0]["silent_failures"], [])

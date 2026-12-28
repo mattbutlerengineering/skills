@@ -153,13 +153,15 @@ _GAP = r"\s{0,200}"
 # comment inside says why, so such a block is not one of them.
 _SILENT_BLOCKS = (
     (re.compile(rf"^[ \t]*except[ \t]+(?:Base)?Exception(?:[ \t]+as[ \t]+\w+)?[ \t]*:(?:[ \t]*#[^\n]*)?{_GAP}(?:pass\b|\.\.\.)"
-                r"|^.*\bsuppress\((?:Base)?Exception\)", re.M), "except: pass", ("py", "pyi", "pyx")),
-    (re.compile(rf"(?<!\.)\bcatch\b{_GAP}(?:\([^()\n]{{0,300}}\){_GAP})?\{{{_GAP}\}}"), "empty catch block", None),
-    (re.compile(rf"\.catch\({_GAP}(?:async\b{_GAP})?(?:function\b[ \w]{{0,80}})?(?:\([^()\n]{{0,200}}\)|\w{{1,80}}){_GAP}(?:=>{_GAP})?"
-                rf"\{{{_GAP}\}}{_GAP}\)"), "empty promise catch", None),
+                r"|\bsuppress\((?:Base)?Exception\)", re.M), "except: pass"),
+    # `flow.catch { }` is Kotlin and Swift.
+    (re.compile(rf"(?:(?<!\.)\bcatch\b{_GAP}(?:\([^()\n]{{0,300}}\){_GAP})?|\.catch{_GAP})\{{{_GAP}\}}"), "empty catch block"),
+    (re.compile(rf"\.catch\({_GAP}(?:async\b{_GAP})?(?:function\b[ \w]{{0,80}})?(?:\([^()\n]{{0,200}}\)|[\w$]{{1,80}})"
+                rf"(?::[^=\n]{{0,80}})?{_GAP}(?:=>{_GAP})?\{{{_GAP}\}}"), "empty promise catch"),
     (re.compile(rf"\brescue[ \t]+nil\b|^[ \t]*rescue(?:[ \t]+(?:StandardError|Exception))?(?:[ \t]*=>[ \t]*\w+)?[ \t]*\n{_GAP}(?:nil{_GAP})?end\b", re.M),
-     "rescue of any error into nothing", ("rb", "rake")),
+     "rescue of any error into nothing"),
 )
+_COMMENT_LINE = re.compile(r"\s*(?:#(?!\w)|//|/?\*+(?:[\s/]|$))")
 
 
 def _shown(text):
@@ -734,7 +736,6 @@ def run(base, head="HEAD", root=".", run_dir=None, committed_only=False, git=Non
             low_path = fpath.lower()
             is_lead_source = (
                 not _TEST_FILE.search(fpath)
-                and not spec_lint.CODE_TEST_PATH.search(fpath)
                 and not low_path.endswith(_SOURCE_SKIP_EXTS)
             )
             if is_lead_source:
@@ -771,12 +772,13 @@ def run(base, head="HEAD", root=".", run_dir=None, committed_only=False, git=Non
     if pending_bare_except is not None:
         _add_lead(silent_failures, seen_silent_leads, pending_bare_except[0][0], "bare except:", pending_bare_except[1])
     for (fpath, _), lines in lead_blocks.items():
-        block = "\n".join(lines)
-        for pat, kind, exts in _SILENT_BLOCKS:
-            found = pat.search(block) if exts is None or fpath.lower().rpartition(".")[2] in exts else None
-            if found:
-                at = block.rfind("\n", 0, found.start()) + 1
-                _add_lead(silent_failures, seen_silent_leads, fpath, kind, block[at:].split("\n", 1)[0])
+        block = "\n".join([*lines, ""])
+        for pat, kind in _SILENT_BLOCKS:
+            for found in pat.finditer(block) if (fpath, kind) not in seen_silent_leads else ():
+                line = block[block.rfind("\n", 0, found.start()) + 1:block.find("\n", found.end())]
+                if not _COMMENT_LINE.match(line):
+                    _add_lead(silent_failures, seen_silent_leads, fpath, kind, line.split("\n", 1)[0])
+                    break
 
     problems.extend(_check_lean_markers(
         root, head, include_worktree, untracked, lean_lines, git))
