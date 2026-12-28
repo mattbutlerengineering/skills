@@ -13,7 +13,7 @@ def folder(locked, silent=False):
     """Every call that lists LOCKED or looks inside it raises
     PermissionError, as on a chmod-000 folder. With SILENT, pathlib's
     questions answer False instead, as they do from Python 3.14."""
-    locked = os.path.abspath(locked)
+    locked = os.path.realpath(locked)
 
     def text(path):  # not a file descriptor or bytes
         path = os.fspath(path) if isinstance(path, (str, os.PathLike)) else ""
@@ -21,14 +21,18 @@ def folder(locked, silent=False):
 
     def inside(path):
         path = text(path)
-        return os.path.abspath(path).startswith(locked + os.sep) or (
-            os.path.abspath(path) == locked and path.endswith(os.sep + os.curdir))
+        return os.path.realpath(path).startswith(locked + os.sep) or (
+            os.path.realpath(path) == locked and path.endswith(os.sep + os.curdir))
 
     def guard(owner, name, itself=False, says_no=False):
         real = getattr(owner, name)
 
         def call(path, *args, **kwargs):
-            if inside(path) or (itself and os.path.abspath(text(path)) == locked):
+            if kwargs.get("follow_symlinks") is False and os.path.islink(text(path)):
+                shut = inside(os.path.join(os.path.dirname(os.path.abspath(text(path))), "link"))
+            else:
+                shut = inside(path)
+            if shut or (itself and os.path.realpath(text(path)) == locked):
                 if says_no:
                     return False
                 raise PermissionError(13, "Permission denied", str(path))

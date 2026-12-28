@@ -476,6 +476,15 @@ class TestALockedFolder(unittest.TestCase):
                 self.assertEqual(spec_lint.check_specs(tmp), bad)
             self.assertEqual(len(bad), 1)
 
+    def test_the_specs_must_be_listed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            write(root / "docs/spec/web/a.md", VALID_SPEC)
+            for rel in ("docs/spec", "docs/spec/web"):
+                with self.subTest(rel), locked.listing(root / rel):
+                    self.assertEqual(spec_lint.check_specs(root), [
+                        f"spec-lint: cannot open {rel}: [Errno 13] Permission denied: '{root / rel}'"])
+
     def test_a_locked_folder_beside_the_specs_is_not_its_business(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp).resolve()

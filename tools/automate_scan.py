@@ -9,6 +9,8 @@ executable, malformed JSON/JSONC/TOML configs,
 Antigravity hooks.json/plugin.json traps, missing pi.skills paths, and
 Makefile/README target drift. Stdlib only, portable.
 """
+import errno
+import fnmatch
 import json
 import os
 import re
@@ -209,59 +211,78 @@ def _recon(root, git):
     return info
 
 
-def _check_docs(root, add_problem):
-    """Name each folder under docs/ that cannot be opened: what it holds is
-    missing from the counts of retros and seeds."""
-    folders = [root / "docs"]
-    for folder in folders:
-        err = refused(folder)
+_TEAM_FILES = ".claude/agents/*/**/*.md"  # Claude Code reads subfolders too
+_FILES = (
+    "CLAUDE.md", "AGENTS.md", "GEMINI.md", "CONTEXT.md", "GLOSSARY.md",
+    ".mcp.json", "Makefile", ".agents/hooks.json", ".agents/mcp_config.json",
+    ".codex/config.toml", ".codex/hooks.json", "opencode.json", "opencode.jsonc",
+    ".claude-plugin/plugin.json", ".claude-plugin/marketplace.json",
+    ".antigravity-plugin/plugin.json", ".codex-plugin/plugin.json",
+    ".agents/plugins/marketplace.json",
+)
+_GLOBS = (
+    ("rules", (".claude/rules/*.md", ".agents/rules/*.md")),
+    ("settings", (".claude/settings*.json",)),
+    ("agents", (".claude/agents/*.md", ".codex/agents/*", ".opencode/agents/*.md")),
+    ("workflows", (".github/workflows/*.yml", ".github/workflows/*.yaml")),
+    ("retros", ("docs/**/retro.md",)),
+    ("hook_configs", (".claude/settings*.json", ".agents/hooks.json",
+                      ".codex/hooks.json", ".codex/config.toml",
+                      ".opencode/plugins/*", ".pi/*", ".omp/*")),
+    ("skills", ("skills/*/SKILL.md", ".claude/skills/*/SKILL.md",
+                ".agents/skills/*/SKILL.md", ".codex/skills/*/SKILL.md",
+                ".opencode/skills/*/SKILL.md", ".pi/skills/*/SKILL.md",
+                ".omp/skills/*/SKILL.md")),
+    ("plugins", (".claude-plugin/plugin.json", ".claude-plugin/marketplace.json",
+                 ".antigravity-plugin/plugin.json", ".codex-plugin/plugin.json",
+                 ".agents/plugins/marketplace.json", ".opencode/plugins/*")),
+)
+
+
+def _entries(folder):
+    """What is in FOLDER, but for its plain files. A link is there even if
+    nobody can tell what it points at."""
+    if not folder.is_dir():
+        return []
+    with os.scandir(folder) as entries:
+        return [folder / entry.name for entry in entries if not entry.is_file(follow_symlinks=False)]
+
+
+def _closed(root, patterns):
+    """The problem of each folder, and each file that is a link, that a look
+    for PATTERNS under ROOT cannot open: it is missing from the scan. A folder is listed only where a
+    pattern has a wildcard; a name is looked up without that."""
+    found, looks = {}, [(root, pattern.split("/")) for pattern in patterns]
+    while looks:
+        path, parts = looks.pop()
+        part, rest = (parts[0], parts[1:]) if parts else ("", [])
+        err = found.get(path) or refused(path, listing="*" in part)
         if err:
-            add_problem(f"{LABEL}: cannot open {folder.relative_to(root).as_posix()}: {err}")
-        elif folder.is_dir():
-            with os.scandir(folder) as entries:
-                folders += sorted(Path(e.path) for e in entries if e.is_dir(follow_symlinks=False))
+            found[path] = err
+        elif part == "**":  # goes through no link, as glob() does
+            looks += [(path, rest), *((below, parts) for below in _entries(path) if not below.is_symlink())]
+        elif "*" in part:  # a file that is no link opens as its folder does
+            looks += [(below, rest) for below in _entries(path)
+                      if fnmatch.fnmatchcase(below.name, part) and (rest or below.is_symlink())]
+        elif part:
+            looks.append((path / part, rest))
+    return [f"{LABEL}: cannot open {path.relative_to(root).as_posix()}: {err}" for path, err in sorted(found.items())]
 
 
 def _surfaces(root):
-    found = {}
-    singles = (
-        "CLAUDE.md", "AGENTS.md", "GEMINI.md", "CONTEXT.md", "GLOSSARY.md",
-        ".mcp.json", "Makefile", ".agents/hooks.json", ".agents/mcp_config.json",
-        ".codex/config.toml", ".codex/hooks.json", "opencode.json", "opencode.jsonc",
-        ".claude-plugin/plugin.json", ".claude-plugin/marketplace.json",
-        ".antigravity-plugin/plugin.json", ".codex-plugin/plugin.json",
-        ".agents/plugins/marketplace.json",
-    )
-    found["files"] = [s for s in singles if (root / s).is_file()]
-    globs = (
-        ("rules", (".claude/rules/*.md", ".agents/rules/*.md")),
-        ("settings", (".claude/settings*.json",)),
-        ("agents", (".claude/agents/*.md", ".codex/agents/*", ".opencode/agents/*.md")),
-        ("workflows", (".github/workflows/*.yml", ".github/workflows/*.yaml")),
-        ("retros", ("docs/**/retro.md",)),
-        ("hook_configs", (".claude/settings*.json", ".agents/hooks.json",
-                          ".codex/hooks.json", ".codex/config.toml",
-                          ".opencode/plugins/*", ".pi/*", ".omp/*")),
-        ("skills", ("skills/*/SKILL.md", ".claude/skills/*/SKILL.md",
-                    ".agents/skills/*/SKILL.md", ".codex/skills/*/SKILL.md",
-                    ".opencode/skills/*/SKILL.md", ".pi/skills/*/SKILL.md",
-                    ".omp/skills/*/SKILL.md")),
-        ("plugins", (".claude-plugin/plugin.json", ".claude-plugin/marketplace.json",
-                     ".antigravity-plugin/plugin.json", ".codex-plugin/plugin.json",
-                     ".agents/plugins/marketplace.json", ".opencode/plugins/*")),
-    )
-    for key, patterns in globs:
+    found = {"files": [name for name in _FILES if os.path.isfile(root / name)]}
+    for key, patterns in _GLOBS:
         found[key] = _glob_files(root, patterns)
 
     mcp_configs = []
     for rel in (".mcp.json", ".agents/mcp_config.json", ".codex/config.toml",
                 "opencode.json", "opencode.jsonc"):
-        if (root / rel).is_file():
+        if os.path.isfile(root / rel):
             mcp_configs.append(rel)
     found["mcp_configs"] = sorted(set(mcp_configs))
 
     pkg = root / "package.json"
-    if pkg.is_file():
+    if os.path.isfile(pkg):
         data = _peek_json_dict(pkg)
         pi = data.get("pi") if data else None
         if isinstance(pi, dict) and "skills" in pi:
@@ -391,9 +412,12 @@ def _project_path(root, word, base):
 def _is_missing(path):
     """True only when PATH is known to be absent."""
     try:
-        return not path.exists()
-    except OSError:
-        return False
+        os.stat(path)
+    except OSError as err:
+        return err.errno in (errno.ENOENT, errno.ENOTDIR, errno.EBADF, errno.ELOOP)
+    except ValueError:  # a null byte
+        return True
+    return False
 
 
 def _lacks_execute_bit(path):
@@ -501,8 +525,9 @@ def _check_agents(root, agent_files, problems):
             problems.append(f"{LABEL}: {rel} lacks frontmatter 'name:' (agent is inert in Claude Code)")
         else:
             declared.add(str(fm["name"]).strip().lower())
-    # Claude Code reads subfolders too; a file there may be plain notes.
-    for path in sorted((root / ".claude/agents").glob("*/**/*.md")):
+    if _closed(root, (_TEAM_FILES,)):  # glob() raises there on Python 3.12
+        return declared
+    for path in sorted((root / ".claude/agents").glob("*/**/*.md")):  # a file there may be plain notes
         text, _prob = cli.read_file(path, path.name, str)
         fm = protocol.parse_frontmatter(text or "")
         if fm and fm.get("name"):
@@ -511,11 +536,11 @@ def _check_agents(root, agent_files, problems):
 
 
 def _check_subagent_refs(root, declared, problems):
-    if not declared:
+    if not declared or _closed(root, (_TEAM_FILES,)):  # an agent may be in there
         return
     for rel_dir in (".claude", ".agents"):
         d = root / rel_dir
-        if not d.is_dir():
+        if not os.path.isdir(d):
             continue
         for path in sorted(d.rglob("*.md")):
             rel = path.relative_to(root).as_posix()
@@ -568,7 +593,7 @@ def _check_claude(root, surfaces, which, add_problem):
         for p in probs:
             add_problem(p)
 
-    if (root / ".mcp.json").is_file():
+    if os.path.isfile(root / ".mcp.json"):
         data, prob = _read_json(root, ".mcp.json")
         if prob:
             add_problem(prob)
@@ -584,7 +609,7 @@ def _check_claude(root, surfaces, which, add_problem):
                 add_problem(p)
 
     for rel in (".claude-plugin/plugin.json", ".claude-plugin/marketplace.json"):
-        if (root / rel).is_file():
+        if os.path.isfile(root / rel):
             _data, prob = _read_json(root, rel)
             if prob:
                 add_problem(prob)
@@ -592,7 +617,7 @@ def _check_claude(root, surfaces, which, add_problem):
 
 def _check_agy(root, which, add_problem):
     hooks_rel = ".agents/hooks.json"
-    if (root / hooks_rel).is_file():
+    if os.path.isfile(root / hooks_rel):
         data, prob = _read_json(root, hooks_rel)
         if prob:
             add_problem(prob)
@@ -624,7 +649,7 @@ def _check_agy(root, which, add_problem):
                         add_problem(p)
 
     mcp_rel = ".agents/mcp_config.json"
-    if (root / mcp_rel).is_file():
+    if os.path.isfile(root / mcp_rel):
         data, prob = _read_json(root, mcp_rel)
         if prob:
             add_problem(prob)
@@ -636,7 +661,7 @@ def _check_agy(root, which, add_problem):
                 add_problem(p)
 
     plugin_rel = ".antigravity-plugin/plugin.json"
-    if (root / plugin_rel).is_file():
+    if os.path.isfile(root / plugin_rel):
         data, prob = _read_json(root, plugin_rel)
         if prob:
             add_problem(prob)
@@ -648,7 +673,7 @@ def _check_agy(root, which, add_problem):
 
 def _check_codex(root, surfaces, which, add_problem):
     cfg_rel = ".codex/config.toml"
-    if (root / cfg_rel).is_file():
+    if os.path.isfile(root / cfg_rel):
         data, prob = _read_toml(root, cfg_rel)
         if prob:
             add_problem(prob)
@@ -665,7 +690,7 @@ def _check_codex(root, surfaces, which, add_problem):
                 add_problem(p)
 
     hooks_rel = ".codex/hooks.json"
-    if (root / hooks_rel).is_file():
+    if os.path.isfile(root / hooks_rel):
         data, prob = _read_json(root, hooks_rel)
         if prob:
             add_problem(prob)
@@ -683,7 +708,7 @@ def _check_codex(root, surfaces, which, add_problem):
                 add_problem(prob)
 
     for rel in (".codex-plugin/plugin.json", ".agents/plugins/marketplace.json"):
-        if (root / rel).is_file():
+        if os.path.isfile(root / rel):
             _data, prob = _read_json(root, rel)
             if prob:
                 add_problem(prob)
@@ -703,7 +728,7 @@ def _opencode_servers(data):
 
 def _check_opencode(root, surfaces, which, add_problem):
     for rel in ("opencode.json", "opencode.jsonc"):
-        if (root / rel).is_file():
+        if os.path.isfile(root / rel):
             data, prob = _read_jsonc(root, rel)
             if prob:
                 add_problem(prob)
@@ -723,7 +748,7 @@ def _check_opencode(root, surfaces, which, add_problem):
 
 def _check_omp(root, add_problem):
     pkg = root / "package.json"
-    if not pkg.is_file():
+    if not os.path.isfile(pkg):
         return
     data, prob = _read_json(root, "package.json")
     if prob:
@@ -737,13 +762,13 @@ def _check_omp(root, add_problem):
         add_problem(f"{LABEL}: package.json pi.skills must be a list of directory paths")
         return
     for entry in skills:
-        if not (root / entry).exists():
+        if _is_missing(root / entry):
             add_problem(f"{LABEL}: package.json pi.skills entry '{entry}' does not exist")
 
 
 def _check_grok(root, add_problem):
     for rel in (".claude-plugin/plugin.json", ".claude-plugin/marketplace.json"):
-        if (root / rel).is_file():
+        if os.path.isfile(root / rel):
             _data, prob = _read_json(root, rel)
             if prob:
                 add_problem(prob)
@@ -752,7 +777,7 @@ def _check_grok(root, add_problem):
 def _check_makefile_readme(root, problems):
     mk = root / "Makefile"
     rm = root / "README.md"
-    if not (mk.is_file() and rm.is_file()):
+    if not (os.path.isfile(mk) and os.path.isfile(rm)):
         return
     mk_text, p1 = cli.read_file(mk, "Makefile", str)
     rm_text, p2 = cli.read_file(rm, "README.md", str)
@@ -879,14 +904,14 @@ def _detect_companion_tools(root, which):
     mcp_keys = set()
     for rel in (".mcp.json", ".agents/mcp_config.json"):
         path = root / rel
-        if not path.is_file():
+        if not os.path.isfile(path):
             continue
         data = _peek_json_dict(path)
         servers = data.get("mcpServers") if data else None
         if isinstance(servers, dict):
             mcp_keys.update(str(k) for k in servers)
     codex_toml = root / ".codex/config.toml"
-    if codex_toml.is_file():
+    if os.path.isfile(codex_toml):
         try:
             data = tomllib.loads(codex_toml.read_text(encoding="utf-8"))
         except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError):
@@ -896,7 +921,7 @@ def _detect_companion_tools(root, which):
             mcp_keys.update(str(k) for k in servers)
     for rel in ("opencode.json", "opencode.jsonc"):
         path = root / rel
-        if not path.is_file():
+        if not os.path.isfile(path):
             continue
         try:
             data = _parse_jsonc(path.read_text(encoding="utf-8"))
@@ -912,10 +937,10 @@ def _detect_companion_tools(root, which):
     found_skills = set()
     for rel_dir in _COMPANION_SKILL_DIRS:
         skills_dir = root / rel_dir
-        if not skills_dir.is_dir():
+        if not os.path.isdir(skills_dir) or refused(skills_dir):
             continue
         for entry in skills_dir.iterdir():
-            if entry.is_dir() and entry.name in known_skills:
+            if entry.name in known_skills and os.path.isdir(entry):
                 found_skills.add(entry.name)
     return {
         "installed_cli": installed_cli,
@@ -941,7 +966,9 @@ def scan(root, git=None, which=shutil.which, target_cli="all"):
             seen.add(msg)
             problems.append(msg)
 
-    _check_docs(root, add_problem)
+    for problem in _closed(root, (*_FILES, *(p for _, patterns in _GLOBS for p in patterns), _TEAM_FILES,
+                                  "docs/backlog.md", "package.json", "README.md")):
+        add_problem(problem)
     active = SUPPORTED_CLIS if target_cli == "all" else (target_cli,)
     if "claude" in active:
         _check_claude(root, surfaces, which, add_problem)
