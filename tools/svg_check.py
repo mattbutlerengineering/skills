@@ -36,14 +36,29 @@ _HTML_HIDDEN_RE = re.compile(
     rf"|<!--.*?(?:-->|\Z)|(<script\b{_ATTRS}>).*?(</script\s*>|\Z)", re.I | re.S)
 _HTML_STYLE_RE = re.compile(rf"<style\b({_ATTRS})>(.*?)(?:</style\s*>|\Z)", re.I | re.S)
 _HTML_ENTITY_RE = re.compile(r"&(?!(?:lt|gt|amp|quot|apos);)(\w+;)")
-# One parenthesised argument, itself holding at most one more level.
-_ARG = r"\((?:[^()]|\([^()]*\))*\)"
+# One parenthesised argument, itself holding at most three more levels.
+_ARG = r"\([^()]*\)"
+for _level in range(3):
+    _ARG = rf"\((?:[^()]|{_ARG})*\)"
 # One item of a selector list, and one function of a transform.
 _SELECTORS_RE = re.compile(rf"(?:{_ARG}|[^,])+")
-_TRANSFORM_RE = re.compile(r"([A-Za-z]\w*)\s*\(([^()]*)\)[\s,]*")
-_STYLE_TRANSFORM_RE = re.compile(r"(?:^|;)\s*transform\s*:\s*([^;]*)", re.I)
-_LENGTH_RE = re.compile(r"([-+]?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?)(%|[a-z]*)", re.I)
-_TURN = {"": 360, "deg": 360, "grad": 400, "rad": math.tau, "turn": 1}
+# A transform list is one grammar in an attribute and another in CSS. Each
+# maps a function to its argument kinds per allowed count: a number, a
+# percentage or number, an angle, a length.
+_FUNCTION_RE = re.compile(r"([A-Za-z][\w-]*)(\s*)\(([^()]*)\)")
+_NUMBER = r"[-+]?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][-+]?\d+)?"
+_NUMBER_RE, _LENGTH_RE = re.compile(_NUMBER), re.compile(rf"({_NUMBER})(%|[A-Za-z]*)")
+_ATTR_FUNCTIONS = {"matrix": ["nnnnnn"], "translate": ["n", "nn"], "scale": ["n", "nn"],
+                   "rotate": ["n", "nnn"], "skewX": ["n"], "skewY": ["n"]}
+_CSS_FUNCTIONS = {"matrix": ["nnnnnn"], "translate": ["l", "ll"], "translatex": ["l"], "translatey": ["l"],
+                  "translatez": ["l"], "translate3d": ["lll"], "scale": ["p", "pp"], "scalex": ["p"],
+                  "scaley": ["p"], "scalez": ["p"], "scale3d": ["ppp"], "rotate": ["a"], "rotatez": ["a"],
+                  "skew": ["a", "aa"], "skewx": ["a"], "skewy": ["a"]}
+_UNREAD_CSS_RE = re.compile(
+    r"inherit$|.*(?:\b(?:var|env|calc|min|max|clamp|matrix3d|rotatex|rotatey|rotate3d|perspective)\s*\()", re.I | re.S)
+_GAP_RE = re.compile(r"\s*,?\s*")
+_CSS_NONE = ("none", "initial", "unset", "revert", "revert-layer")
+_TURN = {"deg": 360, "grad": 400, "rad": math.tau, "turn": 1}
 _PRINT_RE = re.compile(r"""\bmedia\s*=\s*["']?\s*print\b(?![^"'>]*,)""", re.I)
 _DOCTYPE_ENTITY_RE = re.compile(r"<!(?:DOCTYPE|ENTITY)\b", re.I)
 _KEYFRAMES_RE = re.compile(r"@keyframes\s+([\w-]+)\s*\{((?:[^{}]|\{[^{}]*\})*)\}", re.S)
@@ -343,44 +358,119 @@ def _font_sizes(root, rules):
     return sizes
 
 
-def _linear(text):
-    """The (a, b, c, d) of a transform list, its moves left out; the
-    identity for a list that is in error, as a browser has it."""
-    a, b, c, d = 1.0, 0.0, 0.0, 1.0
-    if _TRANSFORM_RE.sub("", text).strip():
-        return a, b, c, d
-    for name, args in _TRANSFORM_RE.findall(text):
-        name, args = name.lower(), _LENGTH_RE.findall(args)
-        n = [float(v) / 100 if unit == "%" else float(v) for v, unit in args]
-        turns = [math.tau * float(v) / _TURN.get(unit.lower(), 360) for v, unit in args] + [0.0]
-        if not n or not all(map(math.isfinite, n)):
+def _attr_args(text):
+    """The numbers of an attribute's transform function, None in error."""
+    args, i, text = [], 0, text.strip()
+    while number := _NUMBER_RE.match(text, i):
+        args.append((float(number[0]), ""))
+        gap = _GAP_RE.match(text, number.end())
+        i = gap.end()
+        if i == len(text):
+            return None if "," in gap[0] else args
+    return None
+
+
+def _css_args(text):
+    """The (number, unit) arguments of a CSS function, None in error."""
+    args = [_LENGTH_RE.fullmatch(arg.strip()) for arg in text.split(",")]
+    return [(float(m[1]), m[2].lower()) for m in args] if all(args) else None
+
+
+def _fits(value, unit, kind):
+    if not math.isfinite(value * math.tau):
+        return False
+    if kind == "n":
+        return not unit
+    if kind == "p":
+        return unit in ("", "%")
+    return value == 0 and not unit or (unit in _TURN) == (kind == "a") and unit != ""
+
+
+def _step(name, args):
+    """The (a, b, c, d) of one transform function."""
+    n = [value / 100 if unit == "%" else value for value, unit in args]
+    if name.startswith("scale"):
+        x, y = n[0], n[min(1, len(n) - 1)]
+        return {"scalex": (x, 0, 0, 1), "scaley": (1, 0, 0, x), "scalez": (1, 0, 0, 1)}.get(name, (x, 0, 0, y))
+    if name == "matrix":
+        return tuple(n[:4])
+    if name.startswith("translate"):
+        return 1, 0, 0, 1
+    turned = [math.tau * value / _TURN[unit or "deg"] for value, unit in args]
+    if name.startswith("rotate"):
+        return math.cos(turned[0]), math.sin(turned[0]), -math.sin(turned[0]), math.cos(turned[0])
+    if name == "skewy":
+        return 1, math.tan(turned[0]), 0, 1
+    return 1, math.tan(turned[1]) if len(turned) > 1 else 0, math.tan(turned[0]), 1
+
+
+def _times(m, n):
+    a, b, c, d = m
+    e, f, g, h = n
+    return a * e + c * f, b * e + d * f, a * g + c * h, b * g + d * h
+
+
+IDENTITY = (1.0, 0.0, 0.0, 1.0)
+
+
+def _linear(text, css):
+    """The (a, b, c, d) of a transform list in the CSS or the attribute
+    grammar, its moves left out; None for a list in error, which a browser
+    drops whole."""
+    m, i, text = IDENTITY, 0, text.strip()
+    while i < len(text):
+        function = _FUNCTION_RE.match(text, i)
+        if not function or css and function[2]:
+            return None
+        name = function[1].lower() if css else function[1]
+        args = (_css_args if css else _attr_args)(function[3])
+        kinds = (_CSS_FUNCTIONS if css else _ATTR_FUNCTIONS).get(name, [])
+        fit = args and next((k for k in kinds if len(k) == len(args)), None)
+        if not fit or not all(_fits(*arg, kind) for arg, kind in zip(args, fit)):
+            return None
+        m, i = _times(m, _step(name.lower(), args)), function.end()
+        gap = _GAP_RE.match(text, i)
+        i = gap.end()
+        if "," in gap[0] and (css or i == len(text)):
+            return None
+    return m
+
+
+def _transform(node):
+    """The (a, b, c, d) of the element's own transform: its inline style's
+    winning declaration, else its attribute. All 0 for one that is valid
+    but not read here, so that its text counts as unread."""
+    won = None
+    for declaration in CSS_COMMENT_RE.sub(" ", node.get("style", "")).split(";"):
+        name, _, value = declaration.partition(":")
+        if name.strip().lower() not in ("transform", "-webkit-transform"):
             continue
-        step = {"scale": (n[0], 0, 0, n[-1]), "scalex": (n[0], 0, 0, 1), "scaley": (1, 0, 0, n[0]),
-                "matrix": tuple(n[:4]) if len(n) == 6 else None,
-                "rotate": (math.cos(turns[0]), math.sin(turns[0]), -math.sin(turns[0]), math.cos(turns[0])),
-                "skew": (1, math.tan(turns[1]), math.tan(turns[0]), 1),
-                "skewx": (1, 0, math.tan(turns[0]), 1), "skewy": (1, math.tan(turns[0]), 0, 1)}.get(name)
-        if step:
-            e, f, g, h = step
-            a, b, c, d = a * e + c * f, b * e + d * f, a * g + c * h, b * g + d * h
-    return a, b, c, d
+        value, important = re.subn(r"\s*!\s*important\s*$", "", value.strip(), flags=re.I)
+        if value.lower() in _CSS_NONE:
+            m = IDENTITY
+        elif _UNREAD_CSS_RE.match(value):
+            m = (0.0,) * 4
+        else:
+            m = _linear(value, css=True) if value else None
+        if m and (won is None or important or not won[1]):
+            won = m, important
+    return won[0] if won else _linear(node.get("transform", ""), css=False) or IDENTITY
 
 
 def _text_scales(root):
     """{element: how much its text's height is scaled by the transforms on it
-    and around it}, 0 for text that is scaled to nothing. What sits inside a
-    text element takes no transform of its own."""
-    scales, stack = {}, [(root, (1.0, 0.0, 0.0, 1.0), False)]
+    and around it}, 0 for text that is scaled to nothing or by a transform
+    not read here. What sits inside a text element takes none of its own."""
+    scales, stack = {}, [(root, IDENTITY, False)]
     while stack:
-        node, (a, b, c, d), inside = stack.pop()
+        node, m, inside = stack.pop()
         if not inside:
-            styled = _STYLE_TRANSFORM_RE.findall(node.get("style", ""))
-            e, f, g, h = _linear(styled[-1] if styled else node.get("transform", ""))
-            a, b, c, d = a * e + c * f, b * e + d * f, a * g + c * h, b * g + d * h
+            m = _times(m, _transform(node))
+        a, b, c, d = m
         width = math.hypot(a, b)
         scales[node] = abs(a * d - b * c) / width if width else 0
         inside = inside or _local(node.tag) == "text"
-        stack.extend((child, (a, b, c, d), inside) for child in node)
+        stack.extend((child, m, inside) for child in node)
     return scales
 
 

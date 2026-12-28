@@ -616,10 +616,51 @@ class TestHtmlAndAnimated(unittest.TestCase):
         both = '<g transform="scale(.5)"><g transform="scale(.5)">' + text % "" + "</g>" + text % "" + "</g>"
         self.assertEqual(svg_check._text_line(svg_check.check(wrap(both))), "smallest text 5px at 830px embed width")
 
+    def drawn(self, attribute="", style="", inner="a"):
+        svg = wrap(f'<text font-size="20" transform="{attribute}" style="{style}">{inner}</text>')
+        return svg_check.check(svg).smallest_px
+
+    def test_a_transform_in_error_is_no_transform(self):
+        for bad in ("translate(10px,20px) scale(.5)", "rotate(45deg) scale(.5)", "scale(50%)", "scaleY(.5)", "scale(.5 .5 .5)",
+                    "rotate(30 10) scale(.5)", "foo(2) scale(.5)", "SCALE(.5)", "scale(.5,)", "scale(.5),", "scale(.5) translate()",
+                    "scale(.5) x", "scale(1,,.5)", "matrix(.5 0 0 .5 0)", "a" * 40000, "rotate(1e999) scale(.5)"):
+            self.assertEqual(self.drawn(bad), 20, bad[:40])
+        for bad in ("translate(10,20) scale(.25)", "rotate(45) scale(.25)", "scale(.25 .25)", "matrix(.2,0,0,.2,0px,0px)",
+                    "scale(.25), scale(.25)", "scale (.25)", "bogus", "", "scale(1e999)"):  # then the attribute holds
+            self.assertEqual(self.drawn("scale(.5)", "transform:" + bad), 10, bad)
+        for huge in ("scale(1e308)", "translate(1e308) scale(.5)", "rotate(1e308) scale(.5)"):
+            svg_check.check(wrap(f'<g transform="{huge}"><g transform="{huge}"><text font-size="20">a</text></g></g>'))
+            svg_check.check(wrap(f'<text style="transform:{huge.replace("08)", "08turn)")}">a</text>'))
+
+    def test_every_transform_function_and_unit(self):
+        # The sizes are Chromium's, from getScreenCTM.
+        for functions in ("rotate(45deg)", "rotate(50grad)", "rotate(.7853981634rad)", "ROTATE(.125turn)", "rotateZ(45deg)"):
+            self.assertAlmostEqual(self.drawn("", f"transform:scale(.5,1) {functions} translate(1px, 0) scale(1,1)"),
+                                   20 * 0.5 / (0.625 ** 0.5), 5, functions)
+        self.assertAlmostEqual(self.drawn("scale(5e-1,1) rotate(45)"), 20 * 0.5 / (0.625 ** 0.5))
+        self.assertAlmostEqual(self.drawn("scale(.5,1),rotate(20 1 1)skewX(30)"), 17.2073, 4)
+        self.assertAlmostEqual(self.drawn("skewX(30) rotate(20) scale(1 .5)"), 8.4212, 4)
+        self.assertAlmostEqual(self.drawn("skewX(30) rotate(-20) scale(1 .5)"), 12.2363, 4)
+        for style, px in (("skew(0, 60deg)", 10), ("rotate(90deg) skewX(45deg) scale(.5)", 10), ("skewY(60deg)", 10),
+                          ("scale3d(.5,.25,1) translate3d(0,0,1px)", 5), ("scale(.5) scaleZ(3)", 10)):
+            self.assertAlmostEqual(self.drawn("", "transform:" + style), px, 5, style)
+        for style in ("rotateX(60deg)", "var(--t)", "scale(calc(1/2))", "inherit"):  # valid, but not read
+            self.assertIsNone(self.drawn("scale(.5)", "transform:" + style), style)
+
+    def test_the_winning_inline_transform_is_read(self):
+        for style, px in (("transform:scale(.5) !important", 10), ("transform:scale(.5)!important;transform:scale(.25)", 10),
+                          ("transform:scale(.25);transform:scale(.5);transform:bogus", 10), ("/* ; */transform:/**/scale(.5)", 10),
+                          ("-webkit-transform:scale(.5)", 10), ("--transform:scale(.5)", 20), ("TRANSFORM:Scale(.5)", 10)):
+            self.assertEqual(self.drawn("", style), px, style)
+
+    def test_what_sits_inside_a_text_takes_no_transform_of_its_own(self):
+        for tag in ("tspan", "a", "textPath"):
+            self.assertEqual(self.drawn("scale(.5)", "", f'<{tag} transform="scale(.1)">b</{tag}>'), 10, tag)
+
     def test_an_inline_style_transform_replaces_the_attribute(self):
         for style, px in (("transform: scale(.5)", 10), ("fill:red;transform:rotate(.25turn) scale(50%, 25%)", 5),
                           ("transform:scaleY(.25)", 5), ("transform:scaleX(.25)", 20), ("transform:none", 20),
-                          ("transform-origin:0 0", 4), ("transform:var(--t)", 20)):
+                          ("transform-origin:0 0", 4)):
             svg = wrap(f'<text font-size="20" transform="scale(.2)" style="{style}">a</text>')
             self.assertEqual(svg_check._text_line(svg_check.check(svg)), f"smallest text {px}px at 830px embed width", style)
 
@@ -638,7 +679,7 @@ class TestHtmlAndAnimated(unittest.TestCase):
             " is not a multiple of stroke-dasharray period (12)"])
 
     def test_a_not_selector_still_gives_a_path_its_fill(self):
-        for negated in (".x", ".x, .y", ":nth-child(2)", ".x, :nth-child(2)"):
+        for negated in (".x", ".x, .y", ":nth-child(2)", ".x, :nth-child(2)", ":is(:nth-child(2), .a), .b"):
             svg = wrap(f'<style>.flow:not({negated}){{fill:none}} .flow:hover{{fill:red}} @media (prefers-reduced-motion:reduce){{}}'
                        '</style><path id="p" class="flow"/><circle><animateMotion><mpath href="#p"/></animateMotion></circle>')
             self.assertEqual(svg_check.check_animated(svg).problems, [], negated)
