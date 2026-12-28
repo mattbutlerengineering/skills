@@ -1,5 +1,6 @@
 """Unit tests for tools/ui_audit.py."""
 import json
+import os
 import sys
 import tempfile
 import time
@@ -145,19 +146,39 @@ class TestUiAudit(unittest.TestCase):
             for mode, unread in (("polish", []), ("patterns", ["cannot read docs/ux-patterns.md"]), ("writing", ["cannot read docs/ux-patterns.md"])):
                 self.assertEqual(self.audit(mode, tmp)[:2], (bool(unread), unread), mode)
             self.assertEqual(self.audit("writing", tmp, "--glossary", Path(tmp) / "terms.md")[1], [f"cannot read {tmp}/terms.md"])
-            code, _ = cli_contract.capture(ui_audit.main, ["--mode", "writing", tmp, "--glossary", tmp])
-            self.assertEqual(code, 2)
+            os.mkfifo(Path(tmp) / "pipe")
+            for given in (tmp, f"{tmp}/pipe", f"{tmp}/gone.md", "/dev/null"):
+                self.assertEqual(cli_contract.capture(ui_audit.main, ["--mode", "writing", tmp, "--glossary", given]),
+                                 (2, f"ui-audit: {given} does not exist\n"))
             for silent, lock in locked.both(Path(tmp) / "docs"):
                 with self.subTest(silent=silent), lock:
                     self.assertEqual(self.audit("patterns", tmp)[1], ["cannot read docs", "cannot read docs/ux-patterns.md"])
+                    self.assertIn(f"cannot read {tmp}/docs/terms.md", self.audit("writing", tmp, "--glossary", f"{tmp}/docs/terms.md")[1])
 
-    def test_utf_16_text_is_read(self):
+    def test_a_cited_path_in_a_locked_folder_is_not_called_missing(self):
         with tempfile.TemporaryDirectory() as tmp:
-            for name, how in (("a.strings", "utf-16"), ("b.strings", "utf-16-be")):
-                bom = b"" if how == "utf-16" else b"\xfe\xff"
+            write(Path(tmp) / "docs/ux-patterns.md", "`src/a.tsx` `lib/b.tsx`")
+            write(Path(tmp) / "src/a.tsx", "")
+            for silent, lock in locked.both(Path(tmp) / "src"):
+                with self.subTest(silent=silent), lock:
+                    self.assertEqual([p["detail"] for p in ui_audit.scan_patterns(tmp, [])[1]], ["cited path 'lib/b.tsx' does not exist"])
+
+    def test_which_files_are_read_and_in_what_order(self):
+        with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as other:
+            for name in ("b.css", "a/z.css", "a.min.css", "c.txt"):
+                write(Path(tmp) / name, "a{outline:none}")
+            write(Path(other) / "o.css", "a{outline:none}")
+            for paths, names in (([], ["a/z.css", "b.css"]), (["c.txt", "a.min.css"], ["a.min.css", "c.txt"]),
+                                 (["."], ["a/z.css", "a.min.css", "b.css"]), ([other], [f"{other}/o.css"])):
+                self.assertEqual([f["file"] for f in ui_audit.scan_polish(tmp, paths)], [str(n) for n in names], paths)
+
+    def test_utf_16_and_utf_32_text_is_read(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for name, how in (("a.strings", "utf-16"), ("b.strings", "utf-16-be"), ("bb.strings", "utf-32")):
+                bom = b"" if how != "utf-16-be" else b"\xfe\xff"
                 (Path(tmp) / name).write_bytes(bom + '"k" = "Caf\u00e9";'.encode(how))
             inventory, _ = ui_audit.scan_writing(tmp, [])
-            self.assertEqual([i["text"] for i in inventory], ["Caf\u00e9"] * 2)
+            self.assertEqual([i["text"] for i in inventory], ["Caf\u00e9"] * 3)
             (Path(tmp) / "c.strings").write_bytes(b"\xff\xfea")
             self.assertEqual(self.audit("writing", tmp)[1], ["cannot read c.strings"])
 

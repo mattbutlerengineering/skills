@@ -351,8 +351,12 @@ def _read(path, shown, unread):
         if not stat.S_ISREG(os.stat(path).st_mode):
             return ""
         with open(path, "rb") as f:
-            if f.read(2) in (codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE):
-                return Path(path).read_text(encoding="utf-16")
+            start = f.read(4)
+        # UTF-32 first: its mark can begin with the one of UTF-16.
+        for wide, marks in (("utf-32", (codecs.BOM_UTF32_LE, codecs.BOM_UTF32_BE)),
+                            ("utf-16", (codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE))):
+            if start.startswith(marks):
+                return Path(path).read_text(encoding=wide)
     except (FileNotFoundError, NotADirectoryError):
         return ""
     except (OSError, UnicodeError) as err:
@@ -710,7 +714,8 @@ def main(argv):
         print(f"{LABEL}: {root} is not a directory")
         return 2
     missing = _missing_paths(root, extra)
-    if glossary is not None and (not _is_there(glossary) or os.path.isdir(glossary)):
+    if glossary is not None and (
+            not _is_there(glossary) or os.path.exists(glossary) and not os.path.isfile(glossary)):
         missing.append(glossary)
     if missing:
         for path in missing:
