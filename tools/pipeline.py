@@ -603,44 +603,55 @@ def in_flight(root, base=None, git=None, gh=None):
 
 _CHECKBOX = re.compile(r"^\s*[-*+]\s+\[.\]\s*")
 _BLOCKED_BEFORE = re.compile(r"\b(?:blocked[ -]by|depends on)\b", re.IGNORECASE)
-_ALSO = re.compile(r"[\s*_\"'\]]*(?:\band\b|&|\+|\s/\s)[\s*]*")
+_ALSO = re.compile(r"[\s*_\"'\]]*(?:\b(?:and|or)\b|&|\+|\s/\s|(?<=\d)/(?=[a-z]+-?\d))[\s*]*")
+_ITEM_ID = re.compile(r"[A-Z]{1,4}-?\d+[a-z]?\b")
 
 
 def _blocker_done(blocker, keys):
     """Whether the item BLOCKER names is done, or None when it names none.
-    KEYS maps an item's lowercased label, title or ID to its done state. An
-    exact name wins, then the longest key BLOCKER starts with, so `Item 10`
-    is never read as `Item 1` nor `API routes` as `API`; a shortened name
-    needs every item it fits done. `A and B` needs both, but `A and its
-    tests` only A."""
-    name = blocker.replace("`", "").strip(" .*").lower()
-    if name in keys:
-        return keys[name]
-    named = [k for k in keys if decompose_grade._resolves(name, k)]
-    if named:
-        first = max(named, key=len)
-        done, also = keys[first], _ALSO.match(name, len(first))
-    else:
-        fits = [k for k in keys if name and decompose_grade._resolves(k, name)]
-        if fits:
-            return all(keys[k] for k in fits)
-        also = _ALSO.search(name)
-        done = _blocker_done(name[:also.start()], keys) if also else None
-    if done and also:
-        rest = name[also.end():]
-        more = _blocker_done(rest, keys)
-        if more is None:
-            more = _blocker_done(rest.strip("_\"'[]"), keys)
-        return more is not False
+    KEYS maps an item's lowercased label, title or ID to its done state.
+    `A and B` needs both, but `A and its tests` only A."""
+    done, rest = None, blocker.replace("`", "").lower()
+    while rest is not None:
+        found, rest = _first_item(rest, keys)
+        if not found:
+            return done if found is None else False
+        done = True
     return done
+
+
+def _first_item(text, keys):
+    """(done, rest): the state of the item TEXT starts with, None when it
+    names none, and what stands after an `and`, or None. An exact name wins,
+    then the longest key TEXT starts with, so `Item 10` is never read as
+    `Item 1` nor `API routes` as `API`; a shortened name needs every item it
+    fits done."""
+    text = text.strip(" .*")
+    bare = _ALSO.sub("", text, count=1) if _ALSO.match(text) else text
+    for name in dict.fromkeys((text, bare, bare.strip("_\"'[]"))):
+        if name in keys:
+            return keys[name], None
+        named = [k for k in keys if decompose_grade._resolves(name, k)]
+        if named:
+            first = max(named, key=len)
+            also = _ALSO.match(name, len(first))
+            return keys[first], name[also.end():] if also else None
+        also = _ALSO.search(name)
+        for part, rest in ((name, None), (name[:also.start()], name[also.end():]) if also else ("", None)):
+            fits = [k for k in keys if part and decompose_grade._resolves(k, part)]
+            if fits:
+                return all(keys[k] for k in fits), rest
+    return None, None
 
 
 def _item_names(title, label):
     """Every way another item may name this one: its bold label or title,
-    whole or as a Blocked by clause reads it."""
-    names = [title, title.split(" — ")[0], label]
+    whole, up to its dash, or as a Blocked by clause reads it, and an ID at
+    its start."""
+    names = [n for name in (title, label) for n in (name, name.split(" — ")[0])]
+    names += [found[0] for found in map(_ITEM_ID.match, (label, title.lstrip("*"))) if found]
     return dict.fromkeys(n for name in names for n in (
-        name, name.strip(" ."), decompose_grade.clause_text(name)) if n)
+        name, name.strip(" .*"), decompose_grade.clause_text(name)) if n)
 
 
 def next_item(run_dir):

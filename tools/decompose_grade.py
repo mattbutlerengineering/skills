@@ -41,7 +41,8 @@ _BLOCKED_BY = re.compile(_BLOCKED, re.IGNORECASE)
 # Written loosely, on the row or as a bullet: `(blocked by X)`, `- Blocked
 # by X`, `- Depends on: X`. Prose starts the same way ("blocked by default"),
 # so what follows counts only when it names an item.
-_LOOSE_ROW = re.compile(r"(?<=[(\[,;*\u2014\u2013-])[ \t]*blocked by[ \t]+",
+_LOOSE_ROW = re.compile(r"(?<=[(\[,;*\u2014\u2013-])[ \t]*"
+                        rf"{_EMPHASIS}blocked by{_EMPHASIS}[ \t]+(?!:)",
                         re.IGNORECASE)
 _LOOSE_SUB = re.compile(
     rf"^[ \t]*[-*+][ \t]+{_EMPHASIS}(?:blocked by{_EMPHASIS}[ \t]+(?!:)"
@@ -52,6 +53,7 @@ _LOOSE_SUB = re.compile(
 # talks about "a `blocked by:` clause" names no edge).
 _BLOCKED_SUB = re.compile(rf"^[ \t]*[-*+][ \t]+{_BLOCKED}",
                           re.IGNORECASE | re.MULTILINE)
+_SIZE = re.compile(r"size:\s*[SML]", re.IGNORECASE)
 _LINK = re.compile(r"\[([^\[\]\n]*)\]\([^()\n]*\)")
 _NESTED = re.compile(r"\s*(?:[-*+]|\d+[.)])\s+(?:\[.\]\s+)?")
 # one-owner: voice_grade._INLINE (ADR-0061) — independent single-purpose offline grader with no shared seam
@@ -170,7 +172,8 @@ def blockers(block, labels=(), known=None):
             if known and certain and maybe and known(maybe[0]):
                 certain.pop()
             parts += certain + [p for p in maybe if known and known(p)]
-    return [p for p in dict.fromkeys(parts) if p.lower() not in _NO_EDGE]
+    return [p for p in dict.fromkeys(parts)
+            if p.lower() not in _NO_EDGE and not _SIZE.fullmatch(p)]
 
 
 def _split(text, labels):

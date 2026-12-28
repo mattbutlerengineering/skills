@@ -225,12 +225,38 @@ class TestNextItemBlockers(unittest.TestCase):
                 with self.subTest(two=two, tail=tail):
                     self.assertEqual(self.ready("", "- [ ] **I3 — x**" + tail, rows)[1], two == "x")
 
-    def test_a_title_may_hold_a_parenthetical(self):
-        for title in ("Retry (3x) and back off", "Parser (v2), lexer", "Add (or drop) keys", "Export (CSV)", "Up to 3; more", "_x reads"):
-            for done in ("x", " "):
-                with self.subTest(title=title, done=done):
-                    for clause in (title, f"{title}, Zoo", f"Zoo; {title}", f"`{title}`", f"Zoo and {title}"):
-                        self.assertEqual(self.ready(f"  - Blocked by: {clause}\n", rows=f"- [{done}] **{title}**\n- [x] **Zoo**\n")[1], done == "x")
+    def test_an_id_or_title_is_found_in_every_list_and_before_a_reason(self):
+        lists = ("I1, I2, and I3", "I1, I2 and I3", "I1; I2; and I3", "I1 — read, I2 — write, and I3 — send",
+                 "I1/I2/I3", "I1 and I2, and I3 for its loader", "I1, I2, I3 because it, too, loads", "I1 & I2 & I3")
+        places = ("\n  - Blocked by: {}", "\n  - **Blocked by**: {}", "\n  - Blocked by {}", "\n  - Depends on: {}",
+                  " *(blocked by {})*", " (blocked by: {})", " — **blocked by** {}")
+        for third in ("x", " "):
+            rows = f"- [x] **I1 — read** *(S)*\n- [x] **I2 — write**\n- [{third}] **I3 — send**\n"
+            for names in lists:
+                if "too" in names and third == "x":
+                    continue  # `too` could name an item, so it waits
+                for place in places:
+                    with self.subTest(names=names, place=place, third=third):
+                        self.assertEqual(self.ready("", "- [ ] **I4 — x**" + place.format(names), rows)[1], third == "x")
+        self.assertEqual(self.ready("  - Blocked by: A one (tracker: #4), size:S\n"), ([], True))
+        self.assertEqual(self.ready("  - Blocked by: A one" + " and A one" * 3000 + "\n"), ([], True))
+
+    def test_awkward_titles_in_every_form(self):
+        titles = ("Retry (3x) and back off", "Parser (v2), lexer", "Export (CSV)", "I1 — read", "A10 write", "Add `x`, y and z",
+                  "_x reads", 'Say "hi" twice', "Use [a] lists", "Save & load", "Export/import", "WO-0007 Go", "No-op path",
+                  "None left", "Up to 3; more", "Read / write", "A1 and A2 swap", '"Quoted" name', "[wip] thing", "Add x.",
+                  "Read or write", "And then some")
+        forms = ("Blocked by: {}", "Blocked by: {}, Zoo", "Blocked by: {}; Zoo", "Blocked by: Zoo, {}", "Blocked by: Zoo and {}",
+                 "Blocked by: Zoo, Zoo, and {}", "Blocked by: {} and Zoo", "Blocked by: `{}`", "Blocked by: {} (why, and how)",
+                 "Blocked by: {}\n    because it does, too", "Blocked by: **{}**", "**Blocked by**: {}",
+                 "Blocked by:\n    - {}\n    - Zoo", "Blocked by {}")
+        for title in titles:
+            for form in forms:
+                for name in ("**{}**", "{}"):
+                    for done in ("x", " "):
+                        with self.subTest(title=title, form=form, name=name, done=done):
+                            rows = f"- [{done}] {name.format(title)}\n- [x] {name.format('Zoo')}\n"
+                            self.assertEqual(self.ready(f"  - {form.format(title)}\n", rows=rows)[1], done == "x")
 
     def test_a_title_with_a_comma_is_one_name(self):
         for done, unmet in (("x", []), (" ", ["Pin it, red first"])):
