@@ -34,16 +34,19 @@ _PATH = r"""\s*:\s*(["'][^"']{1,200}["']|(?:path\.)?(?:join|resolve)\([^()]{1,20
 _CONFIG_SCHEMA_RE = re.compile(r"\bschema" + _PATH)
 _CONFIG_MIGRATIONS_RE = re.compile(r"\bmigrations\s*:\s*\{[^{}]*?\bpath" + _PATH)
 _UNSAFE_CI_RE = re.compile(
-    r"""(?<![\w-])prisma(?:@[^\s"']+["']?)?\s+(?:migrate\s+(?:dev|reset)|db\s+push)\b""")
+    r"""(?<![\w-])prisma(?:@(?:\$\{\{[^{}]*\}\}|[^\s"']+)["']?)?\s+(?:migrate\s+(?:dev|reset)|db\s+push)\b""")
 # The three ways a Prisma connection URL carries a secret: (host, secret).
 _SECRET_URL_RES = (
-    re.compile(r"""\b(?:postgres(?:ql)?|mysql|mongodb(?:\+srv)?|sqlserver)://(?P<secret>[^/\s"'$]+:[^@\s"'$]+)@(?P<host>[^/\s"'?,]*)"""),
-    re.compile(r"""\bsqlserver://(?P<host>[^;\s"'$]*)[^\n"']*?;\s*(?:password|pwd)\s*=\s*(?P<secret>[^;\s"'$]+)""", re.IGNORECASE),
+    re.compile(r"""\b(?:postgres(?:ql)?|mysql|mongodb(?:\+srv)?)://(?P<secret>[^/\s"'$]+:[^@\s"'$]+)@(?P<host>[^/\s"'?]*)"""),
+    re.compile(r"""\bsqlserver://(?P<host>[^;\n"']*);(?:[^\n"']*?;)?\s*(?:password|pwd)\s*=\s*(?P<secret>[^;\s"'$]+)""", re.IGNORECASE),
     re.compile(r"""\bprisma(?:\+postgres)?://(?!localhost\b|127\.)(?P<host>[^/\s"'?]*)(?=[/?])[^\s"']*?[?&]api_key=(?P<secret>[^&\s"'$]+)"""),
 )
-_PLACEHOLDER_RE = re.compile(r"(?i:user:pass)|<[^>]*>|(?:^|:)\[?(?:YOUR|MY)?[-_]*(?:PASSWORD|API_KEY)[-_]*\]?$")
-# A name without a dot is a service container of the job.
-_LOCAL_HOST_RE = re.compile(r"(?:[\w-]+|127(?:\.\d+){3}|0\.0\.0\.0|\[::1\]|host\.docker\.internal)(?::\d+)?")
+# No secret: a word for one, or the brace that opens a `${...}`.
+_PLACEHOLDER_RE = re.compile(
+    r"(?i:user(?:name)?:pass)|(?:^|:)(?:<[^>]*>|\{|\.+|[\[{]?(?:(?:YOUR|MY)?[-_]*(?:PASSWORD|API_KEY)|(?:your|my)[-_](?:password|api_key))[-_]*[\]}]?)$")
+# Local, with any port. A name without a dot is a service container of the job.
+_LOCAL_HOST = r"(?:[\w-]+|127(?:\.\d+){3}|0\.0\.0\.0|\[::1\]|host\.docker\.internal)(?:\\\w+)?(?::[^,]*)?"
+_LOCAL_HOST_RE = re.compile(f"{_LOCAL_HOST}(?:,{_LOCAL_HOST})*")
 _SECRET = "possible hardcoded database URL with credentials"
 _LOCK_MANAGERS = (
     ("pnpm-lock.yaml", "pnpm"),
