@@ -34,6 +34,10 @@ can be picked. A word matches the start of a word in any case, and
 `merge-queue` only the two together. A key that has a `/`, ends in a file
 extension or starts with a run's prefix is never read as words.
 
+A note names the ADRs and PRDs that the traced file or run cites, and the
+run refs in a traced Markdown file, that are not here: a wrong number
+would else just be missing.
+
 MEETINGS lists the `docs/meetings/YYYY-MM-DD-<slug>.md` records that
 cite the run, its PRD or an ADR in the view; it is left out when there
 are none.
@@ -73,7 +77,7 @@ from cli import CLI_FAILURES, checkout, detail, gh_read, read_file, report, runn
 from knowledge_plane import (ADR_TOKEN, CLOSES_TOKEN, PRD_TOKEN, WO_TOKEN,
                              adr_file_number, adr_paths, adr_records,
                              breakdown_rows, local_link_targets,
-                             parse_run, resolve_link, sanitize, status_head,
+                             parse_run, resolve_link, run_dirs, sanitize, status_head,
                              unfenced,
                              work_orders)
 from protocol import (MAINTENANCE_STAGE_ARTIFACTS, STAGE_ARTIFACTS,
@@ -107,6 +111,9 @@ MEETING_FILE = re.compile(r"(\d{4}-\d{2}-\d{2})-[^/]+\.md")
 # A line of a commit message that git or a tool added, not its author.
 TRAILER = re.compile(r"(?:(?:co-authored|co-developed|signed-off|reviewed|acked|tested|reported|helped)-by"
                      r"|change-id|claude-session): \S.*|-{9}", re.IGNORECASE)
+# A whole run ref: not `_feature:x_`'s last mark, nor the start of `feature:v1.2`.
+RUN_REF = re.compile(r"(?<![\w:/=-])(?:feature|maintenance):[a-z0-9](?:[\w-]{0,100}[a-z0-9])?"
+                     r"(?=[_-]{0,3}(?:[^\w.-]|\.(?!\w)|$))")
 DECISION_STAGES = {"architect"}
 FEEDBACK_STAGES = {"verify", "review", "ship", "operate"}
 # The ADR's own `- Date:` line: the start of its validity window, and
@@ -874,6 +881,27 @@ def file_tickets(commits, by="a commit to this file"):
     return events
 
 
+def _missing(root, ids, text, runs):
+    """[a note] naming the ADRs and PRDs of IDS, and the run refs in TEXT,
+    that are not here. What is here but cannot be read is no wrong id, and
+    a kind the repo has none of may be kept elsewhere: neither is judged."""
+    adrs = {f"ADR-{n}" for n, _ in adr_paths(root)}
+    missing = {i for i in ids if ADR_TOKEN.fullmatch(i)} - adrs if adrs else set()
+    unlisted = []
+    folders = [path for path in run_dirs(root, unlisted) if path != root / "docs"]
+    read = {run["path"] for run in runs if "prd.md" in run["artifacts"]}
+    if runs and not unlisted and all(path in read or not (path / "prd.md").exists() for path in (root / "docs", *folders)):
+        missing |= {i for i in ids if PRD_TOKEN.fullmatch(i)} - {run["prd"] for run in runs}
+    if folders and not unlisted:  # a compacted run is a folder with no artifact
+        missing |= set(RUN_REF.findall(text)) - {run_ref(root, path) for path in folders}
+    if not missing:
+        return []
+    named = sorted(missing)
+    shown, more = named[:NAMED_OTHERS], len(named) - NAMED_OTHERS
+    last = f"{more} more" if more > 0 else shown.pop()
+    return [f"it cites {', '.join(shown)}{' and ' if shown else ''}{last}: not among the ADRs in docs/adr/ and the runs here"]
+
+
 def _shallow(root, git):
     if git(["-C", str(root), "rev-parse",
             "--is-shallow-repository"]).strip() != "true":
@@ -906,6 +934,7 @@ def build_file(root, key, rel, runs, notes, since, git):
     cited = _tokens(lines) if rel.endswith(".md") else (
         set(PRD_TOKEN.findall(text)) | {
             f"ADR-{n}" for n in ADR_TOKEN.findall(text)})
+    notes.extend(_missing(root, cited, "\n".join(line for _, line in unfenced(lines)) if rel.endswith(".md") else "", runs))
     found, problems = adr_records(root)
     notes.extend(problems)
     records = {f"ADR-{r['number']}": r for r in found}
@@ -1141,9 +1170,10 @@ def file_for(root, key, runs):
     return file_key(root, key)
 
 
-def build(root, key, record, notes, state, run, since, git):
+def build(root, key, record, notes, state, run, since, git, runs):
     sections, changes = artifact_events(root, record, git)
     sections["decisions"] += adr_events(root, record)
+    state["notes"].extend(_missing(root, {i for a in record["artifacts"].values() for i in a["ids"]}, "", runs))
     sections["meetings"] = meeting_events(
         read_meetings(root, state["notes"]),
         {i for a in record["artifacts"].values() for i in a["ids"]
@@ -1270,7 +1300,7 @@ def main(argv, run=None, environ=os.environ, git=_git):
             record, notes, problems = resolve(root, args.key, runs, state,
                                               run)
             view = None if problems else build(
-                root, args.key, record, notes, state, run, args.since, git)
+                root, args.key, record, notes, state, run, args.since, git, runs)
     except CLI_FAILURES as err:
         return report(LABEL, [f"{LABEL}: git is unavailable:"
                               f" {detail(err)}"])
