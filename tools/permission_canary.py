@@ -139,23 +139,20 @@ def _environment(home):
 def _started(argv, **options):
     """A child in its own process group, which is killed however the block
     ends. It can run before Popen returns, so a signal that comes in between
-    waits until there is a child to kill."""
+    waits until there is a child to kill, or the start has failed."""
     child, waiting, handlers = None, [], {}
-
-    def resume():
-        while handlers:
-            signal.signal(*handlers.popitem())
-
     try:
-        for signum in (*_STOP_SIGNALS, signal.SIGINT):
-            handlers[signum] = signal.signal(signum, lambda signum, frame: waiting.append(signum))
-        child = subprocess.Popen(argv, stdin=subprocess.DEVNULL, start_new_session=True, **options)
-        resume()
-        for signum in waiting:
-            signal.raise_signal(signum)
+        try:
+            for signum in (*_STOP_SIGNALS, signal.SIGINT):
+                handlers[signum] = signal.signal(signum, lambda signum, frame: waiting.append(signum))
+            child = subprocess.Popen(argv, stdin=subprocess.DEVNULL, start_new_session=True, **options)
+        finally:
+            while handlers:
+                signal.signal(*handlers.popitem())
+            for signum in waiting:
+                signal.raise_signal(signum)
         yield child
     finally:
-        resume()
         if child is not None:
             with contextlib.suppress(OSError):
                 os.killpg(child.pid, signal.SIGKILL)

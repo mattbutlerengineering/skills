@@ -410,6 +410,26 @@ if sys.argv[1] == "serve":
                     self.assertEqual(child.returncode, -signal.SIGKILL)
                     self.assertEqual([signal.getsignal(s) for s in signals], before)
 
+    def test_a_signal_while_a_child_fails_to_start_is_not_lost(self):
+        broken = self.script("broken", "")
+        Path(broken).write_text("#!/no/such/interpreter\n", encoding="utf-8")
+        popen = subprocess.Popen
+        signals = (signal.SIGTERM, signal.SIGHUP, signal.SIGINT)
+
+        def interrupted(*args, **kwargs):
+            os.kill(os.getpid(), signum)
+            return popen(*args, **kwargs)
+
+        for signum in signals:
+            with self.subTest(signal=signum.name):
+                before = [signal.getsignal(s) for s in signals]
+                with mock.patch.object(pc.subprocess, "Popen", interrupted), \
+                        self.assertRaises((pc._Signalled, KeyboardInterrupt)), pc._signals_raise():
+                    pc._run([broken], self.dir, dict(os.environ))
+                self.assertEqual([signal.getsignal(s) for s in signals], before)
+        with self.assertRaises(OSError):
+            pc._run([broken], self.dir, dict(os.environ))
+
     def test_a_timeout_kills_the_whole_process_group(self):
         parent = self.script("slow", f"""import subprocess, sys, time
 child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
