@@ -5,25 +5,45 @@ import os
 from pathlib import Path
 from unittest import mock
 
+ASKS = ("is_file", "is_dir", "exists")
+
 
 @contextlib.contextmanager
-def folder(locked):
-    """Every pathlib call on what LOCKED holds, or that lists it, raises
-    PermissionError, as Python 3.13 and earlier do on a chmod-000 folder."""
-    locked = Path(os.path.abspath(locked))
+def folder(locked, silent=False):
+    """Every call that lists LOCKED or looks inside it raises
+    PermissionError, as on a chmod-000 folder. With SILENT, pathlib's
+    questions answer False instead, as they do from Python 3.14."""
+    locked = os.path.abspath(locked)
 
-    def guard(name, itself=False):
-        real = getattr(Path, name)
+    def inside(path):
+        path = os.fspath(path) if isinstance(path, (str, os.PathLike)) else ""
+        path = path if isinstance(path, str) else ""
+        return os.path.abspath(path).startswith(locked + os.sep) or (
+            os.path.abspath(path) == locked and path.endswith(os.sep + os.curdir))
 
-        def call(self, *args, **kwargs):
-            path = Path(os.path.abspath(self))
-            if locked in path.parents or (itself and path == locked):
-                raise PermissionError(13, "Permission denied", str(self))
-            return real(self, *args, **kwargs)
-        return mock.patch.object(Path, name, call)
+    def guard(owner, name, itself=False, says_no=False):
+        real = getattr(owner, name)
+
+        def call(path, *args, **kwargs):
+            if inside(path) or (itself and os.path.abspath(path) == locked):
+                if says_no:
+                    return False
+                raise PermissionError(13, "Permission denied", str(path))
+            return real(path, *args, **kwargs)
+        return mock.patch.object(owner, name, call)
 
     with contextlib.ExitStack() as stack:
-        for name in ("is_file", "is_dir", "exists", "stat", "open", "read_text", "read_bytes"):
-            stack.enter_context(guard(name))
-        stack.enter_context(guard("iterdir", itself=True))
+        for name in ASKS:
+            stack.enter_context(guard(Path, name, says_no=silent))
+        for name in ("isfile", "isdir", "exists"):
+            stack.enter_context(guard(os.path, name, says_no=True))
+        for name in ("stat", "open", "read_text", "read_bytes"):
+            stack.enter_context(guard(Path, name))
+        stack.enter_context(guard(os, "stat"))
+        stack.enter_context(guard(Path, "iterdir", itself=True))
         yield
+
+
+def both(path):
+    """folder(PATH) as each kind of Python has it: (silent, context)."""
+    return [(silent, folder(path, silent)) for silent in (False, True)]

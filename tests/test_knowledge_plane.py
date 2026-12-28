@@ -7,6 +7,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import knowledge_plane
 from knowledge_plane import (ADR_TOKEN, CLOSES_TOKEN, FIELD_LIMIT,
@@ -266,14 +267,29 @@ class TestRunDirs(unittest.TestCase):
             for rel in ("docs/features/a", "docs/fixes/z"):
                 (root / rel).mkdir(parents=True)
                 (root / rel / "breakdown.md").write_text("# B\n", encoding="utf-8")
-            problems = []
-            with locked.folder(root / "docs/features"):
-                found = list(breakdown_files(root, problems))
-                with self.assertRaises(PermissionError):
-                    list(breakdown_files(root))
-            self.assertEqual(found, [(root / "docs/fixes/z/breakdown.md", ["# B"])])
-            self.assertEqual(problems, [
-                f"cannot read docs/features: [Errno 13] Permission denied: '{root / 'docs/features'}'"])
+            for silent, lock in locked.both(root / "docs/features"):
+                with self.subTest(silent=silent):
+                    problems = []
+                    with lock:
+                        found = list(breakdown_files(root, problems))
+                        with self.assertRaises(PermissionError):
+                            list(breakdown_files(root))
+                    self.assertEqual(found, [(root / "docs/fixes/z/breakdown.md", ["# B"])])
+                    self.assertEqual(problems, [
+                        f"cannot read docs/features: [Errno 13] Permission denied: '{root / 'docs/features'}'"])
+
+    def test_a_folder_that_lists_but_cannot_be_entered_is_unlisted(self):
+        # chmod 444: iterdir names the runs, and no Python can look at one.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            features = root / "docs/features"
+            (features / "a").mkdir(parents=True)
+            real = Path.iterdir
+            for silent, lock in locked.both(features):
+                with self.subTest(silent=silent), lock, mock.patch.object(Path, "iterdir", real):
+                    unlisted = []
+                    self.assertEqual(run_dirs(root, unlisted), [root / "docs"])
+                    self.assertEqual([path for path, _ in unlisted], [features])
 
     def test_a_tree_without_docs_walks_to_nothing(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -70,16 +70,21 @@ class TestDoctor(cli_contract.ReportContract,
             root = Path(tmp).resolve()
             write(root / "docs/fixes/bug/defect.md",
                   "---\nstage: capture\nrun: maintenance:bug\ndate: 2026-12-20\nre-entry: implement\n---\n")
-            for name, problem in (
-                    ("docs/fixes", f"cannot list docs/fixes: [Errno 13] Permission denied: '{root}/docs/fixes'"
-                                   " — make the folder readable"),
-                    ("docs/fixes/bug", "cannot orient docs/fixes/bug: [Errno 13] Permission denied: ")):
-                with self.subTest(name), locked.folder(root / name):
-                    code, out = cli_contract.capture(doctor.main, [str(root), "--plugin-root", str(ROOT)])
-                    self.assertEqual(code, 1, out)
-                    self.assertIn(f"\nDOCTOR [tier 0]: {problem}", out)
-                    self.assertIn("orient: no active runs that can be read\n", out)
-                    self.assertTrue(out.endswith("doctor: 1 problem(s) — tier 0 1 problem(s)\n"), out)
+            for rel in ("docs/fixes", "docs/fixes/bug"):
+                for silent, lock in locked.both(root / rel):
+                    with self.subTest(rel, silent=silent), lock:
+                        code, out = cli_contract.capture(doctor.main, [str(root), "--plugin-root", str(ROOT)])
+                        self.assertEqual(code, 1, out)
+                        self.assertIn(f"\nDOCTOR [tier 0]: cannot open {rel}: [Errno 13] Permission denied:"
+                                      f" '{root / rel}' — make the folder readable\n", out)
+                        self.assertIn("orient: no active runs that can be read\n", out)
+                        self.assertTrue(out.endswith("doctor: 1 problem(s) — tier 0 1 problem(s)\n"), out)
+
+    def test_a_repo_whose_folders_all_open_has_no_active_run(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "docs").mkdir()
+            _, out = cli_contract.capture(doctor.main, [tmp, "--plugin-root", str(ROOT)])
+            self.assertIn("orient: no active runs -> idea\n", out)
 
     def test_flags_bad_artifact_and_bad_backlog_and_skips_complete(self):
         with tempfile.TemporaryDirectory() as tmp:

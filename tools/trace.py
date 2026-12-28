@@ -76,7 +76,7 @@ from urllib.parse import unquote
 from cli import CLI_FAILURES, checkout, detail, gh_read, read_file, report, runner
 from knowledge_plane import (ADR_TOKEN, CLOSES_TOKEN, PRD_TOKEN, WO_TOKEN,
                              adr_file_number, adr_paths, adr_records,
-                             breakdown_rows, local_link_targets,
+                             breakdown_rows, enter, local_link_targets,
                              parse_run, resolve_link, run_dirs, sanitize, status_head,
                              unfenced,
                              work_orders)
@@ -229,16 +229,21 @@ def read_runs(root, notes):
     notes += parsed["folder_problems"]
     for entry in parsed["runs"]:
         path = entry["path"]
-        artifacts, refused, names = {}, [], [name for name, _ in artifact_sections()]
-        for name in names:
+        artifacts, refused = {}, False
+        try:
+            enter(path)
+        except OSError as err:
+            notes.append(f"cannot read {path.relative_to(root).as_posix()}: {err}")
+            refused = True
+        for name, _ in [] if refused else artifact_sections():
             text, problem = read_file(
                 path / name, (path / name).relative_to(root).as_posix(), str)
             if problem:
-                refused.append(problem)
+                notes.append(problem)
+                refused = True
             elif text is not None:
                 lines = text.splitlines()
                 artifacts[name] = {"lines": lines, "ids": _tokens(lines)}
-        notes += refused if len(refused) < len(names) else [f"cannot read any artifact in {path.relative_to(root).as_posix()}"]
         if not artifacts and not refused:
             # A candidate directory with no run artifact (docs/ in a repo
             # with no product run) is no run: its key must fall through
@@ -886,9 +891,10 @@ def file_tickets(commits, by="a commit to this file"):
 def _absent(path):
     """Whether PATH is surely not there: in a locked folder nobody knows."""
     try:
-        return not path.exists()
-    except OSError:
-        return False
+        path.stat()
+    except OSError as err:
+        return isinstance(err, (FileNotFoundError, NotADirectoryError))
+    return False
 
 
 def _missing(root, ids, text, runs):
@@ -924,9 +930,9 @@ def build_file(root, key, rel, runs, notes, since, git):
     """(view, problems) for one file, from files and git alone."""
     commits = file_commits(root, rel, git)
     path = root / rel
-    if path.is_dir():
+    if os.path.isdir(path):
         return None, [f"{LABEL}: {key} is a directory; name one file"]
-    if not commits and not path.is_file():
+    if not commits and not os.path.isfile(path):
         return None, [f"{LABEL}: {sanitize(key)} is not a run ref, typed id,"
                       " issue number (#N), docs/kb/ page or file git"
                       " knows"]
@@ -934,7 +940,12 @@ def build_file(root, key, rel, runs, notes, since, git):
     if problem:
         notes.append(problem)
     elif text is None:
-        notes.append(f"{rel} is no longer in the tree")
+        try:
+            path.stat()
+        except PermissionError as err:  # read_file says None from Python 3.14
+            notes.append(f"cannot read {rel}: {err}")
+        except OSError:
+            notes.append(f"{rel} is no longer in the tree")
     if not commits:
         notes.append(f"{rel} is not committed")
     notes.extend(_shallow(root, git))
@@ -1310,15 +1321,14 @@ def main(argv, run=None, environ=os.environ, git=_git):
         else:
             record, notes, problems = resolve(root, args.key, runs, state,
                                               run)
-            # The key may be in what could not be read.
-            problems += unread if problems else []
             view = None if problems else build(
                 root, args.key, record, notes, state, run, args.since, git, runs)
     except CLI_FAILURES as err:
-        return report(LABEL, [f"{LABEL}: git is unavailable:"
+        refused = isinstance(err, PermissionError) and err.filename != "git"
+        return report(LABEL, [f"{LABEL}: {'cannot read' if refused else 'git is unavailable'}:"
                               f" {detail(err)}"])
-    if problems:
-        return report(LABEL, problems)
+    if problems:  # the key may be in what could not be read
+        return report(LABEL, problems + unread)
     if args.json:
         print(json.dumps(view, indent=2))
     else:

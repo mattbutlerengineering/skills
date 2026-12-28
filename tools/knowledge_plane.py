@@ -552,6 +552,15 @@ def breakdown_rows(lines):
     return out
 
 
+def enter(folder):
+    """Raise the OSError that a look inside FOLDER would meet. From Python
+    3.14 is_file() and is_dir() answer False there, as if it were empty."""
+    try:
+        os.stat(os.path.join(folder, os.curdir))
+    except OSError as err:
+        raise type(err)(err.errno, err.strerror, str(folder)) from None
+
+
 def run_dirs(root, unreadable=None):
     """Candidate run directories per the pipeline protocol.
 
@@ -565,6 +574,7 @@ def run_dirs(root, unreadable=None):
         if not base.is_dir():
             continue
         try:
+            enter(base)
             dirs.extend(p for p in sorted(base.iterdir()) if p.is_dir())
         except OSError as err:
             if unreadable is None:

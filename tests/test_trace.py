@@ -425,41 +425,57 @@ class TestNonUtf8Artifact(Repo):
 class TestLockedFolder(Repo):
     """A folder that cannot be opened is named, and the rest is traced."""
 
-    def notes(self, *argv):
-        code, out = self.trace(*argv)
-        return code, [line.replace(str(self.root), "ROOT") for line in out.splitlines()
-                      if line.startswith(("note: cannot", "trace: "))]
+    def locked(self, rel, *argv):
+        """(exit code, report lines), the same on each kind of Python."""
+        found = []
+        for silent, lock in locked.both(self.root / rel):
+            with self.subTest(rel, silent=silent), lock:
+                code, out = self.trace(*argv)
+                found.append((code, out.replace(str(self.root), "ROOT").splitlines()))
+        self.assertEqual(found[0], found[1])
+        return found[0]
 
-    def test_a_locked_parent_is_one_note(self):
+    def denied(self, rel):
+        return f"cannot read {rel}: [Errno 13] Permission denied: 'ROOT/{rel}'"
+
+    def test_a_locked_folder_is_one_note(self):
         _, before = self.trace("feature:demo")
-        with locked.folder(self.root / "docs" / "fixes"):
-            code, out = self.trace("feature:demo")
-        note = f"note: cannot read docs/fixes: [Errno 13] Permission denied: '{self.root / 'docs' / 'fixes'}'"
-        self.assertEqual(code, 0, out)
-        self.assertEqual([line for line in out.splitlines() if line != note], before.splitlines())
-        self.assertEqual(out.count("note: cannot"), 1, out)
+        for rel in ("docs/fixes", "docs/fixes/bug"):
+            code, lines = self.locked(rel, "feature:demo")
+            note = f"note: {self.denied(rel)}"
+            self.assertEqual((code, lines.count(note)), (0, 1), lines)
+            self.assertEqual([line for line in lines if line != note], before.splitlines())
 
-    def test_a_locked_run_is_one_note(self):
-        with locked.folder(self.root / "docs" / "fixes" / "bug"):
-            for key in ("feature:demo", "docs/adr/0002-new.md", "maintenance:bug"):
-                self.assertEqual(self.notes(key), (0, ["note: cannot read any artifact in docs/fixes/bug"]), key)
+    def test_a_locked_run_is_still_a_run(self):
+        code, lines = self.locked("docs/fixes/bug", "maintenance:bug")
+        self.assertEqual(code, 0, lines)
+        self.assertIn(f"note: {self.denied('docs/fixes/bug')}", lines)
 
     def test_a_key_that_may_be_in_a_locked_folder_says_so(self):
-        with locked.folder(self.root / "docs" / "fixes"):
-            self.assertEqual(self.notes("maintenance:bug"), (1, [
-                "trace: maintenance:bug names no run directory",
-                "trace: cannot read docs/fixes: [Errno 13] Permission denied: 'ROOT/docs/fixes'",
-                "trace: 2 problem(s)"]))
+        for key in ("maintenance:bug", "bug", "zebra words"):
+            code, lines = self.locked("docs/fixes", key)
+            self.assertEqual((code, lines[1:]), (1, [
+                f"trace: {self.denied('docs/fixes')}", "trace: 2 problem(s)"]), lines)
 
-    def test_no_citation_is_called_missing_when_a_parent_is_locked(self):
+    def test_a_file_in_a_locked_folder_is_traced_from_git(self):
+        rel = "docs/fixes/bug/defect.md"
+        code, lines = self.locked("docs/fixes", rel)
+        self.assertEqual(code, 0, lines)
+        self.assertIn(f"note: {self.denied(rel)}", lines)
+        self.assertNotIn(f"note: {rel} is no longer in the tree", lines)
+
+    def test_a_refusal_is_not_called_a_missing_git(self):
+        with mock.patch.object(trace_view, "read_key", side_effect=PermissionError(13, "Permission denied", "/x")):
+            code, out = self.trace("feature:demo")
+        self.assertEqual((code, out.splitlines()[0]), (1, "trace: cannot read: [Errno 13] Permission denied: '/x'"))
+
+    def test_only_what_is_surely_not_there_is_called_missing(self):
         write(self.root / "notes.md", "See maintenance:bug, maintenance:no and PRD-0099.\n")
         said = "note: it cites {}: not among the ADRs in docs/adr/ and the runs here"
-        for name, note in ((None, [said.format("PRD-0099 and maintenance:no")]), ("fixes", []),
-                           ("fixes/bug", [said.format("maintenance:no")])):
-            with self.subTest(name), locked.folder(self.root / "docs" / (name or "none")):
-                code, out = self.trace("notes.md")
-                self.assertEqual(code, 0, out)
-                self.assertEqual([line for line in out.splitlines() if "it cites" in line], note)
+        for rel, note in (("docs/none", [said.format("PRD-0099 and maintenance:no")]), ("docs/fixes", []),
+                          ("docs/fixes/bug", [said.format("maintenance:no")])):
+            code, lines = self.locked(rel, "notes.md")
+            self.assertEqual((code, [line for line in lines if "it cites" in line]), (0, note))
 
 
 class TestIssueHistory(Repo):

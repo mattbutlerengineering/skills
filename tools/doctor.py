@@ -162,12 +162,18 @@ def _check_runs(repo_root, all_runs, problems):
     unlisted = []
     rdirs = kp.run_dirs(repo_root, unlisted)
     for parent, err in unlisted:
-        problems.append(f"DOCTOR [tier 0]: cannot list {parent.relative_to(repo_root).as_posix()}: {err} — make the folder readable")
+        problems.append(f"DOCTOR [tier 0]: cannot open {parent.relative_to(repo_root).as_posix()}: {err} — make the folder readable")
     if not rdirs:
         return ["orient: greenfield repo (no active runs) -> idea"], 0
     orient_lines = []
     skipped, unread = 0, bool(unlisted)
     for rdir in rdirs:
+        try:
+            kp.enter(rdir)
+        except OSError as err:
+            problems.append(f"DOCTOR [tier 0]: cannot open {rdir.relative_to(repo_root).as_posix()}: {err} — make the folder readable")
+            unread = True
+            continue
         try:
             has_artifact = any((rdir / name).is_file() for name in protocol.RUN_ARTIFACTS)
             if not has_artifact and not protocol._compacted(rdir):
