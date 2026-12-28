@@ -282,7 +282,8 @@ class TestUiAudit(unittest.TestCase):
                            (":global(.b:hover){x:y}", 1), (":deep(.b:hover){x:y}", 1), (":host(:hover) .a{x:y}", 1), ("::slotted(a:hover){x:y}", 1),
                            (".a:is(:hover,:active){x:y}", 1), (".a:has(.b:hover){x:y}", 1), (":global(.b):hover{x:y}:global(.c):focus{x:y}", 1),
                            (":is(.a,.b):hover{x:y}:is(.c,.d):focus{x:y}", 1), (".md\\:a:hover{x:y}.md\\:b:focus{x:y}", 1),
-                           (".a-@{n}:hover{x:y}.a-@{m}:focus{x:y}", 1), ("@{b}:hover{x:y}", 1), (".b{@at-root .c:hover{x:y}}", 1),
+                           (".a-@{n}:hover{x:y}.a-@{m}:focus{x:y}", 1), ("@{b}:hover{x:y}", 1), (".b{@at-root .c:hover{x:y}}", 1), (".b{@nest .c &:hover{x:y}}", 1),
+                           (".n{a,b{c,d{e,f{&:hover{x:y}}}}}.o{a,b{c,d{e,f{&:focus{x:y}}}}}", 1),
                            (".a:hover{@media (hover:hover){x:y}}", 1), (".a{x:y}// it's {\n.b:hover{x:y}", 2), (".a{x:y}/* it's { */\n.b:hover{x:y}", 2),
                            (f"{'.long, ' * 500}.z:hover{{x:y}}", 1), (f"{'.long, ' * 500}.z{{&:hover{{x:y}}}}", 1),
                            (".a,.b{&:hover{x:y}}.a,.b:focus{x:y}", 1), (".a:hover{b{x:y}c:focus{x:y}}", 1)):
@@ -312,9 +313,24 @@ class TestUiAudit(unittest.TestCase):
         self.assertEqual(self.css('<style media="(width > 3px)">\n.b:hover{x:y}</style >.c:hover{x:y}', "a.html"), [(2, "hover-without-focus")])
         self.assertEqual(self.css("<style>\n.b:hover{x:y}", "a.html"), [(2, "hover-without-focus")])
 
+    def test_every_way_to_put_css_in_a_style_element_is_read(self):
+        css = ".b:hover{x:y} .c > i{height:20px;overflow:hidden}"
+        both = [("hover-without-focus", ".b:hover"), ("fixed-height-clipped", ".c > i")]
+        for page in ('<style dangerouslySetInnerHTML={{ __html: "%s" }} />', "<style dangerouslySetInnerHTML={{'__html': '%s'}}></style>",
+                     "<style nonce={n} dangerouslySetInnerHTML={{__html: css`%s`}}/>", "<style children={`%s`} />", '<style>{"%s"}</style>',
+                     "<style>\n{'%s'}\n</style>", "<style jsx global>{`%s`}</style>", "<style>{css`%s`}</style>", "<style>{String.raw(`%s`)}</style>",
+                     "<script>a = '<style>'</script><style>%s</style>", "<script src=a /><style>%s</style>", "<script>\n<style>%s</style>", "<style>%s</style>",
+                     "<style <%%= nonce_attr %%>>%s</style>", "<style nonce=<%%= a > b %%>>%s</style>", "<style <?= $a->b ?>>%s</style>",
+                     "<style {%% if a > 1 %%}x{%% endif %%}>%s</style>", "<style media='(width > 3px)' lang=\"a>b\">%s</style>", "<STYLE>%s</STYLE >",
+                     "<style type=text/css>%s", "<style nonce={a/b}>%s</style>", "<style title=it's>%s</style>", "<style {%% if a < 1 %%}>%s</style>"):
+            with self.subTest(page):
+                found = self.scan(ui_audit.scan_polish, "a.html", page % css + "\n<i>.z:hover{x:y}</i>"
+                                  if "</" in page.lower() or "/>" in page else page % css)
+                self.assertEqual([(f["rule"], f["detail"].split("'")[1]) for f in found], both)
+
     def test_a_hostile_stylesheet_is_read_quickly(self):
         for text in ("a{overflow:hidden;height:" + "1" * 50000, "a{" * 20000, "&:hover{" * 20000 + "}" * 20000, "a /*" * 20000,
-                     "url(" * 20000, "&&{" * 20000 + "}" * 20000, "a:hover," * 20000 + "{}", "<style " * 20000):
+                     "url(" * 20000, "&&{" * 20000 + "}" * 20000, "a:hover," * 20000 + "{}", "<style " * 20000, "<style <%" * 20000, "<style `" * 20001, "<script " * 20000, "<script>" * 20000, "<style>" * 20000):
             for name in ("a.scss", "a.html"):
                 start = time.monotonic()
                 self.css(text, name)
@@ -323,6 +339,9 @@ class TestUiAudit(unittest.TestCase):
     def test_a_selector_is_shown_as_written_on_one_line(self):
         found = self.scan(ui_audit.scan_polish, "a.scss", ".a-#{$n} b,\n  i:hover{x:y}")
         self.assertEqual([f["detail"] for f in found], ["selector '.a-#{$n} b, i:hover' styles :hover without :focus"])
+        for before in ("// it's {\n", "i{x:y}// it's {\n", "@import 'x';// it's {\n", "/* it's { */"):
+            found = self.scan(ui_audit.scan_polish, "a.scss", before + ".b:hover{x:y}")
+            self.assertEqual([f["detail"] for f in found], ["selector '.b:hover' styles :hover without :focus"], before)
 
     def test_no_transition_is_no_motion(self):
         for value in ("none", "none !important", "0s", "0", "0ms", "none 0s"):

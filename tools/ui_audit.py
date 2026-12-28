@@ -39,16 +39,18 @@ _ASSERTIVE = re.compile(r"""aria-live\s*=\s*["']assertive["']|role\s*=\s*["']ale
 _FIXED_H_OVERFLOW = re.compile(r"(?<![\w-])(?:max-)?height\s*:\s*(\d+(?:\.\d+)?|\.\d+)(px|rem|em)\b", re.IGNORECASE)
 _OVERFLOW_HIDDEN = re.compile(r"(?<![\w-])overflow(?:-y)?\s*:\s*hidden\b", re.IGNORECASE)
 _MOVES = re.compile(r"@keyframes\b|\btransition\s*:(?!\s*(?:none|0m?s?)(?:\s+0m?s)?\s*(?:[;}!]|$))", re.IGNORECASE)
-# The CSS of a <style> element: the string React sets as its HTML, nothing for
-# a self-closed one, else what stands inside.
-_STYLE_ELEMENT = re.compile(
-    r"""<style\b[^<>]*?dangerouslySetInnerHTML\s*=\s*\{\{\s*__html\s*:\s*`([^`]*)`[^<>]*/?>"""
-    r"""|<style\b(?:"[^"]*"|'[^']*'|/(?!>)|[^<>"'/])*(?:/>|>(.*?)(?:</style\s*>|\Z))""", re.IGNORECASE | re.DOTALL)
+# A whole <style> or <script> tag. A `>` in a value, a JS string or a template tag does
+# not end it.
+_STRING = r'''"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|`(?:[^`\\]|\\.)*`'''
+_STYLE_TAG = re.compile(
+    rf"<(?:style|script)\b(?:<%[^%]*%>|<\?[^?]*\?>|\{{%[^%]*%\}}|{_STRING}|/(?!>)|[^<>\"'`/])*/?>", re.IGNORECASE | re.DOTALL)
+_STYLE_OPEN = re.compile(r"<(?:style|(script))\b", re.IGNORECASE)
+_STYLE_END = re.compile(r"</style\s*>|\Z", re.IGNORECASE)
+_SCRIPT_END = re.compile(r"</script\s*>", re.IGNORECASE)
 _CSS_ASIDE = re.compile(
     r"""("(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|\burl\([^()"'\n]*\))|/\*.*?(?:\*/|\Z)|(?:(?<=[\s;{}])|\A)//[^\n]*""", re.DOTALL)
 _NOT = re.compile(r"(?<!\\):not\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)", re.IGNORECASE)
 _PLAIN_PSEUDO = re.compile(r"(?<!\\)::?[\w-]+(?![\w(-])")
-_SELECTOR_PART = re.compile(r"(?:\((?:[^()]|\([^()]*\))*\)|[^,])+")
 
 _PATTERN_PROBES = {
     "destructive": (
@@ -180,14 +182,45 @@ def _clips_text(body):
 
 
 def _css_of(text):
-    """The CSS of a page: TEXT with all but its <style> elements blanked."""
+    """The CSS of a page: TEXT with all but its <style> elements blanked. In
+    JSX the CSS is a string, inside the element or set by an attribute."""
+    spans, at = [], 0
+    last_script_end = max((m.start() for m in _SCRIPT_END.finditer(text)), default=-1)
+    while opened := _STYLE_OPEN.search(text, at):
+        tag = _STYLE_TAG.match(text, opened.start())
+        # A stray quote or `<` can stand in a tag: then its first `>` ends it.
+        at = tag.end() if tag else text.find(">", opened.end()) + 1
+        if not at:
+            break
+        if opened[1]:  # a script may name a <style> in a string
+            if text[at - 2] != "/" and at <= last_script_end:
+                at = _SCRIPT_END.search(text, at).end()
+            continue
+        if re.search(r"\b(?:dangerouslySetInnerHTML|children)\s*=", text[opened.start():at]):
+            spans += [(m.start() + 1, m.end() - 1) for m in re.compile(_STRING, re.DOTALL).finditer(text, opened.start(), at)
+                      if "{" in m[0]]
+        if text[at - 2] != "/":
+            start, at = at, _STYLE_END.search(text, at).start()
+            string = re.compile(r"\s*\{[\s\w.(]*([\"'`])").match(text, start, at)
+            end = text.rfind(string[1], string.end(), at) if string else -1
+            spans.append((string.end(), end) if end >= 0 else (start, at))
     kept, at = [], 0
-    for m in _STYLE_ELEMENT.finditer(text):
-        which = 1 if m[1] is not None else 2
-        if m[which] is not None:
-            kept += [re.sub(r"[^\n]", " ", text[at:m.start(which)]), m[which]]
-            at = m.end(which)
+    for start, end in spans:
+        kept += [re.sub(r"[^\n]", " ", text[at:start]), text[start:end]]
+        at = end
     return "".join(kept)
+
+
+def _selectors(text):
+    """The parts of a selector list, split at each comma outside brackets."""
+    parts, depth = [""], 0
+    for piece in re.split(r"([(),])", text):
+        depth += (piece == "(") - (piece == ")")
+        if piece == "," and depth <= 0:
+            parts.append("")
+        else:
+            parts[-1] += piece
+    return parts
 
 
 def _css_rules(css):
@@ -208,7 +241,7 @@ def _css_rules(css):
             # The end of a long selector tells two apart, and nesting stays cheap.
             around = stack[-1][2][-500:] if stack else ""
             parent = f"({around})" if "," in around else around
-            own = re.sub(r"^@at-root\s+", "", selector)
+            own = re.sub(r"^@(?:at-root|nest)\s+", "", selector)
             if own.startswith("@") and not own.startswith("@\1"):
                 full = around
             elif "&" in own:
@@ -230,7 +263,7 @@ def _states(selector, state):
     its place. `:not(...)` and the plain pseudo-classes and -elements are left
     out; `:global(.b)` and its kind stay, as they say which element it is."""
     marked = (_PLAIN_PSEUDO.sub("", re.sub(rf"(?<!\\):{state}[\w-]*", "§", _NOT.sub("", part), flags=re.I))
-              for part in _SELECTOR_PART.findall(selector))
+              for part in _selectors(selector))
     return {re.sub("§+", "§", " ".join(part.split())) for part in marked if "§" in part}
 
 
@@ -345,7 +378,7 @@ def scan_polish(root, paths):
             focused = {part for _, _, full, _ in rules for part in _states(full, "focus")}
             for offset, sel, full, body in rules:
                 if (re.search(":hover", sel, re.I) and ":focus" not in sel
-                        and not re.match(r"@(?!at-root|\{)", sel) and _states(full, "hover") - focused):
+                        and not re.match(r"@(?!at-root|nest\b|\{)", sel) and _states(full, "hover") - focused):
                     findings.append({"file": rel, "line": _line_of(text, offset),
                                      "rule": "hover-without-focus", "wcag": "1.4.13",
                                      "detail": f"selector '{sel[:50]}' styles :hover without :focus"})
