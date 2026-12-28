@@ -25,7 +25,7 @@ file at once.
 An issue number no run tracks is read from git first: the commits that
 landed pull request `#N` (`… (#N)` or `Merge pull request #N`), else
 those whose message closes issue `#N`. The report links them as it does a
-file's commits, lists later commits that cite `#N` as FEEDBACK, and ends
+file's commits, lists the other commits that cite `#N` as FEEDBACK, and ends
 with the commits' MESSAGE and FILES.
 
 MEETINGS lists the `docs/meetings/YYYY-MM-DD-<slug>.md` records that
@@ -97,7 +97,8 @@ MEETINGS_DIR = Path("docs") / "meetings"
 # A meeting's date is its file name's, so it has one owner.
 MEETING_FILE = re.compile(r"(\d{4}-\d{2}-\d{2})-[^/]+\.md")
 # A line of a commit message that git or a tool added, not its author.
-TRAILER = re.compile(r"(?:[a-z]+(?:-[a-z]+)*-by|change-id|[a-z]+-session): \S.*|-{9}", re.IGNORECASE)
+TRAILER = re.compile(r"(?:(?:co-authored|co-developed|signed-off|reviewed|acked|tested|reported|helped)-by"
+                     r"|change-id|claude-session): \S.*|-{9}", re.IGNORECASE)
 DECISION_STAGES = {"architect"}
 FEEDBACK_STAGES = {"verify", "review", "ship", "operate"}
 # The ADR's own `- Date:` line: the start of its validity window, and
@@ -718,7 +719,8 @@ def file_commits(root, rel, git):
 def read_commits(root, chosen, git):
     """file_commits' records for the commits `git log` picks with CHOSEN."""
     base = ["-C", str(root), "--literal-pathspecs", "-c",
-            "core.quotePath=false", "-c", "log.showSignature=false"]
+            "core.quotePath=false", "-c", "log.showSignature=false",
+            "-c", "log.diffMerges=separate"]
     out = git([*base, "log", "--format=%x00%h%x1f%aI%x1f%p%x1f%s%x1f%b", *chosen])
     commits = []
     for chunk in out.split("\0")[1:]:
@@ -859,6 +861,14 @@ def file_tickets(commits, by="a commit to this file"):
     return events
 
 
+def _shallow(root, git):
+    if git(["-C", str(root), "rev-parse",
+            "--is-shallow-repository"]).strip() != "true":
+        return []
+    return ["the clone is shallow, so older commits are not read"
+            " (git fetch --unshallow)"]
+
+
 def build_file(root, key, rel, runs, notes, since, git):
     """(view, problems) for one file, from files and git alone."""
     commits = file_commits(root, rel, git)
@@ -876,10 +886,7 @@ def build_file(root, key, rel, runs, notes, since, git):
         notes.append(f"{rel} is no longer in the tree")
     if not commits:
         notes.append(f"{rel} is not committed")
-    if git(["-C", str(root), "rev-parse",
-            "--is-shallow-repository"]).strip() == "true":
-        notes.append("the clone is shallow, so older commits are not read"
-                     " (git fetch --unshallow)")
+    notes.extend(_shallow(root, git))
     text = text or ""
     lines = text.splitlines()
     # Only markdown fences quote; in code a ``` is just text.
@@ -928,13 +935,18 @@ def build_file(root, key, rel, runs, notes, since, git):
 
 def change_commits(root, key, git):
     """(the commits that landed pull request KEY, `#N`, else those that
-    closed issue KEY; the others that cite it), oldest first."""
+    closed issue KEY; [(how it bears on them, commit)] for each other that
+    cites it), oldest first."""
     cites = _cites_number(key)
-    commits = [c for c in read_commits(root, ["--fixed-strings", f"--grep={key}"], git) if cites(None, c["message"])]
+    commits = [c for c in read_commits(root, ["--topo-order", "--fixed-strings", f"--grep={key}"], git) if cites(None, c["message"])]
     landed = [c for c in commits if c["subject"].endswith(f"({key})")
               or c["subject"].startswith(f"Merge pull request {key} ")]
-    landed = landed or [c for c in commits if key[1:] in CLOSES_TOKEN.findall(c["message"])]
-    return landed, [c for c in commits if c not in landed]
+    closing = [c for c in commits if key[1:] in CLOSES_TOKEN.findall(c["message"])]
+    landed = landed or closing
+    # By place in history: a rebased commit keeps an older date.
+    return landed, [(f"{'earlier' if at < commits.index(landed[0]) else 'later'} commit"
+                     f" {'closes' if c in closing else 'cites'} it", c)
+                    for at, c in enumerate(commits) if landed and c not in landed]
 
 
 def _cites_number(key):
@@ -943,7 +955,7 @@ def _cites_number(key):
     return lambda doc, text: bool(cited.search(text))
 
 
-def build_change(root, key, commits, later, runs, notes, since, git):
+def build_change(root, key, commits, others, runs, notes, since, git):
     """The view of the change COMMITS made, from files and git alone."""
     names, said = _cites_number(key), f"cites {key}"
     message = "\n".join(c["message"] for c in commits)
@@ -952,6 +964,7 @@ def build_change(root, key, commits, later, runs, notes, since, git):
     records = {f"ADR-{r['number']}": r for r in found}
     decisions = file_decisions(records, None, set(), names, commits, f"it {said}")
     wanted, feedback, mentions = file_runs(root, runs, _tokens(message.splitlines()), message, names, commits, "a commit message")
+    notes.extend(_shallow(root, git))
     if mentions:
         notes.append(f"cited, but not changed, by {', '.join(mentions[:NAMED_OTHERS])}")
     refs = [e["ref"] for e in wanted]
@@ -970,8 +983,8 @@ def build_change(root, key, commits, later, runs, notes, since, git):
         "meetings": _ordered(meeting_events(read_meetings(root, notes), ids, refs, names, said)),
         "decisions": [{k: v for k, v in e.items() if k != "sort"} for e in decisions],
         "feedback": _ordered(feedback + [
-            event(c["when"], c["when"][:10], f"later commit cites it: {sanitize(c['subject'])}", c["sha"], key)
-            for c in later]),
+            event(c["when"], c["when"][:10], f"{how}: {sanitize(c['subject'])}", c["sha"], key)
+            for how, c in others]),
         "changes": _ordered([c for c in changes if c["date"] >= start]),
         "message": [said for line in lines if (said := sanitize(line, 1000)) and not TRAILER.fullmatch(said)],
         "files": sorted({sanitize(f, 1000) for c in commits for f in c["files"]}),
