@@ -2,6 +2,7 @@
 import contextlib
 import io
 import json
+import re
 import os
 import subprocess
 import sys
@@ -870,6 +871,61 @@ class TestReviewPreflight(cli_contract.ReportContract,
             self.assertIn("keys/id.txt", joined)
             for secret in (fake_aws, fake_ghp, fake_key):
                 self.assertNotIn(secret, out)
+
+    def secrets_in(self, lines):
+        """The kinds of secret the check names for each of LINES, in a file of its own."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            init_repo(root)
+            write(root / "a.txt", "base\n")
+            git(root, "add", ".")
+            git(root, "commit", "-m", "base")
+            for n, line in enumerate(lines):
+                write(root / f"src/f{n}.py", line + "\n")
+            _, out = cli_contract.capture(rp.main, ["main", "HEAD", "--root", str(root), "--json"])
+        for line in lines:
+            self.assertNotIn(line, out)
+        return [re.findall(rf"potential secret added in src/f{n}\.py: (.*?) \(remove and rotate\)", out)
+                for n in range(len(lines))]
+
+    # Joined here, so that no scanner takes this file for a leak.
+    MIXED = "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8s9T0"
+    HEX = "0123456789abcdef" * 4
+    TOKENS = (
+        ("AWS access key ID", "ASIA" + "ABCDEFGHIJKLMNOP"),
+        ("GitHub token", "ghs_" + MIXED[:36]), ("GitHub token", "ghu_" + MIXED[:36]), ("GitHub token", "ghr_" + MIXED[:36]),
+        ("GitHub token", "ghs_" + "123456_ey" + "JhbGciOiJSUzI1NiJ9.ey" + "JpYXQiOjE3MH0.c2ln-bmF0dXJl_x"),
+        ("GitLab token", "glpat-" + "a1B2-c3D4_e5F6g7H8i9"), ("GitLab token", "glpat-" + MIXED[:27] + ".01.0z1abcdef"),
+        ("npm token", "npm_" + MIXED[:36]), ("PyPI token", "pypi-" + "AgEIcHlwaS5vcmc" + MIXED + MIXED),
+        ("OpenAI project API key", "sk-svcacct-" + MIXED), ("OpenAI project API key", "sk-admin-" + MIXED),
+        ("Hugging Face token", "hf_" + "abcdefghijklmnopqrstuvwxyzABCDEFGH"),
+        ("SendGrid API key", "SG." + MIXED[:22] + "." + MIXED + "u1V"),
+        ("DigitalOcean token", "dop_v1_" + HEX), ("Databricks token", "dapi" + HEX[:32]),
+        ("Shopify token", "shpat_" + HEX[:32]), ("Linear API key", "lin_api_" + MIXED),
+        ("Slack token", "xapp-" + "1-A0123ABC-1234567890-" + HEX),
+        ("Slack webhook URL", "https://hooks.slack.com/" + "services/T01ABCDEF/B01ABCDEF/" + MIXED[:24]),
+        ("private key block", "-----BEGIN " + "ENCRYPTED PRIVATE KEY-----"),
+    )
+
+    def test_each_token_format_is_a_secret(self):
+        cases = [(kind, shape % token) for kind, token in self.TOKENS
+                 for shape in ('KEY = "%s"', "KEY=%s", "https://x:%s@example.com/")]
+        for (kind, line), found in zip(cases, self.secrets_in([line for _, line in cases])):
+            with self.subTest(kind=kind, line=line[:22]):
+                self.assertEqual(found, [kind])
+
+    def test_a_placeholder_is_no_secret(self):
+        lines = [f"KEY={prefix}{'X' * size}" for prefix, size in (
+            ("AKIA", 16), ("ghp_", 36), ("npm_", 36), ("glpat-", 20), ("sk-ant-api03-", 40), ("hf_", 34))]
+        lines.append("https://hooks.slack.com/" + "services/T00000000/B00000000/" + "X" * 24)
+        self.assertEqual(self.secrets_in(lines), [[]] * len(lines))
+        self.assertEqual(self.secrets_in(["A=ghp_" + "x" * 36 + " B=ghp_" + self.MIXED[:36]]), [["GitHub token"]])
+
+    def test_names_that_only_look_like_tokens(self):
+        lines = ["npm_config_registry_and_a_long_variable_name", "npm_lifecycle_event", "hf_hub_download(repo_id)",
+                 "dapi_" + self.HEX, "SG.Foo.bar", "ghs_token", "glpat-short", "my_ghs_" + self.MIXED[:36],
+                 "sk-admin-panel", "https://hooks.slack.com/services", "BEGIN PRIVATE KEY"]
+        self.assertEqual(self.secrets_in(lines), [[]] * len(lines))
 
     def test_secret_detection_openai_google_stripe_jwt_no_echo(self):
         fake_openai = "sk-proj-" + "A1b2c3d4e5" * 3

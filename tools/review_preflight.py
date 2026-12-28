@@ -57,17 +57,30 @@ _SKIP_TEST = re.compile(
     r"|\bt\.Skip(?:f|Now)?\(|#\[ignore\b|except\s+AssertionError\b"
 )
 _SECRET_PATTERNS = (
-    (re.compile(r"\bAKIA[0-9A-Z]{16}\b"), "AWS access key ID"),
-    (re.compile(r"\bgh[po]_[A-Za-z0-9]{36}\b"), "GitHub token"),
+    (re.compile(r"\bA[KS]IA[0-9A-Z]{16}\b"), "AWS access key ID"),
+    # An app's ghs_ token may be `ghs_<app id>_<JWT>` since April 2026.
+    (re.compile(r"\bgh[oprsu]_[A-Za-z0-9]{36}\b|\bghs_[A-Za-z0-9]+_eyJ[\w-]+\.[\w-]+\.[\w-]+"), "GitHub token"),
     (re.compile(r"\bgithub_pat_[A-Za-z0-9_]{20,}\b"), "GitHub fine-grained token"),
     (re.compile(r"\bsk-ant-[A-Za-z0-9_-]{20,}\b"), "Anthropic API key"),
-    (re.compile(r"\bsk-proj-[A-Za-z0-9_-]{20,}\b"), "OpenAI project API key"),
+    (re.compile(r"\bsk-(?:proj|svcacct|admin)-[A-Za-z0-9_-]{20,}\b"), "OpenAI project API key"),
     (re.compile(r"\bAIza[0-9A-Za-z_-]{35}\b"), "Google API key"),
     (re.compile(r"\b[sr]k_live_[0-9A-Za-z]{20,}\b"), "Stripe live secret key"),
     (re.compile(r"\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{20,}\b"), "JWT bearer token"),
-    (re.compile(r"-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP )?PRIVATE KEY-----"), "private key block"),
-    (re.compile(r"\bxox[baprs]-[A-Za-z0-9-]{10,}\b"), "Slack token"),
+    (re.compile(r"-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP |ENCRYPTED )?PRIVATE KEY-----"), "private key block"),
+    (re.compile(r"\bxox[baprs]-[A-Za-z0-9-]{10,}\b|\bxapp-\d-[A-Z0-9]+-\d+-[a-z0-9]{20,}\b"), "Slack token"),
+    (re.compile(r"\bhooks\.slack\.com/services/T\w+/B\w+/[A-Za-z0-9]{24}\b"), "Slack webhook URL"),
+    (re.compile(r"\bglpat-[A-Za-z0-9_-]{20,}"), "GitLab token"),
+    (re.compile(r"\bnpm_[A-Za-z0-9]{36}\b"), "npm token"),
+    (re.compile(r"\bpypi-AgEIcHlwaS5vcmc[A-Za-z0-9_-]{50,}"), "PyPI token"),
+    (re.compile(r"\bhf_[A-Za-z]{34}\b"), "Hugging Face token"),
+    (re.compile(r"\bSG\.[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43}(?![A-Za-z0-9_-])"), "SendGrid API key"),
+    (re.compile(r"\bdop_v1_[a-f0-9]{64}\b"), "DigitalOcean token"),
+    (re.compile(r"\bdapi[a-f0-9]{32}\b"), "Databricks token"),
+    (re.compile(r"\bshpat_[a-fA-F0-9]{32}\b"), "Shopify token"),
+    (re.compile(r"\blin_api_[A-Za-z0-9]{40}\b"), "Linear API key"),
 )
+# The end of a made-up token, as in `ghp_xxxxxxxx`.
+_PLACEHOLDER = re.compile(r"([A-Za-z0-9])\1{7}$")
 _INTERFACE_DROPPED = (
     "aria-label", "alt=", ":focus-visible", "outline", "tabindex",
     "prefers-reduced-motion", "margin-inline", "padding-inline",
@@ -566,7 +579,8 @@ def run(base, head="HEAD", root=".", run_dir=None, committed_only=False, git=Non
 
     def _scan_secrets(fpath, text):
         for pat, kind in _SECRET_PATTERNS:
-            if pat.search(text) and (fpath, kind) not in seen_secrets:
+            if (fpath, kind) not in seen_secrets and any(
+                    not _PLACEHOLDER.search(found[0]) for found in pat.finditer(text)):
                 seen_secrets.add((fpath, kind))
                 problems.append(f"{LABEL}: potential secret added in {fpath}: {kind} (remove and rotate)")
 
