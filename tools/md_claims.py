@@ -68,6 +68,12 @@ INTERPRETER_VALUES = {"-r", "--require", "-W", "-X"}
 MAKE_VALUES = {"-I", "-o", "-W", "-l"}
 FD_PREFIX = re.compile(r"(?<!\S)\d+(?=[<>])")
 PACKAGE_RUNNERS = {"npm", "pnpm", "yarn"}
+# What `tasks` reads: a name that is no file, number, list or placeholder; the make
+# options that take no word; and what ends the reader's folder as it was.
+TASK_NAME = re.compile(r"(?!\d+$|[A-Z]$|.*[A-Z]{2})\w(?:[\w@+:-]*\w)?")
+MAKE_SWITCH = re.compile(r"-[BeikLnqrRsStwd]*(?:j\d*)?")
+MOVES = re.compile(r"\b(?:cd|pushd|popd|cmake|meson|configure|autoreconf|autogen\.sh|qmake|extconf\.rb|phpize)\b",
+                   re.IGNORECASE)
 MAKEFILES = ("GNUmakefile", "makefile", "Makefile")
 OPEN, CLOSE = ["("], [")"]
 SEPARATORS = {"&&", "||", ";", "|", "&"}
@@ -95,9 +101,10 @@ SUBSTITUTION = re.compile(r"\$\(\([^()]*\)\)|\$\([^()]*\)|`[^`]*`")
 ELSEWHERE = re.compile(
     r"^(?:-w|-ws|-r|-F|-C|--(?:workspaces?|recursive|filter|dir|prefix|cwd"
     r"|if-present)(?:=.*)?)$")
-MAKE_VARIABLE = re.compile(r"\$(?:\([^)]*\)|\{[^}]*\}|.)")
+MAKE_VARIABLE = re.compile(r"\$(?:\([^()]*\)|\{[^{}]*\}|[^({])")
+MAKE_CALL = re.compile(r"^ *\$[({](?:eval|foreach|call|if|shell)\b")
 MAKE_INCLUDE = re.compile(r"^\s*[-s]?include\s+([^#]+)")
-MAKE_RULE = re.compile(r"^([^\s:=#][^:=#]*?)\s*::?(?!=)")
+MAKE_RULE = re.compile(r"^ *([^\s:=#][^:=#]*?)\s*::?(?!=)")
 
 
 def doc_set(root, paths=None):
@@ -165,17 +172,18 @@ def _walk_md(root, top):
     return found
 
 
-def claims_in(text):
+def claims_in(text, unlabelled=""):
     """[(line, kind, text, block)] for one doc's text. A command's claim
     text is the command as one line; the checker re-splits its tokens.
-    BLOCK is the line its fence opens on, None in prose."""
+    BLOCK is the line its fence opens on, None in prose. UNLABELLED is the
+    language a fence that names none is read as."""
     lines = text.splitlines()
     ignored = {n for n, line in enumerate(lines, 1) if IGNORE in line}
     ignored |= {n + 1 for n in ignored}
     found, inside, block = [], None, []
     for number, line, fence in fenced(lines):
         if fence is not inside:
-            found += _fence_claims(inside, ignored, block)
+            found += _fence_claims(inside, ignored, block, unlabelled)
             inside, block = fence, []
         if line is None:  # an unclosed fence's block is never read
             return found
@@ -183,14 +191,14 @@ def claims_in(text):
             block.append((number, line))
         elif number not in ignored:
             found += _prose_claims(number, line)
-    return found + _fence_claims(inside, ignored, block)
+    return found + _fence_claims(inside, ignored, block, unlabelled)
 
 
-def _fence_claims(fence, ignored, block):
+def _fence_claims(fence, ignored, block, unlabelled):
     """The claims in one closed fenced block (none outside a fence)."""
     if fence is None:
         return []
-    lang = fence.info.lower().split()[0] if fence.info else ""
+    lang = fence.info.lower().split()[0] if fence.info else unlabelled
     return [(*claim, fence.lineno) for claim in
             _block_claims(lang, fence.lineno in ignored, block)]
 
@@ -358,22 +366,51 @@ def _path_exists(root, index, doc_dir, span):
     return any(rel == tail or rel.endswith("/" + tail) for rel in rels)
 
 
-def _verify_command(root, cwd, doc, line):
-    """(problems, the directory LINE ends in or None), run from CWD."""
-    doc_dir = (root / doc).parent
+def _tokens(line):
+    """The words of a command line, [] when it is a template or no shell."""
     if TEMPLATE.search(line):
-        return [], cwd
+        return []
     line = FD_PREFIX.sub("", line)
     while SUBSTITUTION.search(line):  # innermost first
         line = SUBSTITUTION.sub("$_", line)
     try:
         lexer = shlex.shlex(line, posix=True, punctuation_chars=True)
         lexer.whitespace_split = True
-        tokens = list(lexer)
+        return list(lexer)
     except ValueError:
-        return [], cwd
+        return []
+
+
+def tasks(lines):
+    """[(index in LINES, program, name)]: each make target and package script
+    that LINES, run in turn, name for sure and run in the reader's own
+    folder. A line that changes folder or runs a program that writes a
+    Makefile is left out with all that follow, and so is a call that names
+    another folder or file, or has an option that may take the next word."""
+    found = []
+    for at, line in enumerate(lines):
+        if MOVES.search(line):
+            return found
+        for segment in _segments(_tokens(line)):
+            if segment in (OPEN, CLOSE):
+                continue
+            program, args = segment[0], segment[1:]
+            names = []
+            if program == "make" and all(not arg.startswith("-") or MAKE_SWITCH.fullmatch(arg) for arg in args):
+                names = args
+            elif program in PACKAGE_RUNNERS and args[:1] in (["run"], ["run-script"]):
+                args = [arg for arg in _own(args[1:]) if arg not in ("-s", "--silent")]
+                if not any(ELSEWHERE.match(arg) or arg.startswith("-w") for arg in args):
+                    names = args[:1]
+            found += [(at, program, name) for name in names if TASK_NAME.fullmatch(name)]
+    return found
+
+
+def _verify_command(root, cwd, doc, line):
+    """(problems, the directory LINE ends in or None), run from CWD."""
+    doc_dir = (root / doc).parent
     problems, outer = [], []
-    for segment in _segments(tokens):
+    for segment in _segments(_tokens(line)):
         if segment is OPEN:
             outer.append(cwd)
         elif segment is CLOSE:
@@ -592,18 +629,37 @@ def _make_rules(makefile, cwd, seen):
     text, _ = cli.read_file(makefile, makefile.name, str)
     if text is None:
         return [re.compile(".*")]
-    rules = []
-    for line in text.splitlines():
-        include, rule = MAKE_INCLUDE.match(line), MAKE_RULE.match(line)
-        if include:
-            for name in include[1].split():
-                if not Path(name).name.startswith(".env"):
-                    rules += _make_rules(cwd / name, cwd, seen)
-        elif rule:
-            for name in MAKE_VARIABLE.sub("\0", rule[1]).split():
-                rules.append(re.compile(
-                    re.sub("[%\0]", ".*", re.escape(name))))
+    rules, includes = make_rules(text)
+    for name in includes:
+        rules += _make_rules(cwd / name, cwd, seen)
     return rules
+
+
+def make_rules(text):
+    """(a pattern for each target the Makefile TEXT defines, the files it
+    includes). `%` and a variable or a function match anything, `.DEFAULT`
+    takes any target, and a line that is a function may define any."""
+    rules, includes = [], []
+    text = text.removeprefix("\ufeff").replace("\\\n", " ").replace("\\:", "\0")
+    for line in text.splitlines():
+        include = MAKE_INCLUDE.match(line)
+        if MAKE_CALL.match(line):
+            rules.append(re.compile(".*"))
+        nested = not include and not line.startswith("\t") and "$" in line
+        while nested:  # innermost first, so no `:` or `)` of one is left
+            line, nested = MAKE_VARIABLE.subn("\0", line)
+        rule = MAKE_RULE.match(line)
+        if include:
+            includes += [name for name in include[1].split()
+                         if not Path(name).name.startswith(".env")]
+        elif rule:
+            names = rule[1].removesuffix("&").split()
+            if names == [".PHONY"]:  # make takes one that has no rule
+                names = line.partition(":")[2].split()
+            for name in names:
+                rules.append(re.compile(".*" if name == ".DEFAULT" or "$" in name else
+                                        re.sub("[%\0]", ".*", re.escape(name))))
+    return rules, includes
 
 
 def _verify_package(root, cwd, program, args):

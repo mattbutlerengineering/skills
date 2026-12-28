@@ -174,10 +174,10 @@ Done when: `kb.py lint` prints `kb: 0 problem(s)`.
 ## 4. Instruction-file drift
 
 Instruction files rot the way pages do: nothing compiles them, and every
-path, table row and slash command in them is a plain string. This skill
-owns them because it already writes into them (the managed index) and
-because their staleness is project knowledge going stale; doctor checks
-the pipeline install, not what a repo tells its sessions.
+path, command, table row and slash command in them is a plain string.
+This skill owns them because it already writes into them (the managed
+index) and because their staleness is project knowledge going stale;
+doctor checks the pipeline install, not what a repo tells its sessions.
 
 Run `kb.py drift`. Each problem string is one false claim in CLAUDE.md,
 AGENTS.md, GEMINI.md, .claude/CLAUDE.md or .claude/rules/**:
@@ -188,6 +188,10 @@ AGENTS.md, GEMINI.md, .claude/CLAUDE.md or .claude/rules/**:
 - **imports X, which does not exist, so nothing loads** — every session
   is missing those instructions and nobody was told. Rank it above all
   others; an import resolves beside the file that holds it.
+- **runs make target / npm script X, which no Makefile / package.json
+  defines** — a command an agent will run and fail. Rank it with the
+  paths in commands; propose the target's new name, or removing it. A
+  command that prose places in another repo is one to excuse.
 - **references /X, which resolves to no skill or command** — an
   instruction a checked-in file gives that a cloud session or worktree
   agent cannot follow. Before proposing a fix, check whether X moved to
