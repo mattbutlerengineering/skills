@@ -557,13 +557,24 @@ It took from 2019 to
         for whole, piece in (('She said "It works!" and left.', "and left."),
                              ('It answers "is it broken?" for every page.', 'It answers "is it broken?"'),
                              ("It reads files (docs, notes, etc.) and lists links.", "and lists links."),
-                             ("It answers *why?* before you ask.", "before you ask.")):
+                             ("It answers *why?* before you ask.", "before you ask."),
+                             ('It answers "is it up?" 24 hours a day.', "24 hours a day."),
+                             ('It answers "is it up?" — on every page.', "— on every page."),
+                             ("It speaks to all (oui!) à tous.", "à tous.")):
             with self.subTest(whole):
                 self.assertTrue(self.accepts(whole, f"## What it is\n{whole} Try it.\n"))
                 self.assertFalse(self.accepts(piece, f"## What it is\n{whole} Try it.\n"))
 
+    def test_a_small_letter_may_start_the_next_sentence(self):
+        for first, second in (("You keep your tools.", "npm installs it in one line."), ("It is fast!", "iPhone users love it."),
+                              ("It takes approx.", "five minutes.")):
+            for copy in (f"# A\n{first} {second}\n", f"# A\n\n{first} {second}\n"):
+                with self.subTest(copy):
+                    self.assertTrue(self.accepts(first, copy) and self.accepts(second, copy))
+                    self.assertFalse(self.accepts(f"{first} {second}", copy))
+
     def test_each_marker_opens_a_block_and_each_closer_ends_a_sentence(self):
-        for opener in ("- ", "+ ", "* ", "  - ", "12. ", "3) ", "- [ ] ", "- [x] ", "> ", ">", "> > ", "   > "):
+        for opener in ("- ", "+ ", "* ", "  - ", "12. ", "3) ", "- [ ] ", "- [X] ", "> ", ">", "> > ", "   > "):
             with self.subTest(opener):
                 copy = f"People tell us:\n{opener}It just works.\n"
                 self.assertTrue(self.accepts("It just works.", copy))
@@ -575,7 +586,8 @@ It took from 2019 to
             self.assertTrue(self.accepts("Try it.", f"It works.{closer} Try it.\n"), closer)
         for short in ("e.g.", "i.e.", "vs."):
             self.assertTrue(self.accepts(f"One {short} Two.", f"# A\nOne {short} Two.\n"), short)
-        self.assertTrue(self.accepts("Now.", "It has the revs. Now.\n"))
+        self.assertTrue(self.accepts("Now.", "# A\nIt has the revs. Now.\n"))
+        self.assertTrue(self.accepts("It works for all.", "So:\n> It works\n> for all.\n"))
         self.assertTrue(self.accepts("A 3.5 b.", "# A\nA\n3.5 b.\n"))
 
     def test_a_piece_or_a_join_is_still_no_sentence(self):

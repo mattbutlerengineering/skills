@@ -189,17 +189,18 @@ _ITEM_RE = re.compile(r"^[ \t]*(?:[-*+]|\d+[.)])[ \t]+(?:\[[ xX]\][ \t]+)?", re.
 _QUOTE_RE = re.compile(r"(?:^ {0,3}>.*(?:\n|\Z))+", re.M)
 _QUOTE_MARK_RE = re.compile(r"^ {0,3}(?:> ?)+", re.M)
 _SENTENCE_END = r"(?<=[.!?])\s+"
-# The same end, also inside a closing quote, bracket or emphasis, but not
-# after an abbreviation or before a small letter: there the sentence goes on.
+# The same end, but not after an abbreviation; and also one inside a closing
+# quote, bracket or emphasis, unless a small letter, a digit or a dash follows:
+# there the sentence goes on.
 _WIDER_END = (r"(?<!\be\.g\.)(?<!\bi\.e\.)(?<!\bvs\.)"
-              r"(?:(?<=[.!?])|(?<=[.!?][\"'”’)*_])|(?<=[.!?]\*\*))\s+(?![a-z])")
+              r"(?:(?<=[.!?])\s+|(?:(?<=[.!?][\"'”’)*_])|(?<=[.!?]\*\*))\s+(?![a-zß-öø-ÿ0-9–—-]))")
 
 
 def _sentences(copy_text):
-    """The normalised sentences of the copy: each block is split after `.`,
-    `!` or `?` followed by whitespace, so a heading is its own sentence.
-    The copy is read twice, as plain blocks between blank lines and as the
-    Markdown it is, and a sentence of either reading counts."""
+    """The normalised sentences of the copy: a heading is its own. The
+    copy is read twice, as plain blocks between blank lines split at
+    _SENTENCE_END and as the Markdown it is split at _WIDER_END, and a
+    sentence of either reading counts."""
     markdown = _QUOTE_RE.sub(lambda m: "\n" + _QUOTE_MARK_RE.sub("", m[0]), copy_text)
     markdown = _HEADING_RE.sub(lambda m: f"\n{m[0]}\n", markdown)
     markdown = _ITEM_RE.sub("\n", markdown)
