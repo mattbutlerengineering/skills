@@ -102,7 +102,10 @@ ELSEWHERE = re.compile(
     r"^(?:-w|-ws|-r|-F|-C|--(?:workspaces?|recursive|filter|dir|prefix|cwd"
     r"|if-present)(?:=.*)?)$")
 MAKE_VARIABLE = re.compile(r"\$(?:\([^()]*\)|\{[^{}]*\}|[^({])")
-MAKE_CALL = re.compile(r"^ *\$[({](?:eval|foreach|call|if|shell)\b")
+MAKE_CALL = re.compile(r"^ *\$[({](?:foreach|call|if|shell)\b"
+                       r"|^(?!\t).*\$[({]eval\b")
+# What make's own rules build a target from, and `x.o` from `x`'s.
+BUILT_BY_MAKE = (".c", ".cc", ".cpp", ".C", ".f", ".F", ".p", ".sh", ".o", ".s", ".S")
 MAKE_INCLUDE = re.compile(r"^\s*[-s]?include\s+([^#]+)")
 MAKE_RULE = re.compile(r"^ *([^\s:=#][^:=#]*?)\s*::?(?!=)")
 
@@ -605,7 +608,16 @@ def _verify_make(root, cwd, args):
     return [f"make target {target!r} is not defined in {shown}"
             for target in targets
             if not PLACEHOLDER.search(target)
-            and not any(rule.fullmatch(target) for rule in rules)]
+            and not any(rule.fullmatch(target) for rule in rules)
+            and not _built_in(cwd, target)]
+
+
+def _built_in(cwd, target):
+    """Whether make takes TARGET with no rule: a file that is there, or one
+    its own rules build. A folder is not, since make then does nothing."""
+    return any(os.path.isfile(cwd / (name + ext))
+               for name in {target, target.removesuffix(".o")}
+               for ext in ("", *BUILT_BY_MAKE))
 
 
 def _make_option(arg):
@@ -638,7 +650,8 @@ def _make_rules(makefile, cwd, seen):
 def make_rules(text):
     """(a pattern for each target the Makefile TEXT defines, the files it
     includes). `%` and a variable or a function match anything, `.DEFAULT`
-    takes any target, and a line that is a function may define any."""
+    takes any target, and a line that is a function or holds an `eval` may
+    define any."""
     rules, includes = [], []
     text = text.removeprefix("\ufeff").replace("\\\n", " ").replace("\\:", "\0")
     for line in text.splitlines():
@@ -658,7 +671,7 @@ def make_rules(text):
                 names = line.partition(":")[2].split()
             for name in names:
                 rules.append(re.compile(".*" if name == ".DEFAULT" or "$" in name else
-                                        re.sub("[%\0]", ".*", re.escape(name))))
+                                        re.sub("[%\0]+", ".*", re.escape(name))))
     return rules, includes
 
 

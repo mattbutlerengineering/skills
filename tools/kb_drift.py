@@ -22,8 +22,8 @@ false, never a matter of style:
 - **tasks** — a make target or an npm, pnpm or yarn `run` script, in a
   span or a shell fence, that no Makefile or package.json in the repo
   defines. One elsewhere in the repo counts, since prose may say where to
-  run it. Not judged, since it may work: what follows a `cd` up to
-  the next heading, a call with `-C`, `-f` or a long option, a target that
+  run it. Not judged, since it may work: what follows a `cd` in its
+  section, with those under it (a title's ends at the next heading), a call with `-C`, `-f` or a long option, a target that
   is a file, npm's own `env`, `start` and `restart`, a yarn script with no `:` (perhaps an installed program), a
   make call in a fence that names no language, and any task whose kind of
   file the repo lacks, cannot be read, or is written by CMake or automake.
@@ -95,13 +95,12 @@ FS_ROOTS = frozenset(("tmp", "usr", "etc", "var", "dev", "opt", "home",
 SKIP_DIRS = frozenset((".git", "node_modules", ".venv", "venv",
                        "__pycache__", "dist", "build"))
 # For tasks: the only folders whose Makefile or package.json is not the
-# repo's own; the files read, and those a tool writes Makefiles from; what
-# make builds with no rule; and what npm runs with no script.
+# repo's own; the files read, and those a tool writes Makefiles from; and
+# what npm runs with no script.
 NOT_OURS = frozenset((".git", "node_modules", ".venv", "venv"))
 GENERATES_MAKEFILES = frozenset(("CMakeLists.txt", "Makefile.am", "Makefile.in", "configure", "configure.ac",
                                  "Makefile.PL", "meson.build"))
 TASK_FILE = re.compile(r"package\.json|(?:GNU)?[Mm]akefile(?:\..+)?|.+\.mk|CMakeLists\.txt|configure(?:\.ac)?|meson\.build")
-BUILT_BY_MAKE = (".c", ".cc", ".cpp", ".C", ".f", ".F", ".p", ".sh", ".o", ".s", ".S")
 RUN_WITHOUT_SCRIPT = frozenset(("env", "start", "restart"))
 KEPT_HIDDEN = frozenset((".claude", ".github", ".claude-plugin",
                          ".antigravity-plugin", ".codex-plugin", ".agents"))
@@ -246,7 +245,7 @@ class Disk:
             return (scripts is None or name in scripts or name in RUN_WITHOUT_SCRIPT
                     or program == "yarn" and ":" not in name)
         return (rules is None or any(rule.fullmatch(name) for rule in rules)
-                or any(name + ext in self.names() for ext in ("", *BUILT_BY_MAKE)))
+                or any(name + ext in self.names() for ext in ("", *md_claims.BUILT_BY_MAKE)))
 
     def exists(self, token, base):
         if gitignored(self.ignore, token):
@@ -444,10 +443,13 @@ def _task_problems(disk, rel, text, prose, ignored):
     commands += [(number, command, re.search(r"\w", lines[fence - 1]))
                  for number, kind, command, fence in md_claims.claims_in(text, unlabelled="sh") if kind == "command"]
     commands.sort(key=lambda each: each[0])
-    # Steps may be apart, so a change of folder holds until the next heading.
-    headings = [number for number, line in prose.items() if HEADING.match(line)]
-    for start, end in zip([0, *headings], [*headings, len(lines) + 1]):
+    headings = [(number, len(line.split()[0])) for number, line in prose.items() if HEADING.match(line)]
+    away = None  # the level of the section that changed folder
+    for (start, level), (end, _) in zip([(0, 0), *headings], [*headings, (len(lines) + 1, 0)]):
+        if away and level > away:
+            continue
         section = [each for each in commands if start <= each[0] < end]
+        away = level if level > 1 and any(md_claims.MOVES.search(command) for _, command, _ in section) else None
         for at, program, name in md_claims.tasks([command for _, command, _ in section]):
             number, _, labelled = section[at]
             if name not in ignored and (labelled or program != "make") and not disk.defines(program, name):
