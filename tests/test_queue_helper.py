@@ -545,6 +545,8 @@ class TestQueueHelper(unittest.TestCase):
                 ("half a rename", '[{"filename": "b.py", "status": "renamed"}]', 1, "b.py was renamed, but its old path is not listed"),
                 ("a projection", '[{"filename": "b.py"}]', 1, not_a_list), ("not files", '[{"sha": "x"}]', 1, not_a_list),
                 ("old name", '[{"filename": "b", "status": "renamed", "previous_filename": 3}]', 1, not_a_list),
+                ("half a copy", '[{"filename": "b.py", "status": "copied"}]', 1, "b.py was copied, but its old path is not listed"),
+                ("no name", '[{"filename": "", "status": "added"}]', 1, not_a_list),
                 ("twice", '[{"filename": "b.py", "status": "added"}]' * 2, 2, "b.py is listed twice, so the list may lack another file"),
                 ("cut off", '[{"filename": "b.py", "status": "added"}', 1, not_a_list),
                 ("error body", '{"message": "Not Found", "status": "404"}', 1, not_a_list),
@@ -557,7 +559,9 @@ class TestQueueHelper(unittest.TestCase):
 
     def test_held_files_fails_closed_on_a_pattern_it_cannot_read(self):
         for gate in ("src/[ab].py", "'!docs/x.md'", "'src/{a.py'", "x/**, infra/**", ">\n  x/**\n  infra/**",
-                     "\n  - path: infra/**", "infra/** (note)", "'{b, a}/x'", "'v{1..3}/x'", "'a b/x'", "'src\\\\x'", "/", "'{x y'"):
+                     "\n  - path: infra/**", "infra/** (note)", "'{b, a}/x'", "'v{1..3}/x'", "'a b/x'", "'src\\\\x'", "/", "'{x y'",
+                     "infra//**", "infra/./**", "././infra/**", ".", "'{./infra,x}/**'", "'{docs/adr,CLAUDE.md}'",
+                     "default", "[x/**, defaults]", "all"):
             with self.subTest(gate):
                 lines, code = self.held(["infra/a.tf"], gate)
                 self.assertEqual(code, 2, lines)
@@ -575,10 +579,18 @@ class TestQueueHelper(unittest.TestCase):
     def test_held_files_never_swaps_unread_gate_paths_for_the_defaults(self):
         said = ["queue-helper: the profile writes `gate_paths` where it cannot be read, or empty: run check-profile"]
         for profile in ("---\ngate_paths: [infra/**]\n", "gate_paths: [infra/**]\n", '---\n"gate_paths": [infra/**]\n---\n',
-                        "---\ngate-paths: [infra/**]\n---\n", "---\ngate_paths: []\n---\n", "---\ngate_paths = [infra/**]\n---\n"):
+                        "---\ngate-paths: [infra/**]\n---\n", "---\ngate_paths: []\n---\n", "---\ngate_paths = [infra/**]\n---\n",
+                        "---\ngate paths: [infra/**]\n---\n", "---\ngated_paths: [infra/**]\n---\n",
+                        "---\n`gate_paths`: [infra/**]\n---\n", "---\n- gate_paths: [infra/**]\n---\n",
+                        "---\n{merge: auto, gate_paths: [infra/**]}\n---\n", "---\ngate_paths [infra/**]\n---\n",
+                        "---\ngtae_paths: [infra/**]\n---\n", "---\nmerge: auto\n---\ngate_paths: [infra/**]\n",
+                        "---\ngate_paths: [x/**]\ngate-paths: [infra/**]\n---\n", "Merge all; gate paths are infra/**\n"):
             with self.subTest(profile):
                 self.assertEqual(self.held(["infra/a.tf"], profile=profile), (said, 2))
-        self.assertEqual(self.held(["a.py"], profile="---\nmerge: auto\n---\n\n- `gate_paths`: the defaults\n")[1], 0)
+        for profile in ("---\nmerge: auto  # see gate paths below\n# gate_paths: [x]\n---\n\n- `gate_paths`: the defaults\n",
+                        "---\ngate_paths:  # held gate paths\n  - x/**\n---\n"):
+            with self.subTest(profile):
+                self.assertEqual(self.held(["a.py"], profile=profile)[1], 0)
 
     def test_held_files_finds_the_profile_from_anywhere_in_the_repo(self):
         listed = json.dumps([{"filename": "infra/a.tf", "status": "added"}])
@@ -598,6 +610,9 @@ class TestQueueHelper(unittest.TestCase):
             (repo / ".claude").mkdir()
             (repo / ".claude/implement-queue.md").write_text("---\ngate_paths: [infra/**]\n---\n", encoding="utf-8")
             self.assertEqual(run(repo / "src/deep")[0], 1)
+            (repo / ".claude/implement-queue.md").unlink()
+            (repo / ".claude/implement-queue.md").symlink_to("gone.md")
+            self.assertEqual(run(repo)[0], 2)
             self.assertEqual(run(repo, "--profile", "nope.md"), (2, "queue-helper: missing or unreadable profile nope.md\n"))
             with contextlib.chdir(repo):
                 code, out = cli_contract.capture(qh.main, ["held-files", str(files)])

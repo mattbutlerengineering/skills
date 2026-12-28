@@ -30,8 +30,10 @@ _SLUG = re.compile(r"[a-z][a-z0-9_-]*")
 _PROFILE_TABLES = re.compile(r"Frontmatter keys \(all optional\):(.*?)Hooks \(each(.*?)\*\*Cloud sessions\.\*\*", re.S)
 _KEY_ROW = re.compile(r"^\|\s*`([a-z][a-z0-9_-]*)`\s*\|\s*([^|]*?)\s*\|(.*)\|\s*$", re.MULTILINE)
 # What a gate path is made of, and the ways `gate_paths` gets written.
-_GLOB = re.compile(r"(\*\*/|\*\*|\*|\?|\{(?:(?!\.\.)[\w.@+/~%=,-])*\})")
+_GLOB = re.compile(r"(\*\*/|\*\*|\*|\?|\{(?:(?!\.\.)[\w.@+~%=,-])*\})")
+_NO_PATTERN = {"default", "defaults", "all", "any", "true", "false", "yes", "no", "on", "off"}
 _PLAIN = re.compile(r"(?:(?!\.\.)[\w.@+/~%=-])*")
+_GATE_PATHS = re.compile(r"gate[a-z]*[\W_]{0,3}paths?", re.IGNORECASE)
 _GATE_PATHS_KEY = re.compile(r"""^[ "'{]*gate[_-]?paths?["']?\s*[:=]""", re.MULTILINE | re.IGNORECASE)
 _COMMENTS = re.compile(r"(?:<!--(?:(?!-->).)*(?:-->|$)\s*)+")
 _NAMED_VALUE = re.compile(r"`([\w-]+)`: ")
@@ -251,8 +253,11 @@ def check_profile(profile_path, skill_root=None):
 def _glob(pattern):
     """The parts of PATTERN, plain names and wildcards in turn, else None
     when it holds anything the message in held_files does not name."""
-    parts = [part for part in _GLOB.split(pattern.removeprefix("./").strip("/").lower()) if part]
-    return parts if parts and all(_GLOB.fullmatch(part) or _PLAIN.fullmatch(part) for part in parts) else None
+    text = pattern.removeprefix("./").strip("/").lower()
+    parts = [part for part in _GLOB.split(text) if part]
+    if {"", "."} & set(text.split("/")) or text in _NO_PATTERN:
+        return None  # it would match nothing
+    return parts if all(_GLOB.fullmatch(part) or _PLAIN.fullmatch(part) for part in parts) else None
 
 
 def _glob_matches(parts, path):
@@ -298,10 +303,10 @@ def _changed_files(text, count):
     for entry in entries if text else [None]:
         name, old, status = ([entry.get(key) for key in ("filename", "previous_filename", "status")]
                              if isinstance(entry, dict) else (None, None, None))
-        if not isinstance(name, str) or not isinstance(status, str) or not isinstance(old, str | None):
+        if not isinstance(name, str) or not name or not isinstance(status, str) or not isinstance(old, str | None):
             return None, "the changed files are not the REST list of a PR's files"
-        if status == "renamed" and not old:
-            return None, f"{name} was renamed, but its old path is not listed"
+        if status in ("renamed", "copied") and not old:
+            return None, f"{name} was {status}, but its old path is not listed"
         if name in seen:
             return None, f"{name} is listed twice, so the list may lack another file"
         seen.add(name)
@@ -309,6 +314,19 @@ def _changed_files(text, count):
     if len(entries) != count:
         return None, f"the list has {len(entries)} of the PR's {count} changed files"
     return paths, None if paths else "the list of changed files is empty"
+
+
+def _unread_gate_paths(profile, keys, patterns):
+    """True when PROFILE speaks of gate paths in its settings other than as
+    the key PATTERNS were read from, or as a key below them."""
+    lines = profile.splitlines()
+    end = protocol.frontmatter_end(lines)
+    settings, body = (lines, []) if end is None else (lines[1:end], lines[end + 1:])
+    spoken = [line for line in (re.sub(r"(?:^|\s)#.*", "", line) for line in settings) if _GATE_PATHS.search(line)]
+    read = [line for line in spoken if patterns and line.startswith("gate_paths:")]
+    fields = protocol.parse_frontmatter(profile) or {}
+    return (len(read) < len(spoken) or any(_GATE_PATHS_KEY.match(line) for line in body)
+            or any(key not in keys and not key.startswith("#") and _meant(key, keys) == "gate_paths" for key in fields))
 
 
 def held_files(text, profile_path, count):
@@ -328,9 +346,9 @@ def held_files(text, profile_path, count):
         if unread or profile is None:
             return [f"{LABEL}: missing or unreadable profile {profile_path}"], 2
     patterns, source = protocol.frontmatter_list(profile, "gate_paths"), " from the profile"
+    if _unread_gate_paths(profile, keys, patterns):
+        return [f"{LABEL}: the profile writes `gate_paths` where it cannot be read, or empty: run check-profile"], 2
     if not patterns:
-        if _GATE_PATHS_KEY.search(profile):
-            return [f"{LABEL}: the profile writes `gate_paths` where it cannot be read, or empty: run check-profile"], 2
         default = f"---\ngate_paths: {keys['gate_paths'][0].strip('`')}\n---\n"
         patterns, source = protocol.frontmatter_list(default, "gate_paths"), ""
     gates = {pattern: _glob(pattern) for pattern in patterns}
@@ -355,7 +373,7 @@ def _repo_profile():
     if top is None:
         return None, f"{LABEL}: not in a git checkout: run it in the PR's repo, or pass --profile"
     profile = top / ".claude" / "implement-queue.md"
-    return (profile if profile.exists() else None), None
+    return (profile if profile.exists() or profile.is_symlink() else None), None
 
 
 def _header_matches(text):

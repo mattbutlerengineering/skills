@@ -185,7 +185,8 @@ Exit 0 prints `gate-paths: clear` and which patterns it used; exit 1
 names each held file and the pattern it matches; exit 2 names what it
 could not read. Any exit but 0 needs a human merge. A profile hook that
 judges the list itself is obeyed as it says, and its verdict is not piped
-here. This holds for every merge the session makes, one the Owner
+here; with one that only lists paths, any doubt about a match needs a
+human merge. This holds for every merge the session makes, one the Owner
 asked for in general terms ("merge when green") included.
 
 A merge the session's runtime, auto-mode classifier, or the Owner refuses
