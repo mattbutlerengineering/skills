@@ -166,7 +166,8 @@ prints (the smallest text size at the README embed width, 830px unless
 you pass `--embed-width`); it reports a size, it does not judge it. Exit
 1 names each defect, one per line: fix every one in the file and rerun
 until exit 0. In an `.html` file it reads each inline `<svg>` with the
-page's own `<style>` rules, and nothing else on the page. Exit 2 means the file was not checked: remove the
+page's own `<style>` rules and the ids of the page's other SVGs, not
+the rest of the page. Exit 2 means the file was not checked: remove the
 `<!DOCTYPE>` or entity it names, or repair the XML, and rerun. If Python
 3 is not available, say that the check did not run; never skip it
 silently. The by-eye checks below apply to both targets.

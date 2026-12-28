@@ -27,12 +27,16 @@ REFUSED = ("refused: the file declares a DTD or an entity (remove the"
            " <!DOCTYPE>; the check does not expand either)")
 DOT_BUDGET = 6
 # HTML runs an unclosed comment, script or style to the end of the file.
-_SVG_TAG_RE = re.compile(r"""<svg\b(?:"[^"]*"|'[^']*'|[^<>"'])*>|</svg\s*>""", re.I)
-_HTML_HIDDEN_RE = re.compile(r"<!--.*?(?:-->|\Z)|<script\b.*?(?:</script\s*>|\Z)", re.I | re.S)
-_HTML_COMMENT_RE = re.compile(r"<!--.*?(?:-->|\Z)", re.S)
-_HTML_STYLE_RE = re.compile(r"<style\b[^<>]*>(.*?)(?:</style\s*>|\Z)", re.I | re.S)
+_ATTRS = r"""(?:"[^"]*"|'[^']*'|[^<>"'])*"""
+_SVG_TAG_RE = re.compile(rf"<svg\b{_ATTRS}>|</svg\s*>", re.I)
+# What a page may hold that is no markup: the first group stays, the rest of
+# the match (a comment, the body of a script) goes.
+_HTML_HIDDEN_RE = re.compile(
+    rf"(<(style|title)\b{_ATTRS}>.*?(?:</\2\s*>|\Z)|<script\b{_ATTRS}/>)"
+    rf"|<!--.*?(?:-->|\Z)|(<script\b{_ATTRS}>).*?(</script\s*>|\Z)", re.I | re.S)
+_HTML_STYLE_RE = re.compile(rf"<style\b({_ATTRS})>(.*?)(?:</style\s*>|\Z)", re.I | re.S)
 _HTML_ENTITY_RE = re.compile(r"&(?!(?:lt|gt|amp|quot|apos);)(\w+;)")
-_ID_RE = re.compile(r"""(?<![\w:.-])id\s*=\s*(?:"([^"]*)"|'([^']*)')""")
+_PRINT_RE = re.compile(r"""\bmedia\s*=\s*["']?\s*print\b""", re.I)
 _DOCTYPE_ENTITY_RE = re.compile(r"<!(?:DOCTYPE|ENTITY)\b", re.I)
 _KEYFRAMES_RE = re.compile(r"@keyframes\s+([\w-]+)\s*\{((?:[^{}]|\{[^{}]*\})*)\}", re.S)
 _ANIM_NAME_RE = re.compile(r"\banimation(?:-name)?\s*:\s*([^;}]+)")
@@ -58,7 +62,6 @@ class Page:
     """What an HTML page gives the SVGs inlined in it."""
     css: str = ""
     ids: frozenset = frozenset()
-    reduced_motion: bool = False
 
 
 SVG_NS = "http://www.w3.org/2000/svg"
@@ -223,7 +226,7 @@ def _scale(root, embed, page):
         return None, "root width and height are needed to scale text"
     if box is None:
         if unsized:
-            return None, "the svg has neither a size nor a viewBox"
+            return 1.0, None
         vb_w, vb_h = w, h  # no viewBox: user units are px
     else:
         try:
@@ -236,7 +239,8 @@ def _scale(root, embed, page):
                           " width and height")
         vb_w, vb_h = nums[2], nums[3]
         if unsized:
-            w, h = vb_w, vb_h
+            w = w or (h * vb_w / vb_h if h else vb_w)
+            h = w * vb_h / vb_w
     rendered = min(w, embed)
     return min(rendered / vb_w, rendered * (h / w) / vb_h), None
 
@@ -429,17 +433,10 @@ def _keyframe_delta(body):
 def _animated_defects(root, problems, page):
     """Check animation contracts: reduced-motion, mpath targets, dash seams, dot budget."""
     style_text = _style_text(root, page)
-    gated = "prefers-reduced-motion" in style_text or page and page.reduced_motion
     elements = list(root.iter())
     by_id = {e.get("id"): e for e in elements if e.get("id")}
     has_smil = any(_local(e.tag) in ("animate", "animateMotion", "animateTransform")
                    for e in elements)
-    has_keyframes = bool(_KEYFRAMES_RE.search(style_text))
-    if (has_smil or has_keyframes) and not gated:
-        problems.append("animated diagram lacks prefers-reduced-motion media query")
-    dots = sum(1 for e in elements if _local(e.tag) == "animateMotion")
-    if dots > DOT_BUDGET:
-        problems.append(f"too many animated dots: {dots} (budget <= {DOT_BUDGET})")
     blocks = _parse_css_blocks(style_text)
     class_fills = {}
     class_dash = {}
@@ -457,10 +454,10 @@ def _animated_defects(root, problems, page):
         dash_m = _DASHARRAY_RE.search(body)
         anim_m = _ANIM_NAME_RE.search(body)
         for sel in prelude.split(","):
-            simple = re.fullmatch(r"\.([\w-]+)", sel.strip())
-            if simple:
-                cls = simple[1]
-                if fill_m:
+            sel = sel.strip()
+            if sel.startswith("."):
+                cls = (sel[1:].split(":")[0].split() or [""])[0]
+                if fill_m and re.fullmatch(r"\.[\w-]+", sel):
                     class_fills[cls] = fill_m.group(1).lower()
                 if dash_m:
                     p = _dasharray_period(dash_m.group(1))
@@ -469,6 +466,16 @@ def _animated_defects(root, problems, page):
                 if anim_m:
                     token = anim_m.group(1).strip().split()[0]
                     class_anim[cls] = token
+    if page:  # its other rules style the page, not this SVG
+        used = {name for e in elements for name in (e.get("class") or "").split()}
+        class_anim = {cls: name for cls, name in class_anim.items() if used.issuperset(cls.split("."))}
+    has_keyframes = bool(_KEYFRAMES_RE.search(_style_text(root, None))) \
+        or any(name in keyframes for name in class_anim.values())
+    if (has_smil or has_keyframes) and "prefers-reduced-motion" not in style_text:
+        problems.append("animated diagram lacks prefers-reduced-motion media query")
+    dots = sum(1 for e in elements if _local(e.tag) == "animateMotion")
+    if dots > DOT_BUDGET:
+        problems.append(f"too many animated dots: {dots} (budget <= {DOT_BUDGET})")
     for cls, period in class_dash.items():
         kf_name = class_anim.get(cls)
         if not kf_name or kf_name not in keyframes:
@@ -522,7 +529,7 @@ def check_animated(data, embed_width=DEFAULT_EMBED, page=None):
 def _as_xml(snippet):
     """An inline SVG as a file of its own: HTML binds the namespaces and
     knows its named characters without a declaration."""
-    root = snippet.split(">", 1)[0]
+    root = (_SVG_TAG_RE.match(snippet) or [snippet])[0]
     declared = "" if re.search(r"\sxmlns\s*=", root) else f' xmlns="{SVG_NS}"'
     if "xlink:" in snippet and "xmlns:xlink" not in root:
         declared += ' xmlns:xlink="http://www.w3.org/1999/xlink"'
@@ -534,8 +541,8 @@ def _as_xml(snippet):
 def extract_inline_svgs(html_bytes):
     """([svg_bytes, ...], Page, refusal_or_None) from HTML bytes. A nested
     svg belongs to the one around it; comments and scripts hold none."""
-    source = html_bytes.decode("utf-8", errors="replace")
-    text = _HTML_HIDDEN_RE.sub("", source)
+    text = _HTML_HIDDEN_RE.sub(lambda m: m[1] or (m[3] or "") + (m[4] or ""),
+                               html_bytes.decode("utf-8", errors="replace"))
     blocks, outside, depth, start, end = [], [], 0, 0, 0
     for tag in _SVG_TAG_RE.finditer(text):
         closes = tag[0].startswith("</")
@@ -554,10 +561,13 @@ def extract_inline_svgs(html_bytes):
         outside.append(text[end:])
     if any(map(_DOCTYPE_ENTITY_RE.search, blocks)):
         return [], Page(), REFUSED
-    page = Page("\n".join(_HTML_STYLE_RE.findall("\n".join(outside))),
-                frozenset(a or b for block in blocks for a, b in _ID_RE.findall(block)),
-                "prefers-reduced-motion" in _HTML_COMMENT_RE.sub("", source))
-    return [_as_xml(block).encode("utf-8") for block in blocks], page, None
+    files, ids = [_as_xml(block).encode("utf-8") for block in blocks], set()
+    for data in files:
+        if _refusal(data) is None:
+            ids.update(e.get("id") for e in ET.fromstring(data).iter())
+    css = "\n".join(body for attrs, body in _HTML_STYLE_RE.findall("\n".join(outside))
+                    if not _PRINT_RE.search(attrs))
+    return files, Page(css, frozenset(ids - {None})), None
 
 
 def _usage(argv):
