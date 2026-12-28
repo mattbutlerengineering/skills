@@ -13,6 +13,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools"))
 
 import knowledge_plane  # noqa: E402
+import trace  # noqa: E402
 
 PROTOCOL = ROOT / "docs" / "pipeline-protocol.md"
 SPAN = re.compile(r"`([^`\s]+)`")
@@ -36,7 +37,7 @@ class TestAdrShape(unittest.TestCase):
         lines = self.shape().replace("YYYY-MM-DD", "2026-12-28").splitlines()
         record = knowledge_plane.adr_record(Path("0001-x.md"), lines)
         self.assertEqual((record["standing"], record["lineno"]), ("active", 3))
-        self.assertIn("- Date: 2026-12-28", lines)
+        self.assertEqual([m[1] for m in map(trace.ADR_DATE.match, lines) if m], ["2026-12-28"])
         self.assertTrue(record["title"].startswith("<The decision"))
 
     def test_the_skills_that_write_adrs_read_the_section(self):
@@ -60,7 +61,7 @@ class TestShippedPathsExist(unittest.TestCase):
         for doc in [*tracked, "docs/pipeline-protocol.md"]:
             for number, line in enumerate((ROOT / doc).read_text(encoding="utf-8").splitlines(), 1):
                 for span in SPAN.findall(line):
-                    path = span.split(":")[0].rstrip("/")
+                    path = span.split(":")[0].rstrip("/").removeprefix("../../")
                     if re.match(r"(?:skills|tools|factory|vendor|evals)/", path) and not re.search(r"[<>*{}$]|\.\.\.", path) \
                             and (doc, path) not in RETIRED and not (ROOT / path).exists():
                         missing.append(f"{doc}:{number}: {span}")
