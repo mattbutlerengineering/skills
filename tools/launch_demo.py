@@ -181,13 +181,33 @@ def _normalised(text):
     return " ".join(text.split())
 
 
+# What opens a block of its own with no blank line before it: a heading,
+# which is a whole block, and a list item or a quote, whose marker nobody
+# says aloud.
+_HEADING_RE = re.compile(r"^ {0,3}#{1,6}\s.*$", re.M)
+_ITEM_RE = re.compile(r"^[ \t]*(?:[-*+]|\d+[.)])[ \t]+(?:\[[ xX]\][ \t]+)?", re.M)
+_QUOTE_RE = re.compile(r"(?:^ {0,3}>.*(?:\n|\Z))+", re.M)
+_QUOTE_MARK_RE = re.compile(r"^ {0,3}(?:> ?)+", re.M)
+_SENTENCE_END = r"(?<=[.!?])\s+"
+# The same end, but not after an abbreviation; and also one inside a closing
+# quote, bracket or emphasis, unless a small letter, a digit or a dash follows:
+# there the sentence goes on.
+_WIDER_END = (r"(?<!\be\.g\.)(?<!\bi\.e\.)(?<!\bvs\.)"
+              r"(?:(?<=[.!?])\s+|(?:(?<=[.!?][\"'”’)*_])|(?<=[.!?]\*\*))\s+(?![a-zß-öø-ÿ0-9–—-]))")
+
+
 def _sentences(copy_text):
-    """The normalised sentences of the copy: each blank-line-separated
-    block is split after `.`, `!` or `?` followed by whitespace, so a
-    heading is its own sentence."""
+    """The normalised sentences of the copy: a heading is its own. The
+    copy is read twice, as plain blocks between blank lines split at
+    _SENTENCE_END and as the Markdown it is split at _WIDER_END, and a
+    sentence of either reading counts."""
+    markdown = _QUOTE_RE.sub(lambda m: "\n" + _QUOTE_MARK_RE.sub("", m[0]), copy_text)
+    markdown = _HEADING_RE.sub(lambda m: f"\n{m[0]}\n", markdown)
+    markdown = _ITEM_RE.sub("\n", markdown)
     return {sentence
-            for block in re.split(r"\n\s*\n", copy_text)
-            for sentence in re.split(r"(?<=[.!?])\s+", _normalised(block))
+            for text, end in ((copy_text, _SENTENCE_END), (markdown, _WIDER_END))
+            for block in re.split(r"\n\s*\n", text)
+            for sentence in re.split(end, _normalised(block))
             if sentence}
 
 

@@ -514,6 +514,91 @@ class TestCheckStoryboard(unittest.TestCase):
         board["steps"][1]["do"] = ""
         self.assertEqual(self.check(board, "browser"), [])
 
+    COPY = """# Launch: X
+
+## What it is
+X finds broken
+links. It is fast.
+## What it does
+- It reads every page.
+* It lists what
+  is broken. It says where.
+1. It asks first.
+2) It fixes them.
+
+## How it helps
+You ship "working links." Nothing breaks (or almost.) It speaks many languages, e.g. French. **It is free.** Try it.
+
+> It just works.
+> People like it.
+It took from 2019 to
+2024. Then it shipped.
+"""
+
+    def test_a_sentence_is_one_whatever_markdown_stands_around_it(self):
+        for line in ("X finds broken links.", "It is fast.", "It reads every page.", "It lists what is broken.",
+                     "It says where.", "It asks first.", "It fixes them.", 'You ship "working links."',
+                     "Nothing breaks (or almost.)", "It speaks many languages, e.g. French.", "Try it.",
+                     "It just works.", "People like it.", "It took from 2019 to 2024.", "Then it shipped."):
+            with self.subTest(line):
+                self.assertEqual(launch_demo.check_storyboard(
+                    storyboard(intro=line, outro=line, steps=[{"say": line}]), self.COPY, "terminal"), [])
+
+    def test_a_line_that_keeps_its_list_marker_still_passes(self):
+        line = "- It reads every page."
+        self.assertEqual(launch_demo.check_storyboard(
+            storyboard(intro=line, outro=line, steps=[{"say": line}]), f"## What it does\n\n{line}\n", "terminal"), [])
+
+    def accepts(self, line, copy):
+        return not launch_demo.check_storyboard(
+            storyboard(intro=line, outro=line, steps=[{"say": line}]), copy, "terminal")
+
+    def test_a_quote_or_bracket_inside_a_sentence_does_not_end_it(self):
+        for whole, piece in (('She said "It works!" and left.', "and left."),
+                             ('It answers "is it broken?" for every page.', 'It answers "is it broken?"'),
+                             ("It reads files (docs, notes, etc.) and lists links.", "and lists links."),
+                             ("It answers *why?* before you ask.", "before you ask."),
+                             ('It answers "is it up?" 24 hours a day.', "24 hours a day."),
+                             ('It answers "is it up?" — on every page.', "— on every page."),
+                             ("It speaks to all (oui!) à tous.", "à tous.")):
+            with self.subTest(whole):
+                self.assertTrue(self.accepts(whole, f"## What it is\n{whole} Try it.\n"))
+                self.assertFalse(self.accepts(piece, f"## What it is\n{whole} Try it.\n"))
+
+    def test_a_small_letter_may_start_the_next_sentence(self):
+        for first, second in (("You keep your tools.", "npm installs it in one line."), ("It is fast!", "iPhone users love it."),
+                              ("It takes approx.", "five minutes.")):
+            for copy in (f"# A\n{first} {second}\n", f"# A\n\n{first} {second}\n"):
+                with self.subTest(copy):
+                    self.assertTrue(self.accepts(first, copy) and self.accepts(second, copy))
+                    self.assertFalse(self.accepts(f"{first} {second}", copy))
+
+    def test_each_marker_opens_a_block_and_each_closer_ends_a_sentence(self):
+        for opener in ("- ", "+ ", "* ", "  - ", "12. ", "3) ", "- [ ] ", "- [X] ", "> ", ">", "> > ", "   > "):
+            with self.subTest(opener):
+                copy = f"People tell us:\n{opener}It just works.\n"
+                self.assertTrue(self.accepts("It just works.", copy))
+                self.assertFalse(self.accepts("People tell us: It just works.", copy))
+        for heading in ("# A", "### A", "  ###### A"):
+            self.assertTrue(self.accepts("It works.", f"{heading}\nIt works.\n"), heading)
+        self.assertFalse(self.accepts("It works.", "#A\nIt works.\n"))
+        for closer in ("\"", "'", "”", "’", ")", "*", "_", "**"):
+            self.assertTrue(self.accepts("Try it.", f"It works.{closer} Try it.\n"), closer)
+        for short in ("e.g.", "i.e.", "vs."):
+            self.assertTrue(self.accepts(f"One {short} Two.", f"# A\nOne {short} Two.\n"), short)
+        self.assertTrue(self.accepts("Now.", "# A\nIt has the revs. Now.\n"))
+        self.assertTrue(self.accepts("It works for all.", "So:\n> It works\n> for all.\n"))
+        self.assertTrue(self.accepts("A 3.5 b.", "# A\nA\n3.5 b.\n"))
+
+    def test_a_piece_or_a_join_is_still_no_sentence(self):
+        for line in ("X finds broken", "links.", "is broken.", "It reads every page. It lists what is broken.",
+                     "What it is X finds broken links.", "X finds broken links. It is fast.", "French. It is free.",
+                     "It fixes them. How it helps", "-", ">", "2)"):
+            with self.subTest(line):
+                self.assertEqual(launch_demo.check_storyboard(
+                    storyboard(intro=line, outro="Try it.", steps=[{"say": "Try it."}]), self.COPY, "terminal"),
+                    [f"{SB} intro is not a sentence of launch.md"])
+
     def test_empty_and_fragment_narration_is_not_a_sentence(self):
         for bad in ("", "   ", "unch"):
             with self.subTest(line=bad):

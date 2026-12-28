@@ -66,7 +66,8 @@ spends money unless the repo chooses a voice that does.
 - `title` and `tagline` are free text for the title card.
 - `intro`, every step's `say`, and `outro` must each be a verbatim
   sentence of `launch.md`'s body. The comparison ignores how either
-  side is wrapped, and nothing else: a sentence differing by one word
+  side is wrapped and the list or quote marker the copy has before a
+  sentence, and nothing else: a sentence differing by one word
   is refused with the line's number. Cut; never paraphrase.
 - `steps` is a non-empty list. A step without `do` is allowed — it
   narrates over the screen it has.
