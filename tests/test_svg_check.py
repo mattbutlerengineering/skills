@@ -585,19 +585,30 @@ class TestHtmlAndAnimated(unittest.TestCase):
         gate = "@media (prefers-reduced-motion:reduce){}@keyframes m{from{stroke-dashoffset:0}to{stroke-dashoffset:-10}}"
         svg = f'<svg {self.SIZE}>%s<path class="flow async"/></svg>'
         for selector, named in ((".wrap .flow", "wrap"), (".flow>path", "flow>path"), (".flow[d]", "flow[d]"),
-                                (".wrap .flow.async:hover", "wrap"), (".flow.async", "flow.async"), (".flow path", "flow")):
+                                (".wrap .flow.async:hover", "wrap"), (".flow.async", "flow.async"), (".flow path", "flow"),
+                                (".wrap>.flow", "wrap>.flow"), (".flow:not(.card, .x)", "flow")):
             css = f"<style>{selector}{{stroke-dasharray:6 6;animation:m 1s}}{gate}</style>"
-            seam = f"stroke-dashoffset delta (-10) on .{named} is not a multiple of stroke-dasharray period (12)"
-            self.assertEqual(self.page(svg % css, "--animated")[1][0], seam, selector)
-            self.assertEqual(self.page(svg % "", "--animated", head=css)[1][0], seam, selector)
+            seam = "stroke-dashoffset delta (-10) on {} is not a multiple of stroke-dasharray period (12)"
+            self.assertEqual(self.page(svg % css, "--animated")[1][0], seam.format("." + named), selector)
+            self.assertEqual(self.page(svg % "", "--animated", head=css)[1][0], seam.format(selector), selector)
         for selector in (".flow .card", ".flow.card", ".card path"):
             css = f"<style>{selector}{{stroke-dasharray:6 6;animation:m 1s}}{gate}</style>"
             self.assertEqual(self.page(svg % "", "--animated", head=css), (0, ["pass — no text"]), selector)
 
+    def test_two_page_rules_under_one_wrapper_are_two_rules(self):
+        css = ("<style>.wrap .flow{stroke-dasharray:6 6;animation:m 1s} .wrap .edge{stroke-dasharray:4 4}"
+               "@keyframes m{from{stroke-dashoffset:0}to{stroke-dashoffset:-%d}}"
+               "@media (prefers-reduced-motion:reduce){}</style>")
+        svg = f'<svg {self.SIZE}><path class="flow"/><rect class="edge"/></svg>'
+        self.assertEqual(self.page(svg, "--animated", head=css % 12), (0, ["pass — no text"]))
+        self.assertEqual(self.page(svg, "--animated", head=css % 16)[1][0],
+                         "stroke-dashoffset delta (-16) on .wrap .flow is not a multiple of stroke-dasharray period (12)")
+
     def test_a_not_selector_still_gives_a_path_its_fill(self):
-        svg = wrap('<style>.flow:not(.x){fill:none} .flow:hover{fill:red} @media (prefers-reduced-motion:reduce){}</style>'
-                   '<path id="p" class="flow"/><circle><animateMotion><mpath href="#p"/></animateMotion></circle>')
-        self.assertEqual(svg_check.check_animated(svg).problems, [])
+        for negated in (".x", ".x, .y", ":nth-child(2)"):
+            svg = wrap(f'<style>.flow:not({negated}){{fill:none}} .flow:hover{{fill:red}} @media (prefers-reduced-motion:reduce){{}}'
+                       '</style><path id="p" class="flow"/><circle><animateMotion><mpath href="#p"/></animateMotion></circle>')
+            self.assertEqual(svg_check.check_animated(svg).problems, [], negated)
 
     def test_a_size_no_number_can_hold_is_a_reason_not_a_crash(self):
         for size in ('height="1" viewBox="0 0 1e-300 1e300"', 'width="1" viewBox="0 0 1e300 1e-300"',

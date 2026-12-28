@@ -36,6 +36,8 @@ _HTML_HIDDEN_RE = re.compile(
     rf"|<!--.*?(?:-->|\Z)|(<script\b{_ATTRS}>).*?(</script\s*>|\Z)", re.I | re.S)
 _HTML_STYLE_RE = re.compile(rf"<style\b({_ATTRS})>(.*?)(?:</style\s*>|\Z)", re.I | re.S)
 _HTML_ENTITY_RE = re.compile(r"&(?!(?:lt|gt|amp|quot|apos);)(\w+;)")
+# One parenthesised argument, itself holding at most one more level.
+_ARG = r"\((?:[^()]|\([^()]*\))*\)"
 _PRINT_RE = re.compile(r"""\bmedia\s*=\s*["']?\s*print\b(?![^"'>]*,)""", re.I)
 _DOCTYPE_ENTITY_RE = re.compile(r"<!(?:DOCTYPE|ENTITY)\b", re.I)
 _KEYFRAMES_RE = re.compile(r"@keyframes\s+([\w-]+)\s*\{((?:[^{}]|\{[^{}]*\})*)\}", re.S)
@@ -439,7 +441,7 @@ def _keyframe_delta(body):
 def _reaches(selector, used):
     """Whether a page's rule can match in an SVG whose elements have the USED
     classes: by the classes of the selector's last part, else by any."""
-    plain = re.sub(r":[\w-]+(?:\([^)]*\))?", "", selector)
+    plain = re.sub(rf":[\w-]+(?:{_ARG})?", "", selector)
     last = re.findall(r"\.([\w-]+)", re.split(r"[\s>+~]+", plain.strip())[-1])
     return used.issuperset(last) if last else bool(used.intersection(re.findall(r"\.([\w-]+)", plain)))
 
@@ -471,12 +473,14 @@ def _animated_defects(root, problems, page):
         fill_m = _FILL_RE.search(body)
         dash_m = _DASHARRAY_RE.search(body)
         anim_m = _ANIM_NAME_RE.search(body)
-        for sel in prelude.split(","):
+        for sel in re.split(r",(?![^()]*\))", prelude):
             sel = sel.strip()
             if sel.startswith(".") and (used is None or _reaches(sel, used)):
                 cls = (sel[1:].split(":")[0].split() or [""])[0]
-                if fill_m and re.fullmatch(r"\.[\w-]+(?::not\([^)]*\))*", sel):
+                if fill_m and re.fullmatch(rf"\.[\w-]+(?::not{_ARG})*", sel):
                     class_fills[cls] = fill_m.group(1).lower()
+                if used is not None:  # one wrapper class can open many page rules
+                    cls = sel[1:]
                 if dash_m:
                     p = _dasharray_period(dash_m.group(1))
                     if p:
