@@ -36,12 +36,18 @@ _TAG_OPEN = re.compile(r"<(div|span|button|img|input|meta)(?=[\s/>])", re.IGNORE
 _POS_TABINDEX = re.compile(r"\btab[Ii]ndex\s*=\s*(?:\{\s*[1-9]\d*\s*\}|[\"'][1-9]\d*[\"'])")
 _ASSERTIVE = re.compile(r"""aria-live\s*=\s*["']assertive["']|role\s*=\s*["']alert["']""", re.IGNORECASE)
 # Not `line-height` or `min-height`, which let a box grow, nor `overflow-x`.
-_FIXED_H_OVERFLOW = re.compile(r"(?<![\w-])(?:max-)?height\s*:\s*(\d*\.?\d+)(px|rem|em)\b", re.IGNORECASE)
+_FIXED_H_OVERFLOW = re.compile(r"(?<![\w-])(?:max-)?height\s*:\s*(\d+(?:\.\d+)?|\.\d+)(px|rem|em)\b", re.IGNORECASE)
 _OVERFLOW_HIDDEN = re.compile(r"(?<![\w-])overflow(?:-y)?\s*:\s*hidden\b", re.IGNORECASE)
-_MOVES = re.compile(r"@keyframes\b|\btransition\s*:(?!\s*(?:none|0s?)\s*(?:[;}!]|$))", re.IGNORECASE)
-_STYLE_ELEMENT = re.compile(r"<style\b[^>]*>(.*?)(?:</style\s*>|\Z)", re.IGNORECASE | re.DOTALL)
-# A pseudo-class or -element, its argument one level of brackets deep.
-_PSEUDO = re.compile(r"::?[\w-]+(?:\((?:[^()]|\([^()]*\))*\))?")
+_MOVES = re.compile(r"@keyframes\b|\btransition\s*:(?!\s*(?:none|0m?s?)(?:\s+0m?s)?\s*(?:[;}!]|$))", re.IGNORECASE)
+# The CSS of a <style> element: the string React sets as its HTML, nothing for
+# a self-closed one, else what stands inside.
+_STYLE_ELEMENT = re.compile(
+    r"""<style\b[^<>]*?dangerouslySetInnerHTML\s*=\s*\{\{\s*__html\s*:\s*`([^`]*)`[^<>]*/?>"""
+    r"""|<style\b(?:"[^"]*"|'[^']*'|/(?!>)|[^<>"'/])*(?:/>|>(.*?)(?:</style\s*>|\Z))""", re.IGNORECASE | re.DOTALL)
+_CSS_ASIDE = re.compile(
+    r"""("(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|\burl\([^()"'\n]*\))|/\*.*?(?:\*/|\Z)|(?:(?<=[\s;{}])|\A)//[^\n]*""", re.DOTALL)
+_NOT = re.compile(r"(?<!\\):not\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)", re.IGNORECASE)
+_PLAIN_PSEUDO = re.compile(r"(?<!\\)::?[\w-]+(?![\w(-])")
 _SELECTOR_PART = re.compile(r"(?:\((?:[^()]|\([^()]*\))*\)|[^,])+")
 
 _PATTERN_PROBES = {
@@ -177,8 +183,10 @@ def _css_of(text):
     """The CSS of a page: TEXT with all but its <style> elements blanked."""
     kept, at = [], 0
     for m in _STYLE_ELEMENT.finditer(text):
-        kept += [re.sub(r"[^\n]", " ", text[at:m.start(1)]), m[1]]
-        at = m.end(1)
+        which = 1 if m[1] is not None else 2
+        if m[which] is not None:
+            kept += [re.sub(r"[^\n]", " ", text[at:m.start(which)]), m[which]]
+            at = m.end(which)
     return "".join(kept)
 
 
@@ -186,23 +194,28 @@ def _css_rules(css):
     """[(offset, selector, full, body)] for each rule. FULL is the selector
     with the one around it, as Sass and nested CSS have it, and BODY its own
     declarations without those of the rules inside it."""
-    css = re.sub(r"/\*.*?\*/|(?<=\s)//[^\n]*", lambda m: re.sub(r"[^\n]", " ", m[0]), css, flags=re.DOTALL)
-    shown = css
-    css = re.sub(r"#\{[^{}]*\}", lambda m: "_" * len(m[0]), css)  # Sass interpolation
+    shown = _CSS_ASIDE.sub(lambda m: m[1] or re.sub(r"[^\n]", " ", m[0]), css)
+    # Braces that open no rule: in a string, an address, an interpolation.
+    hide = str.maketrans("{};", "\1\2\3")
+    css = _CSS_ASIDE.sub(lambda m: m[0].translate(hide), shown)
+    css = re.sub(r"[#@$]\{[^{}]*\}", lambda m: m[0].translate(hide), css)
     rules, stack, at = [], [], 0
     for m in re.finditer(r"[{};]", css):
         piece, start, at = css[at:m.start()], at, m.end()
         if m[0] == "{":
             # A `<style jsx>` holds its CSS in a template string.
             selector = piece.strip("` \t\r\n\f")
-            around = stack[-1][2] if stack else ""
-            if selector.startswith("@"):
+            # The end of a long selector tells two apart, and nesting stays cheap.
+            around = stack[-1][2][-500:] if stack else ""
+            parent = f"({around})" if "," in around else around
+            own = re.sub(r"^@at-root\s+", "", selector)
+            if own.startswith("@") and not own.startswith("@\1"):
                 full = around
-            elif "&" in selector:
-                full = selector.replace("&", f"({around})" if "," in around else around)
+            elif "&" in own:
+                full = own.replace("&", parent, 20)
             else:
-                full = f"{f'({around})' if ',' in around else around} {selector}".strip()
-            stack.append((start + len(piece) - len(piece.lstrip("` \t\r\n\f")), selector, full[:2000], []))
+                full = own if own != selector else f"{parent} {own}".strip()
+            stack.append((start + len(piece) - len(piece.lstrip("` \t\r\n\f")), selector, full, []))
         elif stack:
             stack[-1][3].append(piece)
             if m[0] == "}":
@@ -214,8 +227,9 @@ def _css_rules(css):
 
 def _states(selector, state):
     """The parts of a selector list that name a :STATE, each with a mark in
-    its place and its other pseudo-classes left out."""
-    marked = (_PSEUDO.sub(lambda m: "§" if re.match(rf":{state}\b", m[0], re.I) else "", part)
+    its place. `:not(...)` and the plain pseudo-classes and -elements are left
+    out; `:global(.b)` and its kind stay, as they say which element it is."""
+    marked = (_PLAIN_PSEUDO.sub("", re.sub(rf"(?<!\\):{state}[\w-]*", "§", _NOT.sub("", part), flags=re.I))
               for part in _SELECTOR_PART.findall(selector))
     return {re.sub("§+", "§", " ".join(part.split())) for part in marked if "§" in part}
 
@@ -330,7 +344,8 @@ def scan_polish(root, paths):
             rules = _css_rules(text if is_css else _css_of(text))
             focused = {part for _, _, full, _ in rules for part in _states(full, "focus")}
             for offset, sel, full, body in rules:
-                if ":hover" in sel and ":focus" not in sel and _states(full, "hover") - focused:
+                if (re.search(":hover", sel, re.I) and ":focus" not in sel
+                        and not re.match(r"@(?!at-root|\{)", sel) and _states(full, "hover") - focused):
                     findings.append({"file": rel, "line": _line_of(text, offset),
                                      "rule": "hover-without-focus", "wcag": "1.4.13",
                                      "detail": f"selector '{sel[:50]}' styles :hover without :focus"})
