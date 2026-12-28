@@ -21,6 +21,7 @@ from pathlib import Path
 
 import cli
 import protocol
+from knowledge_plane import refused
 
 LABEL = "automate-scan"
 CHURN_COMMITS = 50
@@ -177,7 +178,7 @@ def _glob_files(root, patterns):
         items.extend(
             p.relative_to(root).as_posix()
             for p in sorted(root.glob(pat))
-            if p.is_file()
+            if os.path.isfile(p)  # is_file() raises in a folder that cannot be opened
         )
     return sorted(set(items))
 
@@ -200,13 +201,25 @@ def _recon(root, git):
     except cli.CLI_FAILURES:
         pass
     backlog = root / "docs" / "backlog.md"
-    if backlog.is_file():
-        text, prob = cli.read_file(backlog, "docs/backlog.md", str)
-        if not prob and text:
-            info["unclaimed_seeds"] = sum(
-                1 for e in protocol.parse_backlog(text) if e["claimed"] is None
-            )
+    text, _ = cli.read_file(backlog, "docs/backlog.md", str)
+    if text:
+        info["unclaimed_seeds"] = sum(
+            1 for e in protocol.parse_backlog(text) if e["claimed"] is None
+        )
     return info
+
+
+def _check_docs(root, add_problem):
+    """Name each folder under docs/ that cannot be opened: what it holds is
+    missing from the counts of retros and seeds."""
+    folders = [root / "docs"]
+    for folder in folders:
+        err = refused(folder)
+        if err:
+            add_problem(f"{LABEL}: cannot open {folder.relative_to(root).as_posix()}: {err}")
+        elif folder.is_dir():
+            with os.scandir(folder) as entries:
+                folders += sorted(Path(e.path) for e in entries if e.is_dir(follow_symlinks=False))
 
 
 def _surfaces(root):
@@ -928,6 +941,7 @@ def scan(root, git=None, which=shutil.which, target_cli="all"):
             seen.add(msg)
             problems.append(msg)
 
+    _check_docs(root, add_problem)
     active = SUPPORTED_CLIS if target_cli == "all" else (target_cli,)
     if "claude" in active:
         _check_claude(root, surfaces, which, add_problem)

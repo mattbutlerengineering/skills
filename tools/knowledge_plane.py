@@ -561,13 +561,17 @@ def enter(folder):
         raise type(err)(err.errno, err.strerror, str(folder)) from None
 
 
-def refused(folder):
+def refused(folder, listing=True):
     """The OSError that listing FOLDER or a look inside it meets, or None.
-    No such folder is no error. glob() yields nothing in either case."""
+    No such folder is no error. glob() yields nothing in either case.
+    A caller that looks only for names it knows passes LISTING false: a
+    folder may open to those and still refuse to be listed."""
     try:
         enter(folder)
-        with os.scandir(folder):
-            return None
+        if listing:
+            with os.scandir(folder):
+                pass
+        return None
     except (FileNotFoundError, NotADirectoryError):
         return None
     except OSError as err:
@@ -577,10 +581,16 @@ def refused(folder):
 def run_dirs(root, unreadable=None):
     """Candidate run directories per the pipeline protocol.
 
-    A parent (docs/features, docs/fixes) that cannot be listed raises,
-    unless the caller passes an UNREADABLE list: then (parent, error) is
-    appended to it and the walk goes on, so docs/ and the other parent's
-    runs are still found (#2180)."""
+    docs/ that cannot be opened, or a parent (docs/features, docs/fixes)
+    that cannot be listed, raises, unless the caller passes an UNREADABLE
+    list: then (folder, error) is appended to it and the walk goes on, so
+    docs/ and the other parent's runs are still found (#2180)."""
+    closed = refused(root / "docs", listing=False)
+    if closed:
+        if unreadable is None:
+            raise closed
+        unreadable.append((root / "docs", closed))
+        return []
     dirs = [root / "docs"]
     for parent in ("features", "fixes"):
         base = root / "docs" / parent
@@ -603,9 +613,10 @@ def active_runs(root):
     (unreadable, undecodable) is still listed, with stage None and the
     error, so a reader reports it instead of aborting on it. A parent
     (docs/features, docs/fixes) that cannot be listed is one such entry,
-    first, under the parent's own path; the runs the walk can still see
-    follow it (#2180). board and dashboard share it (two walks until the
-    2026-10-25 consolidation; the dashboard's had no per-run guard)."""
+    first, under the parent's own path, and so is a docs/ that cannot be
+    opened; the runs the walk can still see follow it (#2180). board and
+    dashboard share it (two walks until the 2026-10-25 consolidation; the
+    dashboard's had no per-run guard)."""
     unreadable = []
     candidates = run_dirs(Path(root), unreadable)
     found = [(parent, None, err) for parent, err in unreadable]
@@ -613,10 +624,11 @@ def active_runs(root):
         try:
             # Inside the guard: before 3.14, is_file() raises on a
             # directory the walk cannot enter; from 3.14 it answers
-            # False, which would drop the run silently — so list the
-            # directory first, which raises on either version.
-            with os.scandir(run_dir):
-                pass
+            # False, which would drop the run silently — so open the
+            # directory first, which fails on either version.
+            closed = refused(run_dir)
+            if closed:
+                raise closed
             if not any((run_dir / artifact).is_file()
                        for artifact in RUN_ARTIFACTS):
                 continue
@@ -640,8 +652,8 @@ def breakdown_files(root, problems=None):
     The read is guarded (ADR-0075, issue #1879): a breakdown.md that
     cannot be read (non-UTF-8 bytes) is skipped rather than raised, and
     its unlabelled `cannot read <path>: <err>` problem is appended to
-    PROBLEMS when the caller passes a list. So is a parent (docs/features,
-    docs/fixes) that cannot be listed; with no list, that raises.
+    PROBLEMS when the caller passes a list. So is docs/ that cannot be opened,
+    or a parent (docs/features, docs/fixes) that cannot be listed; with no list, that raises.
 
     The layout walk in one place: every dispatch-plane reader of
     work-order rows — the assembler, the validator and gates'

@@ -184,8 +184,6 @@ def _orient_one(root, run_dir):
 
 def _unclaimed_backlog(root):
     path = Path(root) / "docs" / "backlog.md"
-    if not path.is_file():
-        return []
     text, problem = cli.read_file(path, "docs/backlog.md", str)
     if problem or not text:
         return []
@@ -221,8 +219,13 @@ def orient(root, run_arg=None, awaiting_retro=False):
     active = []
     awaiting = []
     complete_count = 0
-    problems = []
-    for rdir in kp.run_dirs(root):
+    closed = []
+    folders = kp.run_dirs(root, closed)
+    closed += [(rdir, err) for rdir in folders if (err := kp.refused(rdir, listing=False))]
+    problems = [f"{LABEL}: cannot open {folder.relative_to(root).as_posix()}: {err}" for folder, err in closed]
+    for rdir in folders:
+        if any(folder == rdir for folder, _ in closed):
+            continue
         has_artifact = any((rdir / name).is_file() for name in protocol.RUN_ARTIFACTS)
         is_compacted = protocol._compacted(rdir)
         if not has_artifact and not is_compacted:

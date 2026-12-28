@@ -10,9 +10,11 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "tests"))
 sys.path.insert(0, str(ROOT / "tools"))
 
 import spec_lint  # noqa: E402
+import locked  # noqa: E402
 
 VALID_SPEC = """# Availability rules
 
@@ -450,6 +452,39 @@ class TestTemplateAndSkillContracts(unittest.TestCase):
                 self.assertIn("docs/spec/<product>/<capability>.md", text)
                 self.assertIn("spec_lint.py", text)
 
+
+class TestALockedFolder(unittest.TestCase):
+    def test_specs_that_cannot_be_seen_are_no_clean_result(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            write_tests(root)
+            write(root / "docs/spec/app/availability.md", VALID_SPEC)
+            write(root / "docs/spec/web/Bad_Name.md", VALID_SPEC)
+            bad = spec_lint.check_specs(root)
+            self.assertEqual(len(bad), 1)
+            for rel, also in (("docs", []), ("docs/spec", []), ("docs/spec/app", bad)):
+                for silent, lock in locked.both(root / rel):
+                    with self.subTest(rel, silent=silent), lock:
+                        self.assertEqual(spec_lint.check_specs(root), [
+                            f"spec-lint: cannot open {rel}: [Errno 13] Permission denied: '{root / rel}'", *also])
+
+    def test_docs_need_not_be_listed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            write(Path(tmp) / "docs/spec/web/Bad_Name.md", VALID_SPEC)
+            bad = spec_lint.check_specs(tmp)
+            with locked.listing(Path(tmp) / "docs"):
+                self.assertEqual(spec_lint.check_specs(tmp), bad)
+            self.assertEqual(len(bad), 1)
+
+    def test_a_locked_folder_beside_the_specs_is_not_its_business(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            write_tests(root)
+            write(root / "docs/spec/app/availability.md", VALID_SPEC)
+            (root / "docs/features").mkdir()
+            for _, lock in locked.both(root / "docs/features"):
+                with lock:
+                    self.assertEqual(spec_lint.check_specs(root), [])
 
 if __name__ == "__main__":
     unittest.main()

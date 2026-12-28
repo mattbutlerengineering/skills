@@ -70,7 +70,7 @@ class TestDoctor(cli_contract.ReportContract,
             root = Path(tmp).resolve()
             write(root / "docs/fixes/bug/defect.md",
                   "---\nstage: capture\nrun: maintenance:bug\ndate: 2026-12-20\nre-entry: implement\n---\n")
-            for rel in ("docs/fixes", "docs/fixes/bug"):
+            for rel in ("docs", "docs/fixes", "docs/fixes/bug"):
                 for silent, lock in locked.both(root / rel):
                     with self.subTest(rel, silent=silent), lock:
                         code, out = cli_contract.capture(doctor.main, [str(root), "--plugin-root", str(ROOT)])
@@ -79,6 +79,18 @@ class TestDoctor(cli_contract.ReportContract,
                                       f" '{root / rel}' — make the folder readable\n", out)
                         self.assertIn("orient: no active runs that can be read\n", out)
                         self.assertTrue(out.endswith("doctor: 1 problem(s) — tier 0 1 problem(s)\n"), out)
+
+    def test_docs_that_open_but_do_not_list_are_checked(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            write(root / "docs/fixes/bug/defect.md", "x\n")
+            write(root / "docs/spec/web/Bad_Name.md", "x\n")
+            write(root / "docs/backlog.md", "- no origin\n")
+            _, whole = cli_contract.capture(doctor.main, [str(root), "--plugin-root", str(ROOT)])
+            with locked.listing(root / "docs"):
+                self.assertEqual(cli_contract.capture(doctor.main, [str(root), "--plugin-root", str(ROOT)])[1], whole)
+            for part in ("orient: docs/fixes/bug -> ", "Bad_Name", "backlog"):
+                self.assertIn(part, whole)
 
     def test_a_repo_whose_folders_all_open_has_no_active_run(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -446,6 +446,12 @@ class TestLockedFolder(Repo):
             self.assertEqual((code, lines.count(note)), (0, 1), lines)
             self.assertEqual([line for line in lines if line != note], before.splitlines())
 
+    def test_locked_docs_are_a_problem(self):
+        for key in ("feature:demo", "PRD-0001"):
+            code, lines = self.locked("docs", key)
+            self.assertEqual(code, 1, lines)
+            self.assertIn(f"trace: {self.denied('docs')}", lines)
+
     def test_a_locked_run_is_still_a_run(self):
         code, lines = self.locked("docs/fixes/bug", "maintenance:bug")
         self.assertEqual(code, 0, lines)

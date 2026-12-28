@@ -137,6 +137,32 @@ class TestOrientAndGate(unittest.TestCase):
             _code, out = cli_contract.capture(pipeline.main, ["orient", tmp, "--json"])
             self.assertEqual(len(json.loads(out)["problems"]), 2)
 
+    def test_orient_names_a_folder_that_cannot_be_opened_and_shows_the_rest(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            write(root / "docs/features/f/idea.md", "---\nstage: idea\n---\n")
+            write(root / "docs/fixes/y/defect.md", "---\nre-entry: implement\n---\n")
+            write(root / "docs/backlog.md", "# Backlog\n")
+            for rel, runs in (("docs", []), ("docs/fixes", ["feature:f"]), ("docs/fixes/y", ["feature:f"])):
+                for silent, lock in locked.both(root / rel):
+                    with self.subTest(rel, silent=silent), lock:
+                        code, out = cli_contract.capture(pipeline.main, ["orient", tmp, "--json"])
+                        model = json.loads(out)
+                        self.assertEqual(code, 1, out)
+                        self.assertEqual([run["ref"] for run in model["runs"]], runs)
+                        self.assertEqual(model["problems"], [
+                            f"pipeline: cannot open {rel}: [Errno 13] Permission denied: '{root / rel}'"])
+                        self.assertNotIn("next stage is idea", cli_contract.capture(pipeline.main, ["orient", tmp])[1])
+
+    def test_orient_needs_no_listing_of_docs_or_a_run(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            run = Path(tmp) / "docs/features/f"
+            write(run / "idea.md", "---\nstage: idea\n---\n")
+            for folder in (Path(tmp) / "docs", run):
+                with self.subTest(folder.name), locked.listing(folder):
+                    code, out = cli_contract.capture(pipeline.main, ["orient", tmp])
+                    self.assertEqual((code, "feature:f (docs/features/f)" in out), (0, True), out)
+
     def test_an_unreadable_file_is_named_from_another_folder_and_as_a_sibling(self):
         with tempfile.TemporaryDirectory() as tmp:
             run = Path(tmp) / "docs/features/f"
