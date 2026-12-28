@@ -866,15 +866,30 @@ class TestReviewPreflight(cli_contract.ReportContract,
     # The `~` keeps this file from reading as a skipped test itself.
     SKIPS = {
         "src/a.test.ts": ["it.o~nly('a', f)", "describe.o~nly('a', f)", "it.s~kip.each([1])('a', f)", "test.concurrent.s~kip('a', f)",
-                          "test.o~nly.each`x`", "f~it('a', f)", "fdes~cribe('a', f)", "xte~st('a', f)", "xcon~text('a', f)", "context.o~nly('a', f)"],
+                          "test.o~nly.each`x`", "f~it('a', f)", "fdes~cribe('a', f)", "xte~st('a', f)", "xcon~text('a', f)", "context.o~nly('a', f)",
+                          "xi~t.each([1])('a', f)", "f~it.each`x`", "fdes~cribe.each([1])('a', f)", "test.o~nly<A>('a', f)", "  this.s~kip();", "t.s~kip('a')",
+                          "test.describe.serial.o~nly('a', f)", "suite.s~kip('a', f)", "xspe~cify('a', f)"],
         "cypress/e2e/a.cy.ts": ["it.s~kip('a', f)"],
         "src/__tests__/a.ts": ["it.s~kip('a', f)"],
         "accounts/tests.py": ["@unittest.s~kip('a')", "raise unittest.Skip~Test('a')"],
         "tests/conftest.py": ["    pytest.s~kip('a')"],
-        "src/ATest.java": ["@Dis~abled", "  @Ig~nore(\"a\")"],
-        "A.Tests/B.cs": ["[Fact(S~kip = \"a\")]", "[Theory(DisplayName = \"a\", S~kip = \"b\")]", "[Ig~nore(\"a\")]", "[Test, Ig~nore(\"a\")]", "[Ig~nore]"],
-        "spec/a_spec.rb": ["xi~t 'a' do", "xdes~cribe A do", "  s~kip 'a'", "  s~kip", "  pend~ing(\"a\")", "fi~t 'a' do"],
-        "tests/ATest.php": ["$this->markTestS~kipped('a');", "self::markTestIncom~plete('a');"],
+        "src/ATest.java": ["@Dis~abled", "  @Ig~nore(\"a\")", "@Test(enab~led = false)", "@Test(groups = {\"a\"}, enab~led=false)"],
+        "src/ATest.kt": ["@Ig~nore", 'xi~t("a") {', 'xdes~cribe("a") {', 'xte~st("a") {', 'f~it("a") {'],
+        "Tests/QSpec.swift": ['xi~t("a") {', 'xcon~text("a") {', 'fdes~cribe("a") {'],
+        "AppTests/AppTests.m": ['XCTS~kip(@"a");', 'xi~t(@"a", ^{', 'fi~t(@"a", ^{'],
+        # Not in the table, so every marker is looked for.
+        "test/a_test.dart": ["it.s~kip('a')", "xi~t('a')"], "a_test.go.tmpl": ["t.S~kip()"], "test_a.PY": ["@unittest.s~kip('a')"],
+        "features/a.feature": ["@Ig~nore", "  @smoke @s~kip", "@dis~abled", "@ig~nore(\"a\")"],
+        "a/tests/b.rs": ["#[ig~nore = \"a\"]"],
+        "a/b_test.go": ["t.S~kipNow()"],
+        "test/a.bats": ["  s~kip", "  s~kip \"a\""],
+        "A.Tests/B.cs": ["[Fact(S~kip = \"a\")]", "[Theory(DisplayName = \"a\", S~kip = \"b\")]", "[Ig~nore(\"a\")]", "[Test, Ig~nore(\"a\")]", "[Ig~nore]",
+                         "[InlineData(1, S~kip = \"a\")]", "[Fact(DisplayName = \"a (b)\", S~kip = Why)]", "[Fact(S~kip ="],
+        "ATests/C.fs": ["[<Fact(S~kip = \"a\")>]"],
+        "spec/a_spec.rb": ["xi~t 'a' do", "xdes~cribe A do", "RSpec.xdes~cribe(A) do", "xi~t(name) do", "xcon~text(name) do", "xspe~cify(name) do", "  s~kip 'a'", "  s~kip", "  pend~ing(\"a\")", "fi~t 'a' do"],
+        "tests/ATest.php": ["$this->markTestS~kipped('a');", "self::markTestIncom~plete('a');", "})->s~kip('a');", "})->o~nly();", "xi~t('a', function () {", "xdes~cribe('a', function () {",
+                              "xcon~text('a', function () {", "fdes~cribe('a', function () {", "f~it('a', function () {", "fcon~text('a', function () {"],
+        "src/a.test.kts": ["@Ig~nore"], "src/a.test.groovy": ["@Ig~nore"], "src/ATest.scala": ["@Ig~nore"], "src/a.test.vue": ["it.o~nly('a')"],
         "ATests/A.swift": ["throw XCTS~kip(\"a\")", "@Test(.dis~abled(\"a\")) func a() {}"],
         "test/a_test.exs": ["@tag :s~kip", "@moduletag s~kip: \"a\""],
     }
@@ -888,18 +903,24 @@ class TestReviewPreflight(cli_contract.ReportContract,
         same = [line.replace("~", "") for lines in self.SKIPS.values() for line in lines]
         self.assertEqual(self._gaps({
             "src/a.ts": same, "docs/test-plan.md": same, "src/A.java": same, "app/a.rb": same,
-            "src/a.test.ts": ["chart.fit('x')", "fit(model)", "it.each([1])('a', f)", "it.skipIf(ci)('a', f)", "useQuery(q, { skip: true })", "readonly('a')",
+            "src/a.test.ts": ["chart.fit('x')", "fit(model)", "it.each([1])('a', f)", "it.skipIf(ci)('a', f)", "this.skip(10)", "t.skip(1).take(2)", "useQuery(q, { skip: true })", "readonly('a')",
                               "expect(only('a'))", "it('runs only one', f)", "skip", "context.skip('a')"],
             "tests/test_a.py": ["model.fit('x')", "@pytest.mark.skipif(ci, reason='a')", "skip = 1"],
-            "src/ATest.java": ["@DisabledOnOs(WINDOWS)", "@IgnoreExtraProperties", "// @Disabled was here"],
-            "A.Tests/B.cs": ["[Fact]", "[JsonIgnore]", "[IgnoreDataMember]", "query.Skip = 1;"],
+            # What turns a test off in one language is ordinary in another.
+            "tests/test_b.py": ["fit('y ~ x', data)", "it.skip(4)", "@Ignore"],
+            "src/ATest.kt": ["stream.use { it.skip(4) }", "it.only('a')", "fit('a')", 'model.fit("a")'], "a/tests/b.rs": ["it.skip(2);"], "a/b_test.go": ["it.skip(2)"],
+            "tests/ATest.php": ["$image->fit('crop');", "Image::fit('crop');", "$fit('a');", "$query->skip(5);", "$rows->only('a');", "})->only(['id']);", "})->skip(5);"],
+            "ATests/A.swift": ["@Test() func a() { b.disabled(true) }"], "features/a.feature": ["@ignored", "# @skip", "Given a tag @skip", "| @skip |", "mail a@skip.com"],
+            "test/a_test.exs": ["@tag skip: false", "@tag :skipped"], "test/a.bats": ["skip_if_ci", "run skip", "skip () {"], "test_plan.md": same,
+            "src/ATest.java": ["@DisabledOnOs(WINDOWS)", "@IgnoreExtraProperties", "// @Disabled was here", "@Test() void a() { b.enabled = false; }"],
+            "A.Tests/B.cs": ["[Fact]", "[JsonIgnore]", "[IgnoreDataMember]", "query.Skip = 1;", "[Query(Skip = 10)]", "[Column(Skip = false)]", "[Fact(Skip = null)]", "[Fact(DisplayName = \"Skip\")]"],
             "spec/a_spec.rb": ["skip_before_action :a", "pending.each { }", "pending", "exit 'a'", "skip = 1", "fit = 'a'"],
         }), [])
 
     def test_a_long_line_is_searched_for_skips_in_no_time(self):
         start = time.monotonic()
         for part in ("it.", "it.a.", "[Fact(", "[a, ", "@Test(", "x", " ", "test", "it.skip.a."):
-            for pattern in (rp._SKIP_TEST, rp._RUBY_SKIP):
+            for pattern in [*(skip for _, skip in rp._SKIP_TEST), rp._ANY_SKIP]:
                 pattern.search(part * 20000 + "!")
         self.assertLess(time.monotonic() - start, 1)
 
