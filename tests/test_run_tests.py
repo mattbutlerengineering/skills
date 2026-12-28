@@ -303,6 +303,54 @@ class TestMain(cli_contract.CliContract, TreeCase):
                       out)
         self.assertIn("tests: 6 tests across 3 modules", out)
 
+    def test_a_module_that_ran_no_test_is_a_failure(self):
+        none = "-" * 70 + "\nRan 0 tests in 0.000s\n\n"
+        for tail, expected in (("OK\n", 1), ("NO TESTS RAN\n", 1),
+                               ("OK (skipped=2)\n", 0),
+                               ("\x1b[32mOK\x1b[0m (\x1b[33mskipped=2\x1b[0m)\n", 0)):
+            with self.subTest(tail):
+                spawn = FakeSpawn({"tests.test_b": (0, none + tail)})
+                code, out = self.run_cli([], spawn=spawn)
+                self.assertEqual(code, expected)
+                self.assertEqual("tests: tests.test_b failed\n" in out,
+                                 bool(expected))
+
+    def test_no_test_module_at_all_is_a_problem(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tree(Path(tmp))
+            timings = Path(tmp) / "tests" / "timings.json"
+            timings.write_text('{"tests.test_a": 1.0}', encoding="utf-8")
+            self.root = Path(tmp)
+            for argv in ([], ["--record"]):
+                code, out = self.run_cli(argv)
+                self.assertEqual(code, 1)
+                self.assertRegex(
+                    out, r"^tests: no test module under tests/\n"
+                    r"tests: 0 tests across 0 modules in .*, 1 problem\(s\)\n$")
+            self.assertEqual(timings.read_text(encoding="utf-8"),
+                             '{"tests.test_a": 1.0}')
+
+    def test_skipped_tests_are_counted_by_module(self):
+        def ran(tail):
+            return (0, "Ran 9 tests in 0.1s\n\nOK (skipped=7)\nRan 3 tests in"
+                    " 0.010s\n\n" + tail + "\n")
+        _, out = self.run_cli([])
+        self.assertNotIn("skipped", out)
+        spawn = FakeSpawn({
+            "tests.test_a": ran("OK (skipped=2, expected failures=1)"),
+            "tests.test_b": ran("OK"),
+            # Python 3.14 with FORCE_COLOR=1
+            "tests.test_c_long": ran(
+                "\x1b[1;31mFAILED\x1b[0m (\x1b[36mexpected failures=1\x1b[0m,"
+                " \x1b[33mskipped=12\x1b[0m)")})
+        code, out = self.run_cli([], spawn=spawn)
+        self.assertEqual(code, 0)
+        self.assertEqual(out.splitlines()[-2], "tests: 14 test(s) skipped:"
+                         " tests.test_a 2, tests.test_c_long 12")
+        spawn = FakeSpawn({"tests.test_b": (1, ran("FAILED (failures=1, skipped=1)")[1])})
+        self.assertIn("tests: 1 test(s) skipped: tests.test_b 1\n",
+                      self.run_cli([], spawn=spawn)[1])
+
     def test_an_unrecorded_module_is_spawned_before_the_longest_recorded_one(
             self):
         (self.root / "tests" / "timings.json").write_text(
