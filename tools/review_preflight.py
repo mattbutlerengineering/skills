@@ -340,13 +340,14 @@ def _check_stale_verification(root, run_dir, head, include_worktree, untracked, 
         if not committed or (include_worktree and not on_disk):
             missing = "is not committed yet" if on_disk else "does not exist"
             return [], f"stale-verification not checked: {rel_ver} {missing}"
-        log_out, *parents = git(["-C", str(root), "--literal-pathspecs", "log", "--format=%H %P", "-n", "1", head,
-                                 "--", rel_ver]).stdout.split()
-        # Where a shallow clone ends, every file looks added by its last commit.
-        if not parents and git(["-C", str(root), "rev-parse", "--is-shallow-repository"]).stdout.strip() == "true":
-            return [], f"stale-verification not checked: this shallow clone does not reach the commit of {rel_ver}"
-        diff_args = [log_out] if include_worktree else [f"{log_out}..{head}"]
+        # rev-list, not log: the user's log settings do not reach it.
+        verified = git(["-C", str(root), "--literal-pathspecs", "rev-list", "-n", "1", head, "--", rel_ver]).stdout.strip()
+        diff_args = [verified] if include_worktree else [f"{verified}..{head}"]
         later = git(["-C", str(root), "diff", "--name-only", "-z", *diff_args]).stdout
+        # A shallow clone ends at a commit without parents, which seems to have
+        # added every file: the real commit may be older.
+        end = len(git(["-C", str(root), "rev-list", "--no-walk", "--parents", verified]).stdout.split()) == 1
+        cut_off = end and git(["-C", str(root), "rev-parse", "--is-shallow-repository"]).stdout.strip() == "true"
     except cli.CLI_FAILURES as err:
         return [f"{LABEL}: stale-verification check failed: {cli.detail(err)}"], None
     changed = [p for p in later.split("\0") if p]
@@ -357,6 +358,8 @@ def _check_stale_verification(root, run_dir, head, include_worktree, untracked, 
         return [
             f"{LABEL}: stale-verification gap: {len(code_changes)} non-doc file(s) changed since {rel_ver} was last committed"
         ], None
+    if cut_off:
+        return [], f"stale-verification not checked: this shallow clone may not reach the commit of {rel_ver}"
     return [], None
 
 

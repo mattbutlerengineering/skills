@@ -275,6 +275,19 @@ class TestReviewPreflight(cli_contract.ReportContract,
         self.assertIn("gap: 1 non-doc", self.preflight(
             root, "feat", "--run-dir", str(root.parent / "link/docs/features/late"))[1])
         self.assertIn("is not a folder", self.preflight(root, "HEAD", "--run-dir", "docs/features/late")[1])
+        # A file where the branch has a folder is not that run.
+        write(root / "docs/features/late", "x\n")
+        self.assertIn("is not a folder", self.preflight(root, "feat", "--run-dir", "docs/features/late")[1])
+        # A file on disk says nothing about the branch under review.
+        write(root / "docs/features/bare/verification.md", "x\n")
+        self.assertIn("does not exist", self.preflight(root, "feat", "--run-dir", "docs/features/bare")[1])
+
+    def test_a_run_deleted_from_disk_is_not_read_from_head(self):
+        root = self.verified()
+        git(root, "rm", "-rqf", "docs/features/demo")
+        self.assertIn("is not a folder", self.preflight(root, "HEAD", "--run-dir", "docs/features/demo")[1])
+        write(root / "docs/features/demo/idea.md", "x\n")
+        self.assertIn("verification.md does not exist", self.preflight(root, "HEAD", "--run-dir", "docs/features/demo")[1])
 
     def test_an_empty_run_folder_is_a_problem(self):
         code, out = self.preflight(self.verified(), "HEAD", "--run-dir", "")
@@ -317,8 +330,32 @@ class TestReviewPreflight(cli_contract.ReportContract,
         shallow = root.parent / "shallow"
         git_repo.clone(root.as_uri(), shallow, "--depth", "1")
         code, out = self.preflight(shallow, "HEAD", "--run-dir", "docs/features/demo")
-        self.assertEqual((code, "not checked: this shallow clone does not reach the commit of"
-                                " docs/features/demo/verification.md" in out), (0, True), out)
+        said = ("not checked: this shallow clone may not reach the commit of"
+                " docs/features/demo/verification.md")
+        self.assertEqual((code, said in out), (0, True), out)
+        # What did change after the point where it ends is still a gap.
+        write(shallow / "src/app.py", "def run(): return 4\n")
+        code, out = self.preflight(shallow, "HEAD", "--run-dir", "docs/features/demo")
+        self.assertEqual((code, "gap: 1 non-doc" in out, said in out), (1, True, False), out)
+        # The commit is within reach: the check stands.
+        write(root / "docs/features/demo/verification.md", "again\n")
+        git(root, "commit", "-qam", "verify again")
+        deeper = root.parent / "deeper"
+        git_repo.clone(root.as_uri(), deeper, "--depth", "2")
+        code, out = self.preflight(deeper, "HEAD", "--run-dir", "docs/features/demo")
+        self.assertEqual((code, "not checked" in out), (0, False), out)
+
+    def test_the_users_log_settings_do_not_matter(self):
+        root = self.verified()
+        git(root, "checkout", "-q", "--", ".")
+        seen = []
+        real = rp.cli.runner("git")
+
+        def run(args):
+            seen.append(args)
+            return real(args)
+        self.assertEqual(rp.run("main", root=root, run_dir=root / "docs/features/demo", git=run)[1], [])
+        self.assertFalse([args for args in seen if "log" in args or "show" in args])
 
     def test_a_deleted_verification_does_not_exist(self):
         root = self.verified()
@@ -335,7 +372,7 @@ class TestReviewPreflight(cli_contract.ReportContract,
         real = rp.cli.runner("git")
 
         def failing(args):
-            if "log" in args:
+            if "rev-list" in args:
                 raise subprocess.CalledProcessError(128, "git", stderr="fatal: bad object")
             return real(args)
         _, problems, code = rp.run("main", root=root, run_dir=root / "docs/features/demo", git=failing)
