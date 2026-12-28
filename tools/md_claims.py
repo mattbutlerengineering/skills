@@ -350,7 +350,7 @@ def _tree_index(root):
 def _sphinx_labels(root, rels):
     """The labels, in lower case, that a Sphinx doc here may link to by name."""
     return {" ".join((myst or rst).lower().split())
-            for rel in rels if rel.endswith((".md", ".rst")) and (root / rel).is_file()
+            for rel in rels if rel.endswith((".md", ".rst"))
             for myst, rst in SPHINX_LABEL.findall(_read(root, rel)[0] or "")}
 
 
@@ -358,7 +358,8 @@ def _verify(root, index, doc, kind, text, labels):
     doc_dir = (root / doc).parent
     if kind == "link":
         # Docs that are a site of their own read a leading `/` from their folder.
-        bases = [root / folder for folder in Path(doc).parents] if text.startswith("/") else [root]
+        inside = text.startswith("/") and not Path(doc).is_absolute() and ".." not in Path(doc).parts
+        bases = [root / folder for folder in Path(doc).parents] if inside else [root]
         resolved = [resolve_link(base, root / doc, text) for base in bases]
         if None in resolved or any(map(os.path.exists, resolved)):
             return []

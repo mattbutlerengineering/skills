@@ -62,6 +62,35 @@ class LinkClaims(Tree):
         self.assertEqual(self.check(), ["md-claims: c.md:1: link target '/use/b.md' does not exist",
                                         "md-claims: docs/use/a.md:2: link target '/use/c.md' does not exist"])
 
+    def test_a_link_from_a_doc_named_in_full_stays_in_the_root(self):
+        write(self.root / "docs" / "a.md", f"[a]({self.root}/docs/a.md) [b](/docs/a.md)\n")
+        named = str(self.root / "docs" / "a.md")
+        self.assertEqual(self.check([named]), [f"md-claims: {named}:1: link target '{self.root}/docs/a.md' does not exist"])
+        write(self.root / "in" / "b.md", "[a](/docs/a.md) [b](/in/b.md)\n")
+        self.assertEqual(md_claims.check(self.root / "in", ["../docs/a.md", "b.md"]), [
+            f"md-claims: ../docs/a.md:1: link target '{self.root}/docs/a.md' does not exist",
+            "md-claims: ../docs/a.md:1: link target '/docs/a.md' does not exist",
+            "md-claims: b.md:1: link target '/docs/a.md' does not exist",
+            "md-claims: b.md:1: link target '/in/b.md' does not exist"])
+
+    def test_a_missing_link_is_named_beside_a_folder_that_cannot_be_entered(self):
+        self.readme("[a](nope.md) [b](label) [c](docs/)\n")
+        write(self.root / "a.md", "(label)=\n")
+        write(self.root / "locked" / "y.md", "(nope.md)=\n")
+        real = Path.is_file
+
+        def is_file(path, **kwargs):  # as before Python 3.14
+            if path.name == "y.md":
+                raise PermissionError(13, "Permission denied", str(path))
+            return real(path, **kwargs)
+        with mock.patch.object(Path, "is_file", is_file):
+            self.assertEqual(self.check(), [f"md-claims: README.md:1: link target {name!r} does not exist" for name in ("nope.md", "docs/")])
+
+    def test_a_relative_link_is_read_from_its_own_folder_only(self):
+        write(self.root / "docs" / "use" / "a.md", "[b](b.md)\n")
+        write(self.root / "docs" / "b.md", "")
+        self.assertEqual(self.check(), ["md-claims: docs/use/a.md:1: link target 'b.md' does not exist"])
+
     def test_a_link_to_a_sphinx_label_passes(self):
         write(self.root / "docs" / "a.md", "(labels/exit-code)=\n## Exit code\n\n  (Two words)=\n\nSee (none)= here.\n")
         write(self.root / "docs" / "b.rst", ".. _from-rst:\n\nText\n\n.. _`Quoted One`:\n\n.. _site: https://x.io\n")
