@@ -735,9 +735,9 @@ _ADR_REF = r"(?:\[[^\]\[\n]*\]\([^()\s]*\)|ADR[- ]?\d{1,6}\b)"
 _NOTE = r"(?:[\s,.;:]|on\b|\((?:on )?\d{4}-\d{2}-\d{2}\)|\d{4}-\d{2}-\d{2}\b)*"
 _OTHER_ACCEPTED = re.compile(rf"accepted{_NOTE}(?:(?:supersedes|amends|amended by)\s+{_ADR_REF}{_NOTE})?", re.IGNORECASE)
 _OTHER_RETIRED = re.compile(rf"(?:accepted{_NOTE})?(?:super[sc]eded|replaced)[- ]by:?\s+({_ADR_REF}){_NOTE}", re.IGNORECASE)
-# `ADR-3`, `3. Title`, `0003 Title`, `0003-title`; not `2 phase commit` or a date.
-_ADR_NAMED = re.compile(
-    r"(?=ADR|0\d|\d+(?:[.:)-]|\s*$|\s+-))(?:ADR[- ]?)?(\d{1,6})\b(?!-\d\d-\d\d\b)", re.IGNORECASE)
+# `ADR-3`, `3. Title`, `0003 Title`; not `2 phase commit`, `12-factor` or a date.
+_ADR_NAMED = re.compile(r"(?=ADR|0\d|\d+(?:[.:)]|\s*$|\s+-))(?:ADR[- ]?)?(\d{1,6})\b(?!-\d\d-\d\d\b)", re.IGNORECASE)
+_ADR_NAMED_FILE = re.compile(r"(?:ADR-?)?(\d{1,6})\b(?!-\d\d-\d\d\b).*\.md", re.IGNORECASE)
 
 
 def _ref_number(ref):
@@ -745,7 +745,7 @@ def _ref_number(ref):
     None when neither does, or they differ."""
     text, _, target = ref.strip("[)").partition("](")
     file = target.split("#")[0].rsplit("/", 1)[-1]
-    named = {int(m[1]) for m in (_ADR_NAMED.match(text), file.endswith(".md") and _ADR_NAMED.match(file)) if m}
+    named = {int(m[1]) for m in (_ADR_NAMED.match(text), _ADR_NAMED_FILE.fullmatch(file)) if m}
     return f"{named.pop():04d}" if len(named) == 1 else None
 
 
@@ -810,11 +810,13 @@ _STATUS_FIELD = re.compile(
     r"\s*(?:[-*+]\s+)?(?:[*_]{0,3}status[*_]{0,3}:[*_]{0,3}\s*(?P<text>(?=\S)(?=.*\w).*)|\|\s*[*_]*status[*_:]*\s*\|(?P<cell>[^|]*)\|.*)",
     re.IGNORECASE)
 _REPLACED_FIELD = re.compile(
-    r"\s*(?:[-*+]\s+|\|\s*)?[*_]{0,3}((?:super[sc]eded|replaced)[- ]by)[*_]{0,3}\s*[:|][*_]{0,3}([^|]*)(?:\|.*)?", re.IGNORECASE)
-_NOT_REPLACED = re.compile(r"(?:none|no|nothing|n ?a|not applicable|tbd|status)?(?: yet)?")
-_STATUS_WORD = re.compile(
-    r"accept|approv|activ|propos|draft|provision|reject|deprecat|super[sc]ed|replac|withdr|obsolet|retire|amend|implement",
-    re.IGNORECASE)
+    r"\s*(?:[-*+>]\s+|\|\s*)?[*_]{0,3}((?:super[sc]eded|replaced)[- ]by)\b[*_]{0,3}\s*[:|]?[*_]{0,3}([^|]*)(?:\|.*)?", re.IGNORECASE)
+_NOT_REPLACED = re.compile(r"(?:none|no|nothing|n ?a|not applicable|tbd|status|date)?(?: yet)?")
+# A cell that gives a status, not one that heads the next column, such as
+# `Superseded by` or `Accepted on`.
+_STATUS_CELL = re.compile(
+    r"[\W_]*(?:accept|approv|activ|propos|draft|provision|reject|deprecat|super[sc]eded|replac|withdr|obsolet|retire|amend|implement)"
+    r"(?!\w*[ -](?:by|on|date|at)[\W_]*$).*", re.IGNORECASE)
 
 
 def _template_status(lines, before):
@@ -841,7 +843,7 @@ def _template_status(lines, before):
             text.append(re.sub(r"^\s*[-*+]\s+", "", line).strip())
         elif section is None and not line.lstrip().startswith("status"):
             field, replaced = _STATUS_FIELD.fullmatch(line), _REPLACED_FIELD.fullmatch(line)
-            if field and (field["text"] or _STATUS_WORD.search(field["cell"] or "")):
+            if field and (field["text"] or _STATUS_CELL.fullmatch(field["cell"] or "")):
                 found = found or number
                 text.append(field["text"] or field["cell"].strip())
             elif replaced and not _NOT_REPLACED.fullmatch(re.sub(r"[\W_]+", " ", replaced[2]).strip().lower()):
