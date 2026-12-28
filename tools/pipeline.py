@@ -52,7 +52,9 @@ _RESOLVED_STATUS = re.compile(r"[(\[;,\u2013\u2014-]\s*(?:fixed|resolved|address
 _DECISION_LINE = re.compile(r"^\s*[-*+]\s+\**Decision:?\**:?\s*(.*)$", re.IGNORECASE)
 _SIGNAL_STRENGTH = re.compile(r"\bSignal strength:\s*(strong|moderate|weak|unobserved)\b", re.IGNORECASE)
 _DOOR_LINE = re.compile(r"\bDoor:\s*(one-way|two-way)\b", re.IGNORECASE)
-_STOP_AFTER_LINE = re.compile(r"^\s*stop-after:\s*([a-z-]+)\s*$", re.MULTILINE | re.IGNORECASE)
+# A line that sets stop-after, behind any list or quote marker and emphasis.
+_STOP_AFTER_LINE = re.compile(
+    r"^\s*(?:(?:[-*+>]|\d+[.)])\s+)*[*_`]*stop[-_ ]after[*_`]*\s*:(?P<rest>.*)$", re.IGNORECASE)
 _OPERATE_LINE = re.compile(r"^\s*operate:\s*(.*)$", re.MULTILINE | re.IGNORECASE)
 _BACKLOG_HEADER = (
     "Seed inbox — advisory only, never orientation state; grammar and read"
@@ -792,15 +794,33 @@ def _check_retro(rel, fm, text, problems):
                 problems.append(f"{LABEL}: {rel}: users-observed: 0 requires Signal strength: unobserved (got {m.group(1)!r})")
 
 
+def _stop_after_stages(text):
+    """The stage each stop-after line of a brief names, lowercased; "" for
+    a line that names none. A run that misses its stop goes on to Ship, so
+    every way of writing the line is read, not only the bare one."""
+    for _, line in kp.unfenced(protocol.drop_commented_lines(text.splitlines())):
+        match = _STOP_AFTER_LINE.match(line)
+        if not match:
+            continue
+        rest = match["rest"]
+        words = rest.strip("*_`").split()
+        # "`stop-after:` is unset." names the setting; it does not set it.
+        if rest.startswith("`") and len(words) > 1 and words[0].isalpha() and words[1][0].isalpha():
+            continue
+        yield words[0].strip("*_`\"'.,;").lower() if words else ""
+
+
 def _check_autorun_brief(path, rel, fm, text, problems):
     rdir = Path(path).parent
     ladder = [s for s, _ in protocol.stage_states(rdir)]
-    stop_after = fm.get("stop-after") if fm else None
-    if not stop_after:
-        m = _STOP_AFTER_LINE.search(_strip_code(text))
-        stop_after = m.group(1).lower() if m else None
-    if stop_after and stop_after not in ladder:
+    stops = set(_stop_after_stages(text))
+    if "" in stops:
+        problems.append(f"{LABEL}: {rel}: stop-after: names no stage")
+    for stop_after in sorted(stops - {"", *ladder}):
         problems.append(f"{LABEL}: {rel}: stop-after: {stop_after!r} is not on this run's ladder ({', '.join(ladder)})")
+    if len(stops & set(ladder)) > 1:
+        problems.append(f"{LABEL}: {rel}: stop-after: names more than one stage"
+                        f" ({', '.join(sorted(stops & set(ladder)))})")
     op_val = fm.get("operate") if fm else None
     if op_val is None:
         m = _OPERATE_LINE.search(_strip_code(text))

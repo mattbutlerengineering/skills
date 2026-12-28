@@ -160,6 +160,47 @@ class TestHtmlComments(unittest.TestCase):
         self.assertLess(time.monotonic() - started, 5)
 
 
+class TestStopAfter(unittest.TestCase):
+    FORMS = ("stop-after: {}", "- stop-after: {}", "**stop-after:** {}", "* **stop-after**: {}",
+             "1. stop-after: `{}`", "`stop-after: {}`", "- `stop-after:` {}", "`stop-after:` `{}` then stop", "`stop-after:` {} (gate)", "Stop after: {}.",
+             "stop-after: {} (do not ship)", "stop-after: {} # why", "> stop-after: {}",
+             "stop_after: **{}**", "stop-after : {}")
+
+    def problems(self, text, kind="features"):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "docs" / kind / "x/autorun-brief.md"
+            write(path, text)
+            return [p.split("autorun-brief.md: ", 1)[1] for p in pipeline.check_artifact(path)[0]]
+
+    def test_a_stage_off_the_ladder_is_refused_however_it_is_written(self):
+        for form in self.FORMS:
+            with self.subTest(form=form):
+                self.assertEqual(self.problems(f"# Brief\n\n{form.format('verify')}\n"), [])
+                self.assertEqual(self.problems(f"# Brief\n\n{form.format('Verify')}\n"), [])
+                found = self.problems(f"# Brief\n\n{form.format('verfy')}\n")
+                self.assertEqual(len(found), 1)
+                self.assertIn("stop-after: 'verfy' is not on this run's ladder (idea, prd,", found[0])
+                self.assertEqual(len(self.problems(form.format("prd"), "fixes")), 1)
+
+    def test_frontmatter_is_read_the_same_way(self):
+        self.assertEqual(self.problems("---\nstop-after: Verify\n---\n"), [])
+        self.assertEqual(len(self.problems("---\nstop-after: verfy\n---\n")), 1)
+
+    def test_an_empty_or_second_different_stop_is_refused(self):
+        for text in ("stop-after:\n", "- **stop-after:**\n\nMore.\n", "---\nstop-after:\n---\n"):
+            with self.subTest(text=text):
+                self.assertEqual(self.problems(text), ["stop-after: names no stage"])
+        self.assertEqual(self.problems("stop-after: verify\n\nstop-after: ship\n"),
+                         ["stop-after: names more than one stage (ship, verify)"])
+        self.assertEqual(self.problems("---\nstop-after: ship\n---\n- stop-after: ship\n"), [])
+
+    def test_prose_and_quoted_examples_are_not_a_stop(self):
+        for text in ("`stop-after:` is unset.", "The `stop-after: x` line is not used.",
+                     "```\nstop-after: x\n```", "<!--\nstop-after: x\n-->", "We stop after lunch: x"):
+            with self.subTest(text=text):
+                self.assertEqual(self.problems(text + "\n"), [])
+
+
 class TestBacklogWrites(unittest.TestCase):
     def run_backlog(self, before, *args):
         """(exit code, output, the file's bytes after) of one command."""
