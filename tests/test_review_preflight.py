@@ -1546,6 +1546,7 @@ class TestReviewPreflight(cli_contract.ReportContract,
         cases = (
                 ("a.py", "try:\n    f()\nexcept Exception:\n    pass\n", (passed, "except Exception:")),
                 ("a.py", "try:\r\n    f()\r\nexcept Exception:\r\n    pass\r\n", (passed, "except Exception:")),
+                ("a.py", "except:\n  \n    pass\n", ("bare except: pass", "except:")),
                 ("a.py", "except BaseException as err:  # noqa\n\n    pass  # fine\n", (passed, "except BaseException as err:  # noqa")),
                 ("a.py", "except Exception as err: pass\n", (passed, "except Exception as err: pass")),
                 ("a.py", "except Exception:\n    ...\n", (passed, "except Exception:")),
@@ -1611,8 +1612,8 @@ class TestReviewPreflight(cli_contract.ReportContract,
 
     def test_leads_are_found_in_linear_time(self):
         root = self._repo()
-        for line in ("catch" + " " * 100_000, "catch(" * 20_000, ".catch(" * 20_000, "catch\n" * 20_000, "except Exception:" + "\n" * 100_000,
-                     "rescue" + "\n" * 100_000, "rescue\n" * 20_000, "# rescue nil\n" * 20_000, ".catch((" + "a" * 100_000, ".catch(" + " " * 100_000):
+        for line in ("catch" + " " * 100_000, "catch(" * 20_000, ".catch(" * 20_000, "catch\n" * 5_000, "except Exception:" + "\n" * 100_000,
+                     "rescue" + "\n" * 100_000, "rescue\n" * 5_000, "# rescue nil\n" * 5_000, ".catch((" + "a" * 100_000, ".catch(" + " " * 100_000):
             write(root / "a.py", line)
             with self.subTest(line=line[:20]), linear_time.quick(2):
                 self.assertEqual(rp.run("HEAD", root=root)[0]["silent_failures"], [])

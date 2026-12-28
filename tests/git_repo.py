@@ -17,6 +17,7 @@ import subprocess
 QUIET = (("gc.auto", "0"), ("maintenance.auto", "false"),
          ("commit.gpgsign", "false"), ("tag.gpgsign", "false"),
          ("core.hooksPath", os.devnull))
+NO_HOOKS = ("-c", f"core.hooksPath={os.devnull}")
 
 
 def quiet(repo, env=None):
@@ -35,7 +36,8 @@ def init(path, *flags, env=None):
 
 
 def clone(source, path, *flags, env=None):
-    """`git clone -q <flags> <source> <path>`, made quiet; return `path`."""
-    subprocess.run(["git", "clone", "-q", *flags, str(source), str(path)],
+    """`git clone -q <flags> <source> <path>`, made quiet; return `path`.
+    A clone already checks out, so its hooks are off from the start."""
+    subprocess.run(["git", *NO_HOOKS, "clone", "-q", *flags, str(source), str(path)],
                    check=True, capture_output=True, env=env)
     return quiet(path, env)

@@ -150,7 +150,7 @@ class TestLocate(Tree):
 def real_git(cwd, *args):
     subprocess.run(
         ["git", "-c", "user.email=t@example.com", "-c", "user.name=Tester",
-         "-c", "commit.gpgsign=false", *args], cwd=cwd, check=True,
+         "-c", "commit.gpgsign=false", *git_repo.NO_HOOKS, *args], cwd=cwd, check=True,
         capture_output=True, text=True)
 
 
