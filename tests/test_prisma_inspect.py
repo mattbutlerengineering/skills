@@ -451,7 +451,7 @@ class TestPrismaInspect(unittest.TestCase):
 
     def test_a_hostile_line_is_read_quickly(self):
         for text in ("sqlserver://", "sqlserver://;", "sqlserver://a;password=", "prisma@", "prisma@${{", "prisma@" + "${{x}}" * 20, "postgres://a:b@,", "postgres://a:b@::", "prisma://?api_key", "mongodb://a:", "postgres://a:b@c,"):
-            with linear_time.quick(3):
+            with self.subTest(text), linear_time.quick(3):
                 prisma_inspect.inspect(self._plain((".github/workflows/ci.yml", text * 1500)))
 
     def test_a_commented_command_does_not_run(self):

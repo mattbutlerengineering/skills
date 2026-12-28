@@ -535,7 +535,7 @@ class TestUiAudit(unittest.TestCase):
                      "url(" * 20000, "&&{" * 20000 + "}" * 20000, "a:hover," * 20000 + "{}", "a:hover" + "[disabled=" * 20000 + "{}", "<style " * 20000, "<style <%" * 20000, "<style `" * 20001, "<script " * 20000, "<script>" * 20000, "<style>" * 20000,
                      "<style =>" * 20000, "<style {" + "{}" * 20000, "<style " + "{" * 20000, "<style" + " {% %}" * 20000, "<style>{'" * 20000, "<style>{" + "`${" * 20000, "<style>{" + "`${`" * 20000, "<style>{" + "`" * 20001, "<style a=" * 20000):
             for name in ("a.scss", "a.html"):
-                with linear_time.quick(5):
+                with self.subTest(text=text[:20], name=name), linear_time.quick(5):
                     self.css(text, name)
 
     def test_a_selector_is_shown_as_written_on_one_line(self):

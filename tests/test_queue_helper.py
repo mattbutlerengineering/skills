@@ -573,7 +573,7 @@ class TestQueueHelper(unittest.TestCase):
         for pattern, path in (("*a*a*a*a*a*b", "a" * 4000), ("**/a*/**/a**/a*/**/a*/b", "a/" * 2000),
                               ("**/**/**/**/x", "a/" * 2000), ("{a,aa}" * 12, "a" * 4000)):
             with self.subTest(pattern):
-                with linear_time.quick(3):
+                with linear_time.quick(2):
                     self.assertEqual(self.held([path], f"'{pattern}'")[1], 0)
 
     def test_held_files_never_swaps_unread_gate_paths_for_the_defaults(self):

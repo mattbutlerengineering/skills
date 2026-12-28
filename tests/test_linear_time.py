@@ -1,4 +1,4 @@
-"""tests/linear_time.py: the clock behind every speed test."""
+"""tests/linear_time.py: the CPU-time limit of the speed tests."""
 import sys
 import time
 import unittest

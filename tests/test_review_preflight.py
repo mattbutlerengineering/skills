@@ -918,7 +918,7 @@ class TestReviewPreflight(cli_contract.ReportContract,
         }), [])
 
     def test_a_long_line_is_searched_for_skips_in_no_time(self):
-        with linear_time.quick(3):
+        with linear_time.quick(2):
             for part in ("it.", "it.a.", "[Fact(", "[a, ", "@Test(", "x", " ", "test", "it.skip.a."):
                 for pattern in [*(skip for _, skip in rp._SKIP_TEST), rp._ANY_SKIP]:
                     pattern.search(part * 20000 + "!")

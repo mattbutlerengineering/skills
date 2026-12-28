@@ -355,9 +355,8 @@ class TestSmallestText(unittest.TestCase):
         depth = 20000
         body = ('<text font-size="9">' + "<a>" * depth + "x"
                 + "</a>" * depth + "</text>")
-        started = __import__("time").monotonic()
-        r = reading(body, embed=400.0)
-        self.assertLess(__import__("time").monotonic() - started, 5.0)
+        with linear_time.quick(5):
+            r = reading(body, embed=400.0)
         self.assertAlmostEqual(r.smallest_px, 9.0)
 
     def test_embed_width_option_scales_in_proportion(self):

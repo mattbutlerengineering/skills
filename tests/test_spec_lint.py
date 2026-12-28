@@ -145,7 +145,7 @@ class TestRequirementEntries(unittest.TestCase):
                     "spec-lint: docs/spec/app/c.md:13: requirement REQ-001 links no automated test path"])
 
     def test_a_long_path_is_read_in_no_time(self):
-        with linear_time.quick(3):
+        with linear_time.quick(2):
             for part in ("spec/", "a-", "aTest", "a/tests", "a.", "t/"):
                 for end in ("!", "!.py", "!.rb", "!.t"):
                     spec_lint._test_path(part * 20000 + end)
