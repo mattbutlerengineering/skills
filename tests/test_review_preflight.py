@@ -907,8 +907,8 @@ class TestReviewPreflight(cli_contract.ReportContract,
         self.assertEqual(rp.run("HEAD~1", root=root / "app", committed_only=True)[1], [found])
 
     def test_a_ui_file_taken_out_of_git_keeps_what_is_on_disk(self):
-        for name in ("app/web/a.tsx", "app/web/é a.tsx"):
-            for start in (".", "app"):
+        for name in ("app/web/a.tsx", "app/web/é a.tsx", "a.tsx"):
+            for start in (".", "app", "docs"):
                 with self.subTest(name=name, start=start):
                     root = self._repo()
                     found = f"review-preflight: interface signal removed in {name}: 'aria-label'"
@@ -922,6 +922,46 @@ class TestReviewPreflight(cli_contract.ReportContract,
                     self.assertEqual(rp.run("HEAD", root=root / start)[1], [found])
                     (root / name).unlink()
                     self.assertEqual(rp.run("HEAD", root=root / start)[1], [found])
+
+    def test_a_ui_file_taken_out_of_git_is_compared_however_it_is_written(self):
+        root = self._repo()
+        page, line = root / "app/web/a.tsx", b'<a aria-label="caf\xe9">'
+        found = ["review-preflight: interface signal removed in app/web/a.tsx: 'aria-label'"]
+        page.write_bytes(line + b"\n")
+        git(root, "commit", "-am", "latin-1")
+        git(root, "rm", "-q", "--cached", "app/web/a.tsx")
+        for data, said in ((line, []), (b"\xef\xbb\xbf\t" + line + b" \r\n", []), (b"", found), (b"\0\xff", found),
+                           (line.replace(b"caf", b"tea"), found)):
+            for ignored in ("", "*.tsx\n"):
+                with self.subTest(data=data, ignored=ignored):
+                    page.write_bytes(data)
+                    write(root / ".gitignore", ignored)
+                    self.assertEqual(rp.run("HEAD", root=root)[1], said)
+        page.unlink()
+        write(page, '<a aria-label="x">\n')
+        git(root, "add", "-f", "app/web/a.tsx")
+        git(root, "commit", "-m", "utf-8")
+        git(root, "rm", "-q", "--cached", "app/web/a.tsx")
+        page.write_bytes('<a aria-label="x">\n'.encode("utf-16"))
+        self.assertEqual(rp.run("HEAD", root=root)[1], [])
+        real = Path.read_bytes
+
+        def read_bytes(path):
+            if path.name == "a.tsx":
+                raise PermissionError(13, "Permission denied", str(path))
+            return real(path)
+        with mock.patch.object(Path, "read_bytes", read_bytes):
+            model, problems, _ = rp.run("HEAD", root=root)
+        self.assertEqual(problems, [])
+        self.assertIn("removed interface signals not checked: app/web/a.tsx cannot be read: [Errno 13]",
+                      [note.split("] ")[0] + "]" for note in model["not_checked"]])
+
+    def test_a_line_that_only_moved_in_a_tracked_ui_file_is_still_named(self):
+        root = self._repo()
+        write(root / "app/web/a.tsx", '<b/>\n<a aria-label="x">\n')
+        git(root, "commit", "-am", "two")
+        write(root / "app/web/a.tsx", '<i/>\n<a aria-label="x" id="1">\n')
+        self.assertEqual(rp.run("HEAD", root=root)[1], ["review-preflight: interface signal removed in app/web/a.tsx: 'aria-label'"])
 
     def test_a_ui_signal_dropped_in_a_renamed_file_is_found_once(self):
         root = self._repo()

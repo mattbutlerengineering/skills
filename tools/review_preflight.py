@@ -510,13 +510,36 @@ def _iter_added_lines(root, diff_text, untracked, unread):
             yield rel, line
 
 
-def _lines_on_disk(path):
-    """The lines of the text file at PATH, without the space around them;
-    none when it cannot be read, which _iter_added_lines reports."""
-    try:
-        return {line.strip() for line in (_text(path.read_bytes()) or "").split("\n")}
-    except OSError:
-        return set()
+def _bare(line):
+    return line.replace("\ufeff", "").strip()
+
+
+def _dropped_signals(root, diff_text, ui_set, include_worktree, unread, raw):
+    """A problem for each removed line that held an accessibility signal. A
+    file taken out of git may still be on disk, as it was: there, the line
+    must be gone from the file. Why one was not compared is added to UNREAD."""
+    found = []
+    for fpath, text in _scan_diff(diff_text, "-") if ui_set else ():
+        low = text.lower()
+        dropped = next((sig for sig in _INTERFACE_DROPPED if sig in low), None)
+        if fpath in ui_set and dropped:
+            found.append((fpath, text, dropped))
+    kept = {}
+    if found and include_worktree:
+        top = Path(os.fsdecode(raw(["-C", str(root), "rev-parse", "--show-toplevel"]).rstrip(b"\n")))
+        tracked = set(os.fsdecode(raw(["-C", str(root), "ls-files", "-z", "--full-name", ":/"])).split("\0"))
+        for fpath in {fpath for fpath, _, _ in found} - tracked:
+            try:
+                data = (top / fpath).read_bytes() if (top / fpath).is_file() else b""
+            except OSError as err:
+                unread.append(f"removed interface signals not checked: {fpath} cannot be read: {err}")
+                kept[fpath] = None
+                continue
+            # The diff is read as UTF-8, whatever the file is.
+            texts = (_text(data) or "", data.decode("utf-8", "replace"))
+            kept[fpath] = {_bare(line) for text in texts for line in text.split("\n")}
+    return [f"{LABEL}: interface signal removed in {fpath}: '{dropped}'" for fpath, text, dropped in found
+            if fpath not in kept or kept[fpath] is not None and _bare(text) not in kept[fpath]]
 
 
 def _check_lean_markers(root, head, include_worktree, untracked, lean_lines, git):
@@ -615,14 +638,13 @@ def run(base, head="HEAD", root=".", run_dir=None, committed_only=False, git=Non
     if err_prob:
         return None, [err_prob], 2
 
+    domains = classify_domains(paths)
     try:
         hidden, unread = _hidden_lines(root, base, head, include_worktree, untracked, raw)
-        # Names in a diff start at the top of the repo, those in UNTRACKED at ROOT.
-        prefix = os.fsdecode(raw(["-C", str(root), "rev-parse", "--show-prefix"])).rstrip("\n") if untracked else ""
+        dropped = _dropped_signals(root, full_diff, set(domains.get("Interface", ())), include_worktree, unread, raw)
     except (OSError, *cli.CLI_FAILURES) as err:
         return None, [f"{LABEL}: git diff failed: {cli.detail(err)}"], 2
 
-    domains = classify_domains(paths)
     standards, no_standards = _load_standards(root, paths)
     problems = [f"{LABEL}: standards not checked: {no_standards}"] if no_standards else []
     problems.extend(map(_printable, _check_adr_rewrites(root, base, head, include_worktree, untracked, raw)))
@@ -710,13 +732,7 @@ def run(base, head="HEAD", root=".", run_dir=None, committed_only=False, git=Non
     problems.extend(_check_lean_markers(
         root, head, include_worktree, untracked, lean_lines, git))
 
-    # A UI file taken out of git may still be there, as it was.
-    kept = {prefix + rel: _lines_on_disk(root / rel) for rel in untracked if rel in ui_set}
-    for fpath, text in _scan_diff(full_diff, "-") if ui_set else ():
-        low = text.lower()
-        dropped = next((sig for sig in _INTERFACE_DROPPED if sig in low), None)
-        if fpath in ui_set and dropped and text.strip() not in kept.get(fpath, ()):
-            problems.append(f"{LABEL}: interface signal removed in {fpath}: '{dropped}'")
+    problems.extend(dropped)
 
     model = {
         "base": base,
