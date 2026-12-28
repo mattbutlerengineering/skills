@@ -26,8 +26,8 @@ do not second-guess a standing it reports.
 | `retired` | Skip it. Its `superseded_by` ADR carries the decision now. |
 | `unrecognized` | The repo uses its own status words, or none. Read `status` and judge. Words like accepted, active or approved mean live. Superseded, deprecated, rejected or withdrawn mean retired. With no status at all, treat it as live and say so in the finding. |
 
-A nonzero exit means the root was wrong: print the tool's output and
-fix the path. An empty `adrs` list means the repo records no decisions,
+A nonzero exit means the root was wrong, or an ADR or `docs/adr/` could
+not be read: print the tool's output and fix what it names. An empty `adrs` list means the repo records no decisions,
 so the pass reports "no ADRs" and has nothing to check.
 
 ## 2. Pick the ADRs the diff can touch

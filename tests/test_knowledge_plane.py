@@ -16,7 +16,7 @@ from knowledge_plane import (ADR_TOKEN, CLOSES_TOKEN, FIELD_LIMIT,
                              breakdown_files, breakdown_rows, fenced,
                              local_link_targets, parse_row,
                              parse_run, repo_path, repo_root, resolve_link,
-                             run_dirs,
+                             refused, run_dirs,
                              sanitize, unfenced)
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -277,6 +277,16 @@ class TestRunDirs(unittest.TestCase):
                     self.assertEqual(found, [(root / "docs/fixes/z/breakdown.md", ["# B"])])
                     self.assertEqual(problems, [
                         f"cannot read docs/features: [Errno 13] Permission denied: '{root / 'docs/features'}'"])
+
+    def test_a_folder_is_refused_when_either_listing_or_entering_it_is(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for path in (tmp, f"{tmp}/none", f"{tmp}/none/x"):
+                self.assertIsNone(refused(path))
+            for call, err in (("stat", PermissionError(13, "no")), ("scandir", PermissionError(13, "no")),
+                              ("stat", OSError(40, "loop"))):
+                with self.subTest(call, err=err), mock.patch.object(knowledge_plane.os, call, side_effect=err):
+                    found = refused(tmp)
+                self.assertEqual((type(found), found.errno), (type(err), err.errno))
 
     def test_a_folder_that_lists_but_cannot_be_entered_is_unlisted(self):
         # chmod 444: iterdir names the runs, and no Python can look at one.

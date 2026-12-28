@@ -25,6 +25,7 @@ sys.path.insert(0, str(ROOT / "tests"))
 
 import git_repo  # noqa: E402
 import kb  # noqa: E402
+import locked  # noqa: E402
 
 
 def write(path, text):
@@ -335,6 +336,24 @@ class TestAnUndecodablePage(Tree):
         self.assertEqual(len(problems), 1, problems)
         self.assertTrue(problems[0].startswith(
             "kb: docs/kb/latin.md cannot be read: "), problems)
+
+
+class TestLockedFolder(Tree):
+    def test_a_folder_that_cannot_be_opened_is_not_an_empty_one(self):
+        """The index would be emptied, and lint would call each page gone."""
+        self.kb_page("cache")
+        self.assertEqual(kb.index(self.root), [])
+        before = (self.root / "CLAUDE.md").read_text(encoding="utf-8")
+        self.assertIn("docs/kb/cache.md", before)
+        folder = self.root / "docs" / "kb"
+        problem = f"kb: cannot read docs/kb: [Errno 13] Permission denied: '{folder}'"
+        for rel in ("docs/kb", "docs"):
+            for silent, lock in locked.both(self.root / rel):
+                with self.subTest(rel, silent=silent), lock:
+                    self.assertEqual(kb.index(self.root), [problem])
+                    self.assertEqual(self.lint(), [problem])
+                    self.assertEqual(kb.stats(self.root), (None, [problem]))
+        self.assertEqual((self.root / "CLAUDE.md").read_text(encoding="utf-8"), before)
 
 
 class TestAge(Tree):

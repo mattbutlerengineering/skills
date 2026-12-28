@@ -58,6 +58,7 @@ class TestOrientAndGate(unittest.TestCase):
             argv = ["assumptions", str(root / "docs/features/x")]
             _, before = cli_contract.capture(pipeline.main, argv)
             self.assertIn("  provisional ADR-0001: A (docs/adr/0001-a.md)\n", before)
+            self.assertNotIn("unread_adrs", cli_contract.capture(pipeline.main, [*argv, "--json"])[1])
             problem = f"cannot read docs/adr: [Errno 13] Permission denied: '{root}/docs/adr'"
             for silent, lock in locked.both(root / "docs/adr"):
                 with self.subTest(silent=silent), lock:
