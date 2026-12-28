@@ -4,6 +4,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -130,6 +131,33 @@ class TestOrientAndGate(unittest.TestCase):
                 self.assertEqual(code, 0, out)
 
 
+class TestHtmlComments(unittest.TestCase):
+    def test_a_quoted_marker_hides_no_criterion(self):
+        lines = ["**AC-1** WHEN a file has `<!--` THEN it is dropped",
+                 "**AC-2** WHEN it has none THEN nothing changes",
+                 "**AC-3** WHEN `-->` is alone THEN it stays"]
+        with tempfile.TemporaryDirectory() as tmp:
+            write(Path(tmp) / "prd.md", "---\nstage: prd\n---\nKeeps `<!--`.\n## Success criteria\n"
+                  "<!-- One trigger, one `result`.\n- [ ] **AC-9** WHEN x THEN y -->\n"
+                  + "".join(f"- [ ] {line}\n" for line in lines))
+            code, out = cli_contract.capture(pipeline.main, ["criteria", tmp, "--json"])
+            self.assertEqual((code, json.loads(out)["success_criteria"]), (0, lines))
+
+    def test_only_a_real_comment_goes(self):
+        for text, kept in (("a <!-- b --> c", "a  c"), ("a <!-- b\nc --> d", "a  d"),
+                           ("<!-- `x` ``` --> y", " y"), ("<!--\n```\n--> y\n<!-- z -->", " y\n"),
+                           ("a <!-- b", "a <!-- b"), ("`<!-- b -->`", "`<!-- b -->`"),
+                           ("~~~\n<!-- b -->\n~~~\n<!-- c -->d", "~~~\n<!-- b -->\n~~~\nd"),
+                           ("```\n<!-- b -->", "```\n<!-- b -->")):
+            with self.subTest(text=text):
+                self.assertEqual(pipeline._uncomment(text), kept)
+
+    def test_many_unclosed_comments_are_read_at_once(self):
+        started = time.monotonic()
+        pipeline._uncomment("<!-- a\n" * 40_000)
+        self.assertLess(time.monotonic() - started, 5)
+
+
 class TestTemplatePlaceholders(unittest.TestCase):
     ROOT = Path(__file__).resolve().parent.parent
 
@@ -146,7 +174,7 @@ class TestTemplatePlaceholders(unittest.TestCase):
             template = self.ROOT / "skills" / stage / "TEMPLATE.md"
             if not template.is_file():
                 continue
-            text = pipeline._strip_code(pipeline._COMMENT.sub("", template.read_text(encoding="utf-8")))
+            text = pipeline._strip_code(pipeline._uncomment(template.read_text(encoding="utf-8")))
             for slot in re.findall(r"<[^<>]+>", text.split("\n---\n", 1)[1]):
                 seen += 1
                 with self.subTest(name=name, slot=slot):
@@ -166,6 +194,13 @@ class TestTemplatePlaceholders(unittest.TestCase):
                      "<!-- hint kept from the template: <capability> -->"):
             with self.subTest(body=body):
                 self.assertEqual(self.slots("prd.md", body), 0)
+
+    def test_a_slot_shows_past_quoted_markers_and_a_closed_tag(self):
+        for body in ("a `<!--` b <TBD> c `-->` d", "a `<!--` b <TBD> <!-- c --> d",
+                     "```\n<!--\n```\n<TBD>\n<!-- c -->", "# PRD: <title>\n<title>Hi</title>"):
+            with self.subTest(body=body):
+                self.assertGreater(self.slots("prd.md", body), 0)
+        self.assertEqual(self.slots("prd.md", "<title>Hi</title>"), 0)
 
     def test_an_invented_slot_is_still_reported(self):
         for body in ("Owner: <name>", "docs/<slug>/x", "<summary>", "<TBD>"):
