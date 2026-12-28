@@ -80,13 +80,14 @@ _SUPERSEDES = re.compile(
     rf"(?P<refs>{_REF}(?:(?:\s*(?:,|&|\band\b))+\s*{_REF})*)\s*\.?(?:\s+amends\s(?:[^.;]|\.(?!\s))*)?\s*", re.IGNORECASE)
 _REF_PARTS = re.compile(r"ADR-(\d+)(?:\]\((?:\./)?([^()#]*))?", re.IGNORECASE)
 
+_STATEMENT = re.compile(r" {0,3}[*_]*(?:(?:this (?:adr|decision)|it)\s+)?supersedes(?P<field>[*_]*:)?", re.IGNORECASE)
 
 def _header_blocks(lines):
     """Each paragraph, list item and field above the first section, joined
-    to one line; an indented line stays with the item it is under, past a
-    blank line too, and a list right under a paragraph with the paragraph."""
+    to one line. An indented line stays with the item it is under, past a
+    blank line too. A list or a field right under a statement stays with
+    the statement, which it may limit."""
     blocks, titled, matter = [""], False, (frontmatter_end(lines) or -1) + 1
-    item = re.compile(r"[-*+]\s|[*_]*\w+:")
     for number, line in unfenced(drop_commented_lines(lines)):
         line = re.sub(r"(?<=\S)\s+", " ", line).rstrip()
         rule = re.fullmatch(r" {0,3}-+", line)
@@ -99,12 +100,13 @@ def _header_blocks(lines):
         elif rule and blocks[-1]:
             return blocks[:-1]  # the last block was a section's heading
         above = blocks[-1] or blocks[-2:][0]  # no two in a row are empty
-        if re.match(r"\s{2}", line) and re.match(r"[-*+]\s", above):
+        starts = re.match(r"(?P<item>[-*+]\s)|(?P<field>[*_]*\w+:)|#{1,6}\s|\|", line)
+        stated = number > matter and _STATEMENT.match(blocks[-1])
+        if re.match(r"\s{2}|\t", line) and re.match(r"[-*+]\s", above):
             blocks = blocks if blocks[-1] else blocks[:-1]
-        elif not blocks[-1]:
+        elif starts and stated and (starts["item"] or starts["field"] and not stated["field"]):
             pass
-        elif rule or not line.strip() or line.startswith("#") or above.startswith("#") \
-                or item.match(above) and (item.match(line) or line.startswith("|")):
+        elif blocks[-1] and (rule or not line.strip() or starts or blocks[-1].startswith("# ")):
             blocks.append("")
         if not rule:
             blocks[-1] += f" {line.strip()}" if blocks[-1] else line

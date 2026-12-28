@@ -257,8 +257,17 @@ class TestSupersededButNotMarked(unittest.TestCase):
                      "- Supersedes ADR-0001, ADR-0002, ADR-0003.\n\nSupersedes ADR-0001."):
             with self.subTest(said):
                 self.assertEqual(self.index(said), [self.problem(f"000{n}-x") for n in (1, 2, 3)])
-        self.assertEqual(self.index("", head="---\nstatus: accepted\nsupersedes: ADR-0001\n---\n\n# New\n"),
-                         [self.problem("0001-x")])
+        fields = "Status: accepted\nSupersedes: ADR-0001\nDeciders: us"
+        bullets = "- Status: accepted\n- Supersedes: ADR-0001"
+        for head in (f"---\n{fields.lower()}\n---\n\n# New\n", f"---\ndecision-makers: a\n{fields.lower()}\n---\n# New\n",
+                     "---\nstatus: accepted\nsupersedes: ADR-0001\n---\n\n# New\n",
+                     "---\nstatus: accepted\nsupersedes: ADR-0001\ndate: 2026-01-01\n---\n# New\n",
+                     f"# New\n\nDecided-by: a\n{fields}\n", f"# New\n{bullets}\n", f"New\n===\n{bullets}\n",
+                     "# New\n\n**Decision makers:** a\n**Status:** accepted\n**Supersedes:** ADR-0001\n",
+                     *(f"# New\n\n{above}\n{bullets}\n" for above in ("[< Index](README.md)", "> quote", "<!-- x -->")),
+                     f"\ufeff# New\n{bullets}\n", f"# New\n\n- Deciders:\n  - a\n{bullets}\n"):
+            with self.subTest(head):
+                self.assertEqual(self.index("", head=head), [self.problem("0001-x")])
 
     def test_what_does_not_say_that_all_of_it_is_superseded_is_left_alone(self):
         for said in ("Supersedes ADR-0001 in part: the clause.", "Supersedes in part ADR-0001.",
@@ -268,7 +277,8 @@ class TestSupersededButNotMarked(unittest.TestCase):
                      "Supersedes ADR-0001; the rest of it stands.", "Supersedes ADR-0001. Only its cache changes.",
                      "Supersedes ADR-0001. Amends ADR-0002. The rest of ADR-0001 stands.",
                      "Supersedes ADR-0001.\nNote: its storage rule stands.", "Supersedes ADR-0001\n- only the cache",
-                     "- Supersedes: ADR-0001\n\n  Only the caching clause.", "Options considered:\n- Supersedes ADR-0001",
+                     "- Supersedes: ADR-0001\n\n  Only the caching clause.", "Supersedes: ADR-0001\n- only the cache",
+                     "- Supersedes: ADR-0001\n\n\t- only the cache", "Supersedes ADR-0001\n#45 only",
                      "- Options considered:\n\n  - Supersedes ADR-0001", "- Options considered:\n  - Supersedes ADR-0001",
                      "Supersedes ADR-0001. Amends nothing else; the rest stands.",
                      "Supersedes: ADR-0001\nfor builds only.", "- Supersedes: ADR-0001\n  - only the caching clause",
