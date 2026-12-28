@@ -11,6 +11,7 @@ import importlib.util
 import io
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -929,6 +930,42 @@ class TestChangeView(Repo):
     def test_a_message_cannot_steer_the_terminal(self):
         self.change("c \x1b[31mred (#70)\n\nred \x1b[31mtext", "src/a\x1bb.py")
         self.assertNotIn("\x1b", self.trace("#70")[1])
+
+
+class TestWrongCitations(Repo):
+    """An id that names nothing is said, not dropped."""
+    MEETING = "docs/meetings/2026-01-05-plan.md"
+
+    def test_a_record_that_cites_what_is_not_here_says_so(self):
+        write(self.root / self.MEETING, "# Plan\n\n- a (ADR-0002)\n- b (ADR-0099, ADR-0098)\n- c (PRD-0009)\n- d (feature:nosuch)\n"
+              "- e (feature:demo, PRD-0001)\n- f (maintenance:<slug>, #45, WO-0099)\n\n```\nADR-0097 feature:quoted\n```\n")
+        self.assertIn("note: it cites ADR-0098, ADR-0099, PRD-0009 and feature:nosuch, which name no ADR or run in docs/\n",
+                      self.trace(self.MEETING)[1])
+
+    def test_a_record_whose_ids_are_all_here_has_no_note(self):
+        write(self.root / self.MEETING, "# Plan\n\nADR-0002, PRD-0001, maintenance:bug, feature:demo.\n")
+        self.assertNotIn("it cites", self.trace(self.MEETING)[1])
+
+    def test_code_is_checked_for_ids_and_not_for_run_refs(self):
+        write(self.root / "a.py", "# ADR-0099 feature:flag\n")
+        self.assertIn("note: it cites ADR-0099, which name no ADR or run in docs/\n", self.trace("a.py")[1])
+
+    def test_a_run_that_cites_a_missing_adr_says_so(self):
+        write(self.run_dir / "architecture.md", "# Arch\n\nPer ADR-0001 and ADR-0099.\n")
+        self.assertIn("note: it cites ADR-0099, which name no ADR or run in docs/\n", self.trace("feature:demo")[1])
+        self.assertNotIn("it cites", self.trace("maintenance:bug")[1])
+
+    def test_a_kind_the_repo_keeps_elsewhere_is_not_checked(self):
+        write(self.root / "a.md", "ADR-0099, PRD-0009, feature:nosuch\n")
+        shutil.rmtree(self.root / "docs" / "adr")
+        self.assertIn("note: it cites PRD-0009 and feature:nosuch, which", self.trace("a.md")[1])
+        shutil.rmtree(self.root / "docs")
+        self.assertNotIn("it cites", self.trace("a.md")[1])
+
+    def test_an_adr_that_cannot_be_read_is_not_called_missing(self):
+        (self.root / "docs" / "adr" / "0002-new.md").write_bytes(b"# caf\xe9\n")
+        write(self.root / self.MEETING, "# Plan\n\nADR-0002.\n")
+        self.assertNotIn("it cites", self.trace(self.MEETING)[1])
 
 
 class TestTopicView(Repo):

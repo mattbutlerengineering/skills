@@ -34,6 +34,9 @@ can be picked. A word matches the start of a word in any case, and
 `merge-queue` only the two together. A key that has a `/`, ends in a file
 extension or starts with a run's prefix is never read as words.
 
+A note names each ADR, PRD or run that the traced file or run cites and
+that docs/ does not have: a wrong number would else just be missing.
+
 MEETINGS lists the `docs/meetings/YYYY-MM-DD-<slug>.md` records that
 cite the run, its PRD or an ADR in the view; it is left out when there
 are none.
@@ -107,6 +110,7 @@ MEETING_FILE = re.compile(r"(\d{4}-\d{2}-\d{2})-[^/]+\.md")
 # A line of a commit message that git or a tool added, not its author.
 TRAILER = re.compile(r"(?:(?:co-authored|co-developed|signed-off|reviewed|acked|tested|reported|helped)-by"
                      r"|change-id|claude-session): \S.*|-{9}", re.IGNORECASE)
+RUN_REF = re.compile(r"(?<![\w:/-])(?:feature|maintenance):[a-z0-9][\w-]*")
 DECISION_STAGES = {"architect"}
 FEEDBACK_STAGES = {"verify", "review", "ship", "operate"}
 # The ADR's own `- Date:` line: the start of its validity window, and
@@ -874,6 +878,22 @@ def file_tickets(commits, by="a commit to this file"):
     return events
 
 
+def _missing(root, ids, text, runs):
+    """[a note] naming the ADR and PRD of IDS, and the run refs in TEXT,
+    that nothing in docs/ is; an ADR that cannot be read still is one. A
+    kind the repo has none of is not judged: it may be kept elsewhere."""
+    adrs = {f"ADR-{n}" for n, _ in adr_paths(root)}
+    missing = {i for i in ids if ADR_TOKEN.fullmatch(i)} - adrs if adrs else set()
+    if runs:
+        missing |= {i for i in ids if PRD_TOKEN.fullmatch(i)} - {run["prd"] for run in runs}
+        missing |= set(RUN_REF.findall(text)) - {run["ref"] for run in runs}
+    *others, last = sorted(missing) or [None]
+    if not last:
+        return []
+    named = f"{', '.join(others)} and {last}" if others else last
+    return [f"it cites {named}, which name no ADR or run in docs/"]
+
+
 def _shallow(root, git):
     if git(["-C", str(root), "rev-parse",
             "--is-shallow-repository"]).strip() != "true":
@@ -906,6 +926,7 @@ def build_file(root, key, rel, runs, notes, since, git):
     cited = _tokens(lines) if rel.endswith(".md") else (
         set(PRD_TOKEN.findall(text)) | {
             f"ADR-{n}" for n in ADR_TOKEN.findall(text)})
+    notes.extend(_missing(root, cited, "\n".join(line for _, line in unfenced(lines)) if rel.endswith(".md") else "", runs))
     found, problems = adr_records(root)
     notes.extend(problems)
     records = {f"ADR-{r['number']}": r for r in found}
@@ -1141,9 +1162,10 @@ def file_for(root, key, runs):
     return file_key(root, key)
 
 
-def build(root, key, record, notes, state, run, since, git):
+def build(root, key, record, notes, state, run, since, git, runs):
     sections, changes = artifact_events(root, record, git)
     sections["decisions"] += adr_events(root, record)
+    state["notes"].extend(_missing(root, {i for a in record["artifacts"].values() for i in a["ids"]}, "", runs))
     sections["meetings"] = meeting_events(
         read_meetings(root, state["notes"]),
         {i for a in record["artifacts"].values() for i in a["ids"]
@@ -1270,7 +1292,7 @@ def main(argv, run=None, environ=os.environ, git=_git):
             record, notes, problems = resolve(root, args.key, runs, state,
                                               run)
             view = None if problems else build(
-                root, args.key, record, notes, state, run, args.since, git)
+                root, args.key, record, notes, state, run, args.since, git, runs)
     except CLI_FAILURES as err:
         return report(LABEL, [f"{LABEL}: git is unavailable:"
                               f" {detail(err)}"])

@@ -69,5 +69,6 @@ stop. Write only what the user promotes.
 ## Check the links
 
 Run `trace.py` on each new ADR and meeting path. Every id it cites must
-appear in the output. One that does not is a wrong number: fix it before
-committing.
+appear in the output. A note names each ADR, PRD or run it cites that is
+not here: that is a wrong number, so fix it before committing. Issue
+numbers are not checked.
