@@ -335,6 +335,9 @@ class Children(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.dir = Path(temp.name).resolve()
         self.pidfile = self.dir / "pid"
+        # A shell starts a background job with SIGINT ignored, nohup with SIGHUP.
+        for signum, handler in ((signal.SIGINT, signal.default_int_handler), (signal.SIGHUP, signal.SIG_DFL), (signal.SIGTERM, signal.SIG_DFL)):
+            self.addCleanup(signal.signal, signum, signal.signal(signum, handler))
 
     def script(self, name, body):
         path = self.dir / name
