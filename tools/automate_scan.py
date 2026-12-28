@@ -23,6 +23,7 @@ import cli
 import protocol
 
 LABEL = "automate-scan"
+CHURN_COMMITS = 50
 SUPPORTED_CLIS = ("claude", "codex", "agy", "opencode", "omp", "grok")
 USAGE = f"{LABEL}: usage: python3 tools/automate_scan.py [root] [--cli <name|all>] [--json]"
 
@@ -181,13 +182,21 @@ def _glob_files(root, patterns):
     return sorted(set(items))
 
 
+def _top_churn(root, git):
+    """The files under ROOT that its last commits changed most, of those git
+    still tracks: [{"path", "commits"}]. A merge names no file of its own."""
+    log_out = git(["-C", str(root), "log", "-n", str(CHURN_COMMITS), "--no-merges", "--no-show-signature",
+                   "--name-only", "--relative", "-z", "--format=", "--", "."]).stdout
+    tracked = set(git(["-C", str(root), "ls-files", "-z"]).stdout.split("\0"))
+    counter = Counter(name for name in log_out.split("\0") if name and name in tracked)
+    return [{"path": os.fsencode(p).decode("utf-8", "replace"), "commits": c} for p, c in counter.most_common(10)]
+
+
 def _recon(root, git):
     info = {"root": str(root.resolve()), "head": None, "top_churn": [], "unclaimed_seeds": 0}
     try:
         info["head"] = git(["-C", str(root), "rev-parse", "--short", "HEAD"]).stdout.strip()
-        log_out = git(["-C", str(root), "log", "-n", "50", "--name-only", "--pretty=format:"]).stdout
-        counter = Counter(ln.strip() for ln in log_out.splitlines() if ln.strip())
-        info["top_churn"] = [{"path": p, "commits": c} for p, c in counter.most_common(10)]
+        info["top_churn"] = _top_churn(root, git)
     except cli.CLI_FAILURES:
         pass
     backlog = root / "docs" / "backlog.md"
@@ -907,7 +916,7 @@ def _detect_companion_tools(root, which):
 
 def scan(root, git=None, which=shutil.which, target_cli="all"):
     root = Path(root).resolve()
-    git = git or cli.runner("git")
+    git = git or cli.runner("git", errors="surrogateescape")
     recon = _recon(root, git)
     surfaces = _surfaces(root)
     clis = _detect_clis(surfaces, which, target_cli)
