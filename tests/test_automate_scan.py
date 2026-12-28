@@ -1,6 +1,8 @@
 """Unit tests for tools/automate_scan.py."""
 import json
+import os
 import re
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -11,6 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
 import automate_scan  # noqa: E402
 import cli_contract  # noqa: E402
+import git_repo  # noqa: E402
 
 
 def write(path, text):
@@ -673,6 +676,65 @@ command = "$MCP_BIN"
             self.assertIn("automate-scan: companion_tools installed=[", buf.getvalue())
             self.assertIn("] mcp=[]", buf.getvalue())
             self.assertNotIn("skills=[", buf.getvalue())
+
+
+class TestTopChurn(unittest.TestCase):
+    """The most changed files are where the audit skill looks first."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        git_repo.init(self.root, "-b", "main")
+
+    def git(self, *args):
+        subprocess.run(["git", "-C", str(self.root), "-c", "user.name=t", "-c", "user.email=t@example.com",
+                        "-c", "commit.gpgsign=false", *args], check=True, capture_output=True)
+
+    def commit(self, *names):
+        for name in names:
+            path = os.path.join(os.fsencode(self.root), os.fsencode(name))
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "a") as out:
+                out.write("x\n")
+        self.git("add", ".")
+        self.git("commit", "-qm", "c")
+
+    def churn(self, folder="."):
+        return {c["path"]: c["commits"] for c in automate_scan.scan(self.root / folder)[0]["recon"]["top_churn"]}
+
+    def test_a_file_that_is_gone_is_not_listed(self):
+        self.commit("old.py", "kept.py")
+        self.commit("old.py")
+        self.git("rm", "-q", "old.py")
+        self.git("commit", "-qm", "gone")
+        self.assertEqual(self.churn(), {"kept.py": 1})
+
+    def test_a_file_outside_a_sparse_checkout_is_listed(self):
+        self.commit("a/x.py", "b/y.py")
+        self.git("sparse-checkout", "set", "a")
+        self.assertEqual(self.churn(), {"a/x.py": 1, "b/y.py": 1})
+
+    def test_names_are_as_they_are_on_disk(self):
+        self.commit("caf\u00e9.py", "two words.py", b"caf\xe9.py")
+        self.assertEqual(self.churn(), {"caf\u00e9.py": 1, "two words.py": 1, "caf\ufffd.py": 1})
+        self.assertEqual(cli_contract.capture(automate_scan.main, [str(self.root)])[0], 0)
+
+    def test_a_folder_of_a_repo_lists_its_own_files(self):
+        self.commit("api/a.py", "web/b.py")
+        for _ in range(3):
+            self.commit("web/b.py")
+        with mock.patch.object(automate_scan, "CHURN_COMMITS", 2):
+            self.assertEqual(self.churn("api"), {"a.py": 1})
+
+    def test_a_merge_does_not_use_up_a_commit(self):
+        self.commit("a.py")
+        self.git("checkout", "-qb", "side")
+        self.commit("b.py")
+        self.git("checkout", "-q", "main")
+        self.git("merge", "-q", "--no-ff", "-m", "m", "side")
+        with mock.patch.object(automate_scan, "CHURN_COMMITS", 2):
+            self.assertEqual(self.churn(), {"a.py": 1, "b.py": 1})
 
 
 if __name__ == "__main__":
