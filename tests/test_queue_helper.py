@@ -227,7 +227,9 @@ class TestQueueHelper(unittest.TestCase):
         "thread 'tests::a' panicked at src/lib.rs:4:5:", "[ERROR] Tests run: 5, Failures: 1, Errors: 0, Skipped: 0", "[ERROR] COMPILATION ERROR :",
         "5 examples, 1 failure", "Failures:\n  1) Cart totals", "Module not found: Error: Can't resolve './x' in '/app/src'",
         "Coverage threshold for lines (80%) not met: 71%", "CONFLICT (content): Merge conflict in src/a.ts", "src/a.cs(3,5): error CS1002: ; expected",
-        "KeyError: 'total'", "AttributeError: 'NoneType' object has no attribute 'x'", "not ok 1 - adds", "ReferenceError: x is not defined",
+        './main.go:4:2: "os" imported and not used', "./main.go:4:2: cannot use x (variable of type int) as string value",
+        "vet: ./main.go:4:2: missing return", "Failed!  - Failed:     1, Passed:     9", "Error: Cannot find module './x'",
+        "warning: the lockfile needs to be updated", "KeyError: 'total'", "AttributeError: 'NoneType' object has no attribute 'x'", "not ok 1 - adds", "ReferenceError: x is not defined",
         "ERR_PNPM_OUTDATED_LOCKFILE  Cannot install with \"frozen-lockfile\" because pnpm-lock.yaml is not up to date")
 
     def test_classify_ci_reads_an_outage_whatever_the_last_line_says(self):
@@ -248,6 +250,29 @@ class TestQueueHelper(unittest.TestCase):
                 for text in (f"{failure}\n{outage}", f"{outage}\n{failure}{self.END}"):
                     with self.subTest(text=text):
                         self.assertEqual(qh.classify_ci(text)["classification"], "ambiguous")
+
+    RETRIED = (
+        "curl: (56) Recv failure: Connection reset by peer\nWarning: Problem : connection. Will retry in 1 seconds. 3 retries left.",
+        "WARNING: Retrying (Retry(total=4, connect=None)) after connection broken by 'Connection reset by peer'",
+        "npm http fetch GET https://registry.npmjs.org/x attempt 1 failed with ECONNRESET",
+        "##[warning]Failed to download action 'x'. Error: returned error: 503\n##[warning]Back off 12.4 seconds before retry.",
+        "toomanyrequests: Rate exceeded\nRetrying in 5 seconds")
+
+    def test_classify_ci_does_not_blame_an_outage_that_was_retried(self):
+        for retried in self.RETRIED:
+            for failure in ("failed to solve: process \"/bin/sh -c make\" did not complete successfully", "some tool: bad input"):
+                for eol in ("\n", "\r\n"):
+                    with self.subTest(retried=retried, failure=failure, eol=eol):
+                        text = f"{retried}\nok\nok\n{failure}{self.END}".replace("\n", eol)
+                        self.assertNotEqual(qh.classify_ci(text)["classification"], "environment")
+            for outage in self.OUTAGES:  # the last try failed too
+                with self.subTest(retried=retried, outage=outage):
+                    self.assertEqual(qh.classify_ci(f"{retried}\n{outage}{self.END}")["classification"], "environment")
+
+    def test_classify_ci_reads_an_outage_beside_an_ordinary_line(self):
+        for line in ("bun install --frozen-lockfile", "Checking for merge conflict markers... ok", "Found 3 errors (3 fixed, 0 remaining)."):
+            with self.subTest(line=line):
+                self.assertEqual(qh.classify_ci(f"{line}\nread ECONNRESET{self.END}")["classification"], "environment")
 
     def test_classify_ci_needs_a_named_outage_to_rerun_an_unknown_failure(self):
         for text in ("checking network", "using TLS 1.3", "DNS ok", "chmod: permission denied", "GET /pay HTTP 500", "step timed out", "KeyError: 'network'",

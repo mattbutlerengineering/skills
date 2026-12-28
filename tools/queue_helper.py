@@ -85,13 +85,16 @@ _OUTAGE = re.compile(
 # A failure in the code under test, as its tool reports it.
 _PATCH_PATTERNS = re.compile(
     r"\b(?:AssertionError|FAIL(?=:)|(?:Type|Syntax|Name|Import|ModuleNotFound|Key|Value|Attribute|Index|Reference|Range)Error|"
-    r"FAIL(?=[ \t]+\S*[/.])|test timed out|tests? failed|could not compile|[1-9]\d* (?:tests? )?(?:failing|failed|failures?)|"
-    r"Failures: *[1-9]\d*|[1-9]\d* problems? \([1-9]|Found [1-9]\d* errors?|panicked at|panic(?=:)|"
-    r"waiting for expect|error\[E\d+|(?<!\d:)(?<!\d)\d+:\d+:? +error|\.\w{1,5}:\d+:\d+: (?:undefined|[A-Z]\d+)|"
+    r"FAIL(?=[ \t]+\S*[/.])|test timed out|tests? failed|could not compile|(?<!attempt )[1-9]\d* (?:tests? )?(?:failing|failed|failures?)|"
+    r"Failures: *[1-9]\d*|[1-9]\d* problems? \([1-9]|Found [1-9]\d* errors?\b(?! \(\d+ fixed, 0 remaining)|panicked at|panic(?=:)|"
+    r"waiting for expect|error\[E\d+|(?<!\d:)(?<!\d)\d+:\d+:? +error|"
     r"compile error|compilation error|type error|error (?:TS|CS)\d+|expected .{1,200} got|"
-    r"[1-9]\d* files? would be reformatted|code style issues|module not found|coverage threshold|merge conflict|frozen-lockfile)\b"
-    r"|\b[1-9]\d* problem\(s\)|\w:\d+: error:|^[ \t]{0,20}not ok \d|^Failures:[ \t\r]{0,9}\n\s{0,20}1\)",
+    r"[1-9]\d* files? would be reformatted|code style issues|module not found|coverage threshold|merge conflict in|cannot find module|Cannot install with|lockfile (?:needs to be updated|had changes|is not up to date))\b"
+    r"|\b[1-9]\d* problem\(s\)|\w:\d+: error:|\.\w{1,5}:\d+:\d+: \S|\bFailed: +[1-9]|^[ \t]{0,20}not ok \d|^Failures:[ \t\r]{0,9}\n\s{0,20}1\)",
     re.IGNORECASE | re.MULTILINE)
+# What says that the outage on this line, or one of the two above, was tried again.
+_RETRIED = re.compile(
+    r"\b(?:will retry|retrying|retries left|before retry|attempt \d+ failed)\b", re.IGNORECASE)
 _FAILED = re.compile(r"\bFAILED\b")
 # How a failed step ends whatever the cause, so weaker than a named outage.
 _ENDED = re.compile(r"\b(?<!\b0 )(?:failed|exit code 1)\b", re.IGNORECASE)
@@ -247,7 +250,9 @@ def check_update_branch(old_head, new_head, origin_main, root=".", git=None):
 
 def classify_ci(text):
     text = re.sub(r"\x1b\[[0-9;]*m", "", text)  # colours hide word boundaries
-    outage = bool(_OUTAGE.search(text))
+    lines = text.splitlines()
+    outage = any(_OUTAGE.search(line) and not _RETRIED.search("\n".join(lines[at:at + 3]))
+                 for at, line in enumerate(lines))
     env_hit = outage or bool(_ENV_PATTERNS.search(text))
     patch_hit = bool(_PATCH_PATTERNS.search(text) or _FAILED.search(text)
                      or (not outage and _ENDED.search(text)))
