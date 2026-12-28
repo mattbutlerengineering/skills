@@ -26,6 +26,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from fake_gh import FakeGh  # noqa: E402
 import git_repo  # noqa: E402
+import locked  # noqa: E402
 
 # Loaded by path: the stdlib has a `trace` module, and a plain import
 # would take whichever one sys.path or sys.modules reached first.
@@ -419,6 +420,46 @@ class TestNonUtf8Artifact(Repo):
         self.assertIn("note: cannot read docs/features/demo/architecture.md:"
                       " 'utf-8' codec can't decode byte 0xe9 in position 5:"
                       " invalid continuation byte", out.splitlines())
+
+
+class TestLockedFolder(Repo):
+    """A folder that cannot be opened is named, and the rest is traced."""
+
+    def notes(self, *argv):
+        code, out = self.trace(*argv)
+        return code, [line.replace(str(self.root), "ROOT") for line in out.splitlines()
+                      if line.startswith(("note: cannot", "trace: "))]
+
+    def test_a_locked_parent_is_one_note(self):
+        _, before = self.trace("feature:demo")
+        with locked.folder(self.root / "docs" / "fixes"):
+            code, out = self.trace("feature:demo")
+        note = f"note: cannot read docs/fixes: [Errno 13] Permission denied: '{self.root / 'docs' / 'fixes'}'"
+        self.assertEqual(code, 0, out)
+        self.assertEqual([line for line in out.splitlines() if line != note], before.splitlines())
+        self.assertEqual(out.count("note: cannot"), 1, out)
+
+    def test_a_locked_run_is_one_note(self):
+        with locked.folder(self.root / "docs" / "fixes" / "bug"):
+            for key in ("feature:demo", "docs/adr/0002-new.md", "maintenance:bug"):
+                self.assertEqual(self.notes(key), (0, ["note: cannot read any artifact in docs/fixes/bug"]), key)
+
+    def test_a_key_that_may_be_in_a_locked_folder_says_so(self):
+        with locked.folder(self.root / "docs" / "fixes"):
+            self.assertEqual(self.notes("maintenance:bug"), (1, [
+                "trace: maintenance:bug names no run directory",
+                "trace: cannot read docs/fixes: [Errno 13] Permission denied: 'ROOT/docs/fixes'",
+                "trace: 2 problem(s)"]))
+
+    def test_no_citation_is_called_missing_when_a_parent_is_locked(self):
+        write(self.root / "notes.md", "See maintenance:bug, maintenance:no and PRD-0099.\n")
+        said = "note: it cites {}: not among the ADRs in docs/adr/ and the runs here"
+        for name, note in ((None, [said.format("PRD-0099 and maintenance:no")]), ("fixes", []),
+                           ("fixes/bug", [said.format("maintenance:no")])):
+            with self.subTest(name), locked.folder(self.root / "docs" / (name or "none")):
+                code, out = self.trace("notes.md")
+                self.assertEqual(code, 0, out)
+                self.assertEqual([line for line in out.splitlines() if "it cites" in line], note)
 
 
 class TestIssueHistory(Repo):

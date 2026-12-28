@@ -606,13 +606,19 @@ def active_runs(root):
     return found
 
 
+def _unlisted_problems(root, unlisted):
+    return [f"cannot read {parent.relative_to(root).as_posix()}: {err}"
+            for parent, err in unlisted]
+
+
 def breakdown_files(root, problems=None):
     """(breakdown path, its lines) per run that has a breakdown.md.
 
     The read is guarded (ADR-0075, issue #1879): a breakdown.md that
     cannot be read (non-UTF-8 bytes) is skipped rather than raised, and
     its unlabelled `cannot read <path>: <err>` problem is appended to
-    PROBLEMS when the caller passes a list.
+    PROBLEMS when the caller passes a list. So is a parent (docs/features,
+    docs/fixes) that cannot be listed; with no list, that raises.
 
     The layout walk in one place: every dispatch-plane reader of
     work-order rows — the assembler, the validator and gates'
@@ -620,7 +626,11 @@ def breakdown_files(root, problems=None):
     Row grammar is breakdown_rows' (ADR-0039 put it here); slice and
     row-reading policy stay with each caller (ADR-0037).
     """
-    for run in run_dirs(root):
+    unlisted = None if problems is None else []
+    runs = run_dirs(root, unlisted)
+    if unlisted:
+        problems += _unlisted_problems(root, unlisted)
+    for run in runs:
         breakdown = run / "breakdown.md"
         text, problem = read_file(
             breakdown, breakdown.relative_to(root).as_posix(), str)
@@ -978,6 +988,8 @@ def parse_run(root, scannable=()):
       "artifact_problems": [str] — unlabelled `cannot read <rel>: <err>`,
         one per breakdown/PRD/architecture or index left None unread;
         detector D reports them (ADR-0094).
+      "folder_problems": [str] — the same, one per docs/features or
+        docs/fixes that could not be listed, so whose runs are left out.
       "scannable": [(Path, [str]), ...], one entry per path in
         `scannable` it could read, in that order — guarded by
         cli.read_file like the ADRs (issue #877), since one undecodable
@@ -1004,16 +1016,16 @@ def parse_run(root, scannable=()):
         text = guarded_text(path)
         return None if text is None else text.splitlines()
 
-    runs = []
-    for run in run_dirs(root):
+    runs, unlisted = [], []
+    for run in run_dirs(root, unlisted):
         verification = run / "verification.md"
         verification_text = None
         verification_error = None
-        if verification.is_file():
-            try:
+        try:
+            if verification.is_file():
                 verification_text = verification.read_text(encoding="utf-8")
-            except (OSError, UnicodeDecodeError) as err:
-                verification_error = str(err)
+        except (OSError, UnicodeDecodeError) as err:
+            verification_error = str(err)
         breakdown = guarded_lines(run / "breakdown.md")
         prd_text = guarded_text(run / "prd.md")
         prd_fields = ((parse_frontmatter(prd_text) or {})
@@ -1045,7 +1057,8 @@ def parse_run(root, scannable=()):
     return {"runs": runs, "adr_files": adr_files,
             "adr_problems": adr_problems, "adr_readme": adr_readme,
             "scannable": scanned, "scannable_problems": scannable_problems,
-            "artifact_problems": artifact_problems}
+            "artifact_problems": artifact_problems,
+            "folder_problems": _unlisted_problems(root, unlisted)}
 
 
 def repo_root():

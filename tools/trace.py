@@ -223,20 +223,22 @@ def _tokens(lines):
 def read_runs(root, notes):
     """One record per run_dirs run, from parse_run: its run ref, PRD id,
     breakdown lines, and each present artifact's lines and cited ids. An
-    artifact the guarded read refuses is skipped and named in notes."""
-    runs = []
-    for entry in parse_run(root)["runs"]:
+    artifact the guarded read refuses is skipped and named in notes, as is
+    a folder that cannot be opened."""
+    runs, parsed = [], parse_run(root)
+    notes += parsed["folder_problems"]
+    for entry in parsed["runs"]:
         path = entry["path"]
-        artifacts, refused = {}, False
-        for name, _ in artifact_sections():
+        artifacts, refused, names = {}, [], [name for name, _ in artifact_sections()]
+        for name in names:
             text, problem = read_file(
                 path / name, (path / name).relative_to(root).as_posix(), str)
             if problem:
-                notes.append(problem)
-                refused = True
+                refused.append(problem)
             elif text is not None:
                 lines = text.splitlines()
                 artifacts[name] = {"lines": lines, "ids": _tokens(lines)}
+        notes += refused if len(refused) < len(names) else [f"cannot read any artifact in {path.relative_to(root).as_posix()}"]
         if not artifacts and not refused:
             # A candidate directory with no run artifact (docs/ in a repo
             # with no product run) is no run: its key must fall through
@@ -881,6 +883,14 @@ def file_tickets(commits, by="a commit to this file"):
     return events
 
 
+def _absent(path):
+    """Whether PATH is surely not there: in a locked folder nobody knows."""
+    try:
+        return not path.exists()
+    except OSError:
+        return False
+
+
 def _missing(root, ids, text, runs):
     """[a note] naming the ADRs and PRDs of IDS, and the run refs in TEXT,
     that are not here. What is here but cannot be read is no wrong id, and
@@ -890,7 +900,7 @@ def _missing(root, ids, text, runs):
     unlisted = []
     folders = [path for path in run_dirs(root, unlisted) if path != root / "docs"]
     read = {run["path"] for run in runs if "prd.md" in run["artifacts"]}
-    if runs and not unlisted and all(path in read or not (path / "prd.md").exists() for path in (root / "docs", *folders)):
+    if runs and not unlisted and all(path in read or _absent(path / "prd.md") for path in (root / "docs", *folders)):
         missing |= {i for i in ids if PRD_TOKEN.fullmatch(i)} - {run["prd"] for run in runs}
     if folders and not unlisted:  # a compacted run is a folder with no artifact
         missing |= set(RUN_REF.findall(text)) - {run_ref(root, path) for path in folders}
@@ -1281,6 +1291,7 @@ def main(argv, run=None, environ=os.environ, git=_git):
     run = run or root_gh(root)
     state = gh_state(environ)
     runs = read_runs(root, state["notes"])
+    unread = [f"{LABEL}: {note}" for note in state["notes"]]
     try:
         args.key, problem = read_key(root, folder, args.key, runs, git)
         if problem:
@@ -1299,6 +1310,8 @@ def main(argv, run=None, environ=os.environ, git=_git):
         else:
             record, notes, problems = resolve(root, args.key, runs, state,
                                               run)
+            # The key may be in what could not be read.
+            problems += unread if problems else []
             view = None if problems else build(
                 root, args.key, record, notes, state, run, args.since, git, runs)
     except CLI_FAILURES as err:

@@ -159,20 +159,24 @@ def _check_runs(repo_root, all_runs, problems):
     """(orient_lines, skipped_complete)."""
     if not (repo_root / "docs").is_dir():
         return ["orient: greenfield repo (no docs/) -> idea"], 0
-    rdirs = kp.run_dirs(repo_root)
+    unlisted = []
+    rdirs = kp.run_dirs(repo_root, unlisted)
+    for parent, err in unlisted:
+        problems.append(f"DOCTOR [tier 0]: cannot list {parent.relative_to(repo_root).as_posix()}: {err} — make the folder readable")
     if not rdirs:
         return ["orient: greenfield repo (no active runs) -> idea"], 0
     orient_lines = []
-    skipped = 0
+    skipped, unread = 0, bool(unlisted)
     for rdir in rdirs:
-        has_artifact = any((rdir / name).is_file() for name in protocol.RUN_ARTIFACTS)
-        if not has_artifact and not protocol._compacted(rdir):
-            continue
         try:
+            has_artifact = any((rdir / name).is_file() for name in protocol.RUN_ARTIFACTS)
+            if not has_artifact and not protocol._compacted(rdir):
+                continue
             nxt = protocol.next_stage(rdir)
         except (OSError, UnicodeDecodeError) as err:
             rel = rdir.relative_to(repo_root).as_posix()
             problems.append(f"DOCTOR [tier 0]: cannot orient {rel}: {err} — fix unreadable artifact")
+            unread = True
             continue
         if nxt == "complete" and not all_runs:
             skipped += 1
@@ -190,7 +194,7 @@ def _check_runs(repo_root, all_runs, problems):
                 except (OSError, UnicodeDecodeError) as err:
                     problems.append(f"DOCTOR [tier 0]: cannot read {rel}/{name}: {err} — fix file encoding")
     if not orient_lines:
-        orient_lines.append("orient: no active runs -> idea")
+        orient_lines.append("orient: no active runs that can be read" if unread else "orient: no active runs -> idea")
     return orient_lines, skipped
 
 
@@ -198,7 +202,7 @@ def _check_typed_ids(repo_root, problems):
     """Flag an id two prd.md files declare: a citation of it names neither.
     Complete runs count too, since their ids stay cited."""
     holders = {}
-    for rdir in kp.run_dirs(repo_root):
+    for rdir in kp.run_dirs(repo_root, []):  # _check_runs reports the unlisted
         path = rdir / "prd.md"
         try:
             fm = protocol.read_frontmatter(path) if path.is_file() else None
