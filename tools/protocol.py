@@ -174,7 +174,7 @@ def parse_frontmatter(text, raw=False):
 # A YAML comment: `#` at the start or after a space. It must also be
 # followed by one, so a value naming an issue (`#419`) is kept whole.
 _COMMENT = re.compile(r"(?:^|(?<![ \t])[ \t]+)#(?:[ \t].*)?$")
-_QUOTED = re.compile(r"""("(?:[^"\\]|\\.)*"|'(?:[^']|'')*')(.*)$""")
+_QUOTED = re.compile(r"""("(?:[^"\\]|\\.)*"|'(?:[^']|'')*'(?!'))(.*)$""")
 
 
 def _uncomment(value):
@@ -218,6 +218,178 @@ def _nested_map(lines):
             name, value = (part.strip() for part in line.split(":", 1))
             entries[name] = _uncomment(value)
     return entries
+
+
+_FIELD = re.compile(r"\s*([A-Za-z_][\w-]*)\s*:(?=\s|$)")
+_ITEM_MARKER = re.compile(r"-(?:\s+|$|(?![\d-]))|[*+\u2022]\s+|\d+[.)]\s+")
+_BLOCK_SCALAR = re.compile(r"[|>][+-]?\d?[+-]?")
+_NO_ITEMS = {"none", "null", "~", "n/a"}
+# What closes a quote that is open at the start of a line.
+_CLOSES = {'"': re.compile(r'(?:[^"\\]|\\.)*"'), "'": re.compile(r"(?:[^']|'')*'(?!')")}
+
+
+def frontmatter_list(text, key):
+    """The items of the frontmatter field KEY, in any form people write a
+    list: `- item` lines, `[a, b]`, a `|` block (one item a line), or a
+    single value. [] when it is absent, empty or `none`. Invalid YAML and a
+    repeated key are read too: an item may come back rough, never dropped.
+    (parse_frontmatter reads a `- item` list as empty.)"""
+    lines = text.splitlines()
+    end = frontmatter_end(lines)
+    named = re.compile(rf"\s*{re.escape(key)}\s*:(.*)")
+    items, value, body, depth = [], None, [], 0
+    holds = None  # the indent of a field above whose value is the lines under it
+    for line in lines[1:end] if end else []:
+        if not line.strip():
+            continue
+        indent = _indent(line)
+        ours = named.match(line)
+        if ours and indent > (depth if value is not None else holds if holds is not None else indent):
+            ours = None  # text of the field it sits in
+        field = _FIELD.match(line)
+        # A capitalised `Note: ...` is a sentence that wrapped, not a field.
+        ends = ours or (field and field[1][0].islower()
+                        and (value is None or indent <= depth))
+        if ends and value is not None:
+            items += _field_items(value, body)
+            value = None
+        if ours:
+            value, body, depth, holds = ours[1].strip(), [], indent, None
+        elif value is not None:
+            body.append(line)
+        elif field and (holds is None or indent <= holds):
+            rest = _uncomment(line[field.end():].strip())
+            holds = indent if not rest or _BLOCK_SCALAR.fullmatch(rest) else None
+    if value is not None:
+        items += _field_items(value, body)
+    if len(items) == 1 and items[0].lower().rstrip(".") in _NO_ITEMS:
+        return []
+    return [item for item in items if item]
+
+
+def _field_items(value, body):
+    """The items of one field: VALUE on its own line, BODY the lines under it."""
+    bare = _uncomment(value)
+    if _BLOCK_SCALAR.fullmatch(bare):
+        if bare[0] == "|":
+            return [line.strip() for line in body]
+        return [" ".join(line.strip() for line in body)]
+    if not bare:
+        value = ""
+        while body and re.match(r"\s*#(?:\s|$)", body[0]):
+            body = body[1:]
+        if body and body[0].lstrip().startswith("["):
+            value, body = body[0].strip(), body[1:]
+    elif _ITEM_MARKER.match(value):  # `key: - a`, level with the items under it
+        level = body[0][:len(body[0]) - len(body[0].lstrip())] if body else ""
+        value, body = "", [level + value, *body]
+    if value[:1] == "[":
+        items, rest = _flow_items(value)
+        if rest is None:
+            items, rest = _flow_items("\n".join([value, *body]))
+            body = [line for line in (rest or "").splitlines() if line.strip()]
+        elif _uncomment(rest.strip()):  # `[P1] text`: a value, not a list
+            return _block_items(body, value)
+        return [_scalar(item) for item in items] + _block_items(body)
+    return _block_items(body, value)
+
+
+def _quote_after(line, quote, opens):
+    """The quote still open after LINE: QUOTE was open before it, or LINE
+    OPENS an entry and may start with one."""
+    if opens and line[:1] in _CLOSES:
+        quote, line = line[0], line[1:]
+    return quote if quote and not _CLOSES[quote].match(line) else None
+
+
+def _block_items(body, value=""):
+    """One string per entry, VALUE the first. An entry opens at a list
+    marker no deeper than the first one, or, in a block that starts with
+    one, at a `key: value` line no deeper than that; every other line
+    continues the one above. Comment lines go, unless a quote is open."""
+    items = [[value]] if value else []
+    quote = _quote_after(value, None, True)
+    fields = (_indent(body[0]) if not value and body and _FIELD.match(body[0]) else -1)
+    depth = None
+    for line in body:
+        text = line.strip()
+        folded = bool(items) and _BLOCK_SCALAR.fullmatch(items[-1][0])
+        if not quote and not folded and re.match(r"#(?:\s|$)", text):
+            continue
+        marker = None if quote else _ITEM_MARKER.match(text)
+        opens = True
+        if marker and (depth is None or _indent(line) <= depth or items[-1][0].endswith(":")):
+            depth = _indent(line)
+            text = text[marker.end():]
+        elif items and (quote or _indent(line) > fields or not _FIELD.match(text)):
+            opens = False
+        if opens:
+            items.append([text])
+        else:
+            items[-1].append(text)
+        quote = _quote_after(text, quote, opens)
+    return [_join(item) for item in items]
+
+
+def _join(lines):
+    """The text of one entry written over LINES."""
+    if _BLOCK_SCALAR.fullmatch(_uncomment(lines[0])):
+        return " ".join(lines[1:])
+    quote, at = _quote_after(lines[0], None, True), 1
+    while quote and at < len(lines):
+        quote = _quote_after(lines[at], quote, False)
+        at += 1
+    if quote or lines[0][:1] not in _CLOSES:
+        at = 0
+    head = [_scalar(" ".join(lines[:at]))] if at else []
+    tail = lines if quote else [_COMMENT.split(line, maxsplit=1)[0] for line in lines[at:]]
+    return " ".join(" ".join([*head, *tail]).split())
+
+
+def _flow_items(value):
+    """(items, rest) of a `[a, "b, c"]` list: split at each comma outside
+    quotes and inner brackets, comments dropped. REST is the text after the
+    bracket that closes it, or None when nothing does."""
+    items, item, depth, quote, at = [], "", 0, None, 1
+    while at < len(value):
+        char = value[at]
+        if quote == '"' and char == "\\":
+            char = value[at:at + 2]
+        elif quote:
+            quote = None if char == quote else quote
+        elif char in "\"'" and (not item.strip() or char == value[at - 1] == "'"):
+            quote = char  # an item's first, or the second of a doubled ''
+        elif char == "#" and value[at - 1].isspace() and value[at + 1:at + 2].strip() == "":
+            at = value.find("\n", at)
+            if at < 0:
+                break
+            continue
+        elif char in "[{":
+            depth += 1
+        elif char in "]}" and depth:
+            depth -= 1
+        elif char == "]":
+            return [*items, item], value[at + 1:]
+        elif char == "," and not depth:
+            items.append(item)
+            item, char = "", ""
+        item += char
+        at += len(char) or 1
+    return [*items, item], None
+
+
+def _scalar(item):
+    """ITEM on one line, without its comment and quotes, its quote escapes
+    undone."""
+    item = " ".join(item.split())
+    quoted = _QUOTED.match(item)
+    if not quoted:
+        return _uncomment(item)
+    if quoted[2] and not _COMMENT.match(quoted[2]):
+        return item
+    inner = quoted[1][1:-1]
+    return (inner.replace("''", "'") if item[0] == "'"
+            else re.sub(r'\\(["\\])', r"\1", inner))
 
 
 # Pi (oh-my-pi) caps a skill description at 1024 chars; a longer one

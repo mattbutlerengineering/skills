@@ -160,6 +160,106 @@ class TestHtmlComments(unittest.TestCase):
         self.assertLess(time.monotonic() - started, 5)
 
 
+class TestAssumptions(unittest.TestCase):
+    def test_every_way_to_write_the_list_is_read(self):
+        for written, items in (
+                ('assumptions:\n  - "Autorun-driven: no live\n    interview."\n  - plain # note\n', ["Autorun-driven: no live interview.", "plain"]),
+                ("assumptions:\n- at the margin\n\n# a comment\n- 'it''s #2'\n", ["at the margin", "it's #2"]),
+                ('assumptions: ["a, b", c, \'d\']\n', ["a, b", "c", "d"]),
+                ("assumptions: ['it''s a, b', c]\n", ["it's a, b", "c"]),
+                ('assumptions: [\n  "a: b",\n  c [x, y],\n]\n', ["a: b", "c [x, y]"]),
+                ("assumptions: |\n  one\n  two\n", ["one", "two"]),
+                ("assumptions: >-\n  one\n  two\n", ["one two"]),
+                ("assumptions: users have\n  accounts\n", ["users have accounts"]),
+                ('assumptions:\n  - "say \\"hi\\" \\\\w"\n  - text: a\n    why: b\n', ['say "hi" \\w', "text: a why: b"]),
+                ("assumptions:\n  prd: a\n  ux: b\n", ["prd: a", "ux: b"]),
+                ("assumptions: []\n", []), ("assumptions:\n", []), ("assumptions: none\n", []),
+                ("assumptions: # none yet\n", []), ("run: x\n", [])):
+            for eol in ("\n", "\r\n"):
+                with self.subTest(written=written, eol=eol):
+                    text = f"---\nstage: prd\n{written}date: 2026-12-20\n---\n- not: this\n".replace("\n", eol)
+                    self.assertEqual(protocol.frontmatter_list(text, "assumptions"), items)
+        self.assertEqual(protocol.frontmatter_list("no block\nassumptions: x\n", "assumptions"), [])
+
+    def test_nothing_written_is_dropped(self):
+        for written, items in (
+                # Valid YAML.
+                ("assumptions:\n  # from the brief\n    - a\n    - b\n", ["a", "b"]),
+                ("assumptions:\n  # one\n  - \"a\"\n", ["a"]),
+                ('assumptions: [\n  "a, x", # note\n  "b"\n]\n', ["a, x", "b"]),
+                ('assumptions: [\n  # note, too\n  a #4,\n  b]\n', ["a #4", "b"]),
+                ("assumptions:\n  [a, b]\n", ["a", "b"]),
+                ("assumptions: |\n  # one\n  use C # not D\n", ["# one", "use C # not D"]),
+                ("assumptions: >\n  use C # not D\n  \"x\"\n", ['use C # not D "x"']),
+                ('assumptions:\n  - "a\n    # b"\n  - c\n', ["a # b", "c"]),
+                ("assumptions:\n  - 'a' and 'b'\n", ["'a' and 'b'"]),
+                ("assumptions : a\n", ["a"]),
+                ("assumptions:\n  - 'it''s a\n    # b'\n", ["it's a # b"]),
+                ("assumptions:\n  - >\n    a\n    b\n  - |\n    c\n", ["a b", "c"]),
+                ("assumptions:\n  - a # why\n    more\n  - b\n", ["a more", "b"]),
+                ("assumptions:\n  #todo\n  - a\n  - b\n", ["#todo", "a", "b"]),
+                ("assumptions: see\n  below\n  - a\n", ["see below", "a"]),
+                ("assumptions:\n  # note\n  [a, b]\n", ["a", "b"]),
+                ("assumptions:\n  - >\n    a\n    # b\n", ["a # b"]),
+                # Not valid YAML, but plain what was meant.
+                ("assumptions: [a,\n  b]\n  - c\n  - d\n", ["a", "b", "c", "d"]),
+                ("assumptions: []\nassumptions: [a]\n", ["a"]),
+                ("assumptions: [a]\nrun: x\nassumptions:\n  - b\n", ["a", "b"]),
+                ("assumptions: [P1] users have accounts\n", ["[P1] users have accounts"]),
+                ("assumptions: []\n- a\n", ["a"]),
+                ("assumptions: see below\n  - a\n  - b\n", ["see below", "a", "b"]),
+                ("assumptions:\n  -a\n  -\tb\n", ["a", "b"]),
+                ("assumptions:\n* a\n* b\n", ["a", "b"]),
+                ("assumptions:\n1. a\n2. b\n", ["a", "b"]),
+                ("assumptions:\n  - a long\nwrapped line\n  - b\n", ["a long wrapped line", "b"]),
+                ("assumptions:\n\t- a\n    - b\n", ["a", "b"]),
+                ('assumptions:\n  - "a\n  - b\n', ['"a - b']),
+                ("assumptions: [a, b\n", ["a", "b"]),
+                ("assumptions: >90% of users are on mobile\n", [">90% of users are on mobile"]),
+                ("assumptions: > 5 users\n", ["> 5 users"]),
+                ("assumptions: | a\n", ["| a"]),
+                ("assumptions:\n  - >5 users\n  - > 5 users\n", [">5 users", "> 5 users"]),
+                ('assumptions:["a", "b"]\n', ["a", "b"]),
+                ("assumptions:a\n", ["a"]),
+                ("assumptions:- a\n- b\n", ["a", "b"]),
+                (" assumptions: a\n", ["a"]),
+                ("  assumptions:\n    - a\n  other:\n    - b\n", ["a"]),
+                ('assumptions:\n  - "a" # note\n    more\n    - sub\n  - b\n', ["a more - sub", "b"]),
+                ("assumptions:\n  prd:\n    - a\n  ux:\n    - b\n", ["prd:", "a", "ux:", "b"]),
+                ('assumptions: ["C:\\\\", "b"]\n', ["C:\\", "b"]),
+                ("assumptions: ['C:\\', 'b']\n", ["C:\\", "b"]),
+                ("assumptions: -5 degrees\n", ["-5 degrees"]),
+                ("assumptions:\n  - a\nNote: b\n  - c\n", ["a Note: b", "c"]),
+                ("assumptions: null\n", []), ("assumptions: None.\n", []), ("assumptions:\n  - n/a\n", [])):
+            with self.subTest(written=written):
+                text = f"---\nstage: prd\n{written}date: 2026-12-20\n---\n"
+                self.assertEqual(protocol.frontmatter_list(text, "assumptions"), items)
+
+    def test_a_nested_or_quoted_key_is_another_field(self):
+        for written in ("autorun:\n  assumptions: a\n", "note: |\n  assumptions: a\n", "assumptions-left: a\n"):
+            with self.subTest(written=written):
+                self.assertEqual(protocol.frontmatter_list(f"---\n{written}---\n", "assumptions"), [])
+
+    def test_a_long_open_quote_is_read_at_once(self):
+        started = time.monotonic()
+        for value in ('\n  - "a\n' + "    b\n" * 50_000, ' "' + "\\" * 50_001 + "\n"):
+            text = f"---\nassumptions:{value}---\n"
+            self.assertEqual(len(protocol.frontmatter_list(text, "assumptions")), 1)
+        self.assertLess(time.monotonic() - started, 5)
+
+    def test_the_command_lists_each_one(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            write(Path(tmp) / "docs/features/f/prd.md", "---\nassumptions:\n  - a\n  - b\n---\n")
+            write(Path(tmp) / "docs/features/f/review.md", "---\nassumptions: []\n---\n")
+            code, out = cli_contract.capture(pipeline.main, ["assumptions", tmp + "/docs/features/f"])
+            self.assertEqual((code, out), (0, "  prd.md: a\n  prd.md: b\n"))
+            code, out = cli_contract.capture(pipeline.main, ["assumptions", tmp + "/docs/features/f", "--json"])
+            self.assertEqual(json.loads(out)["assumptions"], [{"artifact": "prd.md", "assumptions": ["a", "b"]}])
+            write(Path(tmp) / "docs/features/g/idea.md", "---\nstage: idea\n---\n")
+            code, out = cli_contract.capture(pipeline.main, ["assumptions", tmp + "/docs/features/g"])
+            self.assertEqual((code, out), (0, "pipeline: no assumptions logged\n"))
+
+
 class TestStopAfter(unittest.TestCase):
     FORMS = ("stop-after: {}", "- stop-after: {}", "**stop-after:** {}", "* **stop-after**: {}",
              "1. stop-after: `{}`", "`stop-after: {}`", "- `stop-after:` {}", "`stop-after:` `{}` then stop", "`stop-after:` {} (gate)", "Stop after: {}.",
