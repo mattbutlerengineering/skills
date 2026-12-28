@@ -277,6 +277,8 @@ def _print_orient(model):
         print(f"{LABEL}: {len(seeds)} unclaimed backlog seed(s):")
         for s in seeds[:10]:
             print(f"  L{s['line']}: {s['text']} (from: {s['origin']})")
+        if len(seeds) > 10:
+            print(f"  and {len(seeds) - 10} more: `backlog list` shows them all")
 
 
 def _re_entry_problems(run_dir):

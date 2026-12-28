@@ -48,6 +48,24 @@ class TestOrientAndGate(unittest.TestCase):
             self.assertEqual(len(model["runs"]), 1)
             self.assertEqual(model["runs"][0]["next_stage"], "prd")
 
+    def test_orient_says_when_its_list_of_seeds_is_cut(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for count, tail in ((10, ""), (11, "  and 1 more: `backlog list` shows them all\n")):
+                write(root / "docs" / "backlog.md", "".join(f"- Seed {n} (from: session:2026-12-01)\n" for n in range(count)))
+                code, out = cli_contract.capture(pipeline.main, ["orient", str(root)])
+                self.assertEqual(code, 0, out)
+                self.assertTrue(out.endswith(f"  L10: Seed 9 (from: session:2026-12-01)\n{tail}"), out)
+
+    def test_this_repo_offers_no_note_that_a_seed_is_resolved(self):
+        """A line that says a seed is done is offered as one more seed, and
+        the seed stays on offer. Close the seed itself: `backlog claim --line N
+        --by <the run or session that found it done>`."""
+        text = (Path(__file__).resolve().parent.parent / "docs" / "backlog.md").read_text(encoding="utf-8")
+        self.assertEqual([seed["line"] for seed in protocol.parse_backlog(text) if seed["claimed"] is None
+                          and seed["text"].startswith("Resolved in the world — the seed")], [],
+                         "claim the seed on its own line instead of adding a line that says it is resolved")
+
     def test_gate_detects_missing_and_ux_skip(self):
         with tempfile.TemporaryDirectory() as tmp:
             rdir = Path(tmp) / "docs" / "features" / "f"
