@@ -131,10 +131,11 @@ def _records(root):
     root, runs = Path(root), {}
 
     def artifact(path):
-        if path.name not in RUN_ARTIFACTS or not path.is_file():
+        if path.name not in RUN_ARTIFACTS:
             return False
         try:
-            return (read_frontmatter(path) or {}).get("stage") in STAGES
+            stage = path.is_file() and (read_frontmatter(path) or {}).get("stage")
+            return isinstance(stage, str) and stage in STAGES
         except (OSError, UnicodeDecodeError):
             return False
 

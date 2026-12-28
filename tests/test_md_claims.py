@@ -16,6 +16,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools"))
@@ -480,14 +481,18 @@ class Scope(Tree):
                   "docs/architecture.md": "# How it fits together\n",
                   "docs/features/export.md": "# Export\n", "docs/features/search/guide.md": "# Search\n",
                   "docs/features/search/release.md": "---\ntitle: Releases\n---\n",
-                  "docs/features/theme/idea.md": "---\nstage: beta\n---\n"}
+                  "docs/features/theme/idea.md": "---\nstage: beta\n---\n",
+                  "docs/features/map/idea.md": "---\nstage:\n  # one of: beta, ga\n---\n",
+                  "docs/guides/login/prd.md": self.RUN.format("prd").replace("c/gone.md", "docs"),
+                  "docs/process.md": "---\nstage: prd\n---\n",
+                  "docs/adr/old/0001-x.md": "x\n", "docs/guides/backlog.md": "x\n"}
         for name, text in {**records, **living}.items():
             write(self.root / name, text)
         self.assertEqual(sorted(self.docs()), sorted(living))
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             self.assertEqual(md_claims.main(["check", str(self.root)]), 0)
-        self.assertEqual(out.getvalue(), "md-claims: 0 problem(s) across 8 doc(s), 7 record(s) left out\n")
+        self.assertEqual(out.getvalue(), "md-claims: 0 problem(s) across 13 doc(s), 7 record(s) left out\n")
 
     def test_a_record_that_is_named_is_read(self):
         write(self.root / "docs/features/login/prd.md", self.RUN.format("prd"))
@@ -495,6 +500,16 @@ class Scope(Tree):
         for path in ("docs/features/login/prd.md", "docs/features", "docs/features/login"):
             self.assertEqual(self.docs(path), ["docs/features/login/prd.md"])
         self.assertEqual(self.docs("docs/adr"), ["docs/adr/0001-x.md"])
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            md_claims.main(["check", str(self.root), "docs/adr"])
+        self.assertEqual(out.getvalue(), "md-claims: 0 problem(s) across 1 doc(s)\n")
+
+    def test_a_folder_that_cannot_be_searched_is_no_crash(self):
+        write(self.root / "docs/features/login/prd.md", self.RUN.format("prd"))
+        for name in ("is_file", "open"):
+            with self.subTest(name), mock.patch.object(Path, name, side_effect=PermissionError(13, "no")):
+                self.assertEqual(self.docs(), ["docs/features/login/prd.md"])
 
     def test_a_run_that_cannot_be_read_is_still_checked(self):
         path = self.root / "docs/features/login/prd.md"
