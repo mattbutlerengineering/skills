@@ -305,6 +305,35 @@ class TestReviewPreflight(cli_contract.ReportContract,
             write(folder / "0002-b.md", "# B\n\n## Decision\n\nSomething else.\n")
         self.assertIn("0001-a.md is removed", str(self.adr_problems(replaced)))
 
+    def base_adr(self, text):
+        root = self.verified()
+        write(root / "docs/adr/0001-a.md", text)
+        git(root, "add", ".")
+        git(root, "commit", "-qm", "adr")
+        return root, root / "docs/adr/0001-a.md"
+
+    def test_a_heading_can_be_the_decision(self):
+        text = "# A\n\n## Decision: use Postgres\n\n## Rationale\n\nFast.\n"
+        root, adr = self.base_adr(text)
+        for new in (text.replace("Postgres", "MySQL"), text.replace("## Decision: use Postgres\n\n", "")):
+            write(adr, new)
+            self.assertIn("0001-a.md modifies existing", str(rp.run("main", root=root)[1]))
+        write(adr, text.replace("Fast.", "Fast and known."))
+        self.assertEqual(rp.run("main", root=root)[1], [])
+
+    def test_each_of_two_decisions_must_stay(self):
+        root, adr = self.base_adr(self.ADR + "\n## Decision on naming\n\nShort names.\n")
+        write(adr, self.ADR)
+        self.assertIn("0001-a.md modifies existing", str(rp.run("main", root=root)[1]))
+
+    def test_an_unreadable_new_adr_does_not_hide_the_moved_one(self):
+        root, adr = self.base_adr(self.ADR)
+        adr.rename(root / "docs/adr/0003-moved.md")
+        (root / "docs/adr/0002-link.md").symlink_to("nowhere.md")
+        self.assertEqual(rp.run("main", root=root)[1], [])
+        (root / "docs/adr/0003-moved.md").unlink()
+        self.assertIn("0001-a.md cannot be compared", str(rp.run("main", root=root)[1]))
+
     def test_what_does_not_save_or_break_a_decision(self):
         def copied(folder):  # the old words live on, but not in the ADR that had them
             write(folder / "0002-b.md", self.ADR)

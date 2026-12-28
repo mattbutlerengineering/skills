@@ -153,6 +153,10 @@ def _collect_changes(root, base, head, include_worktree, git):
     return paths, untracked, merge_base, full_diff, None
 
 
+# A heading that only names the section; `## Decision: use X` decides.
+_BARE_DECISION = re.compile(r"##\s+decisions?(?:\s+outcome)?\W*", re.IGNORECASE)
+
+
 def _decisions(text):
     """The lines of each `## Decision…` section of an ADR that says
     something, its heading first and blank lines left out."""
@@ -164,7 +168,7 @@ def _decisions(text):
                 found.append([])
         if inside and line.strip():
             found[-1].append(line.rstrip())
-    return [section for section in found if len(section) > 1]
+    return [section for section in found if len(section) > 1 or not _BARE_DECISION.fullmatch(section[0])]
 
 
 def _check_adr_rewrites(root, base, head, include_worktree, untracked, git):
@@ -179,11 +183,22 @@ def _check_adr_rewrites(root, base, head, include_worktree, untracked, git):
     def is_adr(rel):
         return Path(rel).parts[:2] == ("docs", "adr") and kp.adr_file_number(Path(rel).name)
 
-    def holds(rel, text):
-        """True when the ADR at REL is TEXT, or has each of its decisions."""
-        new = now(rel)
-        wanted, there = _decisions(text), _decisions(new)
-        return new == text or bool(wanted) and all(section in there for section in wanted)
+    def held(text, places):
+        """True when an ADR in PLACES is TEXT, or has each of its decisions.
+        One that cannot be read counts only when no other does."""
+        wanted, unread = _decisions(text), None
+        for rel in places:
+            try:
+                new = now(rel)
+            except failures as err:
+                unread = unread or err
+                continue
+            there = _decisions(new)
+            if new == text or wanted and all(section in there for section in wanted):
+                return True
+        if unread:
+            raise unread
+        return False
 
     never = "(ADRs are never rewritten — supersede instead)"
     failures = (OSError, UnicodeDecodeError, *cli.CLI_FAILURES)
@@ -210,7 +225,7 @@ def _check_adr_rewrites(root, base, head, include_worktree, untracked, git):
             # An edited ADR answers for itself; one that left its name may
             # stand in any new file, whichever git took for its copy.
             places = [new] if new == old else [*([new] if new else []), *added]
-            if (new and not _decisions(text)) or any(holds(rel, text) for rel in places):
+            if (new and not _decisions(text)) or held(text, places):
                 continue
             problems.append(f"{LABEL}: {new} modifies existing ## Decision section {never}" if new
                             else f"{LABEL}: {old} is removed {never}")
