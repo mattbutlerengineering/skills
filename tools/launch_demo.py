@@ -704,13 +704,15 @@ def _missing_line(entry):
 def _check_sections(body):
     """What is wrong with the required sections of a copy's BODY: a heading
     that is missing, or no text up to the next section."""
-    texts, section = {}, None
-    for _, line, fence in fenced(drop_commented_lines(body.splitlines())):
+    texts, section, written = {}, None, body.splitlines()
+    for number, line, fence in fenced(drop_commented_lines(written), 0):
         heading = HEADING.fullmatch(line) if fence is None else None
+        # A comment over several lines can have text after its end.
+        line = line or written[number].partition("-->")[2]
         if heading and len(heading[1]) <= 2:
             section = f"{heading[1]} {heading[2].strip()}"
             texts.setdefault(section, False)
-        elif not heading and section and line and not re.fullmatch(r"\s*(?:<!--(?:(?!-->).)*(?:-->)?)?\s*", line):
+        elif not heading and section and not re.fullmatch(r"\s*(?:<!--(?:(?!-->).)*(?:-->)?)?\s*", line):
             texts[section] = True
     problems = []
     for wanted in _REQUIRED_COPY_HEADINGS:
@@ -738,7 +740,7 @@ def check_copy(root, slug, platform=sys.platform):
         return problems
     from protocol import parse_frontmatter
     fields = parse_frontmatter(copy)
-    if re.match(r"none(?![\w.-])", str((fields or {}).get("video"))) and not os.path.lexists(slug_dir / "storyboard.json"):
+    if re.match(r"none(?![\w/-]|\.\w)", str((fields or {}).get("video")), re.IGNORECASE) and not os.path.lexists(slug_dir / "storyboard.json"):
         problems = []
     if fields is None:
         problems.append(f"{LABEL}: {shown_dir}/launch.md has no frontmatter block")

@@ -1685,7 +1685,7 @@ class TestCheckLeg(unittest.TestCase):
         for does, expected in (
                 (f"### What it does\n\n{text}", missing), (f"{text}\n\nSee ## What it does", missing),
                 (f"{text}\n\n```\n## What it does\nx\n```", missing), (f"{text}\n\n<!--\n## What it does\nx\n-->", missing),
-                (f"## What it doesn't do\n\n{text}", missing),
+                (f"## What it doesn't do\n\n{text}", missing), (f"## What it does-not\n\n{text}", missing),
                 (f"##  What it does ##\n{text}", []), (f"## What it does: ok\n\n{text}", []), (f"## What it does \n\n{text}", [])):
             with self.subTest(does):
                 self.assertEqual(self.check(self.copy(does=does)), expected)
@@ -1694,7 +1694,8 @@ class TestCheckLeg(unittest.TestCase):
         text = "It prints ok fast."
         for before, does, expected in (
                 (text, "## What it does", True), (text, "## What it does\n\n<!-- to do -->", True), (text, "## What it does\n\n### Fast\n", True),
-                (text, "## What it does\n\n<!--\nto do\n-->", True),
+                (text, "## What it does\n\n<!--\nto do\n-->", True), (text, "## What it does\n\n# Big\n\nMore.", True),
+                ("", f"## What it does\n\n<!-- to\ndo --> Fast. {text}", False), ("", f"## What it does\n\n{text}\n\n## What it does\n", False),
                 ("", f"## What it does\n\n### Fast\n\n{text}", False), ("", f"## What it does\n\n## What it does\n\n{text}", False),
                 (text, "## What it does\n\n```\n# ok\n```", False), (text, "## What it does\n\n![ok](ok.png)", False)):
             with self.subTest(does):
@@ -1705,15 +1706,32 @@ class TestCheckLeg(unittest.TestCase):
     def test_a_copy_without_a_video_needs_no_storyboard(self):
         none = "none — no happy-path source (looked at: ux.md)"
         self.assertEqual(self.check(self.copy(), video=none, board=None), [])
-        self.assertEqual(self.check(self.copy(), video="none", board=None), [])
+        for video in ("none", "None", "none.", "none. No tool.", "none, no tool"):
+            self.assertEqual(self.check(self.copy(), video=video, board=None), [], video)
         self.assertEqual(self.check(self.copy(does=""), video=none, board=None), ["missing heading '## What it does'"])
         self.assertEqual(self.check(self.copy(), video=none, board={**self.BOARD, "intro": "Made up."}), ["launch-demo: storyboard intro is not a sentence of launch.md"])
 
     def test_a_missing_storyboard_does_not_hide_problems_of_the_copy(self):
         gone = "launch-demo: missing docs/launches/demo/storyboard.json"
-        for video in ("launch.mp4", "nonesuch.mp4"):
+        for video in ("launch.mp4", "nonesuch.mp4", "none.mp4", "none-2.mp4", "none/a.mp4"):
             self.assertEqual(self.check(self.copy(), video=video, board=None), [gone])
         self.assertEqual(self.check(self.copy(does=""), board=None), [gone, "missing heading '## What it does'"])
+
+    def test_a_file_that_is_there_but_cannot_be_read_is_a_problem_without_a_video_too(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            slug_dir = Path(tmp) / "docs" / "launches" / "demo"
+            slug_dir.mkdir(parents=True)
+            board, copy = slug_dir / "storyboard.json", slug_dir / "launch.md"
+            self.assertEqual(launch_demo.check_copy(tmp, "demo"), [f"launch-demo: missing docs/launches/demo/{name}" for name in ("launch.md", "storyboard.json")])
+            copy.write_text(f"---\nlaunch: demo\ndate: 2026-12-20\nvideo: none\n---\n\n{self.copy()}", encoding="utf-8")
+            self.assertEqual(launch_demo.check_copy(tmp, "demo"), [])
+            board.symlink_to("gone.json")
+            self.assertEqual(len(launch_demo.check_copy(tmp, "demo")), 1)
+            board.unlink()
+            board.write_text("{", encoding="utf-8")
+            problems = launch_demo.check_copy(tmp, "demo")
+            self.assertEqual(len(problems), 1)
+            self.assertIn("storyboard.json", problems[0])
 
 
 if __name__ == "__main__":
