@@ -312,8 +312,10 @@ def _check_lean_markers(root, head, include_worktree, untracked, lean_lines, git
 def _check_stale_verification(root, run_dir, head, include_worktree, untracked, git):
     """(problems, why the check had nothing to read or None). RUN_DIR is
     looked for from the working directory, then from ROOT."""
-    if not run_dir:
+    if run_dir is None:
         return [], None
+    if not str(run_dir):
+        return [f"{LABEL}: --run-dir '' is not a folder"], None
     top = Path(root).resolve()
 
     def on_head(path):
@@ -323,21 +325,26 @@ def _check_stale_verification(root, run_dir, head, include_worktree, untracked, 
 
     try:
         # A branch that is not checked out has its run in git only.
-        folders = [Path(os.path.abspath(path)) for path in (run_dir, top / run_dir)]
+        folders = [Path(os.path.realpath(path)) for path in (run_dir, top / run_dir)]
+        folders.sort(key=lambda path: not path.is_relative_to(top))
         folder = next((path for path in folders if path.is_dir()), None) or next(
             (path for path in folders if head != "HEAD" and not path.exists() and on_head(path)), None)
         if folder is None:
             return [f"{LABEL}: --run-dir {run_dir} is not a folder"], None
-        ver_path = folder.resolve() / "verification.md"
+        ver_path = (folder / "verification.md").resolve()
         if not ver_path.is_relative_to(top):
             return [f"{LABEL}: --run-dir {run_dir} is outside {root}"], None
         rel_ver = ver_path.relative_to(top).as_posix()
         committed = on_head(ver_path)
-        if not (ver_path.is_file() if include_worktree else committed):
-            return [], f"stale-verification not checked: {rel_ver} does not exist"
-        if not committed:
-            return [], f"stale-verification not checked: {rel_ver} is not committed yet"
-        log_out = git(["-C", str(root), "log", "--format=%H", "-n", "1", head, "--", rel_ver]).stdout.strip()
+        on_disk = head == "HEAD" and ver_path.is_file()
+        if not committed or (include_worktree and not on_disk):
+            missing = "is not committed yet" if on_disk else "does not exist"
+            return [], f"stale-verification not checked: {rel_ver} {missing}"
+        log_out, *parents = git(["-C", str(root), "--literal-pathspecs", "log", "--format=%H %P", "-n", "1", head,
+                                 "--", rel_ver]).stdout.split()
+        # Where a shallow clone ends, every file looks added by its last commit.
+        if not parents and git(["-C", str(root), "rev-parse", "--is-shallow-repository"]).stdout.strip() == "true":
+            return [], f"stale-verification not checked: this shallow clone does not reach the commit of {rel_ver}"
         diff_args = [log_out] if include_worktree else [f"{log_out}..{head}"]
         later = git(["-C", str(root), "diff", "--name-only", "-z", *diff_args]).stdout
     except cli.CLI_FAILURES as err:

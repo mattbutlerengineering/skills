@@ -234,6 +234,8 @@ class TestReviewPreflight(cli_contract.ReportContract,
         write(root / "docs/features/new/verification.md", "x\n")
         code, out = self.preflight(root, "HEAD", "--run-dir", "docs/features/new")
         self.assertEqual((code, f"{said}is not committed yet\n" in out), (0, True), out)
+        self.assertIn(f"{said}is not committed yet\n", self.preflight(
+            root, "HEAD", "--run-dir", "docs/features/new", "--committed-only")[1])
         model = json.loads(self.preflight(root, "HEAD", "--run-dir", "docs/features/new", "--json")[1])
         self.assertEqual(model["not_checked"], [f"{said}is not committed yet".partition(": ")[2]])
         self.assertNotIn("not checked", self.preflight(root, "HEAD", "--run-dir", "docs/features/demo")[1])
@@ -267,6 +269,56 @@ class TestReviewPreflight(cli_contract.ReportContract,
         code, out = self.preflight(root, "feat", "--run-dir", "docs/features/bare")
         self.assertEqual((code, "docs/features/bare/verification.md does not exist" in out), (0, True), out)
         self.assertIn("is not a folder", self.preflight(root, "feat", "--run-dir", "docs/features/none")[1])
+
+        # Through a symlinked repo path, and never from the disk of another branch.
+        (root.parent / "link").symlink_to(root)
+        self.assertIn("gap: 1 non-doc", self.preflight(
+            root, "feat", "--run-dir", str(root.parent / "link/docs/features/late"))[1])
+        self.assertIn("is not a folder", self.preflight(root, "HEAD", "--run-dir", "docs/features/late")[1])
+
+    def test_an_empty_run_folder_is_a_problem(self):
+        code, out = self.preflight(self.verified(), "HEAD", "--run-dir", "")
+        self.assertEqual((code, "review-preflight: --run-dir '' is not a folder\n" in out), (1, True), out)
+
+    def test_symlinked_runs_and_files_are_dated_by_what_they_name(self):
+        root = self.verified()
+        (root / "docs/now").symlink_to(root / "docs/features/demo")
+        write(root / "docs/features/alias/idea.md", "x\n")
+        (root / "docs/features/alias/verification.md").symlink_to("../demo/verification.md")
+        git(root, "add", "docs")
+        git(root, "commit", "-qm", "links")
+        git(root, "commit", "-qam", "code")
+        for name in ("docs/now", "docs/features/alias"):
+            with self.subTest(name):
+                self.assertIn("since docs/features/demo/verification.md", self.preflight(root, "HEAD", "--run-dir", name)[1])
+
+    def test_the_run_of_the_root_that_was_given(self):
+        root = self.verified()
+        here = root.parent / "here"
+        write(here / "docs/features/demo/idea.md", "x\n")
+        self.assertIn("gap: 1 non-doc", self.preflight(
+            here, "HEAD", "--root", str(root), "--run-dir", "docs/features/demo")[1])
+
+    def test_a_run_name_is_not_a_pattern(self):
+        root = self.verified()
+        write(root / "docs/features/a[b]/verification.md", "x\n")
+        git(root, "add", ".")
+        git(root, "commit", "-qm", "verify")
+        write(root / "src/app.py", "def run(): return 3\n")
+        git(root, "commit", "-qam", "code")
+        write(root / "docs/features/ab/verification.md", "x\n")
+        git(root, "add", ".")
+        git(root, "commit", "-qm", "another run")
+        self.assertIn("gap: 1 non-doc", self.preflight(root, "HEAD", "--run-dir", "docs/features/a[b]")[1])
+
+    def test_a_shallow_clone_cannot_date_the_verification(self):
+        root = self.verified()
+        git(root, "commit", "-qam", "code")
+        shallow = root.parent / "shallow"
+        git_repo.clone(root.as_uri(), shallow, "--depth", "1")
+        code, out = self.preflight(shallow, "HEAD", "--run-dir", "docs/features/demo")
+        self.assertEqual((code, "not checked: this shallow clone does not reach the commit of"
+                                " docs/features/demo/verification.md" in out), (0, True), out)
 
     def test_a_deleted_verification_does_not_exist(self):
         root = self.verified()
