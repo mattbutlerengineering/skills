@@ -150,8 +150,8 @@ def _issues(text):
             level = depth if not section or section[1].lower() == "issues" else 0
         elif heading and depth <= level:
             level = 0
-        if section or heading or not level or (not fence and re.fullmatch(r"-{3,}\s*", line)):
-            gap = True
+        if section or heading or not level or (not fence and not line.strip("-*_ \t")):
+            gap = True  # a heading, a blank line or a horizontal rule
             continue
         marker = None if fence else _ITEM.match(line)
         if line.lstrip().startswith(("```", "~~~")):
@@ -161,7 +161,7 @@ def _issues(text):
         elif line.strip() and issues and (fence or not gap or line[0].isspace()):
             issues[-1].append(line.strip())
         else:
-            gap = True  # a blank line, or a paragraph that is no finding
+            gap = True  # a paragraph that is no finding
             continue
         gap = False
     issues = [" ".join(lines) for lines in issues]

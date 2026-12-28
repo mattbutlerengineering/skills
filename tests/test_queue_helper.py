@@ -127,6 +127,7 @@ class TestQueueHelper(unittest.TestCase):
                 ("**Issues** (all minor, none blocking)\n\n1. a\n\n**Resolutions** (2)\n1. r\n", ["a"]),
                 ("Issues (non-blocking):\n1. a\n\nDeferred\n1. d\n", ["a"]), ("Issues\n- a\n", ["a"]),
                 ("## Issues\n- a\n\n**Why it matters**\n\n- b\n\n---\n_Generated_\n", ["a", "b"]),
+                ("## Issues\n- a\n***\nfooter\n", ["a"]),
                 ("**Issues:**\n- a\n- **Title** more\n", ["a", "**Title** more"]),
                 ("## Issues\n### High\n- a\n### Low\n- b\n## Resolutions\n- r\n", ["a", "b"]),
                 ("## Issues (2)\n- a\n### Deferred\n- d\n", ["a"]), ("###### Issues ######\n- a\n", ["a"]),
