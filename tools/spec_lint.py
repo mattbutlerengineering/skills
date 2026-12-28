@@ -43,7 +43,7 @@ TEST_PATH = re.compile(
 CODE = (r"(?=.*\.(?:py|rb|php|go|rs|java|kts?|groovy|scala|swift|cs|fs|vb|hs|mm?"
         r"|c|cc|cpp|dart|exs?|lua|sh|[cm]?[jt]sx?)$)")
 CODE_TEST_PATH = re.compile(
-    rf"^{CODE}(?:.*/)?(?:(?:[^/\s]+[-_.])?[Tt]ests?|[^/\s]*[A-Za-z0-9]Tests?|__specs__|e2e)/"
+    rf"^{CODE}(?:.*/)?(?:(?:[^/\s]+[-_.])?[Tt]ests?|[^/\s]*[A-Za-z0-9]Tests?|__(?:tests|specs)__|e2e)/"
     rf"|^{CODE}(?:.*/)?tests?(?:[-_][^/\s]+)?\.\w+$"
     rf"|^{CODE}.*(?:-test|-spec|\.cy|\.e2e|\.test-d|[A-Za-z0-9](?:Tests?|Spec))\.\w+$"
     r"|[a-z0-9]IT\.(?:java|kt|groovy|scala)$"

@@ -54,8 +54,16 @@ _SKIP_TEST = re.compile(
     r"@unittest\.skip\b|@unittest\.expectedFailure\b|\.skipTest\("
     r"|@pytest\.mark\.(?:skip|xfail)\b|\bpytest\.(?:skip|xfail)\("
     r"|\b(?:it|test|describe)\.(?:skip|fixme)\(|\bxit\(|\bxdescribe\("
-    r"|\bt\.Skip(?:f|Now)?\(|#\[ignore\b|except\s+AssertionError\b"
+    r"|\bt\.Skip(?:f|Now)?\(|#\[ignore\b|except\s+AssertionError\b|\bSkipTest\("
+    # Jest, Vitest, Mocha, Playwright: `only` skips every other test.
+    r"|\b(?:it|test|describe|suite|specify)(?:\.\w{1,20}){0,2}\.(?:skip|fixme|only)(?:\.\w{1,20}){0,2}[(<`]"
+    r"|\bcontext\.only\(|\bx(?:test|context|specify)\(|(?<![.\w])f(?:it|describe|context)\(\s*['\"`]"
+    # JUnit, .NET, PHPUnit, Swift, ExUnit.
+    r"|^\s*@(?:Disabled|Ignore)\b|^\s*\[<?(?:Fact|Theory)\([^)]{0,200}\bSkip\s*="
+    r"|^\s*\[(?:\w{1,40},\s?){0,3}Ignore[(\]]|\bmarkTest(?:Skipped|Incomplete)\("
+    r"|\bXCTSkip\(|^\s*@Test\([^)]{0,200}\.disabled\(|^\s*@(?:module|describe)?tag\s+(?::skip\b|skip:)"
 )
+_RUBY_SKIP = re.compile(r"^\s*(?:[xf](?:it|describe|context|specify|feature|scenario)[ (]+['\"A-Z:]|skip\s*$|(?:skip|pending)[ (]+['\"])")
 _SECRET_PATTERNS = (
     (re.compile(r"\bA[KS]IA[0-9A-Z]{16}\b"), "AWS access key ID"),
     # An app's ghs_ token may be `ghs_<app id>_<JWT>` since April 2026.
@@ -454,6 +462,12 @@ def _is_utf16(path):
         return False
 
 
+def _skips_a_test(path, line):
+    """True when LINE of a test file at PATH turns a test off."""
+    return bool((_TEST_FILE.search(path) or spec_lint.CODE_TEST_PATH.search(path)) and (
+        _SKIP_TEST.search(line) or (path.endswith(".rb") and _RUBY_SKIP.search(line))))
+
+
 def _iter_added_lines(root, diff_text, untracked):
     """Yield (file_path, line_text) across tracked diff additions and untracked text files."""
     yield from _scan_diff(diff_text, "+")
@@ -611,7 +625,7 @@ def run(base, head="HEAD", root=".", run_dir=None, committed_only=False, git=Non
         _scan_secrets(fpath, text)
 
     for fpath, text in _iter_added_lines(root, full_diff, untracked):
-        if fpath and _TEST_FILE.search(fpath) and _SKIP_TEST.search(text):
+        if fpath and _skips_a_test(fpath, text):
             problems.append(f"{LABEL}: broken-verification gap in {fpath}: {_shown(text)}")
         if fpath and not fpath.endswith(".md") and "lean:" in text.lower():
             lean_lines.setdefault(fpath, []).append(text)
