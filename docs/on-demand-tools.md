@@ -126,7 +126,8 @@ pre-pass, deliberately **not** a gate:
   `url(#…)` or `href`, external link and missing root `width`/`height` in
   a diagram SVG (or in each SVG inlined in an HTML page, which needs no
   root size), and reports its smallest text size at the embed width
-  (default 830px). Exit 0 clean, 1 with defects, 2 when the file was not
+  (default 830px), scaled by the `transform` attributes and inline styles
+  around it. Exit 0 clean, 1 with defects, 2 when the file was not
   checked. Free and offline, outside every gate and outside `make check`,
   like the four above. The size is a report, never a failure.
   `animated-diagram`'s step 7 runs it. `python3 tools/factory.py svg-check` is the
