@@ -20,7 +20,8 @@ problems, print `<label>: N problem(s)` with a computed count, return the
 exit code (ADR-0051). read_file is the guarded local-file read (ADR-0075):
 unreadable, undecodable, unparsable, or the wrong top-level shape is an
 unlabelled problem string, and absence is left to the caller.
-project_root is the root a tool reads when it is given none.
+project_root is the root a tool reads when it is given none. Importing this
+module makes stdout escape a character its encoding lacks.
 """
 import codecs
 import contextlib
@@ -35,6 +36,26 @@ import tempfile
 import time
 from collections import namedtuple
 from pathlib import Path
+
+
+def _escape(err):
+    """The `surrogateescape` handler, with an escape for each character it
+    would raise for."""
+    one = UnicodeEncodeError(err.encoding, err.object, err.start, err.start + 1, err.reason)
+    try:
+        return codecs.lookup_error("surrogateescape")(one)
+    except UnicodeEncodeError:
+        return codecs.lookup_error("backslashreplace")(one)
+
+
+# Almost every tool that prints imports this module, and a repo's own text may
+# hold a character the output's encoding cannot (an arrow, in cp1252): escape
+# it, not end in a traceback whose exit code 1 reads as "problems found".
+# `surrogateescape` is Python's own choice on Windows and in the C locale.
+codecs.register_error("cli.escape", _escape)
+_ERRORS = {"strict": "backslashreplace", "surrogateescape": "cli.escape"}
+if getattr(sys.stdout, "errors", None) in _ERRORS and hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(errors=_ERRORS[sys.stdout.errors])
 
 # A failed or missing binary raises one of these, as does one that
 # outlives its runner's timeout, or whose output is not UTF-8 (runner
