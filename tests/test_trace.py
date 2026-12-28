@@ -14,6 +14,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -960,8 +961,6 @@ class TestTopicView(Repo):
             f"  2026-01-01  feature:demo (PRD-0001): Idea (in its text)  {self.a}",
             "MEETINGS",
             "  2026-01-05  Merge queue plan (in its title)",
-            "TICKETS",
-            "FEEDBACK",
             "CHANGES SINCE 2026-01-06",
             f"  2026-01-06  turn on the merge queue (#50)  {self.e}",
         ])
@@ -973,11 +972,64 @@ class TestTopicView(Repo):
         self.assertEqual(self.trace("merge zebra")[0], 1)
 
     def test_what_is_written_as_a_key_is_not_read_as_words(self):
-        for key in ("src/queue.py", "queue.py", "feature:queue", "ADR-0099", "docs/queue", "#77", "...", "docs"):
+        self.change("Merge queue: src/queue.py and queue.py:12, docs, _ x_y, feature:queue, ADR-0099", "src/x.py")
+        for key in ("src/queue.py", "queue.py", "`queue.py`", "queue.py:12", "`queue.py:12`", "src\\queue", "feature:queue",
+                    "`feature:queue`", "Feature:queue", "ADR-0099", "docs/queue", "#77", "...", "docs", "_"):
             with self.subTest(key):
                 code, out = self.trace(key)
                 self.assertEqual(code, 1, out)
                 self.assertNotIn("DECISIONS", out)
+
+    def change(self, message, name="src/cache.py", when="2026-01-08T10:00:00+00:00"):
+        write(self.root / name, message)
+        return commit(self.root, when, message)
+
+    def test_runs_are_listed_newest_first_and_the_oldest_cut(self):
+        for n in range(1, 13):
+            write(self.root / "docs" / "features" / f"r{n:02}" / "idea.md", f"# Zebra {n:02}\n")
+            self.change(f"run {n}", when=f"2026-02-{n:02}T10:00:00+00:00")
+        moved = self.root / "docs" / "features"
+        (moved / "r12").rename(moved / "a12")
+        self.change("move", when="2026-03-01T10:00:00+00:00")
+        _, out = self.trace("zebra")
+        self.assertEqual([line.split()[0] + line.split("Zebra ")[1][:2] for line in out.splitlines() if "Zebra " in line],
+                         [f"2026-02-{n:02}{n:02}" for n in range(12, 2, -1)])
+        self.assertIn("note: more requirements that hold it: 2\n", out)
+
+    def test_commits_keep_the_newest_and_count_the_rest(self):
+        for n in range(1, 13):
+            self.change(f"zebra {n:02}", when=f"2026-02-{n:02}T10:00:00+00:00")
+        _, out = self.trace("zebra")
+        self.assertIn("note: older commits that hold it: 2\n", out)
+        self.assertEqual([line.split()[2] for line in out.splitlines() if "  zebra " in line], [f"{n:02}" for n in range(3, 13)])
+
+    def test_a_number_or_a_file_name_finds_what_it_names(self):
+        write(self.run_dir.parent / "lion-tamer" / "idea.md", "# Untitled\n")
+        self.assertIn("  ADR-0004 accepted: Other (in its name)\n", self.trace("0004")[1])
+        self.assertIn("  ADR-0004 accepted: Other (in its name)\n", self.trace("0004-two")[1])
+        self.assertIn("  feature:lion-tamer: Untitled (in its name)\n", self.trace("lion")[1])
+
+    def test_a_subject_with_odd_characters_is_read(self):
+        self.change("zebra \u2028 one \x0b two\x0c")
+        code, out = self.trace("zebra")
+        self.assertEqual(code, 0, out)
+        self.assertIn("  zebra one two  ", out)
+
+    def test_a_subfolder_lists_only_its_own_commits(self):
+        self.change("zebra out", "other/a.py")
+        self.change("zebra in", "pkg/a.py")
+        self.root = self.root / "pkg"
+        _, out = self.trace("zebra")
+        self.assertIn("zebra in", out)
+        self.assertNotIn("zebra out", out)
+
+    def test_a_hostile_key_is_quick(self):
+        self.change("x", "docs/fixes/bug/review.md")
+        write(self.root / "docs" / "fixes" / "bug" / "review.md", "_" * 2000 + "\n" + "a " * 100_000)
+        started = time.perf_counter()
+        for key in ("_-_-_-_-_-x", " ".join(["a"] * 200), " ".join(f"a{n}" for n in range(200))):
+            self.trace(key)
+        self.assertLess(time.perf_counter() - started, 10)
 
     def test_a_long_list_is_cut_and_says_so(self):
         for n in range(10, 25):

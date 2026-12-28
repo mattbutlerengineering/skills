@@ -31,8 +31,8 @@ with the commits' MESSAGE and FILES.
 Words that are no key at all (`merge queue`) list the ADRs, runs,
 meetings and commit subjects that hold every one of them, so that a key
 can be picked. A word matches the start of a word in any case, and
-`merge-queue` only the two together. Nothing with a `/`, a file extension
-or a key's own prefix is read as words.
+`merge-queue` only the two together. A key that has a `/`, ends in a file
+extension or starts with a run's prefix is never read as words.
 
 MEETINGS lists the `docs/meetings/YYYY-MM-DD-<slug>.md` records that
 cite the run, its PRD or an ADR in the view; it is left out when there
@@ -1012,53 +1012,93 @@ def build_change(root, key, commits, others, runs, notes, since, git):
 
 
 def topic_words(key):
-    """A pattern for each word of KEY, [] when it is written as a path."""
-    if "/" in key or "\\" in key or re.search(r"\w\.\w+$", key):
+    """A pattern for each word of KEY, [] when it is written as a path or a
+    run."""
+    key = AT_LINE.sub("", key.strip().strip("`")).lower()
+    if "/" in key or "\\" in key or re.search(r"\w\.\w+$", key) or key.startswith(SCALES):
         return []
-    parts = [re.findall(r"\w+", word) for word in key.split()]
+    parts = dict.fromkeys(tuple(re.findall(r"[^\W_]+", word)) for word in key.split())
     return [re.compile(r"(?<![^\W_])" + r"[\W_]+".join(part), re.IGNORECASE) for part in parts if part]
+
+
+def born(root, git):
+    """{path: (short sha, ISO author date)} of the commit that added each
+    file, through its renames, in one read of git."""
+    log = git(["-C", str(root), "-c", "log.showSignature=false", "log", "-z", "--relative", "-M", "--diff-filter=AR",
+               "--name-status", "--format=%x01%h %aI"])
+    found, now, commit = {}, {}, None
+    words = iter(log.split("\0"))
+    for word in words:  # newest first, so the oldest commit stays
+        word = word.lstrip("\n")
+        if word.startswith("\x01"):
+            commit = tuple(word[1:].split())
+        elif word.startswith("R"):
+            old, new = next(words), next(words)
+            now[old] = now.get(new, new)
+        elif word == "A":
+            path = next(words)
+            found[now.get(path, path)] = commit
+    return found
 
 
 def build_topic(root, key, words, runs, notes, since, git):
     """The view of what holds every one of WORDS, from files and git alone;
     None when nothing does."""
     def hold(text):
-        found = [len(word.findall(text)) for word in words]
-        return sum(found) if all(found) else 0
+        times = 0
+        for word in words:
+            found = len(word.findall(text))
+            if not found:
+                return 0
+            times += found
+        return times
 
     def best(kind, items):
-        """The items that hold the words: by title first, newest first, then
-        by how often. ITEMS: (title, text, date, the event for a reason)."""
-        held = [(bool(hold(title)), hold(text), date or "", make) for title, text, date, make in items]
-        held = [each for each in held if each[0] or each[1]]
-        held.sort(key=lambda each: (each[0], 0 if each[0] else each[1], each[2]), reverse=True)
+        """The items that hold the words: in the title or name first, newest
+        first, then by how often. ITEMS: (title, name, text, date, the event
+        for a reason)."""
+        held = []
+        for title, name, text, date, make in items:
+            why = "in its title" if hold(title) else "in its name" if hold(name) else ""
+            times = 0 if why else hold(text)
+            if why or times:
+                held.append((bool(why), times, date or "", why or "in its text", make))
+        held.sort(key=lambda each: each[:3], reverse=True)
         if len(held) > TOPIC_SHOWN:
             notes.append(f"more {kind} that hold it: {len(held) - TOPIC_SHOWN}")
-        return [make("in its title" if titled else "in its text") for titled, _, _, make in held[:TOPIC_SHOWN]]
+        return [make(why) for *_, why, make in held[:TOPIC_SHOWN]]
+
+    def started(run):
+        folder = run["path"].relative_to(root)
+        return min((made[(folder / name).as_posix()] for name in run["artifacts"] if (folder / name).as_posix() in made),
+                   key=lambda each: _utc(each[1]), default=(None, ""))
 
     def run_event(run, why):
         title = _run_title(run)
-        first = next(iter(run["artifacts"]))
-        made = history(root, (run["path"] / first).relative_to(root).as_posix(), git)[:1]
-        sha, when, _ = made[0] if made else (None, "", "")
+        sha, when = started(run)
         label = run["ref"] + (f" ({run['prd']})" if run["prd"] else "")
         return event(when, when[:10] or None, f"{label}{f': {title}' if title else ''} ({why})", sha, run["ref"])
     notes.append(f"{key} is no key, so these are what holds its words; trace one for its history")
     found, problems = adr_records(root)
     records = {f"ADR-{r['number']}": r for r in found}
+    made = born(root, git)
     decisions = best("decisions", [
-        (r["title"], "\n".join(r["lines"]), _adr_date(r), lambda why, ref=ref, r=r: event(
+        (r["title"], f"{ref} {r['path'].stem}", "\n".join(r["lines"]), _adr_date(r), lambda why, ref=ref, r=r: event(
             "", _adr_date(r), f"{ref} {_adr_head(r, records)}: {sanitize(r['title'])} ({why})", ref=ref))
         for ref, r in records.items()])
     wanted = best("requirements", [
-        (_run_title(run) or "", "\n".join(line for a in run["artifacts"].values() for line in a["lines"]), "",
+        (_run_title(run) or "", run["ref"], "\n".join(line for a in run["artifacts"].values() for line in a["lines"]),
+         _utc(started(run)[1]),
          lambda why, run=run: run_event(run, why)) for run in runs if run["artifacts"]])
     meetings = best("meetings", [
-        (m["title"], m["text"], m["date"],
+        (m["title"], m["path"].stem, m["text"], m["date"],
          lambda why, m=m: event(m["date"], m["date"], f"{m['title']} ({why})", ref=m["rel"]))
         for m in read_meetings(root, notes)])
     changes = []
-    for line in git(["-C", str(root), "-c", "log.showSignature=false", "log", "--format=%h%x09%aI%x09%s"]).splitlines():
+    below = git(["-C", str(root), "rev-parse", "--show-prefix"]).strip()
+    log = git(["-C", str(root), "-c", "log.showSignature=false", "log", "-z", "--encoding=UTF-8",
+               "--format=%h%x09%aI%x09%s", *(["--", "."] if below else [])])
+    for line in filter(None, log.split("\0")):
         sha, when, subject = line.split("\t", 2)
         if hold(subject) and (since is None or _utc(when)[:10] >= since):
             number = re.search(r"\((#[1-9][0-9]*)\)$", subject)
@@ -1074,7 +1114,6 @@ def build_topic(root, key, words, runs, notes, since, git):
         "since": since or min((c["date"] for c in changes), default=None),
         "issue_history": "not read (a topic view reads git only)",
         "notes": notes + problems + _shallow(root, git),
-        "tickets": [], "feedback": [],
         "requirements": _plain(wanted), "meetings": _plain(meetings), "decisions": _plain(decisions),
         "changes": _ordered(changes),
     }
@@ -1135,7 +1174,7 @@ def render(view):
     lines = [f"{view['run'] or view['key']}{prd} as of {view['head']}"]
     lines += [f"note: {n}" for n in view["notes"]]
     for name in SECTIONS if view["run"] else FILE_SECTIONS:
-        if name == "meetings" and not view[name]:
+        if name not in view or name == "meetings" and not view[name]:
             continue
         lines.append(name.upper())
         lines += [_line(e) for e in view[name]]
