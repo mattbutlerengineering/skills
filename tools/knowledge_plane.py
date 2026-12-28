@@ -1010,7 +1010,8 @@ def parse_run(root, scannable=()):
         adr_status and the standards index share this read and promise
         problem strings.
       "adr_problems": [str] — read_adrs' unlabelled problems, one per
-        ADR left out of "adr_files"; detector D labels and reports them.
+        ADR left out of "adr_files", or one for a docs/adr that cannot be
+        opened; detector D labels and reports them.
       "adr_readme": [str] | None for docs/adr/README.md, read guarded.
       "artifact_problems": [str] — unlabelled `cannot read <rel>: <err>`,
         one per breakdown/PRD/architecture or index left None unread;

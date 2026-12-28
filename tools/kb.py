@@ -40,7 +40,7 @@ from pathlib import Path
 import cli
 import kb_drift
 import kb_harvest
-from knowledge_plane import link_target_problem, local_link_targets, resolve_link
+from knowledge_plane import link_target_problem, local_link_targets, refused, resolve_link
 from protocol import read_frontmatter
 
 LABEL = "kb"
@@ -83,6 +83,15 @@ def _items(value):
         return []
     return [item.strip() for item in value.strip().strip("[]").split(",")
             if item.strip()]
+
+
+def _folder_problems(root):
+    """No docs/kb/, or one that cannot be opened: glob() finds nothing in
+    either, and an index of nothing would replace the real one."""
+    err = refused(root / KB_DIR)
+    if err:
+        return [f"{LABEL}: cannot read {KB_DIR.as_posix()}: {err}"]
+    return [] if (root / KB_DIR).is_dir() else [NO_KB]
 
 
 def pages(root):
@@ -234,8 +243,9 @@ def index(root):
     instead when there is nothing to write into, a page has no summary,
     or the block would break its budget — nothing is written then."""
     root = Path(root)
-    if not (root / KB_DIR).is_dir():
-        return [NO_KB]
+    problems = _folder_problems(root)
+    if problems:
+        return problems
     found = targets(root)
     if not found:
         return [_missing_target_problem()]
@@ -585,8 +595,9 @@ def lint(root, git=_git, today=None):
     today (a date) ages declared outside checks; None means the UTC
     date (utc_today)."""
     root, today = Path(root), today or utc_today()
-    if not (root / KB_DIR).is_dir():
-        return [NO_KB]
+    problems = _folder_problems(root)
+    if problems:
+        return problems
     every = pages(root)
     block = render_index(every)
     problems = _budget_problems(block)
@@ -615,8 +626,9 @@ def stats(root):
     """(stats dict, problems): page count, index size against its budget,
     and each page's length in lines."""
     root = Path(root)
-    if not (root / KB_DIR).is_dir():
-        return None, [NO_KB]
+    problems = _folder_problems(root)
+    if problems:
+        return None, problems
     every = pages(root)
     unreadable = [_unreadable_problem(p) for p in every if p["unreadable"]]
     if unreadable:

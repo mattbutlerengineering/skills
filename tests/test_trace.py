@@ -472,6 +472,11 @@ class TestLockedFolder(Repo):
                 code, lines = self.locked(rel, key)
                 self.assertEqual((code, lines.count(f"note: {self.denied(rel)}")), (0, 1), lines)
 
+    def test_a_page_in_a_locked_folder_is_not_called_absent(self):
+        for key in ("docs/kb/page.md", "docs/kb/none.md"):
+            code, lines = self.locked("docs/kb", key)
+            self.assertEqual((code, lines), (1, [f"trace: {self.denied('docs/kb')}", "trace: 1 problem(s)"]))
+
     def test_a_decision_key_says_when_the_decisions_are_locked(self):
         code, lines = self.locked("docs/adr", "ADR-0009")
         self.assertEqual(code, 1)
