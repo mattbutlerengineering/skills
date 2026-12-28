@@ -571,6 +571,9 @@ def _unfenced(lines):
             yield line
 
 
+HEADING = re.compile(r" {0,3}(#{1,6})\s+(.*)")
+
+
 def drop_commented_lines(lines):
     """LINES with each one a comment has commented out blanked, so the
     numbering holds. When in doubt a line stays: hiding open work would let

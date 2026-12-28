@@ -38,7 +38,6 @@ _BULLET = re.compile(r"\s*(?:[-*+]|\d+[.)])\s+")
 _VERDICT_END = re.compile(r"(?:ed)?[*_`]*\s*(?:\([\w-]+(?:(?: and | & |, | )[\w-]+)?\)|[\u2014\u2013-] ?[\w-]+(?: [\w-]+)?)?[*_`.]*\s*")
 # Where a verdict comment's header lines end: its first heading or finding.
 _HEADER_END = re.compile(r"[ \t]*(?:#{1,6}\s|\*\*|[-*+]\s|\d+[.)]\s|```|~~~|>)")
-_HEADING = re.compile(r" {0,3}(#{1,6})\s+(.*)")
 # The sections of a verdict comment, under any heading or none.
 _SECTION = re.compile(r"[*_]*(issues|findings|resolutions|deferred)\b[*_:]*\s*(?:\([^()]*\))?[*_:#\s]*", re.IGNORECASE)
 _OTHER_SECTION = re.compile(r"[*_]*(?:resolutions|deferred)\b", re.IGNORECASE)
@@ -158,7 +157,7 @@ def _issues(text):
     for line in text.splitlines():
         if fence and line[:1].strip() and not _FENCE.fullmatch(line):
             fence = False  # a line that leaves the item leaves its fence too
-        heading = None if fence else _HEADING.match(line)
+        heading = None if fence else protocol.HEADING.match(line)
         depth, title = (len(heading[1]), heading[2]) if heading else (7, line)
         titled = heading or line.startswith(("*", "_")) or line.rstrip().endswith((":", ")")) or gap
         section = _SECTION.fullmatch(title) if titled and not fence and len(line) <= _LONG else None

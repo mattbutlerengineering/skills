@@ -645,6 +645,16 @@ class TestFileView(Repo):
             "  2026-01-08  ADR-0006 accepted: Later (it cites this"
             " decision)"])
 
+    def test_an_adr_from_another_template_keeps_its_date_and_status(self):
+        write(self.root / "docs" / "adr" / "0007-nygard.md", "# 7. Nygard\n\nDate: 2026-01-09\n\n## Status\n\n"
+              "Superseded by [8. Bold](0008-bold.md)\n\n## Context\n\nExtends ADR-0004.\n")
+        write(self.root / "docs" / "adr" / "0008-bold.md",
+              "# Bold\n\n**Status:** Proposed\n**Date:** 2026-01-10\n\nExtends ADR-0004.\n")
+        code, out = self.trace("ADR-0004")
+        self.assertEqual(code, 0, out)
+        self.assertIn("  2026-01-09  ADR-0007 superseded by ADR-0008 (2026-01-10): 7. Nygard (it cites", out)
+        self.assertIn("  2026-01-10  ADR-0008 Proposed: Bold (it cites", out)
+
 
 class TestMeetings(Repo):
     def setUp(self):

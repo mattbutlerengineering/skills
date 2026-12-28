@@ -82,6 +82,10 @@ FEEDBACK_STAGES = {"verify", "review", "ship", "operate"}
 # The ADR's own `- Date:` line: the start of its validity window, and
 # the end of the window of any ADR it supersedes.
 ADR_DATE = re.compile(r"^-\s*Date:\s*(\d{4}-\d{2}-\d{2})\b")
+# The same line as other ADR templates write it: bare, bold, in a table or
+# in the frontmatter.
+OTHER_DATE = re.compile(
+    r"\s*(?:[-*+]\s+|\|\s*)?[*_]*Date[*_]*\s*[:|][*_]*\s*[\"']?(\d{4}-\d{2}-\d{2})\b", re.IGNORECASE)
 # The --since argument's shape (YYYY-MM-DD).
 # one-owner: goal_metrics.DATE (ADR-0061) — independent tool; sharing a one-line date regex adds unnecessary coupling
 DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
@@ -426,13 +430,13 @@ def artifact_events(root, run, git):
 
 
 def _adr_date(record):
-    return next((m.group(1) for m in map(ADR_DATE.match, record["lines"])
-                 if m), None)
+    return next((m.group(1) for pattern in (ADR_DATE, OTHER_DATE)
+                 for m in map(pattern.match, record["lines"]) if m), None)
 
 
 def _adr_head(record, records):
     """An ADR's status, with the date of the ADR that changed it."""
-    head = status_head(record["status"]) or record["status"] \
+    head = status_head(record["status"]) or sanitize(record["status"]) \
         or "no status"
     later = ADR_TOKEN.search(head)
     if later and f"ADR-{later.group(1)}" in records:

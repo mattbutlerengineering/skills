@@ -934,6 +934,111 @@ class TestDeclaredStatusFallback(unittest.TestCase):
                                  expected)
 
 
+class TestOtherTemplatesStatus(unittest.TestCase):
+    """A repo with another ADR template has its status read too: no
+    status at all would make a review enforce a retired decision."""
+
+    ACTIVE, RETIRED, OTHER = ("active", None), ("retired", "0003"), ("unrecognized", None)
+    FORMS = [
+        # Nygard and adr-tools: a Status section.
+        ("# 1. X\n\nDate: 2024-01-01\n\n## Status\n\nAccepted\n\n## Context\n\ny\n", "Accepted", ACTIVE),
+        ("# 1. X\n\n## Status\n\nSuperceded by [3. Y](0003-y.md)\n\n## Context\n", "Superceded by [3. Y](0003-y.md)", RETIRED),
+        ("## Status\n\nAccepted\n\nSupersedes [2. Z](0002-z.md)\n", "Accepted Supersedes [2. Z](0002-z.md)", ACTIVE),
+        ("## Status\n\nAccepted\n\nSuperseded by [3. Y](0003-y.md)\n",
+         "Accepted Superseded by [3. Y](0003-y.md)", RETIRED),
+        ("## Status\n\nAccepted\n\nAmended by [3. Y](0003-y.md)\n", "Accepted Amended by [3. Y](0003-y.md)", ACTIVE),
+        ("### Status:\n- Accepted\n", "Accepted", ACTIVE), ("## Status: Accepted\n\n## Context\n", "Accepted", ACTIVE),
+        ("## Status\n<!-- one of: proposed, accepted -->\nRejected\n", "Rejected", OTHER),
+        ("## Status\n\n**Accepted** on 2024-01-01.\n", "**Accepted** on 2024-01-01.", ACTIVE),
+        ("## Status\n\n## Context\n\nAccepted\n", None, OTHER),
+        # MADR: a list item, bare or bold, or a frontmatter field.
+        ("# X\n\n* Status: accepted\n* Date: 2024-01-01\n", "accepted", ACTIVE),
+        ("# X\n\n* Status: superseded by [ADR-0003](0003-y.md)\n", "superseded by [ADR-0003](0003-y.md)", RETIRED),
+        ('---\nstatus: "superseded by ADR-0003"\n---\n# X\n', '"superseded by ADR-0003"', RETIRED),
+        ("# X\n\n**Status:** Accepted\n", "Accepted", ACTIVE), ("# X\n\n**Status**: Superseded by ADR-3\n", "Superseded by ADR-3", RETIRED),
+        ("# X\n\nStatus: Accepted  \nDate: 2024-01-01\n", "Accepted", ACTIVE), ("# X\n\n- **Status:** Deprecated\n", "Deprecated", OTHER),
+        ("# X\n\n| Status | Accepted |\n|---|---|\n| Date | 2024-01-01 |\n", "Accepted", ACTIVE),
+        ("# X\n\n| Date | 2024-01-01 |\n|---|---|\n| **Status** | Proposed |\n", "Proposed", OTHER),
+        # Not a clear yes: the text is given, the standing is not guessed.
+        ("## Status\n\nAccepted, but no longer used\n", "Accepted, but no longer used", OTHER),
+        ("## Status\n\nPartially superseded by ADR-0003\n", "Partially superseded by ADR-0003", OTHER),
+        ("## Status\n\nSuperseded by ADR-0003 for new services only\n", "Superseded by ADR-0003 for new services only", OTHER),
+        ("## Status\n\nNot superseded by ADR-0003\n", "Not superseded by ADR-0003", OTHER),
+        ("## Status\n\nSuperseded by ADR-0003 (partially)\n", "Superseded by ADR-0003 (partially)", OTHER),
+        ("## Status\n\nSuperseded by ADR-0003 (for new services only)\n", "Superseded by ADR-0003 (for new services only)", OTHER),
+        ("# X\n\n- Status: Superseded by ADR-0003 (auth section only)\n", "Superseded by ADR-0003 (auth section only)", OTHER),
+        ("# X\n\n- Status: Accepted (superseded by ADR-0003)\n", "Accepted (superseded by ADR-0003)", OTHER),
+        ("# X\n\n- Status: Accepted (deprecated)\n", "Accepted (deprecated)", OTHER),
+        ("# X\n\n- Status: Accepted (2024-01-01)\n", "Accepted (2024-01-01)", ACTIVE),
+        # The replacing ADR is named by the link's text, else by its file.
+        ("## Status\n\nSuperseded by [ADR-0003](https://github.com/o/r/pull/45)\n", "Superseded by [ADR-0003](https://github.com/o/r/pull/45)", RETIRED),
+        ("## Status\n\nSuperseded by [Use Y](../adr/ADR-003-y.md)\n", "Superseded by [Use Y](../adr/ADR-003-y.md)", RETIRED),
+        ("## Status\n\nSuperseded by [Use Y](2024-05-01-y.md)\n", "Superseded by [Use Y](2024-05-01-y.md)", OTHER),
+        ("## Status\n\nSuperseded by [Use Y](https://x.org/45)\n", "Superseded by [Use Y](https://x.org/45)", OTHER),
+        ("## Status\n\nSuperseded by [ADR-0004](0003-y.md)\n", "Superseded by [ADR-0004](0003-y.md)", OTHER),
+        ("# X\n\n**Status:** Accepted\n**Superseded by:** ADR-0003\n", "Accepted Superseded by: ADR-0003", RETIRED),
+        ("# X\n\n**Status:** Accepted\n**Superseded by:** [Use Y](use-y.md)\n", "Accepted Superseded by: [Use Y](use-y.md)", OTHER),
+        ("# X\n\n**Status:** Accepted\n**Superseded by:** Use Y\n", "Accepted Superseded by: Use Y", OTHER),
+        ("# X\n\nSuperseded-by: ADR-0003\nStatus: Accepted\n", "Accepted Superseded-by: ADR-0003", RETIRED),
+        ("# X\n\n* Status: Accepted\n", "Accepted", ACTIVE), ("# X\n\n* Status: Accepted\n* Replaced by: 0003\n", "Accepted Replaced by: 0003", OTHER),
+        ("# X\n\n| Status | Accepted |\n|---|---|\n| Superseded by | ADR-0003 |\n", "Accepted Superseded by: ADR-0003", RETIRED),
+        ("# X\n\n| Status | Accepted |\n|---|---|\n| **Superseded by** | |\n", "Accepted", ACTIVE),
+        ("# X\n\n| Status | Superseded by |\n|---|---|\n| Accepted | |\n", None, OTHER),
+        ("# X\n\n| Status | Approved by |\n|---|---|\n| Accepted | Me |\n", None, OTHER),
+        ("# X\n\n| Status | Accepted on |\n|---|---|\n| Accepted | 2024 |\n", None, OTHER),
+        ("# X\n\n| Superseded by | Date |\n|---|---|\n| | 2024 |\n", None, OTHER),
+        ("# X\n\n> **Superseded by [ADR-0003](0003-y.md)**\n\n* Status: Accepted\n", "Accepted Superseded by: [ADR-0003](0003-y.md)**", RETIRED),
+        ("# X\n\n**Superseded by** ADR-0003\n\n**Status:** Accepted\n", "Accepted Superseded by: ADR-0003", RETIRED),
+        ("## Status\n\nSuperseded by [12-factor config](https://x.org/a)\n", "Superseded by [12-factor config](https://x.org/a)", OTHER),
+        ("## Status\n\nSuperseded by [Use Y](3-use-y.md)\n", "Superseded by [Use Y](3-use-y.md)", RETIRED),
+        ("# X\n\n**Status:** Accepted\n\nThe rule in ADR-0001 was\nsuperseded by ADR-0002.\n", "Accepted", ACTIVE),
+        ("# X\n\n**Status:** Accepted\n\n> The old rule was\n> superseded by v2.\n", "Accepted", ACTIVE),
+        ("# X\n\n**Status:** Accepted\n\n- The old rule was\n  superseded by v2.\n", "Accepted", ACTIVE),
+        ("# X\n\n* Status: Accepted\n* Superseded by ADR-0003\n", "Accepted Superseded by: ADR-0003", RETIRED),
+        ("# X\n**Superseded by** ADR-0003\n**Status:** Accepted\n", "Accepted Superseded by: ADR-0003", RETIRED),
+        ("# X\n\n> \u26a0\ufe0f **Superseded by ADR-0003**\n\n**Status:** Accepted\n", "Accepted Superseded by: ADR-0003**", RETIRED),
+        ("# X\n\n| Status | Approvers |\n|---|---|\n| Accepted | Me |\n", None, OTHER),
+        ("# X\n\n| Status | Replacement |\n|---|---|\n| Accepted | |\n", None, OTHER),
+        ("# X\n\n| Superseded by | Status |\n|---|---|\n| ADR-0003 | Accepted |\n", None, OTHER),
+        ("# X\n\n**Status:** Accepted\n**Supersedes:** ADR-0003\n", "Accepted", ACTIVE),
+        ("## Status\n\nSuperseded by [2 phase commit](https://x.org/a)\n", "Superseded by [2 phase commit](https://x.org/a)", OTHER),
+        ("## Status\n\nSuperseded by [0003 Use Y](https://x.org/a)\n", "Superseded by [0003 Use Y](https://x.org/a)", RETIRED),
+        ("# X\n\n**Status:** Accepted\n**Superseded by:** none\n", "Accepted", ACTIVE),
+        ("# X\n\n**Status:** Accepted\n**Superseded by:** N/A\n", "Accepted", ACTIVE),
+        ("# X\n\n**Status:** Accepted\n**Superseded by:** -\n", "Accepted", ACTIVE),
+        ("# X\n\n**Status:** Accepted\n**Superseded by:** —\n", "Accepted", ACTIVE),
+        ("# X\n\n**Status:** Accepted\n**Superseded by:** _None yet_\n", "Accepted", ACTIVE),
+        ("# X\n\nStatus: Accepted\nStatus: Deprecated\n", "Accepted Deprecated", OTHER),
+        ("# X\n\n**Status:** **Accepted**\n", "**Accepted**", ACTIVE),
+        # Not the ADR's own status.
+        ("# X\n\n## Context\n\n### Status\n\nAccepted\n", None, OTHER), ("# X\n\n**Status:**\n\n## Context\n", None, OTHER),
+        ("# X\n\n## Context\n\nStatus: 404 is returned\n", None, OTHER), ("# X\n\n```\n## Status\nAccepted\n```\n", None, OTHER),
+        ("# X\n\n## Status codes\n\nAccepted\n", None, OTHER), ("# X\n\n| Status | Date |\n|---|---|\n| Accepted | 2024 |\n", None, OTHER),
+    ]
+
+    def test_every_template(self):
+        for text, status, (standing, by) in self.FORMS:
+            for eol in ("\n", "\r\n"):
+                with self.subTest(text=text, eol=eol):
+                    record = knowledge_plane.adr_record(Path("0001-x.md"), text.replace("\n", eol).splitlines())
+                    self.assertEqual((record["status"], record["standing"], record["superseded_by"]), (status, standing, by))
+                    self.assertEqual(knowledge_plane.standing(status), standing)
+                    if status:
+                        self.assertTrue(set(status.split()) & set(text.splitlines()[record["lineno"] - 1].replace("|", " ").split()))
+
+    def test_the_head_is_the_state_alone(self):
+        for text, head in (("Accepted on 2024-01-01", "accepted"), ("Superseded by [3. Y](0003-y.md)", "superseded by ADR-0003"),
+                           ("Rejected", None)):
+            with self.subTest(text=text):
+                self.assertEqual(knowledge_plane.status_head(text), head)
+
+    def test_a_status_line_and_frontmatter_come_first(self):
+        section = "\n## Status\n\nAccepted\n"
+        for start in ("# X\n\n- Status: superseded by ADR-0003\n", "---\nstatus: superseded by ADR-0003\n---\n# X\n"):
+            with self.subTest(start=start):
+                self.assertEqual(knowledge_plane._declared_status((start + section).splitlines())[1], "superseded by ADR-0003")
+
+
 class TestFencedStatusAndTitle(unittest.TestCase):
     """Fenced lines are quoted, not asserted (issue #1902)."""
 
