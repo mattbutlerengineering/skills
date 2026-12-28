@@ -379,6 +379,37 @@ if sys.argv[1] == "serve":
                 self.wait_for(lambda: not self.alive(server))
                 self.assertEqual(list(tree.iterdir()), [])
 
+    def test_a_signal_while_a_child_starts_does_not_leave_it_running(self):
+        """Popen may not have returned when the child already runs."""
+        sleeper = self.script("sleeper", "import time\ntime.sleep(60)\n")
+        env = {**os.environ, "HOME": str(self.dir)}
+        started = []
+
+        class Interrupted(subprocess.Popen):
+            def __init__(self, *args, **kwargs):
+                super().__init__(*args, **kwargs)
+                started.append(self)
+                os.kill(os.getpid(), signum)
+
+        def serve():
+            with pc._opencode_server(sleeper, self.dir, env):
+                self.fail("the server gave no address")
+
+        signals = (signal.SIGTERM, signal.SIGHUP, signal.SIGINT)
+        for signum in signals:
+            for start in (lambda: pc._run([sleeper], self.dir, env), serve):
+                with self.subTest(signal=signum.name, start=start):
+                    before = [signal.getsignal(s) for s in signals]
+                    with mock.patch.object(pc.subprocess, "Popen", Interrupted), \
+                            self.assertRaises((pc._Signalled, KeyboardInterrupt)) as raised, pc._signals_raise():
+                        start()
+                    child = started.pop()
+                    self.addCleanup(child.wait)
+                    self.addCleanup(child.kill)
+                    self.assertEqual(getattr(raised.exception, "signum", signal.SIGINT), signum)
+                    self.assertEqual(child.returncode, -signal.SIGKILL)
+                    self.assertEqual([signal.getsignal(s) for s in signals], before)
+
     def test_a_timeout_kills_the_whole_process_group(self):
         parent = self.script("slow", f"""import subprocess, sys, time
 child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
