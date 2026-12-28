@@ -1,7 +1,7 @@
 ---
-summary: Five factory repos read 2026-12-12 (ralph, spec-kit, OpenSpec, BMAD, agent-orchestrator): one seeded (BMAD verification-gap review lens), rest declined with reasons; read before re-surveying.
-sources: docs/research/spec-driven-sdlc.md, docs/research/autonomous-agent-harnesses.md, docs/backlog.md, tools/lint.py, tools/reviewer_verdict.py
-verified: 3690a837
+summary: ralph, spec-kit, OpenSpec, BMAD, agent-orchestrator read 2026-12-12: BMAD's verification-gap lens and an OpenSpec-style living spec since adopted, rest declined; read before re-surveying.
+sources: docs/research/spec-driven-sdlc.md, docs/research/autonomous-agent-harnesses.md, skills/review/references/verification-gaps.md, docs/adr/0145-retire-work-order-factory-subsystem.md, docs/adr/0146-living-product-spec-and-delta-merge.md
+verified: 909b2dae
 related: cross-pr-merge-hazards
 checked-against: shallow clones of each repo's default branch at the shas below, read not run; not later commits, not each repo's docs sites, issues or release notes
 checked: 2026-12-12
@@ -13,6 +13,20 @@ max-age: 60d
 Re-check by cloning a repo, `git rev-parse HEAD`, and opening the file
 named in each claim. Everything below was read in the file named; a
 sentence marked *suspicion* was not.
+
+## Since the survey (2026-12-28)
+
+The text below this section is the dated record of 2026-12-12. Since then:
+
+- The one seed shipped in #2500: the review skill's verification-gap
+  pass, and `lenses-ran` in its template.
+- ADR-0146 (2026-12-23) reversed the OpenSpec row: there is now an
+  opt-in living spec, `docs/spec/`, whose deltas are folded in by hand
+  at ship. A merge engine is still declined.
+- ADR-0145 (2026-12-19) deleted `gates.py` with its lettered detectors
+  (E, H and K are named below), `human_gates.py`, `work_queue.py` and
+  `gate_digest.py`. A reason that rests on one of them is why the item
+  was declined then, not a check that runs now.
 
 ## Selection
 

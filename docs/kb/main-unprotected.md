@@ -4,7 +4,7 @@ sources: docs/adr/0036-agent-merge-under-independent-review.md, docs/adr/0070-gi
 verified: 224cc296f772c4ad19166d84c3e7d5038ae099c5
 related: cross-pr-merge-hazards
 checked-against: the GitHub API (main's branch summary, its rules and the repo's rulesets); not GitHub's merge-queue docs, and nothing in this repo records the setting
-checked: 2026-12-10
+checked: 2026-12-28
 max-age: 30d
 ---
 
