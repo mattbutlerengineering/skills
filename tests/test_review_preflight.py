@@ -188,6 +188,198 @@ class TestReviewPreflight(cli_contract.ReportContract,
             )
             self.assertEqual(code, 0, out)
 
+    ADR = ("# A\n\n- Status: accepted\n\n## Context\n\nWhy.\n\n## Decision\n\nUse a queue for all jobs.\n\n"
+           "### Detail\n\nOne worker.\n\n## Consequences\n\nMore.\n")
+
+    def adr_problems(self, change, base_change=None, commit=False, flags=()):
+        """What the pre-pass says of CHANGE to a repo with one accepted ADR,
+        its base moved on by BASE_CHANGE."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            init_repo(root)
+            write(root / "docs/adr/0001-a.md", self.ADR)
+            git(root, "add", ".")
+            git(root, "commit", "-m", "base")
+            git(root, "checkout", "-qb", "feat")
+            change(root / "docs/adr")
+            git(root, "add", ".")
+            if commit or base_change:
+                git(root, "commit", "--allow-empty", "-m", "change")
+            if base_change:
+                git(root, "checkout", "-q", "main")
+                base_change(root / "docs/adr")
+                git(root, "commit", "-qam", "meanwhile")
+                git(root, "checkout", "-q", "feat")
+            return rp.run("main", root=root, committed_only=bool(flags))[1]
+
+    def edited(self, old, new, name="0001-a.md"):
+        def change(folder):
+            (folder / "0001-a.md").unlink()
+            write(folder / name, self.ADR.replace(old, new))
+        return change
+
+    def test_a_decision_is_compared_by_its_text(self):
+        rewrite = "review-preflight: docs/adr/{} modifies existing ## Decision section"
+        for why, old, new, bad in (
+                ("text", "a queue", "a cron", True), ("detail", "One worker", "Two workers", True),
+                ("added to", "One worker.\n", "One worker.\n\nAlso cron.\n", True), ("heading", "## Decision", "## Old", True),
+                ("status", "accepted", "superseded by ADR-0002", False), ("context", "Why.", "Why not?", False),
+                ("a section after it", "## Consequences", "## Notes\n\nx\n\n## Consequences", False),
+                ("line above it", "## Decision", "Amended.\n\n## Decision", False),
+                ("another decision section", "## Consequences", "## Decision log\n\nx\n\n## Consequences", False),
+                ("one before it", "## Decision", "## Decision drivers\n\nx\n\n## Decision", False),
+                ("trailing and blank space", "all jobs.\n", "all jobs.  \n\n\n", False)):
+            ways = [("0001-a.md", False)]
+            if why in ("text", "context"):
+                ways += [("0001-a.md", True), ("0001-new-name.md", False), ("0002-a.md", True)]
+            for name, commit in ways:
+                with self.subTest(why, name=name, commit=commit):
+                    said = self.adr_problems(self.edited(old, new, name), commit=commit)
+                    self.assertEqual([p.startswith(rewrite.format(name)) for p in said], [True] * bad, said)
+
+    def test_a_base_that_moved_on_is_not_the_text_compared(self):
+        def grew(folder):
+            write(folder / "0001-a.md", self.ADR.replace("accepted\n", "accepted\n- a\n- b\n- c\n- d\n- e\n- f\n- g\n"))
+
+        def redecided(folder):
+            write(folder / "0001-a.md", self.ADR.replace("a queue", "a cron"))
+        for flags in ((), ("--committed-only",)):
+            with self.subTest(flags):
+                self.assertEqual(len(self.adr_problems(self.edited("a queue", "a cron"), grew, flags=flags)), 1)
+                self.assertEqual(self.adr_problems(self.edited("More.", "Much more."), grew, flags=flags), [])
+                self.assertEqual(self.adr_problems(self.edited("More.", "Much more."), redecided, flags=flags), [])
+
+    def test_an_adr_that_had_decided_nothing_may_decide(self):
+        for stub in ("", "## Decision\n\n", "### Decision\n\nUse a queue.\n\n"):
+            root = self.verified()
+            text = f"# A\n\n## Context\n\nWhy.\n\n{stub}"
+            write(root / "docs/adr/0001-a.md", text)
+            git(root, "add", ".")
+            git(root, "commit", "-qm", "stub")
+            write(root / "docs/adr/0001-a.md", "# A\n\n## Context\n\nWhy.\n\n## Decision\n\nUse a queue.\n")
+            with self.subTest(stub):
+                self.assertEqual(rp.run("main", root=root)[1], [])
+                (root / "docs/adr/0001-a.md").write_text(text)
+                (root / "docs/adr/0001-a.md").rename(root / "docs/adr/0001-b.md")
+                self.assertEqual(rp.run("main", root=root)[1], [])
+                (root / "docs/adr/0001-b.md").unlink()
+                self.assertIn("0001-a.md is removed", str(rp.run("main", root=root)[1]))
+
+    def test_a_named_head_and_a_nested_root(self):
+        root = self.verified()
+        write(root / "app/docs/adr/0001-a.md", self.ADR)
+        git(root, "add", ".")
+        git(root, "commit", "-qm", "adr")
+        git(root, "checkout", "-qb", "feat")
+        write(root / "app/docs/adr/0001-a.md", self.ADR.replace("a queue", "a cron"))
+        git(root, "commit", "-qam", "rewrite")
+        want = ["review-preflight: docs/adr/0001-a.md modifies existing ## Decision section"
+                " (ADRs are never rewritten \u2014 supersede instead)"]
+        self.assertEqual(rp.run("main", root=root / "app")[1], want)
+        git(root, "checkout", "-q", "main")
+        self.assertEqual(rp.run("main", "feat", root=root / "app")[1], want)
+
+    def test_one_unreadable_adr_does_not_hide_the_others(self):
+        def change(folder):
+            self.edited("a queue", "a cron")(folder)
+            (folder / "0002-b.md").unlink()
+            (folder / "0002-b.md").symlink_to("nowhere.md")
+        root = self.verified()
+        for name in ("0001-a.md", "0002-b.md"):
+            write(root / "docs/adr" / name, self.ADR)
+        git(root, "add", ".")
+        git(root, "commit", "-qm", "adrs")
+        change(root / "docs/adr")
+        said = "\n".join(rp.run("main", root=root)[1])
+        self.assertIn("0001-a.md modifies existing", said)
+        self.assertIn("0002-b.md cannot be compared", said)
+
+    def test_a_removed_decision_is_a_problem(self):
+        for commit in (False, True):
+            said = self.adr_problems(lambda folder: (folder / "0001-a.md").unlink(), commit=commit)
+            self.assertEqual(said, ["review-preflight: docs/adr/0001-a.md is removed"
+                                    " (ADRs are never rewritten \u2014 supersede instead)"])
+
+        def replaced(folder):
+            (folder / "0001-a.md").unlink()
+            write(folder / "0002-b.md", "# B\n\n## Decision\n\nSomething else.\n")
+        self.assertIn("0001-a.md is removed", str(self.adr_problems(replaced)))
+
+    def base_adr(self, text):
+        root = self.verified()
+        write(root / "docs/adr/0001-a.md", text)
+        git(root, "add", ".")
+        git(root, "commit", "-qm", "adr")
+        return root, root / "docs/adr/0001-a.md"
+
+    def test_a_heading_can_be_the_decision(self):
+        text = "# A\n\n## Decision: use Postgres\n\n## Rationale\n\nFast.\n"
+        root, adr = self.base_adr(text)
+        for new in (text.replace("Postgres", "MySQL"), text.replace("## Decision: use Postgres\n\n", "")):
+            write(adr, new)
+            self.assertIn("0001-a.md modifies existing", str(rp.run("main", root=root)[1]))
+        write(adr, text.replace("Fast.", "Fast and known."))
+        self.assertEqual(rp.run("main", root=root)[1], [])
+
+    def test_each_of_two_decisions_must_stay(self):
+        root, adr = self.base_adr(self.ADR + "\n## Decision on naming\n\nShort names.\n")
+        write(adr, self.ADR)
+        self.assertIn("0001-a.md modifies existing", str(rp.run("main", root=root)[1]))
+
+    def test_an_unreadable_new_adr_does_not_hide_the_moved_one(self):
+        root, adr = self.base_adr(self.ADR)
+        adr.rename(root / "docs/adr/0003-moved.md")
+        (root / "docs/adr/0002-link.md").symlink_to("nowhere.md")
+        self.assertEqual(rp.run("main", root=root)[1], [])
+        (root / "docs/adr/0003-moved.md").unlink()
+        self.assertIn("0001-a.md cannot be compared", str(rp.run("main", root=root)[1]))
+
+    def test_what_does_not_save_or_break_a_decision(self):
+        def copied(folder):  # the old words live on, but not in the ADR that had them
+            write(folder / "0002-b.md", self.ADR)
+            write(folder / "0001-a.md", self.ADR.replace("a queue", "a cron"))
+        self.assertIn("0001-a.md modifies existing", str(self.adr_problems(copied)))
+        root = self.verified()
+        write(root / "docs/adr/0001-a.md", "# A\n\n## Context\n\nWhy.\n")
+        write(root / "docs/notes/0001-n.md", self.ADR)
+        git(root, "add", ".")
+        git(root, "commit", "-qm", "base")
+        write(root / "docs/notes/0001-n.md", self.ADR.replace("a queue", "a cron"))  # no ADR
+        self.assertEqual(rp.run("main", root=root)[1], [])
+        (root / "docs/adr/0001-a.md").unlink()  # had no decision that another could hold
+        write(root / "docs/adr/0002-b.md", "# B\n\n## Decision\n\nOther.\n")
+        self.assertIn("0001-a.md is removed", str(rp.run("main", root=root)[1]))
+
+    def test_a_rename_git_cannot_pair_is_not_a_removal(self):
+        def moved(folder):  # renumbered, and all but the Decision rewritten
+            text = (folder / "0001-a.md").read_text(encoding="utf-8")
+            (folder / "0001-a.md").unlink()
+            write(folder / "0002-b.md", text.replace("Why.", "x y z\n" * 80))
+        self.assertEqual(self.adr_problems(moved, commit=True), [])
+        root = self.verified()
+        write(root / "docs/adr/0001-a.md", self.ADR)
+        git(root, "add", ".")
+        git(root, "commit", "-qm", "adr")
+        git(root, "checkout", "-qb", "feat")
+        (root / "docs/adr/0001-a.md").rename(root / "docs/adr/0001-b.md")  # not staged
+        self.assertEqual(rp.run("main", root=root)[1], [])
+
+    def test_a_decision_that_cannot_be_compared_is_a_problem(self):
+        real = rp.cli.runner("git")
+        for verb, said in (("--name-status", "ADR check failed"), ("show", "docs/adr/0001-a.md cannot be compared")):
+            def failing(args):
+                if verb in args:
+                    raise subprocess.CalledProcessError(128, "git", stderr="fatal: bad object")
+                return real(args)
+            root = self.verified()
+            write(root / "docs/adr/0001-a.md", self.ADR)
+            git(root, "add", ".")
+            git(root, "commit", "-qm", "adr")
+            write(root / "docs/adr/0001-a.md", self.ADR.replace("a queue", "a cron"))
+            with self.subTest(verb):
+                self.assertIn(f"review-preflight: {said}: fatal: bad object",
+                              rp.run("main", root=root, git=failing)[1])
+
     def verified(self):
         """A repo whose run was verified, then its code changed."""
         tmp = tempfile.TemporaryDirectory()

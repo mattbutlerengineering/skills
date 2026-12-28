@@ -79,7 +79,6 @@ _MIGRATION_BAD = (
 )
 _ADD_NOT_NULL = re.compile(r"\bADD\s+COLUMN\b.*\bNOT\s+NULL\b(?!.*\bDEFAULT\b)", re.IGNORECASE)
 _DELETE_NO_WHERE = re.compile(r"\bDELETE\s+FROM\b(?!.*\bWHERE\b)", re.IGNORECASE)
-_HUNK_HEADER = re.compile(r"^@@\s+-(\d+)(?:,(\d+))?\s+\+(\d+)(?:,(\d+))?\s+@@")
 # The scans parse patch text, so pin its shape against user config
 # (diff.noprefix, diff.mnemonicPrefix, color.diff, diff.external, ...):
 # an unrecognized header would otherwise read as a clean diff.
@@ -154,44 +153,84 @@ def _collect_changes(root, base, head, include_worktree, git):
     return paths, untracked, merge_base, full_diff, None
 
 
-def _check_adr_rewrites(root, base, head, include_worktree, merge_base, git):
-    problems = []
-    diff_target = merge_base if include_worktree else f"{base}...{head}"
-    old_ref = merge_base if include_worktree else base
+# A heading that only names the section; `## Decision: use X` decides.
+_BARE_DECISION = re.compile(r"##\s+decisions?(?:\s+outcome)?\W*", re.IGNORECASE)
+
+
+def _decisions(text):
+    """The lines of each `## Decision…` section of an ADR that says
+    something, its heading first and blank lines left out."""
+    found, inside = [], False
+    for line in text.splitlines():
+        if line.startswith("## "):
+            inside = line[3:].strip().lower().startswith("decision")
+            if inside:
+                found.append([])
+        if inside and line.strip():
+            found[-1].append(line.rstrip())
+    return [section for section in found if len(section) > 1 or not _BARE_DECISION.fullmatch(section[0])]
+
+
+def _check_adr_rewrites(root, base, head, include_worktree, untracked, git):
+    """A problem for each ADR of the base that lost a Decision section, word
+    for word: edited, also under a new name, or gone. What is added beside
+    those sections rewrites nothing."""
+    def now(rel):
+        if include_worktree:
+            return (Path(root) / rel).read_text(encoding="utf-8")
+        return git(["-C", str(root), "show", f"{head}:./{rel}"]).stdout
+
+    def is_adr(rel):
+        return Path(rel).parts[:2] == ("docs", "adr") and kp.adr_file_number(Path(rel).name)
+
+    def held(text, places):
+        """True when an ADR in PLACES is TEXT, or has each of its decisions.
+        One that cannot be read counts only when no other does."""
+        wanted, unread = _decisions(text), None
+        for rel in places:
+            try:
+                new = now(rel)
+            except failures as err:
+                unread = unread or err
+                continue
+            there = _decisions(new)
+            if new == text or wanted and all(section in there for section in wanted):
+                return True
+        if unread:
+            raise unread
+        return False
+
+    never = "(ADRs are never rewritten — supersede instead)"
+    failures = (OSError, UnicodeDecodeError, *cli.CLI_FAILURES)
     try:
-        out = git(["-C", str(root), "diff", "--name-only", "-z", "--diff-filter=M",
-                   diff_target, "--", "docs/adr/"]).stdout
-        modified_adrs = [p for p in out.split("\0") if p and kp.adr_file_number(Path(p).name)]
-    except cli.CLI_FAILURES:
-        return problems
-    for rel in modified_adrs:
+        fork = git(["-C", str(root), "merge-base", base, head]).stdout.strip()
+        fields = iter(git(["-C", str(root), "diff", "--name-status", "-z", "-M", "--relative", fork,
+                           *([] if include_worktree else [head])]).stdout.split("\0"))
+    except failures as err:
+        return [f"{LABEL}: ADR check failed: {cli.detail(err)}"]
+    changed, added = [], [rel for rel in untracked if is_adr(rel)]
+    for status in fields:
+        if not status:
+            break
+        old = next(fields)
+        new = next(fields) if status[0] in "RC" else old
+        if new != old or status[0] == "A":
+            added += [new] if is_adr(new) else []
+        if status[0] not in "AC" and is_adr(old):
+            changed.append((old, None if status[0] == "D" else new))
+    problems = []
+    for old, new in changed:
         try:
-            old_text = git(["-C", str(root), "show", f"{old_ref}:{rel}"]).stdout
-            diff_text = git(["-C", str(root), *_PATCH_DIFF, diff_target, "--", rel]).stdout
-        except cli.CLI_FAILURES:
-            continue
-        lines = old_text.splitlines()
-        in_dec = False
-        dec_range = set()
-        for idx, line in enumerate(lines, 1):
-            if line.startswith("## "):
-                in_dec = line[3:].strip().lower().startswith("decision")
-                if in_dec:
-                    dec_range.add(idx)
+            text = git(["-C", str(root), "show", f"{fork}:./{old}"]).stdout
+            # An edited ADR answers for itself; one that left its name may
+            # stand in any new file, whichever git took for its copy.
+            places = [new] if new == old else [*([new] if new else []), *added]
+            if (new and not _decisions(text)) or held(text, places):
                 continue
-            if in_dec:
-                dec_range.add(idx)
-        for dline in diff_text.splitlines():
-            m = _HUNK_HEADER.match(dline)
-            if not m:
-                continue
-            start, count = int(m.group(1)), int(m.group(2) if m.group(2) is not None else 1)
-            touched = set(range(start, start + max(count, 1)))
-            if touched & dec_range:
-                problems.append(
-                    f"{LABEL}: {rel} modifies existing ## Decision section (ADRs are never rewritten — supersede instead)"
-                )
-                break
+            problems.append(f"{LABEL}: {new} modifies existing ## Decision section {never}" if new
+                            else f"{LABEL}: {old} is removed {never}")
+        except failures as err:
+            problems.append(f"{LABEL}: {old} cannot be compared: {cli.detail(err)}")
     return problems
 
 
@@ -377,7 +416,7 @@ def run(base, head="HEAD", root=".", run_dir=None, committed_only=False, git=Non
     domains = classify_domains(paths)
     standards = _load_standards(root, paths)
     problems = []
-    problems.extend(_check_adr_rewrites(root, base, head, include_worktree, merge_base, git))
+    problems.extend(_check_adr_rewrites(root, base, head, include_worktree, untracked, git))
     stale, not_checked = _check_stale_verification(root, run_dir, head, include_worktree, untracked, git)
     problems.extend(stale)
 
