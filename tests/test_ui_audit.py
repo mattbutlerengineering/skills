@@ -297,15 +297,18 @@ class TestUiAudit(unittest.TestCase):
         for name, text, line, shown, more in (
                 ("l/en.po", po + "<<<<<<< HEAD\n" + po + "=======\n>>>>>>> b\n", 3, "<<<<<<< HEAD", 2),
                 ("l/en.po", po + '\nmsgid "b\nmsgstr "Two"\n', 4, 'msgid "b', 0),
-                ("l/en.po", po + '\n"left over"\n', 4, '"left over"', 0),
+                ("l/en.po", po + '<<<<<<<\n"left over"\n', 3, "<<<<<<<", 1),
+                ("l/en.po", '"left over"\n' + po, 1, '"left over"', 0),
                 ("l/x.POT", "msgid 'b'\r\n" + po, 1, "msgid 'b'", 0),
                 ("l/en.po", po + "x" * 200 + "\n", 3, "x" * 60, 0),
                 ("l/en.po", po + "a\x1b[31m\n", 3, "a\\x1b[31m", 0),
-                ("en.ftl", "<<<<<<< HEAD\n" + ftl + "=======\n", 1, "<<<<<<< HEAD", 1),
-                ("en.ftl", ftl + "two words = Two\n", 2, "two words = Two", 0),
-                ("en.ftl", ftl + "// old comment\n", 2, "// old comment", 0),
+                ("locales/en.ftl", "<<<<<<< HEAD\n" + ftl + "=======\n", 1, "<<<<<<< HEAD", 1),
+                ("locales/en.ftl", ftl + "two words = Two\n", 2, "two words = Two", 0),
+                ("locales/en.ftl", ftl + "// old comment\n", 2, "// old comment", 0),
+                ("en-US/i18n/a.ftl", ftl + "[[ Section ]]\n#### x\n#x\n", 2, "[[ Section ]]", 2),
+                ("l10n/a.ftl", ftl + "c = ${ $n } [#1]\n* one\n", 3, "* one", 0),
                 ("en.strings", strings + '"b" = "Two"\n"c" = "Three";\n', 2, '"b" = "Two"', 0),
-                ("en.strings", strings + "\n\nb = Two;\n", 4, "b = Two;", 0),
+                ("en.strings", strings + "\n\nb = Two words;\n", 4, "b = Two words;", 0),
                 ("en.strings", strings + '"b" = "Say "two"";\n', 2, '"b" = "Say "two"";', 0),
                 ("en.strings", strings + '/* open\n"b" = "Two";\n', 2, "/* open", 0),
                 ("en.strings", '<?xml version="1.0"?>\n<plist><dict>\n</dict></plist>\n', 1, '<?xml version="1.0"?>', 2)):
@@ -320,8 +323,11 @@ class TestUiAudit(unittest.TestCase):
         for name, text, texts in (
                 ("l/en.po", 'domain "x"\n#, fuzzy\n#| msgid "o"\nmsgid"a"\nmsgstr"One"\n\n\t\n#~ msgid "b"\n#~ "c"\n#~| msgid "d"\n', ["One"]),
                 ("l/en.po", 'msgid "a"\r\nmsgstr "One "\r\n  "two"\r\n', ["One two"]),
-                ("l/en.po", "", []), ("en.ftl", "\n", []), ("en.strings", "\n \n", []),
-                ("en.ftl", "### Top\n## Group\n#\n# note\n-brand = One\na = { $n ->\n[one] Two\n*[other] Three\n}\n.title = Four\n", ["One", "Two", "Three", "Four"]),
+                ("l/en.po", 'msgid "a"\n\n# why\n"b"\nmsgstr [0] "One "\n\n  # why\n"two"\n', ["One two"]),
+                ("l/en.po", "", []), ("locales/en.ftl", "\n", []), ("src/.deps/a.Po", "a.o: a.c \\\n /usr/include/stdio.h\n", []),
+                ("locales/en.ftl", "a =\n{ $x } One\nb = { $n ->\n*[other] { F(\n$n\n) }\n}\n", ["{ $x } One", "{ F("]),
+                ("en.strings", "CFBundleName = App;\n", ["App"]), ("en.strings", "\n \n", []),
+                ("locales/en.ftl", "### Top\n## Group\n#\n# note\n-brand = One\na = { $n ->\n[one] Two\n*[other] Three\n}\n.title = Four\n", ["One", "Two", "Three", "Four"]),
                 ("en.strings", '/* one */ "a" = "One"; // "x" = "no";\n"b" = "Two"; /* t\n u */ "c"\n  = "http://x";\n// it\'s "odd\n;', ["One", "Two", "http://x"])):
             with self.subTest(name=name, text=text[:20]), tempfile.TemporaryDirectory() as tmp:
                 write(Path(tmp) / name, text)
@@ -331,15 +337,18 @@ class TestUiAudit(unittest.TestCase):
 
     def test_a_freemarker_template_is_no_catalogue(self):
         for text in ("<#if a>\nDear ${name},\n  x = y\n</#if>\n", "<html>\na = b\n<p>Hi there</p>\n", "Dear ${name},\nThanks!\n",
-                     "[#if a]\na = b\nHi there!\n[/#if]\n", "${a}\na = b\nHi there!\n", "<@page>\na = b\nHi there!\n"):
+                     "[#if a]\na = b\nHi there!\n[/#if]\n", "${a}\na = b\nHi there!\n", "a = b\nversion ${a}\n", "a = b\n  <#if a>\nHi there!\n", "a = b\nHi [@m/] there!\n", "a = b\nHi there <@m/>\n", "a = b\nHi there</#if>\n", "a = b\nHi there[/#if]\n", "<@page>\na = b\nHi there!\n"):
             with self.subTest(text), tempfile.TemporaryDirectory() as tmp:
-                write(Path(tmp) / "mail.ftl", text)
+                write(Path(tmp) / "locales/mail.ftl", text)
                 unread = []
                 ui_audit.scan_writing(tmp, [], unread=unread)
                 self.assertEqual(unread, [])
+        with tempfile.TemporaryDirectory() as tmp:
+            write(Path(tmp) / "templates/build.gradle.ftl", "plugins {\n    id 'java'\n}\nversion = '1'\n")
+            self.assertEqual(self.audit("writing", tmp)[:2], (0, []))
 
     def test_a_catalogue_with_many_odd_lines_is_read_quickly(self):
-        for name, text in (("en.po", "x\n" * 20_000), ("en.ftl", "a = b\n" + "x y\n" * 20_000), ("en.strings", "x\n" * 20_000),
+        for name, text in (("en.po", 'msgid "a"\n' + "x\n" * 20_000), ("l10n/en.ftl", "a = b\n" + "x y\n" * 20_000), ("en.strings", "x\n" * 20_000),
                            ("en.strings", "/*" * 20_000), ("en.strings", '";\n' * 5_000)):
             with self.subTest(name=name, text=text[:8]), tempfile.TemporaryDirectory() as tmp:
                 write(Path(tmp) / name, text)
