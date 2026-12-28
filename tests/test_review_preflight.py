@@ -380,6 +380,79 @@ class TestReviewPreflight(cli_contract.ReportContract,
                 self.assertIn(f"review-preflight: {said}: fatal: bad object",
                               rp.run("main", root=root, git=failing)[1])
 
+    KEY = "AKIA" + "ABCDEFGHIJKLMNOP"
+
+    def test_a_secret_is_found_in_any_text_file(self):
+        key = self.KEY.encode()
+        utf16 = f"caf\u00e9\r\n{self.KEY}\r\n"
+        for why, data, found in (
+                ("latin-1", b"# caf\xe9\n" + key + b"\n", True), ("utf-16 le", b"\xff\xfe" + utf16.encode("utf-16-le"), True),
+                ("utf-16 be", b"\xfe\xff" + utf16.encode("utf-16-be"), True), ("marked -diff", key + b"\n", True),
+                ("binary", b"\x89PNG\0\xff\xfe" + key + b"\n", False)):
+            root = self.verified()
+            git(root, "checkout", "-q", "--", ".")
+            write(root / ".gitattributes", "*.lock -diff\n")
+            git(root, "add", ".")
+            git(root, "commit", "-qm", "attributes")
+            git(root, "checkout", "-qb", "feat")
+            name = "a b\u00e9.lock" if why == "marked -diff" else "conf.env"
+            want = [f"review-preflight: potential secret added in {name}: AWS access key ID (remove and rotate)"] * found
+            (root / name).write_bytes(data)
+            with self.subTest(why, state="untracked"):
+                self.assertEqual(rp.run("main", root=root)[1], want)
+            git(root, "add", ".")
+            with self.subTest(why, state="staged"):
+                self.assertEqual(rp.run("main", root=root)[1], want)
+            git(root, "commit", "-qm", "it")
+            with self.subTest(why, state="committed"):
+                self.assertEqual(rp.run("main", root=root, committed_only=True)[1], want)
+            git(root, "checkout", "-q", "main")
+            with self.subTest(why, state="named head"):
+                self.assertEqual(rp.run("main", "feat", root=root)[1], want)
+
+    def test_a_generated_file_is_scanned_for_secrets_only(self):
+        root = self.verified()
+        git(root, "checkout", "-q", "--", ".")
+        write(root / ".gitattributes", "*.min.js -diff\n")
+        write(root / "tests/app.test.min.js", "it.skip('x'); eval(a); // lean: later\n")
+        git(root, "add", ".")
+        model, problems, _ = rp.run("main", root=root)
+        self.assertEqual((problems, model["security_hazards"], model["silent_failures"]), ([], [], []))
+
+    def test_a_secret_that_was_there_is_not_added(self):
+        root = self.verified()
+        (root / "a.env").write_bytes(f"{self.KEY}\n".encode("utf-16"))
+        git(root, "add", ".")
+        git(root, "commit", "-qm", "old")
+        git(root, "checkout", "-qb", "feat")
+        (root / "a.env").rename(root / "b.env")
+        (root / "b.env").write_bytes(f"{self.KEY}\nmore\n".encode("utf-16"))
+        git(root, "add", ".")
+        self.assertEqual(rp.run("main", root=root)[1], [])
+        (root / "b.env").unlink()
+        self.assertEqual(rp.run("main", root=root)[1], [])
+
+    def test_a_file_that_is_not_utf8_does_not_stop_the_check(self):
+        root = self.verified()
+        (root / "docs/adr").mkdir()
+        (root / "docs/adr/0001-a.md").write_bytes(self.ADR.replace("Why.", "caf\u00e9").encode("latin-1"))
+        git(root, "add", ".")
+        git(root, "commit", "-qm", "adr")
+        git(root, "checkout", "-qb", "feat")
+        (root / "docs/adr/0001-a.md").write_bytes(self.ADR.replace("Why.", "caf\u00e9!").encode("latin-1"))
+        model, problems, code = rp.run("main", root=root)
+        self.assertEqual((code, problems, model["changed_files"]), (0, [], 1))
+
+    def test_a_hidden_file_that_cannot_be_read_is_a_problem(self):
+        root = self.verified()
+        real = rp.cli.runner("git")
+
+        def failing(args):
+            if "--numstat" in args:
+                raise subprocess.CalledProcessError(128, "git", stderr="fatal: bad object")
+            return real(args)
+        self.assertEqual(rp.run("main", root=root, git=failing), (None, ["review-preflight: git diff failed: fatal: bad object"], 2))
+
     def verified(self):
         """A repo whose run was verified, then its code changed."""
         tmp = tempfile.TemporaryDirectory()

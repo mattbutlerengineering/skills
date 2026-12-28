@@ -177,7 +177,7 @@ def _check_adr_rewrites(root, base, head, include_worktree, untracked, git):
     those sections rewrites nothing."""
     def now(rel):
         if include_worktree:
-            return (Path(root) / rel).read_text(encoding="utf-8")
+            return (Path(root) / rel).read_text(encoding="utf-8", errors="replace")
         return git(["-C", str(root), "show", f"{head}:./{rel}"]).stdout
 
     def is_adr(rel):
@@ -304,6 +304,46 @@ def _scan_diff(diff_text, sign):
             cur = _header_path(line[4:])
 
 
+def _plain(text):
+    """TEXT, decoded as UTF-8 with replacements, as its lines read: UTF-16
+    without the bytes between its characters, a binary file as nothing."""
+    if text[:2] == "\ufffd\ufffd" and "\0" in text[2:4]:
+        return text.replace("\0", "").replace("\ufffd", "")
+    return "" if "\0" in text and "\ufffd" in text else text
+
+
+def _hidden_lines(root, base, head, include_worktree, git):
+    """[(file path, added line)] of the text files a diff says nothing of:
+    UTF-16, which git takes for binary, and files marked `-diff`."""
+    fork = git(["-C", str(root), "merge-base", base, head]).stdout.strip()
+    fields = iter(git(["-C", str(root), "diff", "--numstat", "-z", "-M", "--diff-filter=d", "--no-ext-diff",
+                       fork, *([] if include_worktree else [head])]).stdout.split("\0"))
+    top, found = None, []
+    for field in fields:
+        added, _, name = field.partition("\t-\t")
+        old = new = name
+        if field.endswith("\t"):  # a rename: its two names follow
+            old, new = next(fields), next(fields)
+        if added != "-":
+            continue
+        if include_worktree:
+            top = top or Path(git(["-C", str(root), "rev-parse", "--show-toplevel"]).stdout.rstrip("\n"))
+            if not (top / new).is_file():
+                continue
+            text = (top / new).read_text(encoding="utf-8", errors="replace")
+        else:
+            text = git(["-C", str(root), "show", f"{head}:{new}"]).stdout
+        text = _plain(text)
+        if not text:
+            continue
+        try:
+            before = set(_plain(git(["-C", str(root), "show", f"{fork}:{old}"]).stdout).split("\n"))
+        except cli.CLI_FAILURES:  # a new file
+            before = set()
+        found += [(new, line) for line in text.split("\n") if line not in before]
+    return found
+
+
 def _iter_added_lines(root, diff_text, untracked):
     """Yield (file_path, line_text) across tracked diff additions and untracked text files."""
     yield from _scan_diff(diff_text, "+")
@@ -312,8 +352,8 @@ def _iter_added_lines(root, diff_text, untracked):
         if not p.is_file():
             continue
         try:
-            text = p.read_text(encoding="utf-8")
-        except (OSError, UnicodeDecodeError):
+            text = _plain(p.read_text(encoding="utf-8", errors="replace"))
+        except OSError:
             continue
         for line in text.split("\n"):  # as _scan_diff splits a diff
             yield rel, line
@@ -405,13 +445,18 @@ def _check_stale_verification(root, run_dir, head, include_worktree, untracked, 
 def run(base, head="HEAD", root=".", run_dir=None, committed_only=False, git=None):
     """(model, problems, exit_code)."""
     root = Path(root).resolve()
-    git = git or cli.runner("git")
+    git = git or cli.runner("git", errors="replace")
     include_worktree = (head == "HEAD" and not committed_only)
     paths, untracked, merge_base, full_diff, err_prob = _collect_changes(
         root, base, head, include_worktree, git
     )
     if err_prob:
         return None, [err_prob], 2
+
+    try:
+        hidden = _hidden_lines(root, base, head, include_worktree, git)
+    except (OSError, *cli.CLI_FAILURES) as err:
+        return None, [f"{LABEL}: git diff failed: {cli.detail(err)}"], 2
 
     domains = classify_domains(paths)
     standards = _load_standards(root, paths)
@@ -440,16 +485,23 @@ def run(base, head="HEAD", root=".", run_dir=None, committed_only=False, git=Non
             seen.add(key)
             target.append({"file": fpath, "kind": kind, "snippet": snippet[:80]})
 
+    def _scan_secrets(fpath, text):
+        for pat, kind in _SECRET_PATTERNS:
+            if pat.search(text) and (fpath, kind) not in seen_secrets:
+                seen_secrets.add((fpath, kind))
+                problems.append(f"{LABEL}: potential secret added in {fpath}: {kind} (remove and rotate)")
+
+    # Often generated, so only a secret is worth reporting there.
+    for fpath, text in hidden:
+        _scan_secrets(fpath, text)
+
     for fpath, text in _iter_added_lines(root, full_diff, untracked):
         if fpath and _TEST_FILE.search(fpath) and _SKIP_TEST.search(text):
             problems.append(f"{LABEL}: broken-verification gap in {fpath}: {text.strip()[:80]}")
         if fpath and not fpath.endswith(".md") and "lean:" in text.lower():
             lean_lines.setdefault(fpath, []).append(text)
         if fpath:
-            for pat, kind in _SECRET_PATTERNS:
-                if pat.search(text) and (fpath, kind) not in seen_secrets:
-                    seen_secrets.add((fpath, kind))
-                    problems.append(f"{LABEL}: potential secret added in {fpath}: {kind} (remove and rotate)")
+            _scan_secrets(fpath, text)
             low_path = fpath.lower()
             is_lead_source = (
                 not _TEST_FILE.search(fpath)
