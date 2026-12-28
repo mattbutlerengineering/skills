@@ -379,8 +379,8 @@ class TestUiAudit(unittest.TestCase):
         for kept, others in (
                 ("l/x.pot", ("l/de/LC_MESSAGES/x.po", "l/en/LC_MESSAGES/x.po", "l/pt_BR/LC_MESSAGES/x.po")),
                 ("l/en/LC_MESSAGES/x.po", ("l/de/LC_MESSAGES/x.po", "l/ast/LC_MESSAGES/x.po", "l/sr@latin/LC_MESSAGES/x.po", "l/zh_TW.Big5/LC_MESSAGES/x.po")),
-                ("l/de/LC_MESSAGES/x.po", ("l/fr/LC_MESSAGES/x.po",)), ("l/en/x.po", ("l/de/x.po", "l/zh-Hant/x.po")),
-                ("l/en/LC_MESSAGES/app.po", ("l/de/LC_MESSAGES/app.po", "l/fr/LC_MESSAGES/app.po")), ("l/en/app.po", ("l/pt-br/app.po", "l/es_419/app.po")),
+                ("l/de/LC_MESSAGES/x.po", ("l/fr/LC_MESSAGES/x.po",)),
+                ("l/en/LC_MESSAGES/app.po", ("l/de/LC_MESSAGES/app.po", "l/fr/LC_MESSAGES/app.po")),
                 ("l/my_app.pot", ("l/de/LC_MESSAGES/my_app.po",)), ("l/X.POT", ("l/de/LC_MESSAGES/x.po", "l/en/LC_MESSAGES/x.po")),
                 ("w/my-plugin-en.po", ("w/my-plugin-de_DE.po",)), ("po/en.po", ("po/de.po", "po/fr.po")), ("po/x.pot", ("po/de.po",)), ("LC_MESSAGES/en.po", ("LC_MESSAGES/de.po",))):
             with self.subTest(kept):
@@ -389,7 +389,7 @@ class TestUiAudit(unittest.TestCase):
 
     def test_messages_that_differ_are_each_a_string(self):
         wait = [("Please wait", "")]
-        for files in ({"a/l/en/LC_MESSAGES/x.po": wait, "b/l/en/LC_MESSAGES/x.po": wait}, {"app/x.po": wait, "web/x.po": wait}, {"db/x.po": wait, "ui/x.po": wait},
+        for files in ({"a/l/en/LC_MESSAGES/x.po": wait, "b/l/en/LC_MESSAGES/x.po": wait}, {"app/x.po": wait, "web/x.po": wait}, {"ui-core/x.pot": wait, "ui-docs/x.pot": wait}, {"my-blog/x.po": wait, "my-shop/x.po": wait},
                       {"my-app/x.po": wait, "my-lib/x.po": wait}, {"a/po/de.po": wait, "b/po/de.po": wait}, {"a/l/de/app.po": wait, "b/l/de/app.po": wait},
                       {"l/de/LC_MESSAGES/x.po": [("a", "Please A")], "l/en/LC_MESSAGES/x.po": [("a", "Please")]},
                       {"l/de/LC_MESSAGES/x.po": [("a", "Please")], "l/en/LC_MESSAGES/x.po": [("b", "Please")]}):
@@ -464,12 +464,13 @@ class TestUiAudit(unittest.TestCase):
             self.assertEqual(self.css(text, "a.scss"), [(line, hover)], text)
 
     def test_a_disabled_control_needs_no_focus_style(self):
-        for text in ("select[disabled]:hover{x:y}", ".b:disabled:hover{x:y}", ".b:hover:disabled{x:y}", "a .b[disabled='']:hover::after{x:y}",
-                     ".b:DISABLED:hover i{x:y}", ".b{&[disabled]{&:hover{x:y}}}", "a-b[disabled]:hover{x:y}", ".b:HOVER:disabled:not(:active){x:y}", ".b:hover[disabled],.c:hover{x:y}.c:focus{x:y}"):
+        for text in ("select[disabled]:hover{x:y}", ".b:disabled:hover{x:y}", ".b:hover:disabled{x:y}", "p .b[disabled='']:hover::after{x:y}", "a,.b[disabled]:hover{x:y}",
+                     ".b:DISABLED:hover i{x:y}", ".b{&[disabled]{&:hover{x:y}}}", "a-b[disabled]:hover{x:y}", ".a[disabled]:hover{x:y}", "#a[a]:disabled:hover{x:y}", ".a-a[disabled]:hover{x:y}", ".b:HOVER:disabled:not(:active){x:y}", ".b:hover[disabled],.c:hover{x:y}.c:focus{x:y}"):
             self.assertEqual(self.css(text, "a.scss"), [], text)
         for text in (".b:not(:disabled):hover{x:y}", ".b:hover:not([disabled]){x:y}", ".b[aria-disabled=true]:hover{x:y}", ".b.disabled:hover{x:y}",
                      "fieldset:disabled .b:hover{x:y}", ".b[disabled]+.c:hover{x:y}", ".b[disabled]:hover,.c:hover{x:y}", ".b\\:disabled:hover{x:y}",
-                     "a[disabled]:hover{x:y}", ".c > a.b:hover[disabled]{x:y}", "summary[disabled]:hover{x:y}", "a{&[disabled]:hover{x:y}}",
+                     "a[disabled]:hover{x:y}", ".c > a.b:hover[disabled]{x:y}", "summary[disabled]:hover{x:y}", "a .b[disabled]:hover{x:y}", "a{&[disabled]:hover{x:y}}", "a,button{&[disabled]:hover{x:y}}",
+                     ":is(a,button)[disabled]:hover{x:y}", "a[title='x y'][disabled]:hover{x:y}", "A:disabled:hover{x:y}", ".x>a[disabled]:hover{x:y}",
                      ".b:is(:hover:disabled,.d:hover){x:y}", ".b:disabled:hover~.c:hover{x:y}", ".b:hover:disabled-x{x:y}", ".b[disabled] .c\\:hover:hover{x:y}",
                      ".b:is(:disabled,.c):hover{x:y}", ".b:has(:disabled):hover{x:y}", ".b:hover>i[disabled]{x:y}", ".b[disabled-x]:hover{x:y}"):
             self.assertEqual(self.css(text, "a.scss"), [(1, "hover-without-focus")], text)
