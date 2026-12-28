@@ -112,9 +112,11 @@ SUBSTITUTION = r"\$\((?:[^()]|\([^()]*\))*\)|\$(?!\()"
 LEAD = re.compile(rf"""[\s;&|]+|\#[^\n]*|[A-Za-z_]\w*=
     (?:"(?:{SUBSTITUTION}|[^"$])*"|'[^']*'|{SUBSTITUTION}|[^\s;&|"'$])*
     (?=[\s;&|]|\Z)""", re.VERBOSE)
-# A command that carries its own code, which its first words do not show.
+# A command that carries its own code, which its first words do not show. A
+# text argument (`-m "$(cat <<E`) is not code.
 CARRIES_CODE = re.compile(
-    r"(?:for|while|until|if|case)\b|[^\n]*?(?:<<|\s-[ce]\s+['\"])")
+    r"(?:for|while|until|if|case)\b|[^\n]*?(?:(?<!\$\(cat )<<|\b(?:python[\d.]*|node|perl"
+    r"|ruby|(?:ba|z)?sh)(?:\s+-[^\s'\"]+){0,8}?\s+-[a-z]*[ce]\s+['\"])")
 ENV_ASSIGN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=\S*$")
 SHA = re.compile(r"\b[0-9a-f]{7,40}\b")
 DIGITS = re.compile(r"\d+")
@@ -197,8 +199,8 @@ def select(dirs, days, session, now):
 
 def _command_words(command):
     """(words, code) of command's first segment that is not a `cd`: its
-    words without env assignments, and whether it carries its own code,
-    whose first lines the words then hold; (None, False) when every
+    words without env assignments, and, when the segment opens code of
+    its own, all of command from there on, else ""; (None, "") when every
     segment is one."""
     command = command.replace("\\\n", " ")
     at = 0
@@ -207,17 +209,18 @@ def _command_words(command):
         if lead:
             at = lead.end()
             continue
-        code = bool(CARRIES_CODE.match(command, at))
-        end = SEGMENT.search(command, at)
-        end = end.start() if end else len(command)
-        line = command.find("\n", at, end)
-        if line >= 0 and not code:
-            end = line
+        line = command.find("\n", at)
+        line = line if line >= 0 else len(command)
+        cut = SEGMENT.search(command, at, line)
+        code = CARRIES_CODE.match(command, at, cut.start() if cut else line)
+        if code and not cut:
+            line, cut = len(command), SEGMENT.search(command, at)
+        end = cut.start() if cut else line
         words = [w for w in command[at:end].split() if not ENV_ASSIGN.match(w)]
-        if words and words[0] not in ("cd", "export", "set", "source"):
-            return words, code
+        if words and words[0] not in ("cd", "export", "set", "source", "pwd"):
+            return words, command[at:] if code else ""
         at = end
-    return None, False
+    return None, ""
 
 
 def unworktree(text):
@@ -237,10 +240,10 @@ def check_key(command):
 
 def same_check(command):
     """What two runs of one check share: check_key, or the whole command
-    when it carries its own code (`python3 - <<'E'`, `node -e`, a loop),
-    since any other script would open with the same words."""
+    past its set-up when it carries its own code (`python3 - <<'E'`,
+    `node -e`, a loop), since any other script would open alike."""
     _, code = _command_words(command)
-    return unworktree(command) if code else check_key(command)
+    return unworktree(code) if code else check_key(command)
 
 
 def example(command):
