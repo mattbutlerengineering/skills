@@ -4,6 +4,7 @@ not that folder: an empty answer there read as "nothing is wrong", and
 import contextlib
 import io
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -27,6 +28,10 @@ import pipeline  # noqa: E402
 import queue_helper  # noqa: E402
 import review_preflight  # noqa: E402
 import spec_lint  # noqa: E402
+
+
+# board and assembly_line stamp the second they ran.
+CLOCK = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}\+00:00")
 
 
 def write(path, text):
@@ -67,9 +72,8 @@ class TestTools(Repo):
             with self.subTest(tool=main.__module__, argv=argv):
                 code, out = self.run_in(".", main, *argv)
                 there, said = self.run_in("src/deep", main, *argv)
-                strip = [line.replace(f"{self.root}/", "").replace(str(self.root), ".") for line in said.splitlines()]
-                now = [line for line in out.splitlines() if "as_of" not in line]
-                self.assertEqual((there, [line for line in strip if "as_of" not in line]), (code, now))
+                said = said.replace(f"{self.root}/", "").replace(str(self.root), ".")
+                self.assertEqual((there, CLOCK.sub("", said)), (code, CLOCK.sub("", out)))
 
     def test_the_next_number_and_the_real_problems_are_seen(self):
         self.assertEqual(self.run_in("src/deep", adr_status.main, "--next-number"), (0, "0008\n"))
