@@ -549,6 +549,35 @@ It took from 2019 to
         self.assertEqual(launch_demo.check_storyboard(
             storyboard(intro=line, outro=line, steps=[{"say": line}]), f"## What it does\n\n{line}\n", "terminal"), [])
 
+    def accepts(self, line, copy):
+        return not launch_demo.check_storyboard(
+            storyboard(intro=line, outro=line, steps=[{"say": line}]), copy, "terminal")
+
+    def test_a_quote_or_bracket_inside_a_sentence_does_not_end_it(self):
+        for whole, piece in (('She said "It works!" and left.', "and left."),
+                             ('It answers "is it broken?" for every page.', 'It answers "is it broken?"'),
+                             ("It reads files (docs, notes, etc.) and lists links.", "and lists links."),
+                             ("It answers *why?* before you ask.", "before you ask.")):
+            with self.subTest(whole):
+                self.assertTrue(self.accepts(whole, f"## What it is\n{whole} Try it.\n"))
+                self.assertFalse(self.accepts(piece, f"## What it is\n{whole} Try it.\n"))
+
+    def test_each_marker_opens_a_block_and_each_closer_ends_a_sentence(self):
+        for opener in ("- ", "+ ", "* ", "  - ", "12. ", "3) ", "- [ ] ", "- [x] ", "> ", ">", "> > ", "   > "):
+            with self.subTest(opener):
+                copy = f"People tell us:\n{opener}It just works.\n"
+                self.assertTrue(self.accepts("It just works.", copy))
+                self.assertFalse(self.accepts("People tell us: It just works.", copy))
+        for heading in ("# A", "### A", "  ###### A"):
+            self.assertTrue(self.accepts("It works.", f"{heading}\nIt works.\n"), heading)
+        self.assertFalse(self.accepts("It works.", "#A\nIt works.\n"))
+        for closer in ("\"", "'", "”", "’", ")", "*", "_", "**"):
+            self.assertTrue(self.accepts("Try it.", f"It works.{closer} Try it.\n"), closer)
+        for short in ("e.g.", "i.e.", "vs."):
+            self.assertTrue(self.accepts(f"One {short} Two.", f"# A\nOne {short} Two.\n"), short)
+        self.assertTrue(self.accepts("Now.", "It has the revs. Now.\n"))
+        self.assertTrue(self.accepts("A 3.5 b.", "# A\nA\n3.5 b.\n"))
+
     def test_a_piece_or_a_join_is_still_no_sentence(self):
         for line in ("X finds broken", "links.", "is broken.", "It reads every page. It lists what is broken.",
                      "What it is X finds broken links.", "X finds broken links. It is fast.", "French. It is free.",

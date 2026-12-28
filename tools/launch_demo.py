@@ -185,13 +185,14 @@ def _normalised(text):
 # which is a whole block, and a list item or a quote, whose marker nobody
 # says aloud.
 _HEADING_RE = re.compile(r"^ {0,3}#{1,6}\s.*$", re.M)
-_ITEM_RE = re.compile(r"^[ \t]*(?:[-*+]|\d+[.)])[ \t]+", re.M)
-_QUOTE_RE = re.compile(r"^ {0,3}> ?", re.M)
+_ITEM_RE = re.compile(r"^[ \t]*(?:[-*+]|\d+[.)])[ \t]+(?:\[[ xX]\][ \t]+)?", re.M)
+_QUOTE_RE = re.compile(r"(?:^ {0,3}>.*(?:\n|\Z))+", re.M)
+_QUOTE_MARK_RE = re.compile(r"^ {0,3}(?:> ?)+", re.M)
 _SENTENCE_END = r"(?<=[.!?])\s+"
-# The same end inside a closing quote, bracket or emphasis, and not after an
-# abbreviation the sentence goes on from.
+# The same end, also inside a closing quote, bracket or emphasis, but not
+# after an abbreviation or before a small letter: there the sentence goes on.
 _WIDER_END = (r"(?<!\be\.g\.)(?<!\bi\.e\.)(?<!\bvs\.)"
-              r"(?:(?<=[.!?])|(?<=[.!?][\"'”’)*_])|(?<=[.!?]\*\*))\s+")
+              r"(?:(?<=[.!?])|(?<=[.!?][\"'”’)*_])|(?<=[.!?]\*\*))\s+(?![a-z])")
 
 
 def _sentences(copy_text):
@@ -199,7 +200,8 @@ def _sentences(copy_text):
     `!` or `?` followed by whitespace, so a heading is its own sentence.
     The copy is read twice, as plain blocks between blank lines and as the
     Markdown it is, and a sentence of either reading counts."""
-    markdown = _HEADING_RE.sub(lambda m: f"\n{m[0]}\n", _QUOTE_RE.sub("", copy_text))
+    markdown = _QUOTE_RE.sub(lambda m: "\n" + _QUOTE_MARK_RE.sub("", m[0]), copy_text)
+    markdown = _HEADING_RE.sub(lambda m: f"\n{m[0]}\n", markdown)
     markdown = _ITEM_RE.sub("\n", markdown)
     return {sentence
             for text, end in ((copy_text, _SENTENCE_END), (markdown, _WIDER_END))
