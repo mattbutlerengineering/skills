@@ -10,6 +10,7 @@ Antigravity hooks.json/plugin.json traps, missing pi.skills paths, and
 Makefile/README target drift. Stdlib only, portable.
 """
 import errno
+import fnmatch
 import json
 import os
 import re
@@ -248,20 +249,24 @@ def _entries(folder):
 
 
 def _closed(root, patterns):
-    """The problem of each folder that a look for PATTERNS under ROOT cannot
-    open: what it holds is missing from the scan. A folder is listed only
-    where a pattern has a wildcard; a name is looked up without that."""
+    """The problem of each folder, and each file that is a link, that a look
+    for PATTERNS under ROOT cannot open: it is missing from the scan. A folder is listed only where a
+    pattern has a wildcard; a name is looked up without that."""
     found, looks = {}, [(root, pattern.split("/")) for pattern in patterns]
     while looks:
-        folder, (part, *rest) = looks.pop()
-        err = found.get(folder) or refused(folder, listing="*" in part)
+        path, parts = looks.pop()
+        part, rest = (parts[0], parts[1:]) if parts else ("", [])
+        err = found.get(path) or refused(path, listing="*" in part)
         if err:
-            found[folder] = err
+            found[path] = err
         elif part == "**":  # goes through no link, as glob() does
-            looks += [(path, [part, *rest]) for path in _entries(folder) if not path.is_symlink()]
-        elif rest:
-            looks += [(path, rest) for path in (_entries(folder) if "*" in part else [folder / part])]
-    return [f"{LABEL}: cannot open {folder.relative_to(root).as_posix()}: {err}" for folder, err in sorted(found.items())]
+            looks += [(path, rest), *((below, parts) for below in _entries(path) if not below.is_symlink())]
+        elif "*" in part:  # a file that is no link opens as its folder does
+            looks += [(below, rest) for below in _entries(path)
+                      if fnmatch.fnmatchcase(below.name, part) and (rest or below.is_symlink())]
+        elif part:
+            looks.append((path / part, rest))
+    return [f"{LABEL}: cannot open {path.relative_to(root).as_posix()}: {err}" for path, err in sorted(found.items())]
 
 
 def _surfaces(root):
@@ -961,7 +966,8 @@ def scan(root, git=None, which=shutil.which, target_cli="all"):
             seen.add(msg)
             problems.append(msg)
 
-    for problem in _closed(root, (*_FILES, *(p for _, patterns in _GLOBS for p in patterns), _TEAM_FILES)):
+    for problem in _closed(root, (*_FILES, *(p for _, patterns in _GLOBS for p in patterns), _TEAM_FILES,
+                                  "docs/backlog.md", "package.json", "README.md")):
         add_problem(problem)
     active = SUPPORTED_CLIS if target_cli == "all" else (target_cli,)
     if "claude" in active:

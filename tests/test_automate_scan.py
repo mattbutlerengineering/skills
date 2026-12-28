@@ -777,6 +777,32 @@ class TestALockedFolder(unittest.TestCase):
                     with self.subTest(rel, silent=silent), lock:
                         self.assertEqual(self.scan(root), [self.denied(root, rel)])
 
+    def test_a_file_that_links_into_a_locked_folder(self):
+        for rel in (*automate_scan._FILES, "package.json", "README.md", "docs/backlog.md", "docs/a/retro.md", ".claude/settings.json",
+                    ".claude/rules/r.md", ".claude/agents/one.md", ".codex/agents/one.toml", ".pi/one.ts", "skills/a/SKILL.md"):
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp).resolve() / "repo"
+                private = root.parent / "private/x"
+                write(private, "")
+                (root / rel).parent.mkdir(parents=True)
+                (root / rel).symlink_to(private)
+                write((root / rel).parent / "other.txt", "x")
+                (root / rel).with_name("other").symlink_to(root / "gone")
+                for silent, lock in locked.both(private.parent):
+                    with self.subTest(rel, silent=silent), lock:
+                        self.assertEqual(self.scan(root), [self.denied(root, rel)])
+
+    def test_a_linked_file_it_does_not_read_is_not_its_business(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve() / "repo"
+            write(root.parent / "private/x", "")
+            for rel in ("notes.md", "docs/a.md", ".claude/notes.json", ".claude/rules/r.txt", ".codex/other", ".github/workflows/x.md"):
+                (root / rel).parent.mkdir(parents=True, exist_ok=True)
+                (root / rel).symlink_to(root.parent / "private/x")
+            for _, lock in locked.both(root.parent / "private"):
+                with lock:
+                    self.assertEqual(self.scan(root), [])
+
     def test_a_linked_team_of_agents_is_read_and_a_link_in_docs_is_not(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp).resolve() / "repo"

@@ -28,7 +28,11 @@ def folder(locked, silent=False):
         real = getattr(owner, name)
 
         def call(path, *args, **kwargs):
-            if inside(path) or (itself and os.path.realpath(text(path)) == locked):
+            if kwargs.get("follow_symlinks") is False and os.path.islink(text(path)):
+                shut = inside(os.path.join(os.path.dirname(os.path.abspath(text(path))), "link"))
+            else:
+                shut = inside(path)
+            if shut or (itself and os.path.realpath(text(path)) == locked):
                 if says_no:
                     return False
                 raise PermissionError(13, "Permission denied", str(path))
