@@ -90,11 +90,13 @@ _PATCH_PATTERNS = re.compile(
     r"waiting for expect|error\[E\d+|(?<!\d:)(?<!\d)\d+:\d+:? +error|"
     r"compile error|compilation error|type error|error (?:TS|CS)\d+|expected .{1,200} got|"
     r"[1-9]\d* files? would be reformatted|code style issues|module not found|coverage threshold|merge conflict in|cannot find module|Cannot install with|lockfile (?:needs to be updated|had changes|is not up to date))\b"
-    r"|\b[1-9]\d* problem\(s\)|\w:\d+: error:|\.\w{1,5}:\d+:\d+: \S|\bFailed: +[1-9]|^[ \t]{0,20}not ok \d|^Failures:[ \t\r]{0,9}\n\s{0,20}1\)",
+    r"|\b[1-9]\d* problem\(s\)|\w:\d+: error:|\.\w{1,5}:\d+:\d+: (?!warning|note|info|hint|help|remark)\S|\bFailed: +[1-9]|^[ \t]{0,20}not ok \d|^Failures:[ \t\r]{0,9}\n\s{0,20}1\)",
     re.IGNORECASE | re.MULTILINE)
 # What says that the outage on this line, or one of the two above, was tried again.
 _RETRIED = re.compile(
-    r"\b(?:will retry|retrying|retries left|before retry|attempt \d+ failed)\b", re.IGNORECASE)
+    r"\b(?:will retry|retrying|retries left|before retry|trying again|tries remaining|attempt \d+ failed)\b", re.IGNORECASE)
+_STEP_END = re.compile(r"Process completed with exit code \d")
+_NEAR_END = 20  # lines; an outage that ends a step is among its last
 _FAILED = re.compile(r"\bFAILED\b")
 # How a failed step ends whatever the cause, so weaker than a named outage.
 _ENDED = re.compile(r"\b(?<!\b0 )(?:failed|exit code 1)\b", re.IGNORECASE)
@@ -250,7 +252,10 @@ def check_update_branch(old_head, new_head, origin_main, root=".", git=None):
 
 def classify_ci(text):
     text = re.sub(r"\x1b\[[0-9;]*m", "", text)  # colours hide word boundaries
-    lines = text.splitlines()
+    lines = [line for line in text.splitlines() if line.strip()]
+    ends = [at for at, line in enumerate(lines) if _STEP_END.search(line)]
+    if ends:
+        lines = lines[max(ends[-1] - _NEAR_END, 0):ends[-1] + 1]
     outage = any(_OUTAGE.search(line) and not _RETRIED.search("\n".join(lines[at:at + 3]))
                  for at, line in enumerate(lines))
     env_hit = outage or bool(_ENV_PATTERNS.search(text))

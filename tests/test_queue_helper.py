@@ -256,7 +256,19 @@ class TestQueueHelper(unittest.TestCase):
         "WARNING: Retrying (Retry(total=4, connect=None)) after connection broken by 'Connection reset by peer'",
         "npm http fetch GET https://registry.npmjs.org/x attempt 1 failed with ECONNRESET",
         "##[warning]Failed to download action 'x'. Error: returned error: 503\n##[warning]Back off 12.4 seconds before retry.",
-        "toomanyrequests: Rate exceeded\nRetrying in 5 seconds")
+        "toomanyrequests: Rate exceeded\nRetrying in 5 seconds",
+        "fatal: unable to access 'https://github.com/x/y/': Recv failure: Connection reset by peer\n"
+        "The process '/usr/bin/git' failed with exit code 128\nWaiting 17 seconds before trying again",
+        "warning: spurious network error (3 tries remaining): [56] Recv failure: Connection reset by peer")
+
+    def test_classify_ci_blames_only_an_outage_near_the_end_of_the_step(self):
+        for outage in self.OUTAGES:
+            with self.subTest(outage=outage):
+                far = f"{outage}\n" + "installing\n" * 25 + f"some tool: bad input{self.END}"
+                self.assertNotEqual(qh.classify_ci(far)["classification"], "environment")
+                # GitHub's own clean-up follows the end of the step.
+                near = "installing\n" * 25 + f"{outage}\n" + "hint\n\n" * 9 + self.END + "Cleaning up\n" * 40
+                self.assertEqual(qh.classify_ci(near)["classification"], "environment")
 
     def test_classify_ci_does_not_blame_an_outage_that_was_retried(self):
         for retried in self.RETRIED:
@@ -270,7 +282,8 @@ class TestQueueHelper(unittest.TestCase):
                     self.assertEqual(qh.classify_ci(f"{retried}\n{outage}{self.END}")["classification"], "environment")
 
     def test_classify_ci_reads_an_outage_beside_an_ordinary_line(self):
-        for line in ("bun install --frozen-lockfile", "Checking for merge conflict markers... ok", "Found 3 errors (3 fixed, 0 remaining)."):
+        for line in ("bun install --frozen-lockfile", "Checking for merge conflict markers... ok", "Found 3 errors (3 fixed, 0 remaining).",
+                     "src/a.c:4:3: warning: unused variable 'x'", "src/a.c:4:3: note: declared here"):
             with self.subTest(line=line):
                 self.assertEqual(qh.classify_ci(f"{line}\nread ECONNRESET{self.END}")["classification"], "environment")
 
