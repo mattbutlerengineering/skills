@@ -52,24 +52,33 @@ _UI_EXTS = (
 _TEST_FILE = re.compile(r"(?:^|/)(?:test_[^/]+|[^/]+_test\.[^/]+|[^/]+\.(?:test|spec)\.[^/]+)$")
 # What turns a test off, by language: `it.skip(4)` is a skipped test in
 # JavaScript and a stream moved on in Kotlin.
-_SKIP_TEST = tuple((re.compile(rf"\.(?:{ext})$"), re.compile(line)) for ext, line in (
-    ("pyi?|ipynb", r"@unittest\.skip\b|@unittest\.expectedFailure\b|\.skipTest\(|\bSkipTest\("
-     r"|@pytest\.mark\.(?:skip|xfail)\b|\bpytest\.(?:skip|xfail)\(|except\s+AssertionError\b"),
+_BDD_SKIP = r"\bx(?:it|describe|test|context|specify)\(|(?<![.\w])f(?:it|describe|context)\(\s*@?\""
+_SKIP_LINES = {
+    "pyi?|pyx|ipynb": r"@unittest\.skip\b|@unittest\.expectedFailure\b|\.skipTest\(|\bSkipTest\("
+    r"|@pytest\.mark\.(?:skip|xfail)\b|\bpytest\.(?:skip|xfail)\(|except\s+AssertionError\b",
     # Jest, Vitest, Mocha, Playwright: `only` skips every other test.
-    ("[cm]?[jt]sx?|vue|svelte|coffee",
-     r"\b(?:it|test|describe|suite|specify)(?:\.\w{1,20}){0,2}\.(?:skip|fixme|only)(?:\.\w{1,20}){0,2}[(<`]"
-     r"|\bcontext\.only\(|\b(?:this|t)\.skip\(|\bx(?:it|describe|test|context|specify)(?:\.each)?[(<`]"
-     r"|(?<![.\w])f(?:it|describe|context)(?:\(\s*['\"`]|\.each[(<`])"),
-    ("java|kts?|groovy|scala", r"^\s*@(?:Disabled|Ignore)\b|^\s*@Test\(.{0,300}?\benabled\s*=\s*false\b"),
-    ("cs|fs|vb", r"^\s*\[<?\w{1,40}\(.{0,300}?\bSkip\s*=\s*[^\s\d=]|^\s*\[(?:\w{1,40},\s?){0,3}Ignore[(\]]"),
-    ("rb", r"^\s*(?:[xf](?:it|describe|context|specify|feature|scenario)[ (]+['\"A-Z:]|skip\s*$|(?:skip|pending)[ (]+['\"])"),
-    ("php", r"\bmarkTest(?:Skipped|Incomplete)\(|^\s*\}\)->(?:skip|only)\("),
-    ("swift", r"\bXCTSkip\(|^\s*@Test\(.{0,300}?\.disabled\("),
-    ("exs?", r"^\s*@(?:module|describe)?tag\s+(?::skip\b|skip:(?!\s*false))"),
-    ("go", r"\bt\.Skip(?:f|Now)?\("),
-    ("rs", r"#\[ignore\b"),
-    ("bats", r"^\s*skip(?:\s|$)"),
-))
+    "[cm]?[jt]sx?|vue|svelte|coffee":
+    r"\b(?:it|test|describe|suite|specify)(?:\.\w{1,20}){0,2}\.(?:skip|fixme|only)(?:\.\w{1,20}){0,2}[(<`]"
+    r"|\bcontext\.only\(|\b(?:this|t)\.skip\((?!\s*\d)|\bx(?:it|describe|test|context|specify)(?:\.each)?[(<`]"
+    r"|(?<![.\w])f(?:it|describe|context)(?:\(\s*['\"`]|\.each[(<`])",
+    "java|kts?|groovy|scala": rf"^\s*@(?:Disabled|Ignore)\b|^\s*@Test\([^)]{{0,300}}\benabled\s*=\s*false\b|{_BDD_SKIP}",
+    "cs|fs|vb": r"^\s*\[<?\w{1,40}\(.{0,300}?\bSkip\s*=\s*(?:$|(?!\d|false\b|null\b)[^\s=])|^\s*\[(?:\w{1,40},\s?){0,3}Ignore[(\]]",
+    "php": r"\bmarkTest(?:Skipped|Incomplete)\(|^\s*\}\)->(?:skip\((?!\s*\d)|only\(\))|\bx(?:it|describe|context)\(",
+    "swift|mm?": rf"\bXCTSkip\(|^\s*@Test\([^)]{{0,300}}\.disabled\(|{_BDD_SKIP}",
+    "exs?": r"^\s*@(?:module|describe)?tag\s+(?::skip\b|skip:(?!\s*false))",
+    "go": r"\bt\.Skip(?:f|Now)?\(",
+    "rs": r"#\[ignore\b",
+}
+# A file of no language here is searched for every marker above.
+_ANY_SKIP = re.compile("|".join(_SKIP_LINES.values()))
+# These are too short to look for elsewhere.
+_SKIP_LINES |= {
+    "rb": r"^\s*(?:[xf](?:it|describe|context|specify|feature|scenario)[ (]+['\"A-Z:]|skip\s*$|(?:skip|pending)[ (]+['\"])"
+    r"|\bx(?:it|describe)\(",
+    "bats": r"^\s*skip(?:\s*$|\s+[^\s(])",
+    "feature": r"(?:^|\s)@(?i:ignore|disabled|skip)(?:\s|$)",
+}
+_SKIP_TEST = tuple((re.compile(rf"\.(?:{ext})$", re.I), re.compile(line)) for ext, line in _SKIP_LINES.items())
 _SECRET_PATTERNS = (
     (re.compile(r"\bA[KS]IA[0-9A-Z]{16}\b"), "AWS access key ID"),
     # An app's ghs_ token may be `ghs_<app id>_<JWT>` since April 2026.
@@ -470,8 +479,11 @@ def _is_utf16(path):
 
 def _skips_a_test(path, line):
     """True when LINE of a test file at PATH turns a test off."""
-    return bool((_TEST_FILE.search(path) or spec_lint.CODE_TEST_PATH.search(path)) and any(
-        name.search(path) and skip.search(line) for name, skip in _SKIP_TEST))
+    if path.lower().endswith(_SOURCE_SKIP_EXTS) or not (
+            _TEST_FILE.search(path) or spec_lint.CODE_TEST_PATH.search(path)):
+        return False
+    skip = next((skip for name, skip in _SKIP_TEST if name.search(path)), _ANY_SKIP)
+    return bool(skip.search(line))
 
 
 def _iter_added_lines(root, diff_text, untracked):
