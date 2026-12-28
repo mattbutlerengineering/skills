@@ -210,6 +210,80 @@ class TestPrismaInspect(unittest.TestCase):
             " migration.sql (Prisma stops with P3015; restore the file or"
             " remove the directory)"])
 
+    def prisma(self, *files, at="."):
+        return prisma_inspect.inspect(self._plain(*files) / at)[0]["prisma"]
+
+    def test_the_version_is_the_one_the_project_uses(self):
+        def package(spec, name="prisma", section="devDependencies"):
+            return "package.json", json.dumps({section: {name: spec}})
+
+        installed = "node_modules/prisma/package.json", '{"version": "7.2.0"}'
+        for expected, files in (
+                (6, (package("^6.1.0"),)), (7, (package("7"),)), (6, (package("~v6.2"),)), (6, (package("npm:prisma@6.1.0"),)),
+                (6, (package(">=6.0.0 <7.0.0"),)), (6, (package("6.x"),)), (6, (package("6.1.0 - 6.9.0"),)), (6, (package(" ^6.1 || ^6.4 "),)),
+                (6, (package("<7"),)), (None, (package("^6.0.0 || ^7.0.0"),)), (None, (package(">=6"),)), (None, (package("latest"),)),
+                (None, (package("*"),)), (None, (package("workspace:*"),)), (None, (package("github:x/prisma-2"),)), (None, ()),
+                (7, (package("latest"), installed)), (7, (package("^6.0.0 || ^7.0.0"), installed)), (6, (package("^6.0.0"), installed)),
+                (7, (installed,)),
+                (6, (package("catalog:"), ("pnpm-workspace.yaml", "packages:\n  - a\ncatalog:\n  # note\n  react: ^19.0.0\n  'prisma': \"^6.3.0\" # x\n"))),
+                (7, (package("catalog:new"), ("pnpm-workspace.yaml", "catalog:\n  prisma: ^6.0.0\ncatalogs:\n  old:\n    prisma: ^5.0.0\n  new:\n    prisma: ^7.0.0\n"))),
+                (6, (package("catalog:default"), ("pnpm-workspace.yaml", "catalog:\n  prisma: ^6.0.0\n"))),
+                (None, (package("catalog:gone"), ("pnpm-workspace.yaml", "catalog:\n  prisma: ^6.0.0\n"))),
+                (None, (package("catalog:"),)),
+                # The CLI runs the commands, wherever its version stands.
+                (7, (("package.json", '{"devDependencies": {"@prisma/client": "^6.0.0"}, "dependencies": {"prisma": "^7.0.0"}}'),))):
+            with self.subTest(files=files):
+                found = self.prisma(*files)
+                self.assertEqual(found["major"], expected)
+                self.assertEqual(found["dialect"], {None: "unknown", 6: "prisma-5-6", 7: "prisma-7"}[expected])
+                self.assertEqual(found["diff_flags"], {
+                    None: None, 6: {"from_schema": "--from-schema-datamodel", "from_db": "--from-url"},
+                    7: {"from_schema": "--from-schema", "from_db": "--from-config-datasource"}}[expected])
+
+    def test_an_unknown_version_gets_no_flags_as_if_known(self):
+        _, out = cli_contract.capture(prisma_inspect.main, [str(self._plain(("package.json", '{"dependencies": {"prisma": "latest"}}')))])
+        self.assertIn("prisma-inspect: diff flags: Prisma version unknown (latest); 5-6: --from-schema-datamodel / --from-url;"
+                      " 7: --from-schema / --from-config-datasource\n", out)
+
+    def test_a_workspace_package_takes_after_its_repository(self):
+        package = "packages/db/package.json", '{"devDependencies": {"prisma": "catalog:"}}'
+        workspace = "pnpm-workspace.yaml", "catalog:\n  prisma: ^7.0.0\n"
+        for manager, major, files in (
+                ("pnpm", 7, (package, workspace, ("pnpm-lock.yaml", ""), (".git/HEAD", ""))),
+                ("npm", None, (package, workspace, ("pnpm-lock.yaml", ""))),  # no repository: what stands above is not its own
+                ("yarn", None, (package, ("yarn.lock", ""), (".git", "gitdir: x"))),
+                ("bun", None, (package, ("packages/db/bun.lock", ""), ("yarn.lock", ""), (".git/HEAD", ""))),
+                ("pnpm", None, (package, ("package.json", '{"packageManager": "pnpm@9.1.0"}'), ("package-lock.json", ""), (".git/HEAD", "")))):
+            with self.subTest(files=files):
+                found = self.prisma(*files, at="packages/db")
+                self.assertEqual((found["package_manager"], found["major"]), (manager, major))
+
+    def test_a_config_file_under_any_of_its_names_is_read(self):
+        text = "export default defineConfig({ schema: '%sdb/a.prisma', migrations: { path: '%sdb/m' } })"
+        for name, up in (("prisma.config.ts", ""), ("prisma.config.js", "./"), ("prisma.config.mts", ""), ("prisma.config.cjs", ""),
+                         ("prisma7.config.ts", ""), (".config/prisma.ts", "../"), (".config/prisma.mjs", "../")):
+            with self.subTest(name):
+                root = self._plain((name, text % (up, up)), ("db/a.prisma", f'url = "{self.LEAKS[0]}"'), ("db/m/x/migration.sql", ""))
+                model, problems = prisma_inspect.inspect(root)
+                self.assertEqual((model["prisma"]["schema_path"], model["prisma"]["migrations_dir"]), (name, "db/m"))
+                self.assertEqual(problems, ["prisma-inspect: db/m/x: directory name must match YYYYMMDDHHMMSS_snake_case",
+                                            "prisma-inspect: db/a.prisma:1: possible hardcoded database URL with credentials"])
+
+    def test_a_path_joined_from_its_parts_is_read(self):
+        for path in ('path.join("db", "schema")', "join('db/', 'schema',)", 'path.resolve(__dirname, "db", "schema")',
+                     'path.join(import.meta.dirname, "db/schema")'):
+            with self.subTest(path):
+                root = self._plain(("prisma.config.ts", f'x({{ schema: {path}, migrations: {{ path: {path.replace("schema", "moves")} }} }})'),
+                                   ("db/schema/a.prisma", f'url = "{self.LEAKS[0]}"'), ("db/moves/a.txt", ""))
+                model, problems = prisma_inspect.inspect(root)
+                self.assertEqual(model["prisma"]["migrations_dir"], "db/moves")
+                self.assertEqual(problems, ["prisma-inspect: db/schema/a.prisma:1: possible hardcoded database URL with credentials"])
+
+    def test_a_package_json_that_cannot_be_read_is_a_problem(self):
+        problems = prisma_inspect.inspect(self._plain(("package.json", "{")))[1]
+        self.assertEqual(len(problems), 1)
+        self.assertIn("prisma-inspect: package.json is not valid JSON", problems[0])
+
     def leaks(self, name, *lines):
         """The line numbers of the hardcoded URLs found in a file."""
         found = []

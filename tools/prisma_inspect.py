@@ -6,6 +6,7 @@ modified committed migrations, naming drift, unsafe CI commands, and hardcoded
 database URLs. Zero database connection required. Stdlib only, portable.
 """
 import json
+import os
 import re
 import sys
 from pathlib import Path
@@ -15,11 +16,20 @@ import cli
 LABEL = "prisma-inspect"
 USAGE = f"{LABEL}: usage: python3 tools/prisma_inspect.py [root] [--diff-base <ref>] [--json]"
 
-_MAJOR_RE = re.compile(r"(\d+)")
+# One bound of an npm version range: (operator, major version).
+_BOUND_RE = re.compile(r"(<=?|>=?|)[\s~^=v]*(\d+)(?:\.[\dx*]+)*(?:[-+][\w.+-]*)?")
+_FLAGS = {
+    "prisma-5-6": {"from_schema": "--from-schema-datamodel", "from_db": "--from-url"},
+    "prisma-7": {"from_schema": "--from-schema", "from_db": "--from-config-datasource"},
+}
 # Prisma's guides start a baseline with `0_`, a squash with twelve zeros.
 _MIG_DIR_RE = re.compile(r"(?:\d{14}|0+)_[a-z0-9_]+")
-_CONFIG_SCHEMA_RE = re.compile(r"""\bschema\s*:\s*["']([^"']{1,200})["']""")
-_CONFIG_MIGRATIONS_RE = re.compile(r"""\bmigrations\s*:\s*\{[^{}]*?\bpath\s*:\s*["']([^"']{1,200})["']""")
+_EXTENSIONS = ("ts", "js", "mjs", "cjs", "mts", "cts")
+_CONFIGS = [f"{name}.{ext}" for name in ("prisma7.config", "prisma.config", ".config/prisma") for ext in _EXTENSIONS]
+# A path in the config: a string, or strings put together by path.join.
+_PATH = r"""\s*:\s*(["'][^"']{1,200}["']|(?:path\.)?(?:join|resolve)\([^()]{1,200}\))"""
+_CONFIG_SCHEMA_RE = re.compile(r"\bschema" + _PATH)
+_CONFIG_MIGRATIONS_RE = re.compile(r"\bmigrations\s*:\s*\{[^{}]*?\bpath" + _PATH)
 _UNSAFE_CI_RE = re.compile(
     r"""(?<![\w-])prisma(?:@[^\s"']+["']?)?\s+(?:migrate\s+(?:dev|reset)|db\s+push)\b""")
 # The three ways a Prisma connection URL carries a secret: (host, secret).
@@ -42,17 +52,24 @@ _LOCK_MANAGERS = (
 
 
 def _config(root):
-    """(schema, migrations path) as prisma.config.ts names them, else None."""
-    text, _problem = cli.read_file(root / "prisma.config.ts", "prisma.config.ts", str)
+    """(file, schema, migrations path) of the project's Prisma config, None for
+    what it does not say. A path in it starts from the folder it is in."""
+    name = next((name for name in _CONFIGS if (root / name).is_file()), None)
+    if not name:
+        return None, None, None
+    text, _problem = cli.read_file(root / name, name, str)
     text = re.sub(r"/\*.*?\*/|(?:^|(?<=\s))//[^\n]*", "", text or "", flags=re.S | re.M)
-    named, placed = _CONFIG_SCHEMA_RE.search(text), _CONFIG_MIGRATIONS_RE.search(text)
-    return named and named[1], placed and placed[1]
+
+    def path(found):
+        parts = re.findall(r"""["']([^"']+)["']""", found[1]) if found else []
+        return Path(os.path.normpath(Path(name).parent.joinpath(*parts))).as_posix() if parts else None
+    return name, path(_CONFIG_SCHEMA_RE.search(text)), path(_CONFIG_MIGRATIONS_RE.search(text))
 
 
 def _migrations_dir(root, schema):
-    """The migrations directory: where prisma.config.ts puts it, else beside
+    """The migrations directory: where the config puts it, else beside
     the schema (a file, or the directory a split schema is in)."""
-    named, placed = _config(root)
+    _file, named, placed = _config(root)
     schema = named or schema
     candidates = [placed or "prisma/migrations"]
     if schema and not placed:
@@ -62,11 +79,11 @@ def _migrations_dir(root, schema):
 
 
 def _schema_files(root, schema):
-    """What says which database to use: prisma.config.ts, and the schema it
+    """What says which database to use: the config, and the schema it
     or package.json names (a file, or the directory a split schema is in)."""
-    config = "prisma.config.ts"
-    named = _config(root)[0] or (schema if schema != config else None)
-    found = [config] if schema == config else []
+    config, named, _placed = _config(root)
+    named = named or (schema if schema != config else None)
+    found = [config] if config else []
     for place in [named] if named else ["prisma/schema.prisma", "schema.prisma"]:
         if (root / place).is_dir():
             return found + sorted((Path(place) / p.relative_to(root / place)).as_posix() for p in (root / place).rglob("*.prisma")
@@ -76,39 +93,89 @@ def _schema_files(root, schema):
     return found
 
 
-def _detect_prisma(root):
-    pkg = root / "package.json"
-    version_raw = None
-    major = None
-    pkg_data = None
-    if pkg.is_file():
-        pkg_data, prob = cli.read_file(pkg, "package.json", dict)
-        if not prob and isinstance(pkg_data, dict):
-            for section in ("devDependencies", "dependencies"):
-                deps = pkg_data.get(section)
-                if isinstance(deps, dict):
-                    for name in ("prisma", "@prisma/client"):
-                        if isinstance(deps.get(name), str):
-                            version_raw = deps[name]
-                            m = _MAJOR_RE.search(version_raw)
-                            if m:
-                                major = int(m.group(1))
-                            break
-                if version_raw:
-                    break
-    dialect = "prisma-7" if (major is not None and major >= 7) else (
-        "prisma-5-6" if major is not None else "unknown")
-    diff_flags = (
-        {"from_schema": "--from-schema", "from_db": "--from-config-datasource"}
-        if dialect == "prisma-7"
-        else {"from_schema": "--from-schema-datamodel", "from_db": "--from-url"}
-    )
-    pm = next((name for lock, name in _LOCK_MANAGERS if (root / lock).is_file()), "npm")
+def _above(root):
+    """ROOT and the folders above it, up to the top of its repository."""
+    for at, folder in enumerate([root, *root.parents]):
+        if (folder / ".git").exists():
+            return [root, *root.parents][:at + 1]
+    return [root]
+
+
+def _major(spec):
+    """The major version an npm version range allows, None when it is no
+    range or allows both the commands of Prisma 5-6 and those of 7."""
+    spec = re.sub(r"^npm:.*@", "", spec.strip())
+    bounds = _BOUND_RE.findall(spec)
+    if not bounds or _BOUND_RE.sub("", spec).strip(" |-"):
+        return None
+    if not any(op.startswith("<") for op, _ in bounds) and any(op.startswith(">") for op, _ in bounds):
+        return None  # no upper bound
+    majors = {int(major) - (op == "<" and not re.search(rf"<\s*v?{major}\.(?!0\b)", spec)) for op, major in bounds}
+    return max(majors) if len({major >= 7 for major in majors}) == 1 else None
+
+
+def _catalog(folders, spec, name):
+    """What pnpm-workspace.yaml puts for NAME in the catalog SPEC names."""
+    wanted = spec.removeprefix("catalog:").strip() or "default"
+    text = next(filter(None, (cli.read_file(f / "pnpm-workspace.yaml", "", str)[0] for f in folders)), "")
+    top = block = None
+    for line in text.splitlines():
+        m = re.match(r"""(\s*)["']?([^\s"'#:]+)["']?\s*:\s*["']?([^"'#]*)""", line)
+        if not m:
+            continue
+        indent, key, value = len(m[1]), m[2], m[3].strip()
+        if not indent:
+            top, block = key, "default" if key == "catalog" else None
+        elif top == "catalogs" and not value:
+            block = key
+        elif top in ("catalog", "catalogs") and block == wanted and key == name:
+            return value
+    return ""
+
+
+def _version(root, package):
+    """(what package.json asks for, the major version that is)."""
+    folders = _above(root)
+    spec = major = None
+    for name in ("prisma", "@prisma/client"):
+        asked = [package[section][name] for section in ("devDependencies", "dependencies")
+                 if isinstance(package.get(section), dict) and isinstance(package[section].get(name), str)]
+        if asked:
+            spec = asked[0]
+            major = _major(_catalog(folders, spec, name) if spec.startswith("catalog:") else spec)
+            break
+    for folder in folders if major is None else ():
+        for name in ("prisma", "@prisma/client"):
+            installed, _problem = cli.read_file(folder / "node_modules" / name / "package.json", "", dict)
+            if installed and _major(str(installed.get("version"))) is not None:
+                return spec, _major(installed["version"])
+    return spec, major
+
+
+def _package_manager(root):
+    """The one the nearest folder names, in package.json or by its lock file."""
+    for folder in _above(root):
+        package, _problem = cli.read_file(folder / "package.json", "", dict)
+        named = re.match(r"(npm|pnpm|yarn|bun)@", str((package or {}).get("packageManager")))
+        locked = next((name for lock, name in _LOCK_MANAGERS if (folder / lock).is_file()), None)
+        if named or locked:
+            return named[1] if named else locked
+    return "npm"
+
+
+def _detect_prisma(root, problems):
+    package, problem = cli.read_file(root / "package.json", "package.json", dict)
+    if problem:
+        problems.append(f"{LABEL}: {problem}")
+    package = package or {}
+    version_raw, major = _version(root, package)
+    dialect = "unknown" if major is None else "prisma-7" if major >= 7 else "prisma-5-6"
     schema_path = None
-    if (root / "prisma.config.ts").is_file():
-        schema_path = "prisma.config.ts"
-    elif isinstance(pkg_data, dict) and isinstance(pkg_data.get("prisma"), dict) and pkg_data["prisma"].get("schema"):
-        schema_path = str(pkg_data["prisma"]["schema"])
+    config = _config(root)[0]
+    if config:
+        schema_path = config
+    elif isinstance(package.get("prisma"), dict) and package["prisma"].get("schema"):
+        schema_path = str(package["prisma"]["schema"])
     elif (root / "prisma" / "schema.prisma").is_file():
         schema_path = "prisma/schema.prisma"
     elif (root / "schema.prisma").is_file():
@@ -117,8 +184,8 @@ def _detect_prisma(root):
         "version_spec": version_raw,
         "major": major,
         "dialect": dialect,
-        "diff_flags": diff_flags,
-        "package_manager": pm,
+        "diff_flags": _FLAGS.get(dialect),
+        "package_manager": _package_manager(root),
         "schema_path": schema_path,
         "migrations_dir": _migrations_dir(root, schema_path),
     }
@@ -178,8 +245,8 @@ def _scope(git, root, migrations_dir):
 def inspect(root, diff_base=None, git=None):
     root = Path(root).resolve()
     git = git or cli.runner("git")
-    info = _detect_prisma(root)
     problems = []
+    info = _detect_prisma(root, problems)
     scope = _scope(git, root, info["migrations_dir"])
     try:
         # -uall: a new migration is a new directory, which git otherwise
@@ -272,7 +339,10 @@ def main(argv):
     p = model["prisma"]
     print(f"{LABEL}: dialect={p['dialect']} pm={p['package_manager']} "
           f"schema={p['schema_path'] or 'none'} migrations={p['migrations_dir'] or 'none'}")
-    print(f"{LABEL}: diff flags: {p['diff_flags']['from_schema']} / {p['diff_flags']['from_db']}")
+    shown = {dialect: " / ".join(flags.values()) for dialect, flags in _FLAGS.items()}
+    print(f"{LABEL}: diff flags: " + (shown.get(p["dialect"]) or (
+        f"Prisma version unknown ({p['version_spec'] or 'not in package.json'}); "
+        + "; ".join(f"{dialect.removeprefix('prisma-')}: {flags}" for dialect, flags in shown.items()))))
     return cli.report(LABEL, problems)
 
 
