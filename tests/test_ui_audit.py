@@ -292,6 +292,62 @@ class TestUiAudit(unittest.TestCase):
                     self.assertIn("1 string(s), 1 problem(s)", out)
                     self.assertRegex(out, r"cannot be parsed as JSON: \w[^\n]{9,}\n")
 
+    def test_a_catalogue_line_that_cannot_be_read_is_a_problem(self):
+        po, ftl, strings = 'msgid "a"\nmsgstr "One"\n', "a = One\n", '"a" = "One";\n'
+        for name, text, line, shown, more in (
+                ("l/en.po", po + "<<<<<<< HEAD\n" + po + "=======\n>>>>>>> b\n", 3, "<<<<<<< HEAD", 2),
+                ("l/en.po", po + '\nmsgid "b\nmsgstr "Two"\n', 4, 'msgid "b', 0),
+                ("l/en.po", po + '\n"left over"\n', 4, '"left over"', 0),
+                ("l/x.POT", "msgid 'b'\r\n" + po, 1, "msgid 'b'", 0),
+                ("l/en.po", po + "x" * 200 + "\n", 3, "x" * 60, 0),
+                ("l/en.po", po + "a\x1b[31m\n", 3, "a\\x1b[31m", 0),
+                ("en.ftl", "<<<<<<< HEAD\n" + ftl + "=======\n", 1, "<<<<<<< HEAD", 1),
+                ("en.ftl", ftl + "two words = Two\n", 2, "two words = Two", 0),
+                ("en.ftl", ftl + "// old comment\n", 2, "// old comment", 0),
+                ("en.strings", strings + '"b" = "Two"\n"c" = "Three";\n', 2, '"b" = "Two"', 0),
+                ("en.strings", strings + "\n\nb = Two;\n", 4, "b = Two;", 0),
+                ("en.strings", strings + '"b" = "Say "two"";\n', 2, '"b" = "Say "two"";', 0),
+                ("en.strings", strings + '/* open\n"b" = "Two";\n', 2, "/* open", 0),
+                ("en.strings", '<?xml version="1.0"?>\n<plist><dict>\n</dict></plist>\n', 1, '<?xml version="1.0"?>', 2)):
+            with self.subTest(name=name, text=text[-40:]), tempfile.TemporaryDirectory() as tmp:
+                write(Path(tmp) / name, text)
+                unread = []
+                ui_audit.scan_writing(tmp, [], unread=unread)
+                self.assertEqual(unread, [f"{name}:{line}: this line of the catalogue cannot be read, so its text is not checked: {shown}" + (f" (and {more} more)" if more else "")])
+                self.assertEqual(self.audit("writing", tmp)[0], 1)
+
+    def test_a_catalogue_that_is_well_written_is_no_problem(self):
+        for name, text, texts in (
+                ("l/en.po", 'domain "x"\n#, fuzzy\n#| msgid "o"\nmsgid"a"\nmsgstr"One"\n\n\t\n#~ msgid "b"\n#~ "c"\n#~| msgid "d"\n', ["One"]),
+                ("l/en.po", 'msgid "a"\r\nmsgstr "One "\r\n  "two"\r\n', ["One two"]),
+                ("l/en.po", "", []), ("en.ftl", "\n", []), ("en.strings", "\n \n", []),
+                ("en.ftl", "### Top\n## Group\n#\n# note\n-brand = One\na = { $n ->\n[one] Two\n*[other] Three\n}\n.title = Four\n", ["One", "Two", "Three", "Four"]),
+                ("en.strings", '/* one */ "a" = "One"; // "x" = "no";\n"b" = "Two"; /* t\n u */ "c"\n  = "http://x";\n// it\'s "odd\n;', ["One", "Two", "http://x"])):
+            with self.subTest(name=name, text=text[:20]), tempfile.TemporaryDirectory() as tmp:
+                write(Path(tmp) / name, text)
+                unread = []
+                self.assertEqual([i["text"] for i in ui_audit.scan_writing(tmp, [], unread=unread)[0]], texts)
+                self.assertEqual(unread, [])
+
+    def test_a_freemarker_template_is_no_catalogue(self):
+        for text in ("<#if a>\nDear ${name},\n  x = y\n</#if>\n", "<html>\na = b\n<p>Hi there</p>\n", "Dear ${name},\nThanks!\n",
+                     "[#if a]\na = b\nHi there!\n[/#if]\n", "${a}\na = b\nHi there!\n", "<@page>\na = b\nHi there!\n"):
+            with self.subTest(text), tempfile.TemporaryDirectory() as tmp:
+                write(Path(tmp) / "mail.ftl", text)
+                unread = []
+                ui_audit.scan_writing(tmp, [], unread=unread)
+                self.assertEqual(unread, [])
+
+    def test_a_catalogue_with_many_odd_lines_is_read_quickly(self):
+        for name, text in (("en.po", "x\n" * 20_000), ("en.ftl", "a = b\n" + "x y\n" * 20_000), ("en.strings", "x\n" * 20_000),
+                           ("en.strings", "/*" * 20_000), ("en.strings", '";\n' * 5_000)):
+            with self.subTest(name=name, text=text[:8]), tempfile.TemporaryDirectory() as tmp:
+                write(Path(tmp) / name, text)
+                unread = []
+                with linear_time.quick(2):
+                    ui_audit.scan_writing(tmp, [], unread=unread)
+                self.assertEqual(len(unread), 1)
+
     def test_json_that_is_no_catalogue_is_not_judged(self):
         with tempfile.TemporaryDirectory() as tmp:
             for name, text in (("data/a.json", "{"), ("locales/package.json", "{"), ("locales/empty.json", ""), ("locales/blank.json", " \n")):
