@@ -39,14 +39,18 @@ _ASSERTIVE = re.compile(r"""aria-live\s*=\s*["']assertive["']|role\s*=\s*["']ale
 _FIXED_H_OVERFLOW = re.compile(r"(?<![\w-])(?:max-)?height\s*:\s*(\d+(?:\.\d+)?|\.\d+)(px|rem|em)\b", re.IGNORECASE)
 _OVERFLOW_HIDDEN = re.compile(r"(?<![\w-])overflow(?:-y)?\s*:\s*hidden\b", re.IGNORECASE)
 _MOVES = re.compile(r"@keyframes\b|\btransition\s*:(?!\s*(?:none|0m?s?)(?:\s+0m?s)?\s*(?:[;}!]|$))", re.IGNORECASE)
-# A whole <style> or <script> tag. A `>` in a value, a JS string or a template tag does
-# not end it.
+# A whole <style> tag. A `>` in a quoted value, an arrow function or a
+# template tag does not end it.
 _STRING = r'''"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|`(?:[^`\\]|\\.)*`'''
+_BRACED = r"\{(?!%)(?:[^{}\"'`]|" + _STRING + r"|\{(?:[^{}\"'`]|" + _STRING + r"|\{[^{}]*\})*\})*\}"
 _STYLE_TAG = re.compile(
-    rf"<(?:style|script)\b(?:<%[^%]*%>|<\?[^?]*\?>|\{{%[^%]*%\}}|{_STRING}|/(?!>)|[^<>\"'`/])*/?>", re.IGNORECASE | re.DOTALL)
-_STYLE_OPEN = re.compile(r"<(?:style|(script))\b", re.IGNORECASE)
-_STYLE_END = re.compile(r"</style\s*>|\Z", re.IGNORECASE)
-_SCRIPT_END = re.compile(r"</script\s*>", re.IGNORECASE)
+    rf"<style(?![\w-])(?:<%[^%]*%>|<\?[^?]*\?>|\{{%[^%]*%\}}|{_BRACED}|{_STRING}|=>|[^<>{{}}\"'`])*>", re.IGNORECASE | re.DOTALL)
+_STYLE_OPEN = re.compile(r"<style(?![\w-])", re.IGNORECASE)
+_STYLE_CLOSED = re.compile(r"(?<!/)(?:=[^\s\"'{}<>=]*)?/>\Z")
+# A page's script or prose may name a <style>, so the next one ends it too.
+_STYLE_END = re.compile(r"</style\s*>|</script\s*>|<style(?![\w-])|\Z", re.IGNORECASE)
+_JS_ESCAPE = re.compile(r"\\(.)")
+_JS_STRING = re.compile(rf"({_STRING})|/\*.*?\*/", re.DOTALL)
 _CSS_ASIDE = re.compile(
     r"""("(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|\burl\([^()"'\n]*\))|/\*.*?(?:\*/|\Z)|(?:(?<=[\s;{}])|\A)//[^\n]*""", re.DOTALL)
 _NOT = re.compile(r"(?<!\\):not\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)", re.IGNORECASE)
@@ -181,33 +185,44 @@ def _clips_text(body):
         float(size) > (1 if unit.lower() == "px" else 0.1) for size, unit in _FIXED_H_OVERFLOW.findall(body))
 
 
+def _strings(text, start, end):
+    """The spans of what stands in the JS strings of TEXT[start:end]. A template
+    literal can hold others, so from the first one all is read as one."""
+    spans = []
+    for m in _JS_STRING.finditer(text, start, end):
+        if m[1] and m[1][0] == "`":
+            return spans + [(m.start() + 1, text.rfind("`", m.end() - 1, end))]
+        if m[1]:
+            spans.append((m.start() + 1, m.end() - 1))
+    return spans
+
+
 def _css_of(text):
     """The CSS of a page: TEXT with all but its <style> elements blanked. In
     JSX the CSS is a string, inside the element or set by an attribute."""
-    spans, at = [], 0
-    last_script_end = max((m.start() for m in _SCRIPT_END.finditer(text)), default=-1)
+    kept, done, at = [], 0, 0
     while opened := _STYLE_OPEN.search(text, at):
-        tag = _STYLE_TAG.match(text, opened.start())
+        start = opened.start()
+        tag = _STYLE_TAG.match(text, start)
         # A stray quote or `<` can stand in a tag: then its first `>` ends it.
-        at = tag.end() if tag else text.find(">", opened.end()) + 1
+        at = tag.end() if tag else text.find(">", start) + 1
         if not at:
             break
-        if opened[1]:  # a script may name a <style> in a string
-            if text[at - 2] != "/" and at <= last_script_end:
-                at = _SCRIPT_END.search(text, at).end()
-            continue
-        if re.search(r"\b(?:dangerouslySetInnerHTML|children)\s*=", text[opened.start():at]):
-            spans += [(m.start() + 1, m.end() - 1) for m in re.compile(_STRING, re.DOTALL).finditer(text, opened.start(), at)
-                      if "{" in m[0]]
-        if text[at - 2] != "/":
-            start, at = at, _STYLE_END.search(text, at).start()
-            string = re.compile(r"\s*\{[\s\w.(]*([\"'`])").match(text, start, at)
-            end = text.rfind(string[1], string.end(), at) if string else -1
-            spans.append((string.end(), end) if end >= 0 else (start, at))
-    kept, at = [], 0
-    for start, end in spans:
-        kept += [re.sub(r"[^\n]", " ", text[at:start]), text[start:end]]
-        at = end
+        given = re.compile(r"\b(?:dangerouslySetInnerHTML\s*=\s*\{\{\s*[\"']?__html\b[\"']?|children\s*=|set:html\s*=)").search(text, start, at)
+        spans = _strings(text, given.end(), at) if given else []
+        closed = _STYLE_CLOSED.search(text[max(start, at - 200):at])
+        if not closed or closed[0] != "/>":
+            inside, at = at, _STYLE_END.search(text, at).start()
+            is_js = re.compile(r"(?:\s|\{\s*\})*\{(?!\s*\}|[%{#])").match(text, inside, at)
+            spans += is_js and _strings(text, inside, at) or [(inside, at)]
+        for number, (first, last) in enumerate(spans):
+            # A `;` in place of the tag parts one element from the last.
+            cut = done if number else max(start, done)
+            kept += [re.sub(r"[^\n]", " ", text[done:cut]), "" if number else ";",
+                     re.sub(r"[^\n]", " ", text[cut + (not number):first]),
+                     text[first:last] if text[first - 1] not in "\"'" else _JS_ESCAPE.sub(
+                         lambda m: "  " if m[1] in "nrt" else " " + m[1], text[first:last])]
+            done = last
     return "".join(kept)
 
 

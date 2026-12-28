@@ -322,15 +322,29 @@ class TestUiAudit(unittest.TestCase):
                      "<script>a = '<style>'</script><style>%s</style>", "<script src=a /><style>%s</style>", "<script>\n<style>%s</style>", "<style>%s</style>",
                      "<style <%%= nonce_attr %%>>%s</style>", "<style nonce=<%%= a > b %%>>%s</style>", "<style <?= $a->b ?>>%s</style>",
                      "<style {%% if a > 1 %%}x{%% endif %%}>%s</style>", "<style media='(width > 3px)' lang=\"a>b\">%s</style>", "<STYLE>%s</STYLE >",
-                     "<style type=text/css>%s", "<style nonce={a/b}>%s</style>", "<style title=it's>%s</style>", "<style {%% if a < 1 %%}>%s</style>"):
+                     "<style type=text/css>%s", "<style nonce={a/b}>%s</style>",
+                     "<Script src='a' onLoad={() => go()} />\n<style>{`%s`}</style><Script>{`x`}</Script>", "<style onLoad={() => go()}>%s</style>",
+                     "useRef<Script>(null)\n<style>%s</style><script></script>", '<p title="<script>">x</p><style>%s</style><script></script>',
+                     "// the <style> tag\n<style>%s</style>", "<style onLoad={() => go()} dangerouslySetInnerHTML={{__html: '%s'}}/>",
+                     '<style>{dark && "%s"}</style>', '<style>{dark ? "%s" : ""}</style>', "<style>{[\n'%s'].join('')}</style>",
+                     "<style>{/* it's */ '%s'}</style>", "<style media=a/>%s</style>", "<style-guide>it's { </style-guide><style>%s</style>", "<style nonce={a > b ? {c: '}'} : 2}>%s</style>",
+                     "<style>{/* c */}{'%s'}</style>", "<style>{/* c */}%s</style>", "<style>{'i{x:y}\\n%s'}</style>",
+                     "<style>{'i{content:\\'}\\'}%s'}</style>", "<style set:html={`%s`}></style>",
+                     "<style>{`${a ? `i{}` : ''}%s`}</style>", "<style>{% block a %}%s{% endblock %}</style>".replace("{% ", "{%% ").replace(" %}", " %%}"), "<style title=it's>%s</style>", "<style {%% if a < 1 %%}>%s</style>"):
             with self.subTest(page):
                 found = self.scan(ui_audit.scan_polish, "a.html", page % css + "\n<i>.z:hover{x:y}</i>"
                                   if "</" in page.lower() or "/>" in page else page % css)
                 self.assertEqual([(f["rule"], f["detail"].split("'")[1]) for f in found], both)
 
+    def test_css_joined_from_strings_is_read(self):
+        page = "<style>{'.a{x:y}' +\n'.b:hover{x:y}' +\n'.c' + '{height:20px;overflow:hidden}'}</style>"
+        found = self.scan(ui_audit.scan_polish, "a.jsx", page)
+        self.assertEqual([(f["line"], f["detail"].split("'")[1]) for f in found], [(2, ".b:hover"), (3, ".c")])
+
     def test_a_hostile_stylesheet_is_read_quickly(self):
         for text in ("a{overflow:hidden;height:" + "1" * 50000, "a{" * 20000, "&:hover{" * 20000 + "}" * 20000, "a /*" * 20000,
-                     "url(" * 20000, "&&{" * 20000 + "}" * 20000, "a:hover," * 20000 + "{}", "<style " * 20000, "<style <%" * 20000, "<style `" * 20001, "<script " * 20000, "<script>" * 20000, "<style>" * 20000):
+                     "url(" * 20000, "&&{" * 20000 + "}" * 20000, "a:hover," * 20000 + "{}", "<style " * 20000, "<style <%" * 20000, "<style `" * 20001, "<script " * 20000, "<script>" * 20000, "<style>" * 20000,
+                     "<style =>" * 20000, "<style {" + "{}" * 20000, "<style " + "{" * 20000, "<style" + " {% %}" * 20000, "<style>{'" * 20000, "<style a=" * 20000):
             for name in ("a.scss", "a.html"):
                 start = time.monotonic()
                 self.css(text, name)
