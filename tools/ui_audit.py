@@ -121,9 +121,12 @@ _JSON_STRING = re.compile(r'''"(?:[^"\\]|\\.)*"(\s*:)?''')
 # first in both, so what looks like one inside them stays.
 _JSON_COMMENT = re.compile(r'''"(?:[^"\\\n]|\\.)*"?|//[^\r\n]*|/\*.*?(?:\*/|\Z)''', re.DOTALL)
 _JSON_COMMA = re.compile(r'''"(?:[^"\\\n]|\\.)*"?|[{\[:,]\s*,|,(?=\s*[}\]])''', re.DOTALL)
-_STRINGS_ENTRY = re.compile(r'''(?:^|(?<=;))[ \t]*(?:"((?:\\.|[^"\\])*)"|([\w.-]+))\s*=\s*"((?:\\.|[^"\\])*)"\s*;''', re.M)
-_PO_LINE = re.compile(r'''(?:(msgid|msgid_plural|msgstr|msgctxt)(?:\[\d+\])?\s+)?"((?:\\.|[^"\\])*)"\s*$''')
-_FTL_LINE = re.compile(r"(-?[A-Za-z][\w-]*)\s*=\s*(.*)|\s+(?:\.([\w-]+)\s*=\s*|\*?\[[^\]]*\]\s*)?(.*)")
+_STRINGS_ENTRY = re.compile(r'''(?:^|(?<=;))[ \t]*(?:"((?:\\.|[^"\\])*)"|([\w.-]+))\s*=\s*(?:"((?:\\.|[^"\\])*)"|([\w.$:-]+))\s*;''', re.M)
+_PO_LINE = re.compile(r'''(?:(msgid|msgid_plural|msgstr|msgctxt)\s*(?:\[\d+\]\s*)?)?"((?:\\.|[^"\\])*)"\s*$''')
+_FTL_LINE = re.compile(r"(-?[A-Za-z][\w-]*)\s*=\s*(.*)|(?:\s+|(?=[.{}]|\*?\[[^\[]))(?:\.([\w-]+)\s*=\s*|\*?\[[^\]]*\]\s*)?(.*)")
+# FreeMarker templates are named .ftl too; `${ $n }` is Fluent.
+_FREEMARKER = re.compile(r"</?[#@]|\[/?[#@][A-Za-z]|\$\{(?!\s*[$\"-])|^<[!A-Za-z]", re.M)
+_CATALOGUE_FOLDER = re.compile(r"i18n|l10n|locale|lang|messages|strings", re.I)
 _BACKTICK_PATH_RE = re.compile(r"`([A-Za-z0-9_./-]+\.[A-Za-z0-9]+)`")
 _DATED_RE = re.compile(r"\b\d{4}-\d{2}-\d{2}\b")
 
@@ -597,15 +600,17 @@ def _json_catalogue(text, is_arb, rel, unread):
 _ENGLISH = re.compile(r"(?:^|[/_.-])en[/_.-]")
 
 
-def _po_catalogue(text, rel):
-    """Each translation; the source text of an entry without one only in an
+def _po_catalogue(text, rel, odd):
+    """Each translation, with the lines that cannot be read in ODD; the source text of an entry without one only in an
     English file or one with no translation at all, or every language would
     repeat it."""
     entries, field = [], None
     for lineno, line in enumerate(text.split("\n"), 1):
         m = _PO_LINE.match(line.strip())
         if not m:
-            field = None
+            if line.strip() and not re.match(r"\s*(?:#|domain\b)", line):
+                field = None
+                odd.append((lineno, line))
             continue
         if m[1]:
             if not entries or m[1] == "msgctxt" or (m[1] == "msgid" and "msgid" in entries[-1]):
@@ -614,6 +619,8 @@ def _po_catalogue(text, rel):
             field.append([lineno, ""])
         if field:
             field[-1][1] += m[2]
+        else:
+            odd.append((lineno, line))
     # An empty msgid holds the file's header.
     entries = [e for e in entries if e.get("msgid", [[0, ""]])[0][1]]
     is_source = _ENGLISH.search(rel) or not any(
@@ -648,12 +655,15 @@ def _one_language(inventory):
     return [item for item in inventory if kept.get(item.pop("same", None), item["file"]) == item["file"]]
 
 
-def _ftl_catalogue(text):
-    """Each line of text under its message, `message.attribute` or variant."""
+def _ftl_catalogue(text, odd):
+    """Each line of text under its message, `message.attribute` or variant,
+    with the lines that cannot be read in ODD."""
     message = key = ""
     for lineno, line in enumerate(text.split("\n"), 1):
         m = _FTL_LINE.fullmatch(line.rstrip())
         if not m:
+            if line.strip() and not re.match(r"#{1,3}(?:\s|$)|[$)]", line):
+                odd.append((lineno, line))
             continue
         if m[1]:
             message = key = m[1]
@@ -664,18 +674,39 @@ def _ftl_catalogue(text):
             yield lineno, key, value
 
 
+def _strings_catalogue(text, odd):
+    """Each entry, with the lines that hold anything else in ODD."""
+    text = _without_comments(text)
+    for m in _STRINGS_ENTRY.finditer(text):
+        yield _line_of(text, m.start(3 if m[4] is None else 4)), _unescape(m[1] or m[2] or ""), _unescape(m[3] or m[4] or "")
+    left = re.sub(r"//.*", "", _STRINGS_ENTRY.sub(lambda m: "\n" * m[0].count("\n"), text))
+    shown = text.split("\n")
+    odd.extend((n, shown[n - 1]) for n, line in enumerate(left.split("\n"), 1) if line.strip(" \t\r\f\v;"))
+
+
 def _catalogue(suffix, text, rel, unread):
     """(line, key, text) for each message in the i18n catalogue at REL. JSON
-    that does not parse is a problem in UNREAD."""
+    that does not parse is a problem in UNREAD, and so is a line of another
+    catalogue that cannot be read."""
     if suffix in (".json", ".arb"):
-        return _json_catalogue(text, suffix == ".arb", rel, unread)
+        yield from _json_catalogue(text, suffix == ".arb", rel, unread)
+        return
+    odd = []
     if suffix in (".po", ".pot"):
-        return _po_catalogue(text, rel)
-    if suffix == ".ftl":
-        return _ftl_catalogue(text)
-    text = _without_comments(text)
-    return ((_line_of(text, m.start(3)), _unescape(m[1] or m[2] or ""), _unescape(m[3]))
-            for m in _STRINGS_ENTRY.finditer(text))
+        yield from _po_catalogue(text, rel, odd)
+        judged = "msgid" in text  # .Po is a list of dependencies too, made by automake
+    elif suffix == ".ftl":
+        found = list(_ftl_catalogue(text, odd))
+        yield from found
+        judged = found and _CATALOGUE_FOLDER.search(rel) and not _FREEMARKER.search(text)
+    else:
+        yield from _strings_catalogue(text, odd)
+        judged = True
+    if odd and judged:
+        line, shown = odd[0]
+        shown = "".join(c if c.isprintable() else ascii(c)[1:-1] for c in shown.strip())[:60]
+        unread.append(f"{rel}:{line}: this line of the catalogue cannot be read, so its text is not checked: {shown}"
+                      + (f" (and {len(odd) - 1} more)" if len(odd) > 1 else ""))
 
 
 def scan_writing(root, paths, glossary_path=None, unread=None):
