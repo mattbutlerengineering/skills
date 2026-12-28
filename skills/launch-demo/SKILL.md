@@ -127,8 +127,9 @@ first source that exists, in this order (the reference states each):
 5. the pull request body's before-and-after evidence section.
 
 With none, stop here: set `launch.md`'s `video:` line to
-`none — no happy-path source (looked at: <what was checked>)`, print
-`COPY-ONLY`, and report. The copy stands on its own.
+`none — no happy-path source (looked at: <what was checked>)`, run the
+`check` leg, which then asks for no storyboard, print `COPY-ONLY`, and
+report. The copy stands on its own.
 
 ### 6. Write the storyboard
 
