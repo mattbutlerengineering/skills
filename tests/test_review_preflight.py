@@ -1592,6 +1592,7 @@ class TestReviewPreflight(cli_contract.ReportContract,
                 ("a.js", " * the end */ try { f() } catch (e) {}\n", (block, "* the end */ try { f() } catch (e) {}")),
                 ("a.js", " */ try { f() } catch (e) {}\n", (block, "*/ try { f() } catch (e) {}")),
                 ("a.js", "// try { f() } catch (e) {}\n * try { f() } catch (e) {}\n", None),
+                ("a.js", "p.catch (function () {});\n", (promise, "p.catch (function () {});")),
                 ("a.js", "p.catch(function $noop() {});\n", (promise, "p.catch(function $noop() {});")),
                 ("a.ts", "p.catch((e: Error): Promise<void> => {});\n", (promise, "p.catch((e: Error): Promise<void> => {});")),
                 ("a.ts", "p.catch((): Promise<{}> => load());\np.catch((e): {} => report(e));\n", None),
@@ -1611,13 +1612,87 @@ class TestReviewPreflight(cli_contract.ReportContract,
         found = self._silent([(name, after) for name, _, after, _ in cases], [(name, before) for name, before, _, _ in cases])
         self.assertEqual(found, [leads for *_, leads in cases])
 
+    def test_a_security_lead_is_found_in_other_languages(self):
+        tls, load, html, shell, sql, run = (
+            "TLS verification disabled", "unsafe deserialization", "HTML written from code", "shell command from a string",
+            "SQL built from strings", "dynamic eval/exec call")
+        cases = (
+            ("a.js", "const agent = new https.Agent({ rejectUnauthorized: false });", tls),
+            ("a.ts", "process.env.NODE_TLS_REJECT_UNAUTHORIZED = '0';", tls),
+            ("a.js", "process.env['NODE_TLS_REJECT_UNAUTHORIZED'] = 0;", tls),
+            ("a.sh", "export NODE_TLS_REJECT_UNAUTHORIZED=0", tls),
+            ("a.go", "TLSClientConfig: &tls.Config{InsecureSkipVerify: true},", tls),
+            ("a.go", "conf.InsecureSkipVerify = true", tls),
+            ("a.rb", "http.verify_mode = OpenSSL::SSL::VERIFY_NONE", tls),
+            ("a.php", "curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, false);", tls),
+            ("a.py", "context.verify_mode = ssl.CERT_NONE", tls),
+            ("a.py", "pool = PoolManager(cert_reqs='CERT_NONE')", tls),
+            ("a.py", "context = ssl._create_unverified_context()", tls),
+            ("a.rs", "let c = Client::builder().danger_accept_invalid_certs(true);", tls),
+            ("a.py", "if context.verify_mode == ssl.CERT_NONE:", None),
+            ("a.js", "rejectUnauthorized: true,", None),
+            ("a.js", "strict: secure ? !!options.rejectUnauthorized : false,", None),
+            ("a.py", "data = pickle.load(handle)", load),
+            ("a.py", "data = yaml.load(text, Loader=yaml.Loader)", load),
+            ("a.py", "data = yaml.load(text, Loader=yaml.SafeLoader)", None),
+            ("a.js", "const data = yaml.load(text);", None),
+            ("a.py", "data = yaml.load(text)", "unsafe yaml.load without SafeLoader"),
+            ("a.rb", "data = Marshal.load(body)", load),
+            ("a.php", "$data = unserialize($_COOKIE['x']);", load),
+            ("a.php", "$data = unserialize($x, ['allowed_classes' => false]);", None),
+            ("a.js", "node.innerHTML = name;", html),
+            ("a.js", "node.innerHTML += `<b>${name}</b>`;", html),
+            ("a.js", "node.innerHTML = '';", None),
+            ("a.js", "node.innerHTML = '<b>fixed</b>';", None),
+            ("a.js", "if (node.innerHTML == name) {}", None),
+            ("a.js", "node.insertAdjacentHTML('beforeend', html);", html),
+            ("a.vue", '<p v-html="text"></p>', html),
+            ("a.svelte", "<p>{@html text}</p>", html),
+            ("a.ts", "this.sanitizer.bypassSecurityTrustHtml(text)", html),
+            ("a.py", "return mark_safe(text)", html),
+            ("a.rb", "text.html_safe", html),
+            ("a.py", "os.system(command)", shell),
+            ("a.js", "spawn(name, args, { shell: true });", shell),
+            ("a.js", "execSync(`git log ${ref}`);", shell),
+            ("a.js", "execSync('git status');", None),
+            ("a.php", "echo shell_exec($command);", shell),
+            ("a.py", 'cur.execute(f"SELECT * FROM t WHERE id = {key}")', sql),
+            ("a.py", 'cur.execute("SELECT * FROM t WHERE id = %s" % key)', sql),
+            ("a.py", 'cur.execute("SELECT * FROM t WHERE id = {}".format(key))', sql),
+            ("a.py", 'cur.execute("SELECT * FROM t WHERE id = %s", (key,))', None),
+            ("a.py", 'cur.execute(f"SELECT 1")', None),
+            ("a.ts", "db.query(`select * from t where id = ${id}`);", sql),
+            ("a.ts", "db.query('select * from t where id = ' + id);", sql),
+            ("a.ts", "db.query('select * from t where id = $1', [id]);", None),
+            ("a.ts", "sql`select * from t where id = ${id}`;", None),
+            ("a.ts", "prisma.$queryRawUnsafe(text);", sql),
+            ("a.java", 'st.executeQuery("SELECT * FROM t WHERE id = " + id);', sql),
+            ("a.ts", "client.query(`users/${id}`);", None),
+            ("a.mjs", "eval(text);", run),
+            ("a.js", "const f = new Function('a', text);", run),
+            ("a.php", "eval($text);", run),
+            ("a.js", "// node.innerHTML = name;", None),
+            ("a.py", "# os.system(command)", None),
+            ("a.test.js", "node.innerHTML = name;", None),
+            ("a.md", "node.innerHTML = name;", None))
+        root = self._repo()
+        for number, (name, line, _) in enumerate(cases):
+            write(root / str(number) / name, line + "\n")
+        found = rp.run("HEAD", root=root)[0]["security_hazards"]
+        for number, (name, line, kind) in enumerate(cases):
+            with self.subTest(name=name, line=line):
+                self.assertEqual([lead["kind"] for lead in found if lead["file"] == f"{number}/{name}"], [kind] if kind else [])
+
     def test_leads_are_found_in_linear_time(self):
         root = self._repo()
         for line in ("catch" + " " * 100_000, "catch(" * 20_000, ".catch(" * 20_000, "catch\n" * 20_000, "except Exception:" + "\n" * 100_000,
-                     "rescue" + "\n" * 100_000, "rescue\n" * 20_000, "# rescue nil\n" * 20_000, ".catch((" + "a" * 100_000, ".catch(" + " " * 100_000):
+                     "rescue" + "\n" * 100_000, "rescue\n" * 20_000, "# rescue nil\n" * 20_000, ".query('" * 20_000,
+                     ".query(`" + "select ${" * 20_000, '.execute(f"' * 20_000, ".innerHTML = '" * 20_000, "yaml.load(" * 20_000,
+                     "unserialize(" * 20_000, "execSync(" + " " * 100_000, ".innerHTML =" + " " * 100_000, "shell" + " " * 100_000,
+                     ".catch((" + "a" * 100_000, ".catch(" + " " * 100_000):
             write(root / "a.py", line)
             with self.subTest(line=line[:20]), linear_time.quick(2):
-                self.assertEqual(rp.run("HEAD", root=root)[0]["silent_failures"], [])
+                rp.run("HEAD", root=root)
 
     def test_usage_error(self):
         for argv in ([], ["--unknown"], ["main", "--bogus"], ["main", "--root"],

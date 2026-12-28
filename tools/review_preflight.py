@@ -136,15 +136,34 @@ _C_ESCAPE = re.compile(rb"\\([0-7]{3}|.)")
 _C_ESCAPE_CHARS = {b"a": b"\a", b"b": b"\b", b"t": b"\t", b"n": b"\n",
                    b"v": b"\v", b"f": b"\f", b"r": b"\r"}
 _SOURCE_SKIP_EXTS = (".md", ".rst", ".txt", ".json", ".yaml", ".yml", ".toml", ".lock")
-_CODE_EXEC_EXTS = (".py", ".js", ".ts", ".jsx", ".tsx")
+_JS_EXTS = (".js", ".ts", ".jsx", ".tsx", ".mjs", ".cjs", ".mts", ".cts", ".vue", ".svelte")
+_CODE_EXEC_EXTS = (".py", ".php", ".rb", *_JS_EXTS)
+_PY_YAML = "unsafe yaml.load without SafeLoader"
 _SECURITY_HAZARDS = (
     (re.compile(r"\bsubprocess\.[^(]+\([^)]*shell\s*=\s*True\b"), "subprocess shell=True"),
     (re.compile(r"\bpickle\.loads\s*\("), "pickle.loads deserialization"),
-    (re.compile(r"\byaml\.load\s*\((?![^)]*(?:SafeLoader|CSafeLoader|Loader\s*=))"), "unsafe yaml.load without SafeLoader"),
+    (re.compile(r"\byaml\.load\s*\((?![^)]*(?:SafeLoader|CSafeLoader|Loader\s*=))"), _PY_YAML),
     (re.compile(r"\bdangerouslySetInnerHTML\b"), "dangerouslySetInnerHTML"),
     (re.compile(r"\bverify\s*=\s*False\b"), "TLS verification disabled (verify=False)"),
+    (re.compile(r"\b(?:rejectUnauthorized['\"]?(?::|[ \t]?=)[ \t]?false|InsecureSkipVerify[ \t]?[:=][ \t]?true)\b"
+                r"|\bNODE_TLS_REJECT_UNAUTHORIZED['\"\]]{0,2}[ \t]?[:=][ \t]?['\"]?0"
+                r"|\bCURLOPT_SSL_VERIFY(?:PEER|HOST)[ \t]?(?:,|=>)[ \t]?(?:false|0)\b|\b_create_unverified_context\b"
+                r"|\b(?:verify_mode|cert_reqs)[ \t]?[:=][ \t]?['\"]?(?:ssl\.CERT_|CERT_|OpenSSL::SSL::VERIFY_)NONE\b"
+                r"|\bdanger_accept_invalid_(?:certs|hostnames)\(true\)"), "TLS verification disabled"),
+    (re.compile(r"\b(?:pickle\.load|(?:cPickle|dill|cloudpickle)\.loads?|Marshal\.load|YAML\.unsafe_load)[ \t]?\("
+                r"|\bunserialize\((?![^;\n]{0,200}\ballowed_classes\b)|\byaml\.load\([^)\n]{0,200}\bLoader=(?:yaml\.)?(?:Unsafe)?Loader\b"),
+     "unsafe deserialization"),
+    # A text without a value in it is as it was written.
+    (re.compile(r"\.(?:inner|outer)HTML[ \t]?\+?=(?!=)(?![ \t]?(?:'[^'\n]*'|\"[^\"\n]*\"|`[^`$\n]*`)[ \t]?(?:;|$))"
+                r"|\bv-html[ \t]?=|\{@html\b|\bdocument\.write(?:ln)?\(|\.insertAdjacentHTML\(|\bbypassSecurityTrust\w{1,20}\("
+                r"|\bmark_safe\(|\.html_safe\b"), "HTML written from code"),
+    (re.compile(r"\bos\.(?:system|popen)\(|\bshell:[ \t]?true\b|\bexecSync\((?![ \t]?['\"])|\b(?:shell_exec|passthru)\("),
+     "shell command from a string"),
+    (re.compile(r"\.\$(?:query|execute)RawUnsafe\(|\.(?:execute\w{0,20}|query|raw)\([ \t]?(?:r?fr?[\"'](?=[^\n]{0,1000}\{)|`(?=[^`\n]{0,1000}\$\{)"
+                r"|(?=(?:\"[^\"\n]{0,1000}\"|'[^'\n]{0,1000}')[ \t]?(?:\+|%[ \t(]|\.format\())['\"])['\"]{0,2}[ \t]?"
+                r"(?:select|insert|update|delete|replace|create|drop|alter|with|call)\b", re.I), "SQL built from strings"),
 )
-_EVAL_EXEC_RE = re.compile(r"(?<![.\w])(?:eval|exec)\s*\(")
+_EVAL_EXEC_RE = re.compile(r"(?<![.\w])(?:eval|exec)\s*\(|\bnew[ \t]Function\(")
 _SILENT_EXCEPT_PASS_RE = re.compile(r"^\s*except\s*:\s*pass\b")
 _BARE_EXCEPT_RE = re.compile(r"^\s*except\s*:\s*(?:#.*)?$")
 _PASS_ONLY_RE = re.compile(r"^\s*pass\s*(?:#.*)?$")
@@ -156,7 +175,7 @@ _SILENT_BLOCKS = (
                 r"|\bsuppress\((?:Base)?Exception\)", re.M), "except: pass"),
     # `flow.catch { }` is Kotlin and Swift.
     (re.compile(rf"(?:(?<!\.)\bcatch\b{_GAP}(?:\([^()\n]{{0,300}}\){_GAP})?|\.catch{_GAP})\{{{_GAP}\}}"), "empty catch block"),
-    (re.compile(rf"\.catch\({_GAP}(?:async\b{_GAP})?(?:function\b[ \w$]{{0,80}})?(?:\([^()\n]{{0,200}}\)|[\w$]{{1,80}})"
+    (re.compile(rf"\.catch[ \t]?\({_GAP}(?:async\b{_GAP})?(?:function\b[ \w$]{{0,80}})?(?:\([^()\n]{{0,200}}\)|[\w$]{{1,80}})"
                 rf"(?::[ \t]?(?:void|any|undefined|Promise<void>))?{_GAP}(?:=>{_GAP})?\{{{_GAP}\}}"), "empty promise catch"),
     (re.compile(rf"\brescue[ \t]+nil\b|^[ \t]*rescue(?:[ \t]+(?:StandardError|Exception))?(?:[ \t]*=>[ \t]*\w+)?[ \t]*\n{_GAP}(?:nil{_GAP})?end\b", re.M),
      "rescue of any error into nothing"),
@@ -753,10 +772,12 @@ def run(base, head="HEAD", root=".", run_dir=None, committed_only=False, git=Non
                 elif pending_bare_except is not None:
                     _add_lead(silent_failures, seen_silent_leads, pending_bare_except[0][0], "bare except:", pending_bare_except[1])
                     pending_bare_except = None
-                for pat, kind in _SECURITY_HAZARDS:
-                    if pat.search(text):
+                comment = bool(_COMMENT_LINE.match(text))
+                for pat, kind in _SECURITY_HAZARDS if not comment else ():
+                    # The yaml.load of JavaScript is safe.
+                    if pat.search(text) and not (kind == _PY_YAML and low_path.endswith(_JS_EXTS)):
                         _add_lead(security_hazards, seen_sec_leads, fpath, kind, stripped)
-                if low_path.endswith(_CODE_EXEC_EXTS) and _EVAL_EXEC_RE.search(text):
+                if not comment and low_path.endswith(_CODE_EXEC_EXTS) and _EVAL_EXEC_RE.search(text):
                     _add_lead(security_hazards, seen_sec_leads, fpath, "dynamic eval/exec call", stripped)
                 if _SILENT_EXCEPT_PASS_RE.match(text):
                     _add_lead(silent_failures, seen_silent_leads, fpath, "except: pass", stripped)
