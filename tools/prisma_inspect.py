@@ -54,6 +54,24 @@ _LOCK_MANAGERS = (
 )
 
 
+def _node_path(source, folder):
+    """The path a string, path.join(...) or path.resolve(...) in a config in
+    FOLDER stands for, from the project root. None when a part is unknown."""
+    call, _, inner = source.rpartition("(") if source.endswith(")") else ("", "", source)
+    parts = [part.strip() for part in inner.removesuffix(")").split(",")]
+    parts = parts[:-1] if len(parts) > 1 and not parts[-1] else parts
+    here = parts[0] in ("__dirname", "import.meta.dirname")
+    parts = parts[here:]
+    if not all(re.fullmatch(r"""(["'])[^"']+\1""", part) for part in parts):
+        return None
+    parts = [part[1:-1] for part in parts]
+    if call.endswith("resolve"):  # an absolute part starts anew; else from where Prisma is run
+        path = (folder if here else Path()).joinpath(*parts)
+    else:
+        path = folder / re.sub("/+", "/", "/".join(["."] * here + parts))
+    return Path(os.path.normpath(path)).as_posix()
+
+
 def _config(root):
     """(file, schema, migrations path) of the project's Prisma config, None for
     what it does not say. A path in it starts from the folder it is in."""
@@ -63,14 +81,10 @@ def _config(root):
     text, _problem = cli.read_file(root / name, name, str)
     text = re.sub(r"/\*.*?\*/|(?:^|(?<=\s))//[^\n]*", "", text or "", flags=re.S | re.M)
 
+    folder = Path(name).parent
+
     def path(found):
-        inner = re.sub(r"^\w[\w.]*\(|\)$", "", found[1]) if found else ""
-        parts = [part.strip() for part in inner.split(",") if part.strip()]
-        parts = [part for part in parts if part not in ("__dirname", "import.meta.dirname")]
-        if not all(re.fullmatch(r"""(["'])[^"']+\1""", part) for part in parts):
-            return None  # a part this cannot know
-        parts = [part[1:-1] for part in parts]
-        return Path(os.path.normpath(Path(name).parent.joinpath(*parts))).as_posix() if parts else None
+        return _node_path(found[1], folder) if found else None
     return name, path(_CONFIG_SCHEMA_RE.search(text)), path(_CONFIG_MIGRATIONS_RE.search(text))
 
 
@@ -132,7 +146,7 @@ def _major(spec):
     range, or allows both the commands of Prisma 5-6 and those of 7."""
     if len(spec) > 200:
         return None
-    spec = re.sub(r"^npm:.*@", "", spec.strip())
+    spec = re.sub(r"^(?:npm:.*@|workspace:)", "", spec.strip())
     spec = re.sub(r"([<>=~^])\s+", r"\1", spec)
     allowed = []
     for part in spec.split("||"):

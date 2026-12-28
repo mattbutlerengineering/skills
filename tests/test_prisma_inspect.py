@@ -243,7 +243,7 @@ class TestPrismaInspect(unittest.TestCase):
     def test_a_range_names_a_version_when_all_it_allows_share_the_flags(self):
         for major, specs in (
                 (6, ("6.X", "~> 6.1", "^6.0.0 >=6.1.0", ">=6.x <7.x", ">= 6.1 < 7", "=6.1.0", "v6.1.0", "6.7.0-dev.1", "^6.0.0-integration-a.2", "6.1.0+b1",
-                     "<7.0.0-0", "^5 || ^6", "^6 || ^5", ">=6.0.0 <7", "<=6.9", "npm:@x/prisma@6.1.0", "^6 || >8 <7", "6.1 - 6.2||5.1 - 5.2", "6.*.1")),
+                     "<7.0.0-0", "^5 || ^6", "^6 || ^5", ">=6.0.0 <7", "<=6.9", "npm:@x/prisma@6.1.0", "^6 || >8 <7", "6.1 - 6.2||5.1 - 5.2", "~6.1 || 6.9", "workspace:^6.1.0", "6.*.1")),
                 (7, (">=7", ">=7.0.0", "^7.0.0 || >=7.1", "^7 >=7.1", "7.x", "~7.1", ">6")), (8, (">=8", ">7", "^8 || >=9")),
                 (None, ("", "x", "6 - 7", ">6 <=6", "<7.0.10", ">=6.0.0 <7.0.1", "<8", "<=7", "<7.2.0", ">6.1", "^6 || *", "next", "6.1.0.2", ">8 <7", "a" * 300,
                         "link:../prisma", "file:./prisma-6.tgz", "patch:prisma@npm%3A6.1.0#x", "=" * 30000, " " * 30000 + "6"))):
@@ -266,10 +266,20 @@ class TestPrismaInspect(unittest.TestCase):
         package = "package.json", '{"dependencies": {"prisma": "catalog:new"}}'
         for text, major in (("catalogs:\n  old:\n    prisma: ^6.0.0\n  new: &n\n    prisma: ^7.0.0\n", 7),
                             ("catalogs:\n  new:\n    react: 1.0.0\n  old: {\n    prisma: ^6.0.0,\n  }\n", None),
-                            ("catalogs:\r\n  new:\r\n    prisma: ^7.0.0\r\n", 7), ("other:\n  new:\n    prisma: ^6.0.0\n", None),
+                            ("catalogs:\r\n  new:\r\n    prisma: ^7.0.0\r\n", 7), ("other:\n  new:\n    prisma: ^6.0.0\n", None), ("catalogs:\n  new:\n    prisma: ^7.0.0\nother:\n  new:\n    prisma: ^6.0.0\n", 7),
                             ("catalog: { prisma: ^6.0.0 }\n", None)):
             with self.subTest(text):
                 self.assertEqual(self.prisma(package, ("pnpm-workspace.yaml", text))["major"], major)
+
+    def test_a_joined_path_means_what_node_makes_of_it(self):
+        for name, path, expected in (
+                ("prisma.config.ts", 'path.join(__dirname, "/db/a.prisma")', "db/a.prisma"), ("prisma.config.ts", 'path.join("db", "/a.prisma")', "db/a.prisma"),
+                (".config/prisma.ts", 'path.join(__dirname, "/../db/a.prisma")', "db/a.prisma"), (".config/prisma.ts", 'path.join("..", "db/a.prisma")', "db/a.prisma"),
+                (".config/prisma.ts", 'path.resolve("db/a.prisma")', "db/a.prisma"), (".config/prisma.ts", 'path.resolve(__dirname, "../db", "a.prisma")', "db/a.prisma"),
+                ("prisma.config.ts", 'path.resolve(__dirname, "db", "/x/a.prisma")', "/x/a.prisma"), ("prisma.config.ts", 'path.join("/", "x", "a.prisma")', "/x/a.prisma"),
+                ("prisma.config.ts", 'path.join("db", __dirname)', None), ("prisma.config.ts", '"./db/a.prisma"', "db/a.prisma")):
+            with self.subTest(name=name, path=path):
+                self.assertEqual(prisma_inspect._config(self._plain((name, f"x({{ schema: {path} }})")))[1], expected)
 
     def test_a_path_with_an_unknown_part_leaves_the_default(self):
         for schema, moves in (('path.join(d, "schema.prisma")', 'path.join(d, "migrations")'), ('path.join("prisma", s)', 'path.join("prisma", m)'),
@@ -285,6 +295,7 @@ class TestPrismaInspect(unittest.TestCase):
         _, out = cli_contract.capture(prisma_inspect.main, [str(self._plain(("package.json", '{"dependencies": {"prisma": "latest"}}')))])
         self.assertIn("prisma-inspect: diff flags: Prisma version unknown (latest); 5-6: --from-schema-datamodel / --from-url;"
                       " 7: --from-schema / --from-config-datasource\n", out)
+        self.assertIn("Prisma version unknown (not in package.json)", cli_contract.capture(prisma_inspect.main, [str(self._plain())])[1])
 
     def test_a_workspace_package_takes_after_its_repository(self):
         package = "packages/db/package.json", '{"devDependencies": {"prisma": "catalog:"}}'
@@ -293,6 +304,8 @@ class TestPrismaInspect(unittest.TestCase):
                 ("pnpm", 7, (package, workspace, ("pnpm-lock.yaml", ""), (".git/HEAD", ""))),
                 ("npm", None, (package, workspace, ("pnpm-lock.yaml", ""))),  # no repository: what stands above is not its own
                 ("yarn", None, (package, ("yarn.lock", ""), (".git", "gitdir: x"))),
+                ("npm", None, (package, ("packages/.git/HEAD", ""), ("pnpm-lock.yaml", ""))),
+                ("npm", None, (package, ("package.json", '{"packageManager": "npm@10.1.0"}'), ("yarn.lock", ""), (".git/HEAD", ""))),
                 ("bun", None, (package, ("packages/db/bun.lock", ""), ("yarn.lock", ""), (".git/HEAD", ""))),
                 ("pnpm", None, (package, ("package.json", '{"packageManager": "pnpm@9.1.0"}'), ("package-lock.json", ""), (".git/HEAD", "")))):
             with self.subTest(files=files):
