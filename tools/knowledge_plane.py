@@ -809,14 +809,18 @@ _STATUS_HEADING = re.compile(r"[*_]*status[*_]*:?[*_]*(?:(?<=[:*_])\s*(\S.*))?",
 _STATUS_FIELD = re.compile(
     r"\s*(?:[-*+]\s+)?(?:[*_]{0,3}status[*_]{0,3}:[*_]{0,3}\s*(?P<text>(?=\S)(?=.*\w).*)|\|\s*[*_]*status[*_:]*\s*\|(?P<cell>[^|]*)\|.*)",
     re.IGNORECASE)
+# `Superseded by: X` anywhere, a table row, or without a colon where a block
+# starts or in bold: a sentence that wraps onto these words is no field.
 _REPLACED_FIELD = re.compile(
-    r"\s*(?:[-*+>]\s+|\|\s*)?[*_]{0,3}((?:super[sc]eded|replaced)[- ]by)\b[*_]{0,3}\s*[:|]?[*_]{0,3}([^|]*)(?:\|.*)?", re.IGNORECASE)
+    r"(?P<mark>\|?[^\w|]{0,12})(?P<name>(?:super[sc]eded|replaced)[- ]by)\b[*_]{0,3}\s*(?P<colon>[:|])?[*_]{0,3}(?P<by>[^|]*)(?:\|.*)?",
+    re.IGNORECASE)
+_BLOCK_MARK = re.compile(r"\s*(?:[-*+]\s.*|.*[*_])", re.DOTALL)
 _NOT_REPLACED = re.compile(r"(?:none|no|nothing|n ?a|not applicable|tbd|status|date)?(?: yet)?")
 # A cell that gives a status, not one that heads the next column, such as
 # `Superseded by` or `Accepted on`.
 _STATUS_CELL = re.compile(
-    r"[\W_]*(?:accept|approv|activ|propos|draft|provision|reject|deprecat|super[sc]eded|replac|withdr|obsolet|retire|amend|implement)"
-    r"(?!\w*[ -](?:by|on|date|at)[\W_]*$).*", re.IGNORECASE)
+    r"[\W_]*(?:accept(?:ed)?|approved|active|propos(?:ed|al)|draft|provisional|reject(?:ed)?|deprecated|super[sc]eded|replaced"
+    r"|withdrawn|obsolete|retired|amended|implemented)\b(?![ -](?:by|on|date|at)[\W_]*$).*", re.IGNORECASE)
 
 
 def _template_status(lines, before):
@@ -824,9 +828,10 @@ def _template_status(lines, before):
     section, bare, bold or in a table, or from a Status section, whole;
     BEFORE is the number of lines above LINES. A bare lower-case `status:`
     is a frontmatter key out of place, no declaration (ADR-0118)."""
-    text, by, found, section, outer = [], [], 0, None, 6
+    text, by, found, section, outer, starts = [], [], 0, None, 6, True
     for number, line in unfenced(drop_commented_lines(lines)):
         line = re.sub(r"<!--(?:(?!<!--).)*?-->", "", line).rstrip()
+        fresh, starts = starts, not line.strip(" >") or bool(HEADING.match(line))
         heading = HEADING.match(line)
         if heading:
             if section or text or by:
@@ -846,9 +851,10 @@ def _template_status(lines, before):
             if field and (field["text"] or _STATUS_CELL.fullmatch(field["cell"] or "")):
                 found = found or number
                 text.append(field["text"] or field["cell"].strip())
-            elif replaced and not _NOT_REPLACED.fullmatch(re.sub(r"[\W_]+", " ", replaced[2]).strip().lower()):
+            elif replaced and (replaced["colon"] or fresh or _BLOCK_MARK.fullmatch(replaced["mark"])) \
+                    and not _NOT_REPLACED.fullmatch(re.sub(r"[\W_]+", " ", replaced["by"]).strip().lower()):
                 found = found or number
-                by.append(f"{replaced[1]}: {replaced[2].strip()}")
+                by.append(f"{replaced['name']}: {replaced['by'].strip()}")
     return (before + found, " ".join(text + by)) if text or by else (0, None)
 
 
