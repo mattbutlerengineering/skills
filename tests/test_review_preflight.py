@@ -414,7 +414,7 @@ class TestReviewPreflight(cli_contract.ReportContract,
         root = self.verified()
         git(root, "checkout", "-q", "--", ".")
         write(root / ".gitattributes", "*.min.js -diff\n")
-        write(root / "tests/app.test.min.js", "it.skip('x'); eval(a); // lean: later\n")
+        write(root / "tests/app.test.min.js", "it." + "skip('x'); eval" + "(a); // lean" + ": later\n")
         git(root, "add", ".")
         model, problems, _ = rp.run("main", root=root)
         self.assertEqual((problems, model["security_hazards"], model["silent_failures"]), ([], [], []))
