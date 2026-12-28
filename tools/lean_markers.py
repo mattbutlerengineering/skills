@@ -4,11 +4,14 @@
 Walks the source files git does not ignore (or the filesystem if not a git
 repo), collects `lean:` comments opened by `#`, `//`, `/*`, `--` or `<!--`,
 on a line of their own or after code, and flags markers missing a trigger
-or upgrade condition. Stdlib only.
+or upgrade condition. A file or folder that cannot be opened is a problem.
+Stdlib only.
 """
+import codecs
 import json
 import os
 import re
+import stat
 import sys
 from pathlib import Path
 
@@ -26,6 +29,9 @@ _MARKER = re.compile(r"(#+|(?<![a-z]:)//+|/\*+|--+|<!--)\s*lean:\s*(.*)$",
 # triple quote, or a backtick before `;`, may close a string opened above.
 _STRING = re.compile(r'''"{3}|"(?:\\.|[^"\\])*"|`(?![;,)])(?:\\.|[^`\\])*`'''
                      r"""|'{3}|(?<!\w)'(?:\\.|[^'\\]|(?<=\w)'(?=\w))*'(?!\w)""")
+# UTF-32 first: its mark can begin with the one of UTF-16.
+_WIDE = (("utf-32", (codecs.BOM_UTF32_LE, codecs.BOM_UTF32_BE)),
+         ("utf-16", (codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)))
 _BLOCK_END = {"/*": "*/", "<!--": "-->"}
 _BLANK = " \t\x0c\ufeff"
 _TRIGGER_WORDS = re.compile(
@@ -35,15 +41,18 @@ _TRIGGER_WORDS = re.compile(
 )
 
 
-def _iter_files(root, git=None):
+def _iter_files(root, problems, git=None):
     git = git or cli.runner("git", errors="replace")
     try:
         out = git(["-C", str(root), "ls-files", "-z", "--cached", "--others",
                    "--exclude-standard"]).stdout
         rels = {p for p in out.split("\0") if p}
     except cli.CLI_FAILURES:
+        def locked(err):
+            problems.append(_unread(Path(err.filename).relative_to(root).as_posix(), err))
+
         rels = []
-        for dirpath, dirnames, filenames in os.walk(root):
+        for dirpath, dirnames, filenames in os.walk(root, onerror=locked):
             dirnames[:] = sorted(d for d in dirnames if d not in _SKIP_DIRS)
             for fname in sorted(filenames):
                 rels.append((Path(dirpath) / fname).relative_to(root).as_posix())
@@ -54,9 +63,31 @@ def _iter_files(root, git=None):
             continue
         if rel.startswith("tests/fixtures/"):
             continue
-        path = root / rel
-        if path.is_file():
-            yield rel, path
+        yield rel, root / rel
+
+
+def _unread(rel, err):
+    return f"{LABEL}: cannot read {rel}: {err}"
+
+
+def _text_of(path):
+    """The text of a source file: UTF-8, UTF-16 or -32 with a byte order mark,
+    else with U+FFFD for each byte that is not UTF-8, as a marker is still a
+    marker beside it. "" for a binary file and for no file at all."""
+    try:
+        if not stat.S_ISREG(os.stat(path).st_mode):
+            return ""
+        data = path.read_bytes()
+    except (FileNotFoundError, NotADirectoryError):
+        return ""
+    wide = next((encoding for encoding, marks in _WIDE if data.startswith(marks)), None)
+    try:
+        text = data.decode(wide or "utf-8")
+    except UnicodeDecodeError:
+        if not wide and b"\0" in data:
+            return ""
+        text = data.decode(wide or "utf-8", errors="replace")
+    return text.replace("\r\n", "\n").replace("\r", "\n")
 
 
 def markers_in(text):
@@ -102,9 +133,11 @@ def scan(root, git=None):
     root = Path(root).resolve()
     markers = []
     problems = []
-    for rel, path in _iter_files(root, git=git):
-        text, prob = cli.read_file(path, rel, str)
-        if prob or text is None:
+    for rel, path in _iter_files(root, problems, git=git):
+        try:
+            text = _text_of(path)
+        except OSError as err:
+            problems.append(_unread(rel, err))
             continue
         for line, full, has_trigger in markers_in(text):
             markers.append({"file": rel, "line": line, "text": full,
