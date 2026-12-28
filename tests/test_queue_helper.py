@@ -609,6 +609,14 @@ class TestQueueHelper(unittest.TestCase):
             with self.subTest(pattern, path=path):
                 self.assertEqual(self.held([path], profile=f'---\ngate_paths: ["{pattern}"]\n---\n')[1], 0)
 
+    def test_held_files_refuses_a_mark_that_is_no_part_of_a_letter(self):
+        for pattern in ("infra\ufe0f/**", "in\u034ffra/**", "infra\U000e0100/**", "{e,a}\u0301/**", "*\u0301/**",
+                        "?\u0301/**", "a/\u0301b/**", "{\u0301a,b}/**", "\u0301a/**", "a/**/\u0301b"):
+            with self.subTest(ascii(pattern)):
+                self.assertEqual(self.held(["infra/a"], profile=f'---\ngate_paths: ["{pattern}"]\n---\n')[1], 2)
+        two = "e\u0323\u0302"  # two marks on one letter
+        self.assertEqual(self.held([f"{two}/a"], profile=f'---\ngate_paths: ["{two}/**", "x\u0323\u0302/**"]\n---\n')[1], 1)
+
     def test_held_files_finds_the_profile_from_anywhere_in_the_repo(self):
         listed = json.dumps([{"filename": "infra/a.tf", "status": "added"}])
         with tempfile.TemporaryDirectory() as tmp:

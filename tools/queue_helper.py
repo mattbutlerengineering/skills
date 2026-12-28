@@ -34,6 +34,8 @@ _KEY_ROW = re.compile(r"^\|\s*`([a-z][a-z0-9_-]*)`\s*\|\s*([^|]*?)\s*\|(.*)\|\s*
 _GLOB = re.compile(r"(\*\*/|\*\*|\*|\?|\{(?:(?!\.\.)[\w.@+~%=,-])*\})")
 _NO_PATTERN = {"default", "defaults", "all", "any", "true", "false", "yes", "no", "on", "off"}
 _PLAIN = re.compile(r"(?:(?!\.\.)[\w.@+/~%=-])*")
+_MARKED = re.compile(r"([^\W_])([^\w\x00-\x7f]+)")
+_INVISIBLE = re.compile("[\u034f\u17b4\u17b5\u180b-\u180f\ufe00-\ufe0f\U000e0100-\U000e01ef]")
 _GATE_PATHS = re.compile(r"gate[a-z]*[\W_]{0,3}paths?", re.IGNORECASE)
 _GATE_PATHS_KEY = re.compile(r"""^[ "'{]*gate[_-]?paths?["']?\s*[:=]""", re.MULTILINE | re.IGNORECASE)
 _COMMENTS = re.compile(r"(?:<!--(?:(?!-->).)*(?:-->|$)\s*)+")
@@ -267,12 +269,18 @@ def _glob(pattern):
     return None if None in globs else globs
 
 
+def _marks_as_letters(match):
+    """A letter and the combining marks on it, no letters to `re`, as so
+    many letters. A character that is no mark, or shows nothing, stays."""
+    return match[1] + "".join("x" if unicodedata.category(char)[0] == "M" and not _INVISIBLE.match(char) else char
+                              for char in match[2])
+
+
 def _glob_parts(text):
     if {"", "."} & set(text.split("/")) or text in _NO_PATTERN:
         return None  # it would match nothing
     parts, at = [], 0
-    # A combining mark is part of its letter, though `\w` leaves it out.
-    letters = "".join("x" if unicodedata.category(char)[0] == "M" else char for char in text)
+    letters = _MARKED.sub(_marks_as_letters, text)
     for part in _GLOB.split(letters):
         if not (_GLOB.fullmatch(part) or _PLAIN.fullmatch(part)):
             return None
