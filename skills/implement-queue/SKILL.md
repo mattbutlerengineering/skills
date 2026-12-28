@@ -196,8 +196,8 @@ The consent never covers a PR that:
   the gate recorded, so the PR is merged, or left enqueued, only at
   that head;
 - carries a `hold_labels` label.
-- changes a file `gate_paths` matches: `queue_helper.py held-files` on the
-  `changed-files` hook's list exits other than 0 ([gate.md](references/gate.md#the-changed-file-list)).
+- changes a file `gate_paths` matches: the profile's `changed-files` hook says
+  so, or with the default hook `queue_helper.py held-files` exits other than 0 ([gate.md](references/gate.md#the-changed-file-list)).
 
 **The changed-file list and merge-denial parking.** A rename counts as
 **both** old and new paths, the entry count must match `changed_files`, and

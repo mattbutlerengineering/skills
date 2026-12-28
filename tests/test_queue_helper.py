@@ -1,4 +1,5 @@
 """Unit tests for tools/queue_helper.py."""
+import contextlib
 import json
 import sys
 import tempfile
@@ -496,24 +497,26 @@ class TestQueueHelper(unittest.TestCase):
             with self.subTest(one=one, other=other):
                 self.assertEqual(self._selected(f"`{one}`", f"`{other}`"), [1, 2])
 
-    def held(self, files, gate=None, *args):
-        """(exit code, printed lines) of held-files for FILES on disk, under
-        a profile whose gate_paths is GATE, or with no profile."""
+    def held(self, files, gate=None, count=None, profile=None):
+        """(printed lines, exit code) of held_files for FILES, path names or
+        the text of a list, under a profile whose gate_paths is GATE."""
+        if not isinstance(files, str):
+            count = len(files) if count is None else count
+            files = json.dumps([{"filename": name, "status": "modified"} for name in files])
         with tempfile.TemporaryDirectory() as tmp:
-            listed, profile = Path(tmp) / "files", Path(tmp) / "profile.md"
-            listed.write_text(files, encoding="utf-8")
-            if gate is not None:
-                profile.write_text(f"---\nmerge: auto\ngate_paths: {gate}\n---\n", encoding="utf-8")
-            code, out = cli_contract.capture(qh.main, ["held-files", str(listed), "--profile", str(profile), *args])
-        return code, out.splitlines()
+            path = Path(tmp) / "profile.md"
+            path.write_text(profile or f"---\nmerge: auto\ngate_paths: {gate}\n---\n", encoding="utf-8")
+            return qh.held_files(files, path if gate is not None or profile else None, count)
 
     def test_held_files_names_each_file_a_gate_path_matches(self):
-        self.assertEqual(self.held("src/a.py\ndocs/adr/0001-x.md\ndocs/features/x/prd.md\nprd.md\n"),
-                         (1, ["gate-paths: human (docs/adr/0001-x.md matches docs/adr/**)",
-                              "gate-paths: human (docs/features/x/prd.md matches **/prd.md)",
-                              "gate-paths: human (prd.md matches **/prd.md)"]))
-        self.assertEqual(self.held("src/a.py\ndocs/adrift.md\nmy-prd.md\n"),
-                         (0, ["gate-paths: clear (3 path(s), 4 pattern(s))"]))
+        self.assertEqual(self.held(["src/a.py", "docs/adr/0001-x.md", "docs/features/x/prd.md", "prd.md"]),
+                         (["gate-paths: human (docs/adr/0001-x.md matches docs/adr/**)",
+                           "gate-paths: human (docs/features/x/prd.md matches **/prd.md)",
+                           "gate-paths: human (prd.md matches **/prd.md)"], 1))
+        self.assertEqual(self.held(["src/a.py", "docs/adrift.md", "my-prd.md"]),
+                         (["gate-paths: clear (3 path(s), the 4 default pattern(s))"], 0))
+        self.assertEqual(self.held(["src/a.py"], "[x/**, y/**]"),
+                         (["gate-paths: clear (1 path(s), 2 pattern(s) from the profile)"], 0))
 
     def test_held_files_reads_patterns_as_people_write_them(self):
         for pattern, held, clear in (
@@ -522,59 +525,92 @@ class TestQueueHelper(unittest.TestCase):
                 ("CLAUDE.md", "sub/CLAUDE.md", "CLAUDE.mdx"), ("*.lock", "a/b.lock", "a/lock"),
                 ("src/*/auth.py", "src/x/auth.py", "src/x/y/auth.py"), ("src/**/auth.py", "src/auth.py", "auth.py"),
                 ("Docs/ADR/**", "docs/adr/1.md", "docs/a.md"), ("src/v?.py", "src/v1.py", "src/v10.py"),
-                ("'src/*.{yml,yaml}'", "src/a.yaml", "src/a.yamlx"), ("a+b/**", "a+b/c", "aab/c")):
+                ("'src/*.{yml,yaml}'", "src/a.yaml", "src/a.yamlx"), ("a+b/**", "a+b/c", "aab/c"),
+                ("docs/adr/**", "docs/adr/a\nb.md", "docs/a\nb.md"), ("\n  - x/**\n  - 'infra/**' # note", "infra/a", "a"),
+                ("|\n  x/**\n  infra/**", "infra/a", "a")):
             with self.subTest(pattern):
-                self.assertEqual(self.held(held + "\n", pattern)[0], 1)
-                self.assertEqual(self.held(clear + "\n", pattern)[0], 0)
+                self.assertEqual(self.held([held], pattern)[1], 1)
+                self.assertEqual(self.held([clear], pattern)[1], 0)
 
     def test_held_files_reads_the_rest_list_with_renames(self):
         page = json.dumps([{"filename": "src/new.md", "status": "renamed", "previous_filename": "docs/adr/1.md"}])
         two = page + json.dumps([{"filename": "b.py", "status": "added"}])
-        self.assertEqual(self.held(two, None, "--count", "2"),
-                         (1, ["gate-paths: human (docs/adr/1.md matches docs/adr/**)"]))
-        self.assertEqual(self.held(json.dumps([{"filename": "b.py"}]), None, "--count", "1")[0], 0)
+        self.assertEqual(self.held(two, count=2), (["gate-paths: human (docs/adr/1.md matches docs/adr/**)"], 1))
 
-    def test_held_files_fails_closed_on_what_it_cannot_read(self):
-        entry = [{"filename": "b.py", "status": "renamed"}]
-        for name, files, gate, args, said in (
-                ("empty", "\n", None, (), "the list of changed files is empty"),
-                ("short", '[{"filename": "b.py"}]', None, ("--count", "2"), "the list has 1 of the PR's 2 changed files"),
-                ("no count", '[{"filename": "b.py"}]', None, (), "pass --count with the PR's `changed_files`"),
-                ("half a rename", json.dumps(entry), None, ("--count", "1"), "b.py was renamed, but its old path is not listed"),
-                ("not files", '[{"sha": "x"}]', None, ("--count", "1"), "an entry in the list has no `filename`"),
-                ("cut off", '[{"filename": "b.py"}', None, ("--count", "1"), "the list of changed files is not valid JSON"),
-                ("error body", '{"message": "Not Found"}', None, ("--count", "1"), "the list of changed files is not valid JSON"),
-                ("quoted", '"docs/adr/\\303\\251.md"\n', None, (), "git quoted a path: list the files with `-z` or from the REST list"),
-                ("class", "a.py\n", "src/[ab].py", (), "cannot read the gate path 'src/[ab].py': use only `*`, `**`, `?` and `{a,b}`"),
-                ("negated", "a.py\n", "'!docs/x.md'", (), "cannot read the gate path '!docs/x.md': use only `*`, `**`, `?` and `{a,b}`"),
-                ("brace", "a.py\n", "'src/{a.py'", (), "cannot read the gate path 'src/{a.py': use only `*`, `**`, `?` and `{a,b}`")):
+    def test_held_files_fails_closed_on_a_list_it_cannot_trust(self):
+        not_a_list = "the changed files are not the REST list of a PR's files"
+        for name, files, count, said in (
+                ("empty", "[]", 0, "the list of changed files is empty"),
+                ("short", '[{"filename": "b.py", "status": "added"}]', 2, "the list has 1 of the PR's 2 changed files"),
+                ("half a rename", '[{"filename": "b.py", "status": "renamed"}]', 1, "b.py was renamed, but its old path is not listed"),
+                ("a projection", '[{"filename": "b.py"}]', 1, not_a_list), ("not files", '[{"sha": "x"}]', 1, not_a_list),
+                ("old name", '[{"filename": "b", "status": "renamed", "previous_filename": 3}]', 1, not_a_list),
+                ("twice", '[{"filename": "b.py", "status": "added"}]' * 2, 2, "b.py is listed twice, so the list may lack another file"),
+                ("cut off", '[{"filename": "b.py", "status": "added"}', 1, not_a_list),
+                ("error body", '{"message": "Not Found", "status": "404"}', 1, not_a_list),
+                ("proxy page", "<html>502 Bad Gateway</html>", 1, not_a_list), ("null", "null", 1, not_a_list),
+                ("blank", "", 1, not_a_list), ("deep", "[" * 100000, 1, not_a_list), ("number", '["a.py"]', 1, not_a_list),
+                ("names from git", "docs/adr/1.md\n", 1, not_a_list),
+                ("another tool's verdict", "gate-paths: human (docs/pipeline-protocol.md)\n", 1, not_a_list)):
             with self.subTest(name):
-                self.assertEqual(self.held(files, gate, *args), (2, [f"queue-helper: {said}"]))
+                self.assertEqual(self.held(files, count=count), ([f"queue-helper: {said}"], 2))
+
+    def test_held_files_fails_closed_on_a_pattern_it_cannot_read(self):
+        for gate in ("src/[ab].py", "'!docs/x.md'", "'src/{a.py'", "x/**, infra/**", ">\n  x/**\n  infra/**",
+                     "\n  - path: infra/**", "infra/** (note)", "'{b, a}/x'", "'v{1..3}/x'", "'a b/x'", "'src\\\\x'", "/", "'{x y'"):
+            with self.subTest(gate):
+                lines, code = self.held(["infra/a.tf"], gate)
+                self.assertEqual(code, 2, lines)
+                self.assertRegex(lines[0], r"^queue-helper: cannot read the gate path .*: write plain names, `\*`, `\*\*`,"
+                                           r" `\?` \(any one character\) and `\{a,b\}`$")
+
+    def test_held_files_is_quick_on_any_pattern(self):
+        for pattern, path in (("*a*a*a*a*a*b", "a" * 4000), ("**/a*/**/a**/a*/**/a*/b", "a/" * 2000),
+                              ("**/**/**/**/x", "a/" * 2000), ("{a,aa}" * 12, "a" * 4000)):
+            with self.subTest(pattern):
+                start = time.monotonic()
+                self.assertEqual(self.held([path], f"'{pattern}'")[1], 0)
+                self.assertLess(time.monotonic() - start, 1)
 
     def test_held_files_never_swaps_unread_gate_paths_for_the_defaults(self):
         said = ["queue-helper: the profile writes `gate_paths` where it cannot be read, or empty: run check-profile"]
         for profile in ("---\ngate_paths: [infra/**]\n", "gate_paths: [infra/**]\n", '---\n"gate_paths": [infra/**]\n---\n',
-                        "---\ngate-paths: [infra/**]\n---\n", "---\ngate_paths: []\n---\n"):
-            with self.subTest(profile), tempfile.TemporaryDirectory() as tmp:
-                path = Path(tmp) / "profile.md"
-                path.write_text(profile, encoding="utf-8")
-                self.assertEqual(qh.held_files("infra/a.tf\n", path), (said, 2))
+                        "---\ngate-paths: [infra/**]\n---\n", "---\ngate_paths: []\n---\n", "---\ngate_paths = [infra/**]\n---\n"):
+            with self.subTest(profile):
+                self.assertEqual(self.held(["infra/a.tf"], profile=profile), (said, 2))
+        self.assertEqual(self.held(["a.py"], profile="---\nmerge: auto\n---\n\n- `gate_paths`: the defaults\n")[1], 0)
+
+    def test_held_files_finds_the_profile_from_anywhere_in_the_repo(self):
+        listed = json.dumps([{"filename": "infra/a.tf", "status": "added"}])
         with tempfile.TemporaryDirectory() as tmp:
-            path = Path(tmp) / "profile.md"
-            path.write_text("---\nmerge: auto\n---\n\n- `gate_paths`: the defaults\n", encoding="utf-8")
-            self.assertEqual(qh.held_files("src/a.py\0src/b c.py\0", path)[1], 0)
+            repo = Path(tmp) / "repo"
+            (repo / "src/deep").mkdir(parents=True)
+            files = Path(tmp) / "files.json"
+            files.write_text(listed, encoding="utf-8")
+
+            def run(where, *args):
+                with contextlib.chdir(where):
+                    return cli_contract.capture(qh.main, ["held-files", str(files), "--count", "1", *args])
+
+            self.assertEqual(run(repo), (2, "queue-helper: not in a git checkout: run it in the PR's repo, or pass --profile\n"))
+            (repo / ".git").mkdir()
+            self.assertEqual(run(repo / "src/deep")[0], 0)  # a repo with no profile: the defaults
+            (repo / ".claude").mkdir()
+            (repo / ".claude/implement-queue.md").write_text("---\ngate_paths: [infra/**]\n---\n", encoding="utf-8")
+            self.assertEqual(run(repo / "src/deep")[0], 1)
+            self.assertEqual(run(repo, "--profile", "nope.md"), (2, "queue-helper: missing or unreadable profile nope.md\n"))
+            with contextlib.chdir(repo):
+                code, out = cli_contract.capture(qh.main, ["held-files", str(files)])
+            self.assertEqual((code, out.split(":")[1].strip()), (2, "usage"))
 
     def test_held_files_agrees_with_this_repos_own_gate(self):
         import fast_path
-        paths = ["docs/adr/1.md", "docs/pipeline-protocol.md", ".github/a", "x/prd.md", "tools/a.py", "docs/kb/a.md",
-                 ".claude/implement-queue.md", "docs/standards.json", "skills/a/SKILL.md", "autorun-brief.md"]
-        profile = str(ROOT / ".claude/implement-queue.md")
-        for path in paths:
-            with self.subTest(path), tempfile.TemporaryDirectory() as tmp:
-                listed = Path(tmp) / "files"
-                listed.write_text(path + "\n", encoding="utf-8")
-                code, _ = cli_contract.capture(qh.main, ["held-files", str(listed), "--profile", profile])
-                self.assertEqual(code, int(fast_path.is_gate_path(path)))
+        profile = ROOT / ".claude/implement-queue.md"
+        for path in ("docs/adr/1.md", "docs/pipeline-protocol.md", ".github/a", "x/prd.md", "tools/a.py", "docs/kb/a.md",
+                     ".claude/implement-queue.md", "docs/standards.json", "skills/a/SKILL.md", "autorun-brief.md"):
+            with self.subTest(path):
+                listed = json.dumps([{"filename": path, "status": "added"}])
+                self.assertEqual(qh.held_files(listed, profile, 1)[1], int(fast_path.is_gate_path(path)))
 
     def test_usage_error(self):
         code, out = cli_contract.capture(qh.main, [])
