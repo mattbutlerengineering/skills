@@ -930,6 +930,72 @@ class TestChangeView(Repo):
         self.assertNotIn("\x1b", self.trace("#70")[1])
 
 
+class TestTopicView(Repo):
+    """Words that name no key lead to the keys that hold them."""
+
+    def setUp(self):
+        super().setUp()
+        adrs = self.root / "docs" / "adr"
+        write(adrs / "0003-q.md", adr("accepted", "2026-01-03", "Use a merge queue"))
+        write(adrs / "0004-two.md", adr("accepted", "2026-01-04", "Other").replace("Body.", "Merge-queue, merge\nqueue."))
+        write(adrs / "0005-one.md", adr("accepted", "2026-01-05", "Another").replace("Body.", "The Merge Queues wait."))
+        write(adrs / "0006-half.md", adr("accepted", "2026-01-06", "Merge, then queue").replace("Body.", "submerge queue"))
+        write(self.run_dir / "idea.md", "# Idea\n\nA merge queue.\n")
+        write(self.root / "docs" / "meetings" / "2026-01-05-plan.md", "# Merge queue plan\n\nAgreed.\n")
+        self.e = commit(self.root, "2026-01-06T10:00:00+00:00", "turn on the merge queue (#50)")
+
+    def test_words_lead_to_what_holds_them_titles_first(self):
+        gh = FakeGh()
+        code, out = self.trace("merge-queue", run=gh, environ={})
+        self.assertEqual(code, 0, out)
+        self.assertEqual(gh.calls, [])
+        self.assertEqual(out.splitlines(), [
+            f"merge-queue as of {self.e}",
+            "note: merge-queue is no key, so these are what holds its words; trace one for its history",
+            "DECISIONS",
+            "  2026-01-03  ADR-0003 accepted: Use a merge queue (in its title)",
+            "  2026-01-04  ADR-0004 accepted: Other (in its text)",
+            "  2026-01-05  ADR-0005 accepted: Another (in its text)",
+            "REQUIREMENTS",
+            f"  2026-01-01  feature:demo (PRD-0001): Idea (in its text)  {self.a}",
+            "MEETINGS",
+            "  2026-01-05  Merge queue plan (in its title)",
+            "TICKETS",
+            "FEEDBACK",
+            "CHANGES SINCE 2026-01-06",
+            f"  2026-01-06  turn on the merge queue (#50)  {self.e}",
+        ])
+
+    def test_every_word_must_be_there_in_any_order(self):
+        _, out = self.trace("queue merge")
+        self.assertIn("ADR-0006", out)
+        self.assertIn("ADR-0003", out)
+        self.assertEqual(self.trace("merge zebra")[0], 1)
+
+    def test_what_is_written_as_a_key_is_not_read_as_words(self):
+        for key in ("src/queue.py", "queue.py", "feature:queue", "ADR-0099", "docs/queue", "#77", "...", "docs"):
+            with self.subTest(key):
+                code, out = self.trace(key)
+                self.assertEqual(code, 1, out)
+                self.assertNotIn("DECISIONS", out)
+
+    def test_a_long_list_is_cut_and_says_so(self):
+        for n in range(10, 25):
+            write(self.root / "docs" / "adr" / f"00{n}-z.md", adr("accepted", "2026-01-02", f"Zebra {n}"))
+        _, out = self.trace("zebra")
+        self.assertEqual(out.count("Zebra "), 10)
+        self.assertIn("note: more decisions that hold it: 5\n", out)
+
+    def test_since_and_json_apply(self):
+        self.assertNotIn("turn on", self.trace("merge queue", "--since", "2026-02-01")[1])
+        view = json.loads(self.trace("merge queue", "--json")[1])
+        self.assertEqual([e["ref"] for e in view["decisions"]], ["ADR-0006", "ADR-0003", "ADR-0004", "ADR-0005"])
+        self.assertEqual(view["changes"][0]["ref"], "#50")
+
+    def test_a_topic_cannot_steer_the_terminal(self):
+        self.assertNotIn("\x1b", self.trace("merge\x1b[31m queue")[1])
+
+
 class TestMeetings(Repo):
     def setUp(self):
         super().setUp()
