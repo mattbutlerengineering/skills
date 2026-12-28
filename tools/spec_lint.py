@@ -32,11 +32,17 @@ REQ_LINE = re.compile(
 DEFINES = re.compile(r"[*_`]*\s*(?:\([^)]*\)\s*)?:")
 VALID_REQ_ID = re.compile(r"^REQ-(?:[A-Z][A-Z0-9]*-)*\d+$")
 CODE_OR_LINK = re.compile(r"`([^`\n]+)`|\[[^\]]*\]\(([^)\s]+)\)")
+# A test by its folder or its name, as the common runners find one. `spec`
+# is also what a document is called, so that word needs a code file.
 TEST_PATH = re.compile(
-    r"(?:^|/)(?:tests?|__tests__)/[^/\s]+"
-    r"|(?:\.(?:test|spec)\.[A-Za-z0-9]+$)"
-    r"|(?:_(?:test|spec)\.[A-Za-z0-9]+$)"
-    r"|(?:^|/)test_[^/\s]+\.[A-Za-z0-9]+$"
+    r"(?:^|/)(?:(?:[^/\s]+[-_.])?[Tt]ests?|[^/\s]*[A-Za-z0-9]Tests?|__(?:tests|specs)__|e2e)/[^/\s]+"
+    r"|^(?=.*\.rb$)(?:.*/)?spec/"
+    r"|\.(?:test|spec|cy|e2e|e2e-spec|e2e-test|test-d)\.[A-Za-z0-9]+$"
+    r"|(?:_(?:test|spec)|-test)\.[A-Za-z0-9]+$|-spec\.[cm]?[jt]sx?$"
+    r"|(?:^|/)tests?(?:[-_][^/\s]+)?\.[A-Za-z0-9]+$"
+    r"|[A-Za-z0-9](?:Tests?|Spec)\.(?:java|kts?|groovy|scala|swift|cs|fs|vb|php|hs|mm?|cpp|cc|dart|[jt]sx?)$"
+    r"|[a-z0-9]IT\.(?:java|kt|groovy|scala)$"
+    r"|\.(?:feature|bats|t)$"
 )
 # What separates the words of a quoted command or a list of paths; a brace
 # list (`{web,api}`) is part of its word.

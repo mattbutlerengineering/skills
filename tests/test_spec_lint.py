@@ -6,6 +6,7 @@ import contextlib
 import io
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -116,6 +117,36 @@ class TestRequirementEntries(unittest.TestCase):
                 "`spec/models/user_spec.rb`"):
             with self.subTest(cited=cited):
                 self.assertEqual(self.check(f"- REQ-001: a — {cited}\n"), [])
+
+    def test_the_test_files_of_other_stacks_are_tests(self):
+        paths = (
+            "accounts/tests.py", "src/parser/tests.rs", "test.js", "test-login.sh", "src/login-test.js", "src/login-spec.ts",
+            "cypress/e2e/login.cy.ts", "src/login.cy.tsx", "e2e/login.ts", "src/login.e2e.ts", "src/app.e2e-spec.ts", "src/a.test-d.ts",
+            "src/LoginTest.php", "src/LoginTests.java", "src/APITest.java", "src/LoginIT.java", "src/LoginSpec.scala", "App.Tests/Login.cs",
+            "AppUITests/Login.swift", "Tests/Login.swift", "app/src/androidTest/java/Login.kt", "integration-tests/login.ts",
+            "features/login.feature", "test_cases/login.bats", "t/basic.t", "spec/requests/login.rb", "__specs__/login.ts")
+        for path in paths:
+            with self.subTest(path=path), tempfile.TemporaryDirectory() as tmp:
+                spec = VALID_SPEC.replace("tests/test_availability.py", path).replace("tests/availability_test.py", path)
+                write(Path(tmp) / "docs/spec/app/c.md", spec)
+                self.assertEqual(spec_lint.check_specs(tmp), [
+                    f"spec-lint: docs/spec/app/c.md:{line}: requirement {req} cites no test that exists: {path}"
+                    for line, req in ((13, "REQ-001"), (14, "REQ-AVAIL-02"))])
+                write(Path(tmp) / path, "")
+                self.assertEqual(spec_lint.check_specs(tmp), [])
+
+    def test_a_file_whose_name_only_holds_the_word_is_no_test(self):
+        for path in ("src/contest.py", "docs/latest.md", "src/testing.ts", "src/attest.go", "latest/a.py", "docs/spec/app/a.md",
+                     "specs/001/spec.md", "src/ApiSpec.json", "docs/api-spec.yaml", "src/UNIT.java", "src/features/login.ts", "src/spec.ts"):
+            with self.subTest(path=path):
+                self.assertEqual(self.check(f"- REQ-001: a — `{path}`\n"), [
+                    "spec-lint: docs/spec/app/c.md:13: requirement REQ-001 links no automated test path"])
+
+    def test_a_long_path_is_read_in_no_time(self):
+        start = time.monotonic()
+        for part in ("spec/", "a-", "aTest", "a/tests", "a."):
+            self.check(f"- REQ-001: a — `{part * 6000}!`\n")
+        self.assertLess(time.monotonic() - start, 1)
 
     def test_a_dangling_symlink_is_no_test(self):
         with tempfile.TemporaryDirectory() as tmp:
