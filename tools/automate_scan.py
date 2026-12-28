@@ -522,7 +522,7 @@ def _check_agents(root, agent_files, problems):
             declared.add(str(fm["name"]).strip().lower())
     if _closed(root, (_TEAM_FILES,)):  # glob() raises there on Python 3.12
         return declared
-    for path in sorted(root.glob(_TEAM_FILES)):  # a file there may be plain notes
+    for path in sorted((root / ".claude/agents").glob("*/**/*.md")):  # a file there may be plain notes
         text, _prob = cli.read_file(path, path.name, str)
         fm = protocol.parse_frontmatter(text or "")
         if fm and fm.get("name"):
@@ -535,7 +535,7 @@ def _check_subagent_refs(root, declared, problems):
         return
     for rel_dir in (".claude", ".agents"):
         d = root / rel_dir
-        if not d.is_dir():
+        if not os.path.isdir(d):
             continue
         for path in sorted(d.rglob("*.md")):
             rel = path.relative_to(root).as_posix()

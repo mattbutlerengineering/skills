@@ -756,6 +756,7 @@ class TestALockedFolder(unittest.TestCase):
             root = Path(tmp).resolve()
             for rel in self.FOLDERS:
                 (root / rel).mkdir(parents=True, exist_ok=True)
+            write(root / ".claude/agents/one.md", "---\nname: one\ndescription: x\n---\n")
             self.assertEqual(self.scan(root), [])
             for rel in (".", *self.FOLDERS):
                 for silent, lock in locked.both(root / rel):
@@ -763,12 +764,14 @@ class TestALockedFolder(unittest.TestCase):
                         self.assertEqual(self.scan(root), [self.denied(root, rel)])
 
     def test_a_link_into_a_locked_folder(self):
-        for rel in ("docs", ".claude", ".claude/agents", ".claude/skills", "skills/a", ".claude/skills/graphify"):
+        for rel in ("docs", ".claude", ".agents", ".claude/agents", ".claude/skills", "skills/a", ".claude/skills/graphify"):
             with tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp).resolve() / "repo"
                 (root.parent / "private/x").mkdir(parents=True)
                 (root / rel).parent.mkdir(parents=True)
                 (root / rel).symlink_to(root.parent / "private/x")
+                if not rel.startswith(".claude"):  # its name is looked for in .claude and .agents
+                    write(root / ".claude/agents/one.md", "---\nname: one\ndescription: x\n---\n")
                 self.assertEqual(self.scan(root), [])
                 for silent, lock in locked.both(root.parent / "private"):
                     with self.subTest(rel, silent=silent), lock:
@@ -810,6 +813,14 @@ class TestALockedFolder(unittest.TestCase):
             finally:
                 os.close(here)
             self.assertEqual(automate_scan._closed(Path(tmp), ["docs/**/retro.md"]), [])
+
+    def test_a_file_named_as_a_companion_skill_is_none(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            write(Path(tmp) / ".claude/skills/graphify", "x")
+            found = lambda: automate_scan.scan(tmp, which=lambda _: None)[0]["companion_tools"]["installed_skills"]
+            self.assertEqual(found(), [])
+            (Path(tmp) / ".agents/skills/graphify").mkdir(parents=True)
+            self.assertEqual(found(), ["graphify"])
 
     def test_what_is_known_to_be_absent(self):
         with tempfile.TemporaryDirectory() as tmp:
