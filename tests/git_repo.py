@@ -1,20 +1,26 @@
-"""tests/git_repo.py — a real temp git repo with git's housekeeping off.
+"""tests/git_repo.py — a real temp git repo with git's housekeeping off,
+and without the signatures and hooks of the machine it is made on.
 
 A commit (or a push into a bare repo) can start `gc --auto` or `git
 maintenance run --auto`, which may detach and keep writing
 .git/objects/pack after the command returns; a TemporaryDirectory
 cleanup racing it fails with ENOTEMPTY (#874, siblings #761, #803).
+Where the global config signs each commit, one took 96 ms in place of 4,
+and none can be made without the key; a global hook may refuse one.
 Every repo a suite makes is made here, so the switches are in the
 repo's own config and hold for every git that touches it — the suite's
 and the code under test's alike.
 """
+import os
 import subprocess
 
-QUIET = (("gc.auto", "0"), ("maintenance.auto", "false"))
+QUIET = (("gc.auto", "0"), ("maintenance.auto", "false"),
+         ("commit.gpgsign", "false"), ("tag.gpgsign", "false"),
+         ("core.hooksPath", os.devnull))
 
 
 def quiet(repo, env=None):
-    """Turn auto-gc and auto-maintenance off in `repo`; return it."""
+    """Set each switch of QUIET in the config of `repo`; return it."""
     for key, value in QUIET:
         subprocess.run(["git", "-C", str(repo), "config", key, value],
                        check=True, capture_output=True, env=env)
