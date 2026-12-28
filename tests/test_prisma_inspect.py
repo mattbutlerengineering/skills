@@ -210,6 +210,83 @@ class TestPrismaInspect(unittest.TestCase):
             " migration.sql (Prisma stops with P3015; restore the file or"
             " remove the directory)"])
 
+    def leaks(self, name, *lines):
+        """The line numbers of the hardcoded URLs found in a file."""
+        found = []
+        for problem in prisma_inspect.inspect(self._plain((name, "\n".join(lines))))[1]:
+            place, _, what = problem.removeprefix(f"prisma-inspect: {name}:").partition(": ")
+            self.assertEqual(what, "possible hardcoded database URL with credentials")
+            found.append(int(place))
+        return found
+
+    LEAKS = (
+        "postgresql://app:s3cret@db.example.com:5432/x",
+        "mysql://app:s3cret@10.0.0.4/x",
+        "mongodb+srv://app:s3cret@c0.ab1cd.mongodb.net/x",
+        "mongodb://app:s3cret@a.example.com,b.example.com/x",
+        "sqlserver://db.example.com:1433;database=x;user=sa;password=s3cret;encrypt=true",
+        "sqlserver://db.example.com;initial catalog=x;UID=sa;PWD={s3:cret;}",
+        "prisma+postgres://accelerate.prisma-data.net/?api_key=eyJhbGciOi.J9-_x",
+        "prisma://accelerate.prisma-data.net/?x=1&api_key=eyJhbGciOi",
+        "postgresql://app:s3cret@/x?host=/cloudsql/p:r:i",
+        "postgresql://app:s3cret@${{ env.HOST }}/x",
+        "postgresql://app:s3cret-PASSWORD@db.example.com/x",
+    )
+
+    def test_a_url_with_credentials_is_a_problem_in_each_format(self):
+        for url in self.LEAKS:
+            for name, line in ((".github/workflows/ci.yml", f"  URL: {url}"), (".github/workflows/ci.yml", f"  URL: '{url}'"),
+                               ("prisma/schema.prisma", f'  url = "{url}"'), ("prisma.config.ts", f'  url: "{url}",')):
+                with self.subTest(name=name, line=line):
+                    self.assertEqual(self.leaks(name, "", line), [2])
+
+    def test_a_url_without_a_secret_is_no_problem(self):
+        for url in ("postgresql://${{ secrets.USER }}:${{ secrets.PW }}@db.example.com/x", "postgresql://app:$PW@db.example.com/x",
+                    "postgresql://USER:PASSWORD@db.example.com/x", "postgresql://user:password@db.example.com/x", "postgresql://app:__PASSWORD__@db.example.com/x",
+                    "mongodb+srv://root:<password>@c0.mongodb.net/x", "postgresql://postgres:[YOUR-PASSWORD]@db.x.supabase.co/x",
+                    "sqlserver://db.example.com;user=USER;password=PASSWORD", "sqlserver://db.example.com;user=sa;password=${PW}",
+                    "sqlserver://db.example.com;integratedSecurity=true", "prisma://accelerate.prisma-data.net/?api_key=API_KEY",
+                    "prisma+postgres://accelerate.prisma-data.net/?api_key=${KEY}", "prisma+postgres://localhost:51213/?api_key=eyJhbGciOi",
+                    "postgresql://db.example.com/x", "file:./dev.db"):
+            for name in (".github/workflows/ci.yml", "prisma/schema.prisma"):
+                with self.subTest(name=name, url=url):
+                    self.assertEqual(self.leaks(name, f'url: "{url}"'), [])
+
+    def test_the_throwaway_database_of_a_ci_job_is_no_secret(self):
+        for url in ("postgresql://postgres:postgres@localhost:5432/test", "postgres://postgres:postgres@postgres:5432/test",
+                    "mysql://root:root@127.0.0.1:3306/test", "postgresql://a:b@[::1]:5432/x", "postgresql://a:b@host.docker.internal/x",
+                    "sqlserver://localhost:1433;user=sa;password=Str0ng!", "mongodb://root:root@mongo/x"):
+            with self.subTest(url):
+                self.assertEqual(self.leaks(".github/workflows/ci.yml", f"URL: {url}", f"A: {self.LEAKS[0]}", f"B: {url} {self.LEAKS[1]}"), [2, 3])
+                # In a schema it is what every deployment connects to.
+                self.assertEqual(self.leaks("prisma/schema.prisma", f'url = "{url}"'), [1])
+
+    def test_every_schema_file_is_read(self):
+        leak = f'url = "{self.LEAKS[0]}"\n'
+        config = "export default defineConfig({ schema: '%s' })"
+        for expected, files in (
+                (["prisma/schema.prisma"], (("prisma.config.ts", "x({})"), ("prisma/schema.prisma", leak))),
+                (["db/a.prisma"], (("prisma.config.ts", config % "./db/a.prisma"), ("db/a.prisma", leak), ("prisma/schema.prisma", leak))),
+                (["db/a.prisma", "db/m/b.prisma"], (("prisma.config.ts", config % "db"), ("db/a.prisma", leak), ("db/m/b.prisma", leak), ("db/c.txt", leak), ("db/node_modules/x/c.prisma", leak))),
+                (["db/a.prisma"], (("package.json", '{"prisma": {"schema": "db/"}}'), ("db/a.prisma", leak))),
+                (["prisma.config.ts", "schema.prisma"], (("prisma.config.ts", leak), ("schema.prisma", leak)))):
+            with self.subTest(expected):
+                self.assertEqual([p.split(": ")[1] for p in prisma_inspect.inspect(self._plain(*files))[1]], [f"{e}:1" for e in expected])
+
+    def test_a_file_that_cannot_be_read_is_a_problem(self):
+        for name in (".github/workflows/ci.yml", "prisma/schema.prisma", "prisma.config.ts"):
+            root = self._plain((name, ""))
+            (root / name).write_bytes(b"\xe9")
+            with self.subTest(name):
+                problems = prisma_inspect.inspect(root)[1]
+                self.assertEqual([p.split(": ")[1] for p in problems], [f"cannot read {name}"])
+
+    def test_an_unsafe_command_may_name_a_version(self):
+        lines = ("npx prisma@6 db push", "pnpm dlx prisma@latest migrate dev", "npx 'prisma@^6.1.0' migrate reset --force",
+                 "npx prisma@6 migrate deploy", "npx my-prisma@6 db push", "npx prisma db pull")
+        root = self._plain((".github/workflows/ci.yml", "\n".join(lines)))
+        self.assertEqual([p.split(":")[2] for p in prisma_inspect.inspect(root)[1]], ["1", "2", "3"])
+
     def test_a_commented_command_does_not_run(self):
         root = self._plain((".github/workflows/ci.yml", (
             "# prisma migrate dev\n- run: x # not prisma db push\n"

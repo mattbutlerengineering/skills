@@ -20,8 +20,18 @@ _MAJOR_RE = re.compile(r"(\d+)")
 _MIG_DIR_RE = re.compile(r"(?:\d{14}|0+)_[a-z0-9_]+")
 _CONFIG_SCHEMA_RE = re.compile(r"""\bschema\s*:\s*["']([^"']{1,200})["']""")
 _CONFIG_MIGRATIONS_RE = re.compile(r"""\bmigrations\s*:\s*\{[^{}]*?\bpath\s*:\s*["']([^"']{1,200})["']""")
-_UNSAFE_CI_RE = re.compile(r"\bprisma\s+(?:migrate\s+(?:dev|reset)|db\s+push)\b")
-_SECRET_URL_RE = re.compile(r"(?:postgres(?:ql)?|mysql|sqlserver)://[^/\s\"'$]+:[^@\s\"'$]+@")
+_UNSAFE_CI_RE = re.compile(
+    r"""(?<![\w-])prisma(?:@[^\s"']+["']?)?\s+(?:migrate\s+(?:dev|reset)|db\s+push)\b""")
+# The three ways a Prisma connection URL carries a secret: (host, secret).
+_SECRET_URL_RES = (
+    re.compile(r"""\b(?:postgres(?:ql)?|mysql|mongodb(?:\+srv)?|sqlserver)://(?P<secret>[^/\s"'$]+:[^@\s"'$]+)@(?P<host>[^/\s"'?,]*)"""),
+    re.compile(r"""\bsqlserver://(?P<host>[^;\s"'$]*)[^\n"']*?;\s*(?:password|pwd)\s*=\s*(?P<secret>[^;\s"'$]+)""", re.IGNORECASE),
+    re.compile(r"""\bprisma(?:\+postgres)?://(?!localhost\b|127\.)(?P<host>[^/\s"'?]*)(?=[/?])[^\s"']*?[?&]api_key=(?P<secret>[^&\s"'$]+)"""),
+)
+_PLACEHOLDER_RE = re.compile(r"(?i:user:pass)|<[^>]*>|(?:^|:)\[?(?:YOUR|MY)?[-_]*(?:PASSWORD|API_KEY)[-_]*\]?$")
+# A name without a dot is a service container of the job.
+_LOCAL_HOST_RE = re.compile(r"(?:[\w-]+|127(?:\.\d+){3}|0\.0\.0\.0|\[::1\]|host\.docker\.internal)(?::\d+)?")
+_SECRET = "possible hardcoded database URL with credentials"
 _LOCK_MANAGERS = (
     ("pnpm-lock.yaml", "pnpm"),
     ("yarn.lock", "yarn"),
@@ -31,19 +41,39 @@ _LOCK_MANAGERS = (
 )
 
 
+def _config(root):
+    """(schema, migrations path) as prisma.config.ts names them, else None."""
+    text, _problem = cli.read_file(root / "prisma.config.ts", "prisma.config.ts", str)
+    text = re.sub(r"/\*.*?\*/|(?:^|(?<=\s))//[^\n]*", "", text or "", flags=re.S | re.M)
+    named, placed = _CONFIG_SCHEMA_RE.search(text), _CONFIG_MIGRATIONS_RE.search(text)
+    return named and named[1], placed and placed[1]
+
+
 def _migrations_dir(root, schema):
     """The migrations directory: where prisma.config.ts puts it, else beside
     the schema (a file, or the directory a split schema is in)."""
-    text, _problem = cli.read_file(root / "prisma.config.ts", "prisma.config.ts", str)
-    text = re.sub(r"/\*.*?\*/|(?:^|(?<=\s))//[^\n]*", "", text or "", flags=re.S | re.M)
-    placed = _CONFIG_MIGRATIONS_RE.search(text)
-    named = _CONFIG_SCHEMA_RE.search(text)
-    schema = named[1] if named else schema
-    candidates = [placed[1]] if placed else ["prisma/migrations"]
+    named, placed = _config(root)
+    schema = named or schema
+    candidates = [placed or "prisma/migrations"]
     if schema and not placed:
         beside = Path(schema).parent if schema.endswith(".prisma") else Path(schema)
         candidates.append((beside / "migrations").as_posix())
     return next((Path(c).as_posix() for c in candidates if (root / c).is_dir()), None)
+
+
+def _schema_files(root, schema):
+    """What says which database to use: prisma.config.ts, and the schema it
+    or package.json names (a file, or the directory a split schema is in)."""
+    config = "prisma.config.ts"
+    named = _config(root)[0] or (schema if schema != config else None)
+    found = [config] if schema == config else []
+    for place in [named] if named else ["prisma/schema.prisma", "schema.prisma"]:
+        if (root / place).is_dir():
+            return found + sorted((Path(place) / p.relative_to(root / place)).as_posix() for p in (root / place).rglob("*.prisma")
+                                  if "node_modules" not in p.relative_to(root / place).parts)
+        if (root / place).is_file():
+            return found + [Path(place).as_posix()]
+    return found
 
 
 def _detect_prisma(root):
@@ -94,13 +124,18 @@ def _detect_prisma(root):
     }
 
 
-def _check_secrets(path, rel, problems):
-    text, prob = cli.read_file(path, rel, str)
-    if prob or not text:
-        return
-    for idx, line in enumerate(text.splitlines(), 1):
-        if _SECRET_URL_RE.search(line) and "USER:PASSWORD" not in line and "user:pass" not in line.lower():
-            problems.append(f"{LABEL}: {rel}:{idx}: possible hardcoded database URL with credentials")
+def _read(root, rel, problems):
+    text, problem = cli.read_file(root / rel, rel, str)
+    if problem:
+        problems.append(f"{LABEL}: {problem}")
+    return text or ""
+
+
+def _has_secret(line, in_ci=False):
+    """Whether LINE holds a database URL with credentials. In a CI job those
+    of a local host or a service container open a throwaway database."""
+    return any(not _PLACEHOLDER_RE.search(m["secret"]) and not (in_ci and _LOCAL_HOST_RE.fullmatch(m["host"]))
+               for url in _SECRET_URL_RES for m in url.finditer(line))
 
 
 def _is_migration(rel):
@@ -195,14 +230,14 @@ def inspect(root, diff_base=None, git=None):
     if wf_dir.is_dir():
         for wf in sorted(wf_dir.glob("*.y*ml")):
             rel = wf.relative_to(root).as_posix()
-            text, prob = cli.read_file(wf, rel, str)
-            if not prob and text:
-                for idx, line in enumerate(text.splitlines(), 1):
-                    if _UNSAFE_CI_RE.search(_runs(line)):
-                        problems.append(f"{LABEL}: {rel}:{idx}: unsafe Prisma command in CI/workflow (use migrate deploy)")
-                _check_secrets(wf, rel, problems)
-    if info["schema_path"] and (root / info["schema_path"]).is_file():
-        _check_secrets(root / info["schema_path"], info["schema_path"], problems)
+            for idx, line in enumerate(_read(root, rel, problems).splitlines(), 1):
+                if _UNSAFE_CI_RE.search(_runs(line)):
+                    problems.append(f"{LABEL}: {rel}:{idx}: unsafe Prisma command in CI/workflow (use migrate deploy)")
+                if _has_secret(line, in_ci=True):
+                    problems.append(f"{LABEL}: {rel}:{idx}: {_SECRET}")
+    for rel in _schema_files(root, info["schema_path"]):
+        problems += [f"{LABEL}: {rel}:{idx}: {_SECRET}" for idx, line
+                     in enumerate(_read(root, rel, problems).splitlines(), 1) if _has_secret(line)]
     return {"prisma": info, "problems": problems}, problems
 
 
