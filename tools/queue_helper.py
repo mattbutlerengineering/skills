@@ -28,6 +28,7 @@ _SLUG = re.compile(r"[a-z][a-z0-9_-]*")
 # SKILL.md's two profile tables, a key's row, and a value its meaning names.
 _PROFILE_TABLES = re.compile(r"Frontmatter keys \(all optional\):(.*?)Hooks \(each(.*?)\*\*Cloud sessions\.\*\*", re.S)
 _KEY_ROW = re.compile(r"^\|\s*`([a-z][a-z0-9_-]*)`\s*\|\s*([^|]*?)\s*\|(.*)\|\s*$", re.MULTILINE)
+_COMMENTS = re.compile(r"(?:<!--(?:(?!-->).)*(?:-->|$)\s*)+")
 _NAMED_VALUE = re.compile(r"`([\w-]+)`: ")
 # The comment's header lines, bare or in the Markdown people add: a bullet,
 # bold, code marks.
@@ -135,16 +136,26 @@ def _meant(name, known, likeness=0.88):
     return slugs[near[0]] if near else None
 
 
+def _named_keys(text, fields, keys):
+    """Those of FIELDS, read from the profile TEXT, that its writer may have
+    meant as keys, and of these the ones surely meant: a comment is none, nor
+    a list entry unless it is close to one of KEYS; `goal:speed`, with no
+    space, may be an entry that lost its indent."""
+    spaced = {line.split(":", 1)[0].strip() for line in text.splitlines() if re.match(r"[^:]*:(?:\s|$)", line)}
+    named = sorted(key for key in fields if not key.startswith("#")
+                   and (not key.startswith("-") or key in spaced and _meant(key, keys)))
+    return named, [key for key in named if key in spaced or _meant(key, keys)]
+
+
 def _setting_problems(text, body, keys):
     """What is wrong with the settings of the profile TEXT, whose BODY is
     the lines after its frontmatter."""
     fields, problems = protocol.parse_frontmatter(text) or {}, []
-    # A comment or a list item that holds a colon is no key.
-    named = sorted(key for key in fields if key[:1].isalpha())
+    named, sure = _named_keys(text, fields, keys)
     for key in (key for key in named if key not in keys):
         meant = _meant(key, keys)
         problems.append(f"unknown frontmatter key {key!r} (ignored{f'; write {meant!r}' if meant else ''})")
-    for key in (key for key in protocol.repeated_keys(text) if key in named):
+    for key in (key for key in protocol.repeated_keys(text) if key in sure):
         problems.append(f"`{key}` is set more than once: keep one")
     for key, (default, values) in keys.items():
         value = fields.get(key)
@@ -180,9 +191,7 @@ def _hook_sections(body):
         if heading:
             holding = [section for section in holding if section[0] < len(heading[1])]
         shown = line.strip()
-        if shown.startswith("<!--"):
-            shown = shown.rpartition("-->")[2] if "-->" in shown else ""
-        if shown:
+        if shown and not _COMMENTS.fullmatch(shown):
             for section in holding:
                 section[2] = True
         if heading:
@@ -210,7 +219,8 @@ def check_profile(profile_path, skill_root=None):
     sections = _hook_sections(body)
     found = list(dict.fromkeys(title for level, title, *_ in sections if level == 2 and _SLUG.fullmatch(title)))
     for level, title, _, above in sections:
-        meant = None if (title if level == 2 else above) in hooks else _meant(title, hooks, 0.88 if level == 2 else 1)
+        apart = above is not None and "hook" not in above.lower()
+        meant = None if (level == 2 and title in hooks) or (level > 2 and apart) else _meant(title, hooks, 0.88 if level == 2 else 1)
         if meant and (level == 2 or meant not in found):
             problems.append(f"unknown hook section '{'#' * level} {title}' (ignored; write '## {meant}')")
         elif level == 2 and _SLUG.fullmatch(title) and title not in hooks:

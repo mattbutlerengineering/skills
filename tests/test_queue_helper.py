@@ -51,7 +51,8 @@ class TestQueueHelper(unittest.TestCase):
                      "max_workers: 5", "gate_paths: docs/**", "required_check: [a, b]",
                      "hold_labels:\n  - needs-review\n  - merge: x",
                      "# max_workers: 5\n# merge: auto lands green PRs\nmerge: off", "# Note: a\n# Note: b",
-                     "priority:\n- goal:quality\n- goal:speed"):
+                     "priority:\n- goal:quality\n- goal:speed",
+                     "hold_labels:\n- priority:high\n- wip: x\n- wip: y"):
             with self.subTest(text=text):
                 self.assertEqual(self.profile_problems(f"---\n{text}\n---\n"), [])
 
@@ -84,7 +85,7 @@ class TestQueueHelper(unittest.TestCase):
 
     def test_check_profile_leaves_ordinary_headings_alone(self):
         text = "---\nmerge: off\n---\n# Queue profile\n## Why this profile\nx\n" \
-               "## worker ##\nx\n### Model\nx\n### Reviewer\nx\n### Lock\nx\n"
+               "## worker ##\nx\n### Model\nx\n### Reviewer\nx\n### Lock\nx\n## Why\n### Model\nx\n"
         self.assertEqual(self.profile_problems(text), [])
         self.assertNotIn("worker", self.missing)
 
@@ -94,7 +95,7 @@ class TestQueueHelper(unittest.TestCase):
 
     def test_check_profile_is_quick_on_long_headings(self):
         for name, text in (("spaces", "## a" + " " * 200000 + "b"), ("name", "## " + "a-" * 100000),
-                           ("hashes", "## " + "# " * 100000 + "x"), ("comments", "## verdict\n" + "<!--" * 50000)):
+                           ("hashes", "## " + "# " * 100000 + "x"), ("comments", "## verdict\n" + "<!--" * 50000), ("closed", "## verdict\n" + "<!---->" * 30000)):
             with self.subTest(name):
                 start = time.monotonic()
                 self.profile_problems(f"---\nmerge: off\n---\n{text}\n")
@@ -107,17 +108,30 @@ class TestQueueHelper(unittest.TestCase):
                 self.assertEqual(self.profile_problems(f"---\nmerge: off\n---\n{body}"), [])
                 self.assertIn("verdict", self.missing)
         self.assertEqual(self.profile_problems("---\nmerge: off\n---\n## verdict\n<!-- how --> python3 x\n"), [])
+        self.assertEqual(self.profile_problems("---\nmerge: off\n---\n## verdict\n<!-- a --> x <!-- b -->\n"), [])
+        self.assertEqual(self.profile_problems("---\nmerge: off\n---\n## verdict\n<!-- a --> <!-- b -->\n"),
+                         ["hook section '## verdict' is empty"])
         self.assertEqual(self.profile_problems("---\nmerge: off\n---\n## verdict\n\n## lock\nx\n"),
                          ["hook section '## verdict' is empty"])
         self.assertEqual(self.profile_problems("---\nmerge: off\n---\n## verdict\nx\n## verdict\ny\n"),
                          ["hook section '## verdict' is written more than once: keep one"])
 
     def test_check_profile_names_the_key_a_key_meant(self):
-        for key, meant in (("hold_label", "hold_labels"), ("hold-labels", "hold_labels"), ("Merge", "merge")):
+        for key, meant in (("hold_label", "hold_labels"), ("hold-labels", "hold_labels"), ("Merge", "merge"),
+                           ('"hold_labels"', "hold_labels"), ("'gate_paths'", "gate_paths"), ("**merge**", "merge"),
+                           ("_merge", "merge"), ("{merge", "merge"), ("- merge", "merge")):
             with self.subTest(key):
                 self.assertEqual(self.profile_problems(f"---\n{key}: x\n---\n"),
                                  [f"unknown frontmatter key {key!r} (ignored; write {meant!r})"])
         self.assertEqual(self.profile_problems("---\nnotes: x\n---\n"), ["unknown frontmatter key 'notes' (ignored)"])
+        self.assertEqual(self.profile_problems('---\nmerge: auto\n"merge": off\n---\n'),
+                         ["unknown frontmatter key '\"merge\"' (ignored; write 'merge')"])
+
+    def test_check_profile_still_names_a_line_nobody_can_read(self):
+        # Entries of a list that lost its indent; ignored, and no repeated key.
+        self.assertEqual(self.profile_problems("---\npriority: [\ngoal:quality,\ngoal:speed]\n---\n"),
+                         ["unknown frontmatter key 'goal' (ignored)"])
+        self.assertEqual(self.profile_problems("---\n(merge:x\n---\n"), ["unknown frontmatter key '(merge' (ignored)"])
 
     def test_check_profile_says_when_the_skill_has_no_tables(self):
         with tempfile.TemporaryDirectory() as tmp:
