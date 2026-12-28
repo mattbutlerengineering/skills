@@ -57,6 +57,9 @@ DEFAULT_TMP = "/tmp"
 LEAK_NAMES = 5
 # unittest's own summary line, the one fact a child reports about size.
 RAN = re.compile(r"^Ran (\d+) tests? in [\d.]+s$", re.MULTILINE)
+# And its verdict, which counts the tests that did not really run.
+SKIPPED = re.compile(r"^(?:OK|FAILED|NO TESTS RAN) \((?:.*, )?skipped=(\d+)",
+                     re.MULTILINE)
 USAGE = ("usage: python3 tools/run_tests.py [-j N] [--record]\n"
          "  -j N      workers in flight at once (default: 1.5x"
          " os.cpu_count())\n"
@@ -115,9 +118,18 @@ class Result:
         return int(matches[-1]) if matches else None
 
     @property
+    def skipped(self):
+        """How many tests the child skipped, from after its summary."""
+        ends = [summary.end() for summary in RAN.finditer(self.output)]
+        found = SKIPPED.search(self.output, ends[-1]) if ends else None
+        return int(found[1]) if found else 0
+
+    @property
     def crashed(self):
-        """A nonzero exit or no summary: the tests themselves failed."""
-        return self.code != 0 or self.count is None
+        """A nonzero exit, no summary, or no test in it, run or skipped:
+        the tests themselves failed, or never were."""
+        return (self.code != 0 or self.count is None
+                or not (self.count or self.skipped))
 
     @property
     def failed(self):
@@ -234,7 +246,7 @@ def default_workers(cpus):
 
 def main(argv, spawn=spawn_child, root=None, cpu_count=os.cpu_count,
          environ=os.environ, shm=SHM):
-    """Exit 0 only when every module passed. Each failing module is
+    """Exit 0 only when there are modules and every one passed. Each failing module is
     reported as `tests: <module> failed` followed by its own output, so
     the failure reads as it would have under discover; the last line
     carries the total test count in the summary grammar."""
@@ -260,17 +272,24 @@ def main(argv, spawn=spawn_child, root=None, cpu_count=os.cpu_count,
                   end="" if result.output.endswith("\n") else "\n")
         if result.leaked:
             print(result.leak_line())
+    if not modules:
+        print("tests: no test module under tests/")
+    problems = len(failed) if modules else 1
     total = sum(result.count or 0 for result in results)
     unrecorded = sum(module not in timings for module in modules)
     if unrecorded and timings:
         print(f"tests: {unrecorded} module(s) have no recorded timing and"
               " ran first (python3 tools/run_tests.py --record refreshes"
               " tests/timings.json)")
+    skips = sorted((r.module, r.skipped) for r in results if r.skipped)
+    if skips:
+        print(f"tests: {sum(n for _, n in skips)} test(s) skipped: "
+              + ", ".join(f"{module} {n}" for module, n in skips))
     print(f"tests: {total} tests across {len(results)} modules in {wall:.1f}s"
-          f" on {workers} workers, {len(failed)} problem(s)")
-    if record and not failed:
+          f" on {workers} workers, {problems} problem(s)")
+    if record and not problems:
         record_timings(root / TIMINGS, results)
-    return 1 if failed else 0
+    return 1 if problems else 0
 
 
 if __name__ == "__main__":
