@@ -1,6 +1,6 @@
 # An organization-owned repo names its factory owner login
 
-- Status: provisional
+- Status: superseded by ADR-0145 (was: provisional)
 - Date: 2026-11-20
 
 Recorded by an unattended fix run (issue #2105), so it is provisional. It

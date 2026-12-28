@@ -1,6 +1,6 @@
 # Standing consent may cover a Conductor merge
 
-- Status: accepted (Owner, 2026-10-11)
+- Status: superseded by ADR-0145 (was: accepted (Owner, 2026-10-11))
 - Date: 2026-10-11
 
 Amends ADR-0085, for merges that `conductor.py merge` performs inside a

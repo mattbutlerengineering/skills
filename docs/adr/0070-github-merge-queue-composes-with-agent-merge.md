@@ -1,6 +1,6 @@
 # Adopt GitHub's native merge queue, composing with agent-merge
 
-- Status: accepted
+- Status: superseded by ADR-0145
 - Date: 2026-09-21
 
 ## Context

@@ -1,6 +1,6 @@
 # Eval records are append-only, enforced in CI
 
-- Status: accepted
+- Status: superseded by ADR-0145
 - Date: 2026-11-24
 
 Decided by the Owner on issue #2272, taking its recommended option 1.

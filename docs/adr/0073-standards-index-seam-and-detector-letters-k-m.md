@@ -1,6 +1,6 @@
 # Standards index as a seam module; detector letters K and M
 
-- Status: accepted
+- Status: superseded by ADR-0145
 - Date: 2026-09-21
 
 ## Context

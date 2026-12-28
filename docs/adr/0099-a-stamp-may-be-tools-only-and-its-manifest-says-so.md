@@ -1,6 +1,6 @@
 # A stamp may be tools-only, and its manifest says so
 
-- Status: provisional
+- Status: superseded by ADR-0145 (was: provisional)
 - Date: 2026-10-15
 
 Supersedes nothing. ADR-0032's pristine payload and ADR-0048's

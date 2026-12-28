@@ -1,6 +1,6 @@
 # The tracker readers list only work-order issues, and sweeps joins the human_gates.py row
 
-- Status: provisional
+- Status: superseded by ADR-0145 (was: provisional)
 - Date: 2026-11-20
 
 Recorded by an unattended fix run (issue #2205), so it is provisional. It follows

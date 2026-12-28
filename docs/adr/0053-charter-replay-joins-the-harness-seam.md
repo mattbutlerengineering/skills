@@ -1,6 +1,6 @@
 # Charter replay joins the harness seam
 
-- Status: accepted
+- Status: superseded by ADR-0145
 - Date: 2026-08-05
 
 Amends ADR-0038 (the harness adapter registry) and extends the cli

@@ -1,6 +1,6 @@
 # The reviewer's credential never meets the pull request's code
 
-- Status: amended by ADR-0138 (check's second output, judged; provisional)
+- Status: superseded by ADR-0145 (was: amended by ADR-0138 (check's second output, judged; provisional))
 - Date: 2026-10-10
 
 > Amended by ADR-0138 (2026-11-24): Decision 2's "a single output" is

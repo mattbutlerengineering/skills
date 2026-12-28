@@ -1,6 +1,6 @@
 # Every lifecycle label has a named writer, and wo:blocked's is a human
 
-- Status: accepted
+- Status: superseded by ADR-0145
 - Date: 2026-08-05
 
 ADR-0032 defined the work-order lifecycle as a label state machine —
