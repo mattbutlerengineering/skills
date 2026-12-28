@@ -218,11 +218,12 @@ Run the shipped trace tool, from the same directory as `kb.py`:
     python3 <this skill's directory>/../../tools/trace.py <key> [--since YYYY-MM-DD] [--budget BYTES] [--json] [--root DIR]
 
 A key is a run ref (`feature:<slug>`, `maintenance:<slug>`), a typed
-id, an issue number (`#N`), a `docs/kb/<slug>.md` page or the path of
+id, an issue or pull request number (`#N`), a `docs/kb/<slug>.md` page or the path of
 any file, a deleted one included. Pass a key as the user wrote it: the
 tool also reads `adr-2`, `src/a.py:40`, a run's folder or slug, and a
-GitHub link to this repo. It resolves it to one run, or to
-the file itself, and prints TICKETS, REQUIREMENTS, MEETINGS, DECISIONS
+GitHub link to this repo. It resolves it to one run, to the file
+itself, or to the change that landed the pull request or closed the
+issue, and prints TICKETS, REQUIREMENTS, MEETINGS, DECISIONS
 and FEEDBACK as dated lists, then CHANGES SINCE.
 
 For "why is this built this way", trace the file. Its DECISIONS come
@@ -230,6 +231,9 @@ strongest evidence first; open the top ones and answer from their text,
 citing the ADR. A superseded ADR explains the past, not the present. A
 shared commit is weak evidence: say so. When nothing explains the file,
 answer that no reason was recorded, and never infer one.
+
+For "why was this line changed", run `git blame` and trace the `(#N)` its
+commit names. The report ends with the commit's MESSAGE and FILES.
 
 It is a derived view
 (ADR-0092): never save or commit what it prints, and never add a

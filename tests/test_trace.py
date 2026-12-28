@@ -762,6 +762,174 @@ class TestFileView(Repo):
         self.assertIn("  2026-01-10  ADR-0008 Proposed: Bold (it cites", out)
 
 
+class TestChangeView(Repo):
+    """What a pull request's number, as `git blame` shows it, leads to."""
+
+    def setUp(self):
+        super().setUp()
+        write(self.root / "src" / "cache.py", "x = 1\n")
+        write(self.root / "docs" / "adr" / "0003-co.md", adr("accepted", "2026-01-03", "Changed"))
+        write(self.run_dir / "ux.md", "# UX\n")
+        self.e = commit(self.root, "2026-01-06T10:00:00+00:00",
+                        "add cache (#50)\n\nReads were slow.\nTrade-off: memory.\n\nCloses #40\nPer ADR-0001.\n\n---------\n\nCo-authored-by: T <t@example.com>\nChange-Id: I1")
+        write(self.root / "docs" / "adr" / "0004-later.md", adr("accepted", "2026-01-07", "Later").replace("Body.", "After #50."))
+        write(self.root / "docs" / "meetings" / "2026-01-05-plan.md", "# Plan\n\nAgreed: #50.\n")
+        self.f = commit(self.root, "2026-01-07T10:00:00+00:00", 'Revert "add cache (#50)" (#51)')
+
+    def test_a_pull_request_shows_its_change_and_why(self):
+        gh = FakeGh()
+        code, out = self.trace("#50", run=gh, environ={})
+        self.assertEqual(code, 0, out)
+        self.assertEqual(gh.calls, [])
+        self.assertEqual(out.splitlines(), [
+            f"#50 as of {self.f}",
+            "DECISIONS",
+            "  2026-01-07  ADR-0004 accepted: Later (it cites #50)",
+            "  2026-01-03  ADR-0003 accepted: Changed (changed in the same commit)",
+            "  2025-12-01  ADR-0001 superseded by ADR-0002 (2026-01-02): Old (a commit message cites it)",
+            "REQUIREMENTS",
+            f"  2026-01-06  feature:demo (PRD-0001): Idea (changed in the same commit)  {self.e}",
+            "MEETINGS",
+            "  2026-01-05  Plan (cites #50)",
+            "TICKETS",
+            f"  2026-01-06  #40 closed by this change  {self.e}",
+            "FEEDBACK",
+            f'  2026-01-07  later commit cites it: Revert "add cache (#50)" (#51)  {self.f}',
+            "CHANGES SINCE 2026-01-06",
+            f"  2026-01-06  add cache (#50)  {self.e}",
+            "MESSAGE",
+            "  Reads were slow.",
+            "  Trade-off: memory.",
+            "  Closes #40",
+            "  Per ADR-0001.",
+            "FILES",
+            "  docs/adr/0003-co.md",
+            "  docs/features/demo/ux.md",
+            "  src/cache.py",
+        ])
+
+    def test_a_link_and_a_bare_number_read_the_same(self):
+        self.assertEqual(self.trace("PR 50")[1], self.trace("#50")[1])
+
+    def test_a_revert_is_its_own_change(self):
+        _, out = self.trace("#51")
+        self.assertIn(f'CHANGES SINCE 2026-01-07\n  2026-01-07  Revert "add cache (#50)" (#51)  {self.f}\n', out)
+        self.assertNotIn("0003-co.md", out)
+
+    def test_an_issue_that_a_commit_closed_shows_that_commit(self):
+        code, out = self.trace("#40")
+        self.assertEqual(code, 0, out)
+        self.assertIn(f"TICKETS\n  2026-01-06  #40 closed by this change  {self.e}\n", out)
+        self.assertIn("  src/cache.py\n", out)
+
+    def test_an_issue_that_a_run_tracks_still_shows_the_run(self):
+        commit_only = self.root / "src" / "cache.py"
+        write(commit_only, "x = 2\n")
+        commit(self.root, "2026-01-08T10:00:00+00:00", "more\n\nCloses #12")
+        self.assertIn("feature:demo (PRD-0001) as of", self.trace("#12")[1])
+
+    def change(self, message, name="src/cache.py", when="2026-01-08T10:00:00+00:00"):
+        write(self.root / name, message)
+        return commit(self.root, when, message)
+
+    def test_a_longer_number_or_another_repo_is_not_it(self):
+        self.change("Merge pull request #60 from x/y")
+        self.change("b\n\nFixes x/y#6, a-#6, &#6; and #66.")
+        self.assertEqual(self.trace("#6")[0], 1)
+        self.change("c\n\nCloses #6")
+        self.assertIn("CHANGES SINCE 2026-01-08\n  2026-01-08  c  ", self.trace("#6")[1])
+        self.assertNotIn("cites it", self.trace("#6")[1])
+
+    def test_a_citing_commit_is_told_by_its_place_in_history(self):
+        # The later one has the earlier date: a clock is no evidence.
+        first = self.change("part\n\nPart of #80", when="2026-01-09T10:00:00+00:00")
+        self.change("done (#81)\n\nCloses #80", when="2026-01-10T10:00:00+00:00")
+        last = self.change("after\n\nSince #80", when="2026-01-08T10:00:00+00:00")
+        _, out = self.trace("#80")
+        self.assertIn("FEEDBACK\n"
+                      f"  2026-01-08  later commit cites it: after  {last}\n"
+                      f"  2026-01-09  earlier commit cites it: part  {first}\n", out)
+
+    def test_a_citing_commit_on_a_parallel_branch_is_not_placed(self):
+        git = ["git", "-C", str(self.root), "-c", "user.email=t@example.com", "-c", "user.name=T", "-c", "commit.gpgsign=false"]
+
+        def run(*args):
+            subprocess.run([*git, *args], check=True, capture_output=True)
+        run("branch", "main-line")
+        run("checkout", "-q", "-b", "feat")
+        self.change("start, for #90", "src/feat.py")
+        run("checkout", "-q", "main-line")
+        self.change("land base (#90)", "src/base.py")
+        run("checkout", "-q", "feat")
+        self.change("go on, for #90", "src/feat.py")
+        run("merge", "-q", "--no-ff", "-m", "Merge main into feat", "main-line")
+        self.change("use it, from #90", "src/feat.py")
+        run("checkout", "-q", "main-line")
+        run("merge", "-q", "--no-ff", "-m", "Merge pull request #91 from t/feat", "feat")
+        _, out = self.trace("#90")
+        for line in ("  commit cites it: start, for #90", "  commit cites it: go on, for #90", "  later commit cites it: use it, from #90"):
+            self.assertIn(line, out)
+
+    def test_a_run_and_a_meeting_are_reached_through_the_change(self):
+        write(self.root / "docs" / "meetings" / "2026-01-04-old.md", "# Old plan\n\nLed to ADR-0001.\n")
+        write(self.root / "docs" / "fixes" / "bug" / "review.md", "# R\n\nSee #50.\n")
+        _, out = self.trace("#50")
+        self.assertIn("  Old plan (cites ADR-0001)\n", out)
+        self.assertIn("note: cited, but not changed, by maintenance:bug\n", out)
+
+    def test_a_commit_that_closes_what_another_landed_says_so(self):
+        self.change("start (#82)")
+        self.change("finish (#83)\n\nCloses #82")
+        self.assertIn("later commit closes it: finish (#83)", self.trace("#82")[1])
+
+    def test_a_why_that_looks_like_a_trailer_is_kept(self):
+        self.change("c (#84)\n\nCaused-by: a stale cache\nRequested-by: support\nSigned-off-by: T <t@example.com>")
+        self.assertEqual(json.loads(self.trace("#84", "--json")[1])["message"],
+                         ["Caused-by: a stale cache", "Requested-by: support"])
+
+    def test_a_run_or_requirement_that_the_message_cites_is_linked(self):
+        self.change("c (#85)\n\nFor maintenance:bug and PRD-0001.")
+        _, out = self.trace("#85")
+        self.assertIn("  maintenance:bug: Defect (a commit message cites it)\n", out)
+        self.assertIn("  feature:demo (PRD-0001): Idea (a commit message cites it)\n", out)
+
+    def test_since_cuts_the_changes(self):
+        self.change("a (#86)")
+        self.change("b (#86)", when="2026-01-09T10:00:00+00:00")
+        self.assertIn("CHANGES SINCE 2026-01-08\n  2026-01-08  a (#86)", self.trace("#86")[1])
+        self.assertNotIn("  a (#86)", self.trace("#86", "--since", "2026-01-09")[1])
+
+    def test_a_shallow_clone_is_noted(self):
+        self.change("a (#87)")
+        with tempfile.TemporaryDirectory() as tmp:
+            self.root = git_repo.clone(self.root.as_uri(), Path(tmp), "--depth", "2")
+            self.assertIn("note: the clone is shallow", self.trace("#87")[1])
+
+    def test_a_merge_commit_shows_what_it_brought(self):
+        git = ["git", "-C", str(self.root), "-c", "user.email=t@example.com", "-c", "user.name=T", "-c", "commit.gpgsign=false"]
+        subprocess.run([*git, "checkout", "-q", "-b", "side"], check=True)
+        write(self.root / "src" / "side.py", "")
+        commit(self.root, "2026-01-08T10:00:00+00:00", "side work")
+        subprocess.run([*git, "checkout", "-q", "-"], check=True)
+        subprocess.run([*git, "merge", "-q", "--no-ff", "-m", "Merge pull request #60 from t/side", "side"], check=True)
+        for way in ("separate", "off", "combined"):
+            with self.subTest(way):
+                subprocess.run([*git, "config", "log.diffMerges", way], check=True)
+                code, out = self.trace("#60")
+                self.assertEqual(code, 0, out)
+                self.assertTrue(out.endswith("FILES\n  src/side.py\n"), out)
+
+    def test_json_carries_the_message_and_files(self):
+        view = json.loads(self.trace("#50", "--json")[1])
+        self.assertEqual(view["message"], ["Reads were slow.", "Trade-off: memory.", "Closes #40", "Per ADR-0001."])
+        self.assertEqual(view["files"], ["docs/adr/0003-co.md", "docs/features/demo/ux.md", "src/cache.py"])
+        self.assertNotIn("message", json.loads(self.trace("src/cache.py", "--json")[1]))
+
+    def test_a_message_cannot_steer_the_terminal(self):
+        self.change("c \x1b[31mred (#70)\n\nred \x1b[31mtext", "src/a\x1bb.py")
+        self.assertNotIn("\x1b", self.trace("#70")[1])
+
+
 class TestMeetings(Repo):
     def setUp(self):
         super().setUp()
