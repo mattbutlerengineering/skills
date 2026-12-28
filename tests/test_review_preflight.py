@@ -924,16 +924,28 @@ class TestReviewPreflight(cli_contract.ReportContract,
                 self.assertEqual(notes, [])
 
     def test_a_domain_may_be_written_in_more_than_one_way(self):
-        for domain, path, fits in (
-                ("api, web", "src/web/a.ts", True), ("api / web", "src/api/a.ts", True), ("api|web", "web/a.ts", True), ("api|web", "lib/a.ts", False), (["x", "b;web"], "web/a", True),
-                ("all files", "a.ts", True), ("ALL ", "a.ts", True), ("api, all", "a.ts", True), ("overall", "a.ts", False),
-                ("all except tests", "a.ts", False), ("src/all", "a.ts", False), ("all code", "a.ts", True),
-                ("*", "a.ts", True), ("**", "a.ts", True), ("**/*", "a.ts", True), ("*.*", "a.ts", True), ("src/**", "a.ts", False), ("???", "a.ts", False), ("-", "a.ts", False), (", ", "a.ts", True), (["", "api"], "a.ts", False),
-                ("C/C++", "src/a.c", True), ("C & C++", "src/a.c", True), ("API", "src/API/a", True), (7, "api/7/a", True),
-                ("src/api", "src/web/a.ts", False), ("src/api", "src/api/a.ts", True)):
-            with self.subTest(domain=domain, path=path):
-                found, others, _ = self._standards([{"slug": "a", "status": "enforced", "domain": domain}], path)
-                self.assertEqual((found, others), (["a"], []) if fits else ([], ["a"]))
+        for path, fit, others in (
+                ("src/web/a.ts", ["api, web"],
+                 ["src/api"]),
+                ("src/api/a.ts", ["api / web", "src/api"],
+                 []),
+                ("web/a.ts", ["api|web"],
+                 []),
+                ("lib/a.ts", [],
+                 ["api|web"]),
+                ("web/a", [["x", "b;web"]],
+                 []),
+                ("a.ts", ["all files", "ALL ", "api, all", "all code", "*", "**", "**/*", "*.*", ", "],
+                 ["overall", "all except tests", "src/all", "src/**", "???", "-", ["", "api"]]),
+                ("src/a.c", ["C/C++", "C & C++"],
+                 []),
+                ("src/API/a", ["API"],
+                 []),
+                ("api/7/a", [7],
+                 [])):
+            with self.subTest(path=path):
+                entries = [{"slug": str(domain), "status": "enforced", "domain": domain} for domain in fit + others]
+                self.assertEqual(self._standards(entries, path)[:2], (list(map(str, fit)), list(map(str, others))))
 
     def test_the_standards_of_other_domains_are_counted(self):
         root = self._repo()
@@ -1512,6 +1524,98 @@ class TestReviewPreflight(cli_contract.ReportContract,
             self.assertEqual(code_h, 0, out_h)
             self.assertIn("review-preflight: security leads (5):", out_h)
             self.assertIn("review-preflight: silent-failure leads (3):", out_h)
+
+    def _silent(self, files, before=()):
+        """The (kind, snippet) of each silent-failure lead in FILES, a list of
+        (name, text), when they are added to a repo that has those BEFORE."""
+        root = self._repo()
+        for number, (name, text) in enumerate(before):
+            write(root / str(number) / name, text)
+        git(root, "add", "-A")
+        git(root, "commit", "--allow-empty", "-m", "before")
+        for number, (name, text) in enumerate(files):
+            write(root / str(number) / name, text)
+        leads = rp.run("HEAD", root=root)[0]["silent_failures"]
+        git(root, "add", "-A")
+        self.assertCountEqual(rp.run("HEAD", root=root)[0]["silent_failures"], leads)
+        return [[(lead["kind"], lead["snippet"]) for lead in leads if lead["file"] == f"{number}/{name}"]
+                for number, (name, _) in enumerate(files)]
+
+    def test_an_error_dropped_over_more_than_one_line_is_a_lead(self):
+        block, passed, promise, rescue = "empty catch block", "except: pass", "empty promise catch", "rescue of any error into nothing"
+        cases = (
+                ("a.py", "try:\n    f()\nexcept Exception:\n    pass\n", (passed, "except Exception:")),
+                ("a.py", "try:\r\n    f()\r\nexcept Exception:\r\n    pass\r\n", (passed, "except Exception:")),
+                ("a.py", "except BaseException as err:  # noqa\n\n    pass  # fine\n", (passed, "except BaseException as err:  # noqa")),
+                ("a.py", "except Exception as err: pass\n", (passed, "except Exception as err: pass")),
+                ("a.py", "except Exception:\n    ...\n", (passed, "except Exception:")),
+                ("a.py", "with contextlib.suppress(Exception):\n    f()\n", (passed, "with contextlib.suppress(Exception):")),
+                ("a.py", "except FileNotFoundError:\n    pass\n", None),
+                ("a.py", "except Exception:\n    # The cache is optional.\n    pass\n", None),
+                ("a.py", "except Exception:\n    passed = False\n", None),
+                ("a.py", "except Exception:\n    log.exception('x')\n", None),
+                ("A.java", "} catch (IOException e) {\n}\n", (block, "} catch (IOException e) {")),
+                ("a.cs", "    catch (Exception)\n    {\n    }\n", (block, "catch (Exception)")),
+                ("a.cs", "    catch\n    {\n    }\n", (block, "catch")),
+                ("a.php", "} catch (\\Exception $e) {\n\n}\n", (block, "} catch (\\Exception $e) {")),
+                ("a.ts", "} catch {\n  // Not there yet.\n}\n", None),
+                ("a.ts", "} catch (err) {\n  report(err);\n}\n", None),
+                ("a.ts", "send().catch(() => {});\n", (promise, "send().catch(() => {});")),
+                ("a.js", "send().catch(function (err) {\n});\n", (promise, "send().catch(function (err) {")),
+                ("a.ts", "send().catch((_err: unknown) => {})\n", (promise, "send().catch((_err: unknown) => {})")),
+                ("a.ts", "send().catch(() => ({}));\n", None),
+                ("a.rb", "name = user.name rescue nil\n", (rescue, "name = user.name rescue nil")),
+                ("a.rb", "rescue => e\nend\n", (rescue, "rescue => e")),
+                ("a.rb", "rescue StandardError\n  nil\nend\n", (rescue, "rescue StandardError")),
+                ("a.rb", "rescue NotFound\nend\n", None),
+                ("a.rb", "rescue => e\n  log(e)\nend\n", None),
+                ("a.txt", "except Exception:\n    pass\n", None),
+                ("bin/deploy", "except Exception: pass\n", (passed, "except Exception: pass")),
+                ("a.pyw", "with suppress(BaseException):\n", (passed, "with suppress(BaseException):")),
+                ("a.py", "    # never use suppress(Exception) here\n", None),
+                ("Gemfile", "rescue Exception\nend\n", (rescue, "rescue Exception")),
+                ("a.rb", "  # never write x rescue nil\n", None),
+                ("a.kt", "flow().catch { }.collect()\n", (block, "flow().catch { }.collect()")),
+                ("a.swift", "p\n  .catch {\n  }\n", (block, ".catch {")),
+                ("a.ts", "// nothing to catch\n{\n}\n", None),
+                ("a.ts", " * p.catch(() => {})\n// p.catch(() => {})\np.catch(async $e => {})\n", (promise, "p.catch(async $e => {})")),
+                ("a.ts", "p.catch((): void => {});\n", (promise, "p.catch((): void => {});")),
+                ("a.js", "p.catch(function () {}.bind(this));\n", (promise, "p.catch(function () {}.bind(this));")),
+                ("a.cc", "#define TRY(x) try { x; } catch (...) {}\n", (block, "#define TRY(x) try { x; } catch (...) {}")),
+                ("a.cc", "#  define TRY(x) try { x; } catch (...) {}\n", (block, "#  define TRY(x) try { x; } catch (...) {}")),
+                ("a.php", "#[Pure] function f() { try { g(); } catch (E $e) {} }\n",
+                 (block, "#[Pure] function f() { try { g(); } catch (E $e) {} }")),
+                ("a.js", "/* istanbul ignore next */ try { f() } catch (e) {}\n", (block, "/* istanbul ignore next */ try { f() } catch (e) {}")),
+                ("a.js", "/** @license MIT */ !function(){try{a()}catch(e){}}()\n", (block, "/** @license MIT */ !function(){try{a()}catch(e){}}()")),
+                ("a.js", " * the end */ try { f() } catch (e) {}\n", (block, "* the end */ try { f() } catch (e) {}")),
+                ("a.js", " */ try { f() } catch (e) {}\n", (block, "*/ try { f() } catch (e) {}")),
+                ("a.js", "// try { f() } catch (e) {}\n * try { f() } catch (e) {}\n", None),
+                ("a.js", "p.catch(function $noop() {});\n", (promise, "p.catch(function $noop() {});")),
+                ("a.ts", "p.catch((e: Error): Promise<void> => {});\n", (promise, "p.catch((e: Error): Promise<void> => {});")),
+                ("a.ts", "p.catch((): Promise<{}> => load());\np.catch((e): {} => report(e));\n", None),
+                ("a.ts", "p.catch\n(e)\n{\n}\n", None))
+        for (name, text, expected), found in zip(cases, self._silent([case[:2] for case in cases]), strict=True):
+            with self.subTest(name=name, text=text):
+                self.assertEqual(found, [expected] if expected else [])
+
+    def test_a_silent_failure_needs_lines_that_are_next_to_each_other(self):
+        rest = "".join(f"    x{n}()\n" for n in range(5))
+        cases = (  # name, before, after, leads
+            ("A.java", "} catch (A e) {\n" + rest + "  }\n", "} catch (B e) {\n" + rest + "}\n", []),
+            ("a.py", "except A:\n" + rest + "x\n", "except Exception:\n" + rest + "pass\n", []),
+            ("a.py", "except A:\n" + rest + "x\n", "except:\n" + rest + "pass\n", [("bare except:", "except:")]),
+            # Only the rest of the block is new.
+            ("a.py", "except Exception:\n    log()\n", "except Exception:\n    pass\n", []))
+        found = self._silent([(name, after) for name, _, after, _ in cases], [(name, before) for name, before, _, _ in cases])
+        self.assertEqual(found, [leads for *_, leads in cases])
+
+    def test_leads_are_found_in_linear_time(self):
+        root = self._repo()
+        for line in ("catch" + " " * 100_000, "catch(" * 20_000, ".catch(" * 20_000, "catch\n" * 20_000, "except Exception:" + "\n" * 100_000,
+                     "rescue" + "\n" * 100_000, "rescue\n" * 20_000, "# rescue nil\n" * 20_000, ".catch((" + "a" * 100_000, ".catch(" + " " * 100_000):
+            write(root / "a.py", line)
+            with self.subTest(line=line[:20]), linear_time.quick(2):
+                self.assertEqual(rp.run("HEAD", root=root)[0]["silent_failures"], [])
 
     def test_usage_error(self):
         for argv in ([], ["--unknown"], ["main", "--bogus"], ["main", "--root"],
