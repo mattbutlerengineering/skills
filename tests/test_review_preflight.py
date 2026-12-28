@@ -896,6 +896,46 @@ class TestReviewPreflight(cli_contract.ReportContract,
                 self.assertEqual([p.split(" [")[0] for p in rp.run("HEAD", root=root)[1]],
                                  ["review-preflight: standards not checked: cannot read docs/standards.json:"])
 
+    def _standards(self, entries, *paths):
+        """The ids that apply when PATHS are added, and the rest of what is
+        said about ENTRIES, the standards."""
+        root = self._repo()
+        write(root / "docs/standards.json", json.dumps(entries))
+        git(root, "commit", "-am", "standards")
+        for path in paths:
+            write(root / path, "x\n")
+        model, problems, code = rp.run("HEAD", root=root)
+        self.assertEqual((problems, code), ([], 0))
+        return ([s["id"] for s in model["standards"]], [s["id"] for s in model["other_standards"]], model["not_checked"])
+
+    def test_a_standard_applies_to_the_paths_that_name_its_domain(self):
+        names = ("api", "web app", "Billing", "docs", "pipeline", "eval", "all", "wallet", "error-handling", ["cli", "api"], "", None)
+        entries = [{"slug": str(name), "status": "enforced", "domain": name} for name in names]
+        always = ["all", "", "None"]
+        for path, applies in (
+                ("src/api/a.py", ["api", "['cli', 'api']"]), ("api.go", ["api", "['cli', 'api']"]), ("src/rapid/a.py", []),
+                ("packages/web-app/a.ts", ["web app"]), ("web/a.ts", []), ("src/billing_rules.py", ["Billing"]),
+                ("docs/guide.md", ["docs", "pipeline"]), ("skills/a/SKILL.md", ["docs", "pipeline"]), ("evals/a.json", ["eval"]),
+                ("src/wallet/a.py", ["wallet"]), ("lib/error/handling.py", ["error-handling"])):
+            with self.subTest(path=path):
+                found, others, notes = self._standards(entries, path)
+                self.assertEqual(sorted(found), sorted(applies + always))
+                self.assertEqual(sorted(found + others), sorted(map(str, names)))
+                self.assertEqual(notes, [])
+
+    def test_the_standards_of_other_domains_are_counted(self):
+        root = self._repo()
+        write(root / "docs/standards.json", json.dumps([
+            {"slug": n, "status": "advisory", "domain": d} for n, d in (("a", "web"), ("b", "api"), ("c", "web"), ("d", ["x", "y"]))]))
+        _, out = cli_contract.capture(rp.main, ["main", "HEAD", "--root", str(root)])
+        self.assertIn("review-preflight: standards of other domains, for you to judge: api (1), web (2), x, y (1)\n", out)
+
+    def test_a_standard_that_is_left_out_is_named(self):
+        found, others, notes = self._standards([
+            {"slug": "a", "status": "enforce"}, {"id": "b"}, "c", {"status": None, "domain": "api"}, {"slug": "d", "status": "Enforced"}], "a.py")
+        self.assertEqual((found, others), (["d"], []))
+        self.assertEqual(notes, ["standards not checked: 4 without the status enforced or advisory: a, b, entry 3, entry 4"])
+
     def test_a_dropped_ui_signal_is_found_from_a_subfolder(self):
         root = self._repo()
         write(root / "app/web/a.tsx", "<b/>\n")
@@ -958,10 +998,19 @@ class TestReviewPreflight(cli_contract.ReportContract,
 
     def test_a_line_that_only_moved_in_a_tracked_ui_file_is_still_named(self):
         root = self._repo()
-        write(root / "app/web/a.tsx", '<b/>\n<a aria-label="x">\n')
-        git(root, "commit", "-am", "two")
-        write(root / "app/web/a.tsx", '<i/>\n<a aria-label="x" id="1">\n')
-        self.assertEqual(rp.run("HEAD", root=root)[1], ["review-preflight: interface signal removed in app/web/a.tsx: 'aria-label'"])
+        rest = "".join(f"<p>{n}</p>\n" for n in range(9))
+        write(root / "app/web/a.tsx", '<a aria-label="x">\n' + rest)
+        git(root, "commit", "-am", "first")
+        write(root / "app/web/a.tsx", rest + '<a aria-label="x">\n')
+        for start in (".", "app", "docs"):
+            with self.subTest(start=start):
+                self.assertEqual(rp.run("HEAD", root=root / start)[1],
+                                 ["review-preflight: interface signal removed in app/web/a.tsx: 'aria-label'"])
+        git(root, "rm", "-q", "--cached", "app/web/a.tsx")
+        git(root, "commit", "-m", "out")
+        # What is on disk has no say in what was committed.
+        self.assertEqual(rp.run("HEAD~1", root=root, committed_only=True)[1],
+                         ["review-preflight: interface signal removed in app/web/a.tsx: 'aria-label'"])
 
     def test_a_ui_signal_dropped_in_a_renamed_file_is_found_once(self):
         root = self._repo()
