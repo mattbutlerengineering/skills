@@ -34,7 +34,8 @@ branch.
      environment.
    - Migrations/data changes have a tested forward path.
    - Each ADR the run added has a number free on the base branch and a
-     row in `docs/adr/README.md`'s index — verify with
+     row in `docs/adr/README.md`'s index, and an ADR it supersedes says
+     so in its own status line — verify with
      `python3 <this skill's directory>/../../tools/adr_status.py --check-collisions <base>`
      and `--check-index`; a collision renumbers per the
      protocol's "When to write an ADR" numbering rule.

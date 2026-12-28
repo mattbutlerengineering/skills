@@ -28,7 +28,8 @@ import sys
 from pathlib import Path
 
 import cli
-from knowledge_plane import adr_file_number, adr_records
+from knowledge_plane import adr_file_number, adr_records, unfenced
+from protocol import drop_commented_lines, frontmatter_end
 
 _README_ADR_FILE = re.compile(r"(?:\./)?([0-9]+-[A-Za-z0-9._-]+\.md)")
 # A table row, a list item, or a line that opens with a link or a file name.
@@ -71,8 +72,60 @@ def next_number(root):
     return f"{highest + 1:04d}", []
 
 
+_REF = r"(?:\[ADR-\d{1,6}\]\([^()\s]*\)|ADR-\d{1,6}\b)"
+# A whole paragraph, list item or field: it names ADRs alone, and nothing
+# may follow but what another ADR amends. Any other word may limit it.
+_SUPERSEDES = re.compile(
+    rf" {{0,3}}(?:[-*+]\s+)?[*_]*(?:(?:this (?:adr|decision)|it)\s+)?supersedes[\s*_:]+"
+    rf"(?P<refs>{_REF}(?:(?:\s*(?:,|&|\band\b))+\s*{_REF})*)\s*\.?(?:\s+amends\s(?:[^.]|\.(?!\s))*)?\s*", re.IGNORECASE)
+_REF_PARTS = re.compile(r"ADR-(\d+)(?:\]\((?:\./)?([^()#]*))?", re.IGNORECASE)
+
+
+def _header_blocks(lines):
+    """Each paragraph, list item and field above the first section, joined
+    to one line; an indented line stays with the item it is under."""
+    blocks, titled, matter = [""], False, (frontmatter_end(lines) or -1) + 1
+    for number, line in unfenced(drop_commented_lines(lines)):
+        line = re.sub(r"(?<=\S)\s+", " ", line).rstrip()
+        rule = re.fullmatch(r" {0,3}-+", line)
+        if number <= matter:
+            pass
+        elif re.match(r" {0,3}#{1,6}\s", line):
+            if titled or not line.lstrip().startswith("# "):
+                break
+            titled = True
+        elif rule and blocks[-1]:
+            return blocks[:-1]  # the last block was a section's heading
+        if rule or not line.strip() or re.match(r"[-*+]\s|#|\||[*_]*\w+:", line):
+            blocks.append("")
+        if not rule:
+            blocks[-1] += f" {line.strip()}" if blocks[-1] else line
+    return blocks
+
+
+def _unmarked(root, records):
+    """A problem for each ADR that a later one wholly supersedes while its
+    own status still reads as live. Two files can share a number: then only
+    a link says which one is meant."""
+    successor = {}
+    for later in records:
+        if later["standing"] == "unrecognized":  # proposed or rejected: not in force
+            continue
+        for match in filter(None, map(_SUPERSEDES.fullmatch, _header_blocks(later["lines"]))):
+            for number, target in _REF_PARTS.findall(match["refs"]):
+                found = [record for record in records if int(record["number"]) == int(number)
+                         and target in ("", record["path"].name)]
+                if len(found) == 1 and int(number) < int(later["number"]):
+                    successor[found[0]["path"]] = later["number"]
+    return [f"adr-status: {old['path'].relative_to(root).as_posix()} has status {old['status']!r}, but"
+            f" ADR-{successor[old['path']]} supersedes it: make that `superseded by ADR-{successor[old['path']]}`"
+            for old in records
+            if old["path"] in successor and old["standing"] in ("active", "provisional", "partial")]
+
+
 def check_index(root):
-    """Problem strings for drift between docs/adr/ files and README.md."""
+    """Problem strings for drift between docs/adr/ files and README.md, and
+    for a superseded ADR whose status line does not say so."""
     root = Path(root)
     model, problems = gather(root)
     if problems:
@@ -95,7 +148,7 @@ def check_index(root):
         problems.append(f"adr-status: docs/adr/{name} is not listed in docs/adr/README.md")
     for name in sorted(entries - files):
         problems.append(f"adr-status: docs/adr/README.md lists missing file {name}")
-    return problems
+    return problems + _unmarked(root, adr_records(root)[0])
 
 
 REFS_SHOWN = 10
