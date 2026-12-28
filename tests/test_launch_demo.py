@@ -1659,6 +1659,62 @@ class TestCheckLeg(unittest.TestCase):
             self.assertIn("no frontmatter block", out)
             self.assertIn("missing heading '## What it is'", out)
 
+    PARTS = {"What it is": "A tool that prints ok.", "What it does": "It prints ok fast.", "How it helps": "Less guesswork."}
+    BOARD = {"title": "Demo", "tagline": "Fast ok.", "intro": "A tool that prints ok.",
+             "outro": "Less guesswork.", "steps": [{"say": "It prints ok fast.", "do": ["echo ok"]}]}
+
+    def check(self, body, video="launch.mp4", board=BOARD):
+        """The problems `check` prints on a launch.md with BODY."""
+        with tempfile.TemporaryDirectory() as tmp:
+            slug_dir = Path(tmp) / "docs" / "launches" / "demo"
+            slug_dir.mkdir(parents=True)
+            (slug_dir / "launch.md").write_text(f"---\nlaunch: demo\ndate: 2026-12-20\nvideo: {video}\n---\n\n{body}", encoding="utf-8")
+            if board is not None:
+                (slug_dir / "storyboard.json").write_text(json.dumps(board), encoding="utf-8")
+            code, out = cli_contract.capture(launch_demo.main, ["check", "demo"], root=Path(tmp))
+            *lines, last = out.splitlines()
+            self.assertEqual((code, last), (int(lines != ["OK"]), f"launch-demo: {len(lines) if code else 0} problem(s)"), out)
+            return [line.removeprefix("launch-demo: docs/launches/demo/launch.md ") for line in lines if line != "OK"]
+
+    def copy(self, **changed):
+        return "\n\n".join(changed.get(name.split()[-1], f"## {name}\n\n{text}") for name, text in self.PARTS.items()) + "\n"
+
+    def test_a_required_heading_is_a_heading_of_its_own(self):
+        missing = ["missing heading '## What it does'"]
+        text = "It prints ok fast."
+        for does, expected in (
+                (f"### What it does\n\n{text}", missing), (f"{text}\n\nSee ## What it does", missing),
+                (f"{text}\n\n```\n## What it does\nx\n```", missing), (f"{text}\n\n<!--\n## What it does\nx\n-->", missing),
+                (f"## What it doesn't do\n\n{text}", missing),
+                (f"##  What it does ##\n{text}", []), (f"## What it does: ok\n\n{text}", []), (f"## What it does \n\n{text}", [])):
+            with self.subTest(does):
+                self.assertEqual(self.check(self.copy(does=does)), expected)
+
+    def test_a_section_without_text_is_a_problem(self):
+        text = "It prints ok fast."
+        for before, does, expected in (
+                (text, "## What it does", True), (text, "## What it does\n\n<!-- to do -->", True), (text, "## What it does\n\n### Fast\n", True),
+                (text, "## What it does\n\n<!--\nto do\n-->", True),
+                ("", f"## What it does\n\n### Fast\n\n{text}", False), ("", f"## What it does\n\n## What it does\n\n{text}", False),
+                (text, "## What it does\n\n```\n# ok\n```", False), (text, "## What it does\n\n![ok](ok.png)", False)):
+            with self.subTest(does):
+                self.assertEqual(self.check(f"{before}\n\n" + self.copy(does=does)), ["has no text under '## What it does'"] if expected else [])
+        self.assertEqual(self.check(self.copy(helps="## How it helps\n"), video="none — no tool", board=None), ["has no text under '## How it helps'"])
+        self.assertEqual(self.check(self.copy(does=f"## What it does\n\n<!-- a --> {text}"), video="none", board=None), [])
+
+    def test_a_copy_without_a_video_needs_no_storyboard(self):
+        none = "none — no happy-path source (looked at: ux.md)"
+        self.assertEqual(self.check(self.copy(), video=none, board=None), [])
+        self.assertEqual(self.check(self.copy(), video="none", board=None), [])
+        self.assertEqual(self.check(self.copy(does=""), video=none, board=None), ["missing heading '## What it does'"])
+        self.assertEqual(self.check(self.copy(), video=none, board={**self.BOARD, "intro": "Made up."}), ["launch-demo: storyboard intro is not a sentence of launch.md"])
+
+    def test_a_missing_storyboard_does_not_hide_problems_of_the_copy(self):
+        gone = "launch-demo: missing docs/launches/demo/storyboard.json"
+        for video in ("launch.mp4", "nonesuch.mp4"):
+            self.assertEqual(self.check(self.copy(), video=video, board=None), [gone])
+        self.assertEqual(self.check(self.copy(does=""), board=None), [gone, "missing heading '## What it does'"])
+
 
 if __name__ == "__main__":
     unittest.main()

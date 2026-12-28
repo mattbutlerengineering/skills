@@ -31,7 +31,8 @@ from urllib.parse import urlsplit
 import cli
 import launch_demo_drivers as drivers
 from launch_demo_drivers import HEIGHT, TYPING_SPEED, WIDTH
-from protocol import frontmatter_end
+from knowledge_plane import fenced
+from protocol import HEADING, drop_commented_lines, frontmatter_end
 
 LABEL = "launch-demo"
 CONFIG = "docs/launch-demo.json"
@@ -700,8 +701,28 @@ def _missing_line(entry):
     return f"{LABEL}: missing {name} — {purpose}; install: {hint}"
 
 
+def _check_sections(body):
+    """What is wrong with the required sections of a copy's BODY: a heading
+    that is missing, or no text up to the next section."""
+    texts, section = {}, None
+    for _, line, fence in fenced(drop_commented_lines(body.splitlines())):
+        heading = HEADING.fullmatch(line) if fence is None else None
+        if heading and len(heading[1]) <= 2:
+            section = f"{heading[1]} {heading[2].strip()}"
+            texts.setdefault(section, False)
+        elif not heading and section and line and not re.fullmatch(r"\s*(?:<!--(?:(?!-->).)*(?:-->)?)?\s*", line):
+            texts[section] = True
+    problems = []
+    for wanted in _REQUIRED_COPY_HEADINGS:
+        found = [told for name, told in texts.items() if re.match(re.escape(wanted) + r"(?![\w'’-])", name)]
+        if not any(found):
+            problems.append(f"has no text under {wanted!r}" if found else f"missing heading {wanted!r}")
+    return problems
+
+
 def check_copy(root, slug, platform=sys.platform):
-    """Dry-run validate docs/launches/<slug>/launch.md and storyboard.json."""
+    """Dry-run validate docs/launches/<slug>/launch.md and storyboard.json.
+    A copy whose `video:` is `none` needs no storyboard."""
     root = Path(root)
     if not (_plain_relative(slug) and len(Path(slug).parts) == 1):
         return [f"{LABEL}: slug must be a plain directory name"]
@@ -713,10 +734,12 @@ def check_copy(root, slug, platform=sys.platform):
     shown_dir = f"{publish}/{slug}"
     slug_dir = root / publish / slug
     copy, board, problems = _read_sources(root, shown_dir, slug_dir)
-    if problems:
+    if copy is None:
         return problems
     from protocol import parse_frontmatter
     fields = parse_frontmatter(copy)
+    if re.match(r"none(?![\w.-])", str((fields or {}).get("video"))) and not os.path.lexists(slug_dir / "storyboard.json"):
+        problems = []
     if fields is None:
         problems.append(f"{LABEL}: {shown_dir}/launch.md has no frontmatter block")
     else:
@@ -724,10 +747,9 @@ def check_copy(root, slug, platform=sys.platform):
             if not fields.get(key):
                 problems.append(f"{LABEL}: {shown_dir}/launch.md missing frontmatter {key}:")
     body = _body(copy)
-    for heading in _REQUIRED_COPY_HEADINGS:
-        if heading not in body:
-            problems.append(f"{LABEL}: {shown_dir}/launch.md missing heading {heading!r}")
-    problems.extend(check_storyboard(board, body, recorder))
+    problems.extend(f"{LABEL}: {shown_dir}/launch.md {problem}" for problem in _check_sections(body))
+    if board is not None:
+        problems.extend(check_storyboard(board, body, recorder))
     return problems
 
 
