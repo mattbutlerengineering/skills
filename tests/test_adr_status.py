@@ -226,37 +226,57 @@ class TestSupersededButNotMarked(unittest.TestCase):
     """The protocol: a new ADR supersedes the old one, "and the old one's
     status line says so". Without that the old one still reads as live."""
 
-    def index(self, said, old="accepted", new="accepted"):
+    def index(self, said, old="accepted", new="accepted", head=None, **more):
+        """check_index over ADRs 1 to 3, OLD, and ADR-0009, which opens with
+        SAID; MORE maps a file's stem (`f_` first) to its status."""
         with tempfile.TemporaryDirectory() as tmp:
-            for number in (1, 2, 3):
-                adr(tmp, f"000{number}-x.md", "X", f"- Status: {old}")
-            adr(tmp, "0009-new.md", "New", f"- Status: {new}\n- Date: 2026-01-01\n\n{said}")
-            write(Path(tmp) / "docs/adr/README.md", "".join(f"- {n}\n" for n in (
-                "0001-x.md", "0002-x.md", "0003-x.md", "0009-new.md")))
+            files = {f"000{n}-x.md": f"# X\n\n- Status: {old}\n" for n in (1, 2, 3)}
+            files["0009-new.md"] = f"{head or f'# New{chr(10)}{chr(10)}- Status: {new}{chr(10)}'}\n{said}\n"
+            for stem, status in more.items():
+                files[f"{stem[2:].replace('_', '-')}.md"] = f"# X\n\n- Status: {status}\n"
+            for name, text in files.items():
+                write(Path(tmp) / "docs/adr" / name, text)
+            write(Path(tmp) / "docs/adr/README.md", "".join(f"- {name}\n" for name in files))
             return adr_status.check_index(tmp)
 
-    def problem(self, number, old="accepted"):
-        return (f"adr-status: docs/adr/000{number}-x.md has status {old!r}, but ADR-0009 supersedes it:"
-                " make that `superseded by ADR-0009`")
+    def problem(self, name, old="accepted", by="0009"):
+        return (f"adr-status: docs/adr/{name}.md has status {old!r}, but ADR-{by} supersedes it:"
+                f" make that `superseded by ADR-{by}`")
 
     def test_each_adr_a_later_one_supersedes_is_named(self):
         for said in ("Supersedes ADR-0001, ADR-0002,\nand ADR-0003. Amends ADR-0004 (a clause).",
-                     "Supersedes [ADR-0001](0001-x.md), [ADR-0002](0002-x.md) & [ADR-0003](0003-x.md)",
-                     "This ADR supersedes ADR-1 and ADR-2 and ADR-3; the rest stands.",
+                     "Supersedes [ADR-0001](0001-x.md), [ADR-0002](./0002-x.md) & [adr-0003](0003-x.md#top)",
+                     "This ADR supersedes ADR-1 and ADR-2 and ADR-3.",
+                     "This decision supersedes ADR-1, ADR-2, ADR-3",
+                     "It supersedes ADR-1, ADR-2, ADR-3",
                      "- Supersedes: ADR-0001, ADR-0002, ADR-0003\n- Deciders: us",
-                     "**Supersedes:** ADR-0001, ADR-0002, ADR-0003",
-                     "The queue is gone. It supersedes ADR-0001, ADR-0002 and ADR-0003.\n\n## Context\n\nX."):
+                     "**Supersedes:** ADR-0001, ADR-0002, ADR-0003\n**Deciders:** us",
+                     "Supersedes: ADR-0001, ADR-0002, ADR-0003\nDeciders: us",
+                     "Supersedes: ADR-0001, ADR-0002, ADR-0003\n| a | b |",
+                     "Supersedes ADR-0001, ADR-0002, ADR-0003\n## Context\n\nX.",
+                     "- Supersedes ADR-0001, ADR-0002, ADR-0003.\n\nSupersedes ADR-0001."):
             with self.subTest(said):
-                self.assertEqual(self.index(said), [self.problem(n) for n in (1, 2, 3)])
+                self.assertEqual(self.index(said), [self.problem(f"000{n}-x") for n in (1, 2, 3)])
+        self.assertEqual(self.index("", head="---\nstatus: accepted\nsupersedes: ADR-0001\n---\n\n# New\n"),
+                         [self.problem("0001-x")])
 
     def test_what_does_not_say_that_all_of_it_is_superseded_is_left_alone(self):
         for said in ("Supersedes ADR-0001 in part: the clause.", "Supersedes in part ADR-0001.",
                      "Supersedes ADR-0001 (its caching clause).", "Supersedes ADR-0001's choice of metric.",
                      "Supersedes ADR-0001: only the first rule.", "Supersedes nothing. ADR-0001 stands.",
                      "Supersedes ADR-0001, but only for builds.", "Amends ADR-0001.",
+                     "Supersedes ADR-0001; the rest of it stands.", "Supersedes ADR-0001. Only its cache changes.",
+                     "Supersedes ADR-0001. Amends ADR-0002. The rest of ADR-0001 stands.",
+                     "Supersedes: ADR-0001\nfor builds only.", "- Supersedes: ADR-0001\n  - only the caching clause",
                      "ADR-0002, which supersedes ADR-0001.", "If accepted, supersedes ADR-0001.",
-                     "```\nSupersedes ADR-0001.\n```", "<!--\nSupersedes ADR-0001.\n-->",
-                     "## Context\n\nSupersedes ADR-0001.", "Supersedes ADR-0009.", "Supersedes ADR-0008."):
+                     "If accepted; supersedes ADR-0001.", "ADR-0002 stays. It supersedes ADR-0001.",
+                     "Such as, e.g. supersedes ADR-0001.", "> Old. Supersedes ADR-0001.", "> Supersedes ADR-0001.",
+                     "```\nSupersedes ADR-0001.\n```", "    Supersedes ADR-0001.", "\tSupersedes ADR-0001.",
+                     "<!--\nSupersedes ADR-0001.\n-->", "<!-- x. Supersedes ADR-0001. -->",
+                     "## Context\n\nSupersedes ADR-0001.", "### Rejected option\n\nSupersedes ADR-0001.",
+                     "Rejected option\n---\n\nSupersedes ADR-0001.", "# Second\n\nSupersedes ADR-0001.",
+                     "Supersedes ADR-0009.", "Supersedes ADR-0008.", "Supersedes [ADR-0001](0002-x.md).",
+                     "Supersedes [ADR-0001](../other/0001-x.md)."):
             with self.subTest(said):
                 self.assertEqual(self.index(said), [])
 
@@ -265,10 +285,19 @@ class TestSupersededButNotMarked(unittest.TestCase):
         for old in ("superseded by ADR-0009", "superseded by ADR-0002", "deprecated", "rejected"):
             self.assertEqual(self.index(said, old=old), [], old)
         for old in ("provisional", "amended by ADR-0002", "superseded in part by ADR-0009"):
-            self.assertEqual(self.index(said, old=old), [self.problem(1, old)], old)
+            self.assertEqual(self.index(said, old=old), [self.problem("0001-x", old)], old)
         for new in ("proposed", "rejected"):
             self.assertEqual(self.index(said, new=new), [], new)
-        self.assertEqual(self.index(said, new="superseded by ADR-0010"), [self.problem(1)])
+        self.assertEqual(self.index(said, new="superseded by ADR-0010"), [self.problem("0001-x")])
+
+    def test_two_files_with_one_number_are_told_apart_by_the_link(self):
+        self.assertEqual(self.index("Supersedes ADR-0001.", f_0001_y="accepted"), [])
+        linked = "Supersedes [ADR-0001](0001-x.md)."
+        self.assertEqual(self.index(linked, f_0001_y="accepted"), [self.problem("0001-x")])
+        self.assertEqual(self.index(linked, old="superseded by ADR-0009", f_0001_y="accepted"), [])
+
+    def test_an_earlier_adr_supersedes_nothing_later(self):
+        self.assertEqual(self.index("Supersedes ADR-0012.", f_0012_y="accepted"), [])
 
 
 class TestCheckCollisions(unittest.TestCase):
