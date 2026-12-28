@@ -4,11 +4,11 @@ import re
 import subprocess
 import sys
 import tempfile
-import time
 import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import linear_time  # noqa: E402
 import cli_contract  # noqa: E402
 import git_repo  # noqa: E402
 import prisma_inspect  # noqa: E402
@@ -451,9 +451,8 @@ class TestPrismaInspect(unittest.TestCase):
 
     def test_a_hostile_line_is_read_quickly(self):
         for text in ("sqlserver://", "sqlserver://;", "sqlserver://a;password=", "prisma@", "prisma@${{", "prisma@" + "${{x}}" * 20, "postgres://a:b@,", "postgres://a:b@::", "prisma://?api_key", "mongodb://a:", "postgres://a:b@c,"):
-            start = time.monotonic()
-            prisma_inspect.inspect(self._plain((".github/workflows/ci.yml", text * 1500)))
-            self.assertLess(time.monotonic() - start, 3, text)
+            with linear_time.quick(3):
+                prisma_inspect.inspect(self._plain((".github/workflows/ci.yml", text * 1500)))
 
     def test_a_commented_command_does_not_run(self):
         root = self._plain((".github/workflows/ci.yml", (

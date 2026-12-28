@@ -6,15 +6,17 @@ or inline bytes, offline, with exact strings; nothing here calls a model or
 the network.
 """
 import io
+import sys
 import tempfile
-import time
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
 
-import svg_check
-
 ROOT = Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(ROOT / "tests"), str(ROOT / "tools")]
+import linear_time  # noqa: E402
+import svg_check  # noqa: E402
+
 FIX = ROOT / "tests/fixtures/svg-check"
 SENTINEL_TEXT = "SENTINEL-CONTENTS-MUST-NEVER-APPEAR"
 
@@ -738,9 +740,8 @@ class TestHtmlAndAnimated(unittest.TestCase):
                          (0, ["[svg #1]: pass — no text", "[svg #2]: pass — no text"]))
         for junk in ("<svg ", "<!--", "<script ", "<style>", "<svg><svg/>", "</svg>"):
             with self.subTest(junk):
-                start = time.monotonic()
-                svg_check.extract_inline_svgs(junk.encode() * 20000)
-                self.assertLess(time.monotonic() - start, 5)
+                with linear_time.quick(5):
+                    svg_check.extract_inline_svgs(junk.encode() * 20000)
 
     def test_one_svg_may_use_what_another_defines(self):
         sprite = '<svg width="0" height="0"><linearGradient id="g"/></svg>'

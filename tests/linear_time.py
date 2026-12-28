@@ -12,7 +12,12 @@ under three concurrent suites (#2026). Linear work grows by about FACTOR; quadra
 
 `growth` returns that ratio; `GROWTH_LIMIT` sits between the two at the
 default FACTOR, twice the linear ratio and half the quadratic one.
+
+`quick` is for input so hostile that a slow reading takes minutes, where a
+wide limit is enough. It counts CPU time too, so a busy machine does not
+fail it. The work must be in this process: a child's time is not counted.
 """
+import contextlib
 import time
 
 FACTOR = 4
@@ -27,6 +32,16 @@ def _best(fn, arg, repeats):
         fn(arg)
         samples.append(time.process_time() - started)
     return min(samples)
+
+
+@contextlib.contextmanager
+def quick(seconds):
+    """Fail when the body takes more than SECONDS of CPU time."""
+    started = time.process_time()
+    yield
+    took = time.process_time() - started
+    if took > seconds:
+        raise AssertionError(f"took {took:.2f} s of CPU time, over the limit of {seconds} s")
 
 
 def growth(fn, make_input, size, factor=FACTOR, repeats=REPEATS):

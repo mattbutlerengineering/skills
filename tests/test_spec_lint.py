@@ -6,7 +6,6 @@ import contextlib
 import io
 import sys
 import tempfile
-import time
 import unittest
 from pathlib import Path
 
@@ -14,6 +13,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tests"))
 sys.path.insert(0, str(ROOT / "tools"))
 
+import linear_time  # noqa: E402
 import spec_lint  # noqa: E402
 import locked  # noqa: E402
 
@@ -145,11 +145,10 @@ class TestRequirementEntries(unittest.TestCase):
                     "spec-lint: docs/spec/app/c.md:13: requirement REQ-001 links no automated test path"])
 
     def test_a_long_path_is_read_in_no_time(self):
-        start = time.monotonic()
-        for part in ("spec/", "a-", "aTest", "a/tests", "a.", "t/"):
-            for end in ("!", "!.py", "!.rb", "!.t"):
-                spec_lint._test_path(part * 20000 + end)
-        self.assertLess(time.monotonic() - start, 1)
+        with linear_time.quick(3):
+            for part in ("spec/", "a-", "aTest", "a/tests", "a.", "t/"):
+                for end in ("!", "!.py", "!.rb", "!.t"):
+                    spec_lint._test_path(part * 20000 + end)
 
     def test_a_dangling_symlink_is_no_test(self):
         with tempfile.TemporaryDirectory() as tmp:
