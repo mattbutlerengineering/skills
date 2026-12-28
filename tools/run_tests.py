@@ -60,6 +60,7 @@ RAN = re.compile(r"^Ran (\d+) tests? in [\d.]+s$", re.MULTILINE)
 # And its verdict, which counts the tests that did not really run.
 SKIPPED = re.compile(r"^(?:OK|FAILED|NO TESTS RAN) \((?:.*, )?skipped=(\d+)",
                      re.MULTILINE)
+COLOR = re.compile(r"\x1b\[[\d;]*m")
 USAGE = ("usage: python3 tools/run_tests.py [-j N] [--record]\n"
          "  -j N      workers in flight at once (default: 1.5x"
          " os.cpu_count())\n"
@@ -121,7 +122,7 @@ class Result:
     def skipped(self):
         """How many tests the child skipped, from after its summary."""
         ends = [summary.end() for summary in RAN.finditer(self.output)]
-        found = SKIPPED.search(self.output, ends[-1]) if ends else None
+        found = ends and SKIPPED.search(COLOR.sub("", self.output[ends[-1]:]))
         return int(found[1]) if found else 0
 
     @property
@@ -246,10 +247,10 @@ def default_workers(cpus):
 
 def main(argv, spawn=spawn_child, root=None, cpu_count=os.cpu_count,
          environ=os.environ, shm=SHM):
-    """Exit 0 only when there are modules and every one passed. Each failing module is
-    reported as `tests: <module> failed` followed by its own output, so
-    the failure reads as it would have under discover; the last line
-    carries the total test count in the summary grammar."""
+    """Exit 0 only when there are modules and every one passed. Each
+    failing module is reported as `tests: <module> failed` followed by its
+    own output, so the failure reads as it would have under discover; the
+    last line carries the total test count in the summary grammar."""
     if argv in (["-h"], ["--help"]):
         print(USAGE)
         return 0

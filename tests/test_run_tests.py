@@ -306,7 +306,8 @@ class TestMain(cli_contract.CliContract, TreeCase):
     def test_a_module_that_ran_no_test_is_a_failure(self):
         none = "-" * 70 + "\nRan 0 tests in 0.000s\n\n"
         for tail, expected in (("OK\n", 1), ("NO TESTS RAN\n", 1),
-                               ("OK (skipped=2)\n", 0)):
+                               ("OK (skipped=2)\n", 0),
+                               ("\x1b[32mOK\x1b[0m (\x1b[33mskipped=2\x1b[0m)\n", 0)):
             with self.subTest(tail):
                 spawn = FakeSpawn({"tests.test_b": (0, none + tail)})
                 code, out = self.run_cli([], spawn=spawn)
@@ -338,7 +339,10 @@ class TestMain(cli_contract.CliContract, TreeCase):
         spawn = FakeSpawn({
             "tests.test_a": ran("OK (skipped=2, expected failures=1)"),
             "tests.test_b": ran("OK"),
-            "tests.test_c_long": ran("OK (expected failures=1, skipped=12)")})
+            # Python 3.14 with FORCE_COLOR=1
+            "tests.test_c_long": ran(
+                "\x1b[1;31mFAILED\x1b[0m (\x1b[36mexpected failures=1\x1b[0m,"
+                " \x1b[33mskipped=12\x1b[0m)")})
         code, out = self.run_cli([], spawn=spawn)
         self.assertEqual(code, 0)
         self.assertEqual(out.splitlines()[-2], "tests: 14 test(s) skipped:"
