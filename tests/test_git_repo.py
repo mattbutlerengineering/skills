@@ -102,9 +102,29 @@ class TestHousekeepingIsOff(EagerGcCase):
         self.assertEqual(sorted(p.name for p in
                                 (origin / "objects/pack").iterdir()), [])
 
-    def test_both_switches_are_in_the_repo_config(self):
+    def test_a_signature_or_hook_of_the_machine_is_no_part_of_a_commit(self):
+        # Both fail here, so a commit or tag that asks for one fails too.
+        hooks = self.tmp / "hooks"
+        hooks.mkdir()
+        for name in ("pre-commit", "post-checkout"):
+            (hooks / name).write_text("#!/bin/sh\nexit 1\n")
+            (hooks / name).chmod(0o755)
+        with open(self.tmp / "gitconfig", "a", encoding="utf-8") as config:
+            config.write("[commit]\n\tgpgSign = true\n[tag]\n\tgpgSign = true\n[gpg]\n\tprogram = false\n"
+                         f"[core]\n\thooksPath = {hooks.as_posix()}\n")
+        origin = git_repo.init(self.tmp / "origin")
+        commit = ["commit", "-q", "--allow-empty", "-m", "a"]
+        subprocess.run(["git", "-C", str(origin), *commit], check=True, capture_output=True)
+        for repo in (origin, git_repo.clone(origin, self.tmp / "work")):
+            for args in (commit, ["tag", "-m", "a", "v2"]):
+                with self.subTest(repo=repo.name, args=args):
+                    done = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True)
+                    self.assertEqual((done.returncode, done.stderr), (0, ""))
+
+    def test_every_switch_is_in_the_repo_config(self):
         repo = git_repo.init(self.tmp / "repo")
-        for key, value in (("gc.auto", "0"), ("maintenance.auto", "false")):
+        for key, value in (("gc.auto", "0"), ("maintenance.auto", "false"), ("commit.gpgsign", "false"),
+                           ("tag.gpgsign", "false"), ("core.hooksPath", os.devnull)):
             got = subprocess.run(
                 ["git", "-C", str(repo), "config", "--local", key],
                 check=True, capture_output=True, text=True).stdout.strip()

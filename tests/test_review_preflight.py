@@ -1546,6 +1546,8 @@ class TestReviewPreflight(cli_contract.ReportContract,
         cases = (
                 ("a.py", "try:\n    f()\nexcept Exception:\n    pass\n", (passed, "except Exception:")),
                 ("a.py", "try:\r\n    f()\r\nexcept Exception:\r\n    pass\r\n", (passed, "except Exception:")),
+                ("a.py", "except:\n  \n    pass\n", ("bare except: pass", "except:")),
+                ("A.java", "} catch (E e) {\n" + "        \n" * 50 + "}\n", (block, "} catch (E e) {")),
                 ("a.py", "except BaseException as err:  # noqa\n\n    pass  # fine\n", (passed, "except BaseException as err:  # noqa")),
                 ("a.py", "except Exception as err: pass\n", (passed, "except Exception as err: pass")),
                 ("a.py", "except Exception:\n    ...\n", (passed, "except Exception:")),
