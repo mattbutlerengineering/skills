@@ -2,11 +2,13 @@
 import contextlib
 import io
 import json
+import os
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
@@ -379,6 +381,232 @@ class TestReviewPreflight(cli_contract.ReportContract,
             with self.subTest(verb):
                 self.assertIn(f"review-preflight: {said}: fatal: bad object",
                               rp.run("main", root=root, git=failing)[1])
+
+    KEY = "AKIA" + "ABCDEFGHIJKLMNOP"
+
+    def test_a_secret_is_found_in_any_text_file(self):
+        key = self.KEY.encode()
+        utf16 = f"caf\u00e9\r\n{self.KEY}\r\n"
+        for why, data, found in (
+                ("latin-1", b"# caf\xe9\n" + key + b"\n", True), ("utf-16 le", b"\xff\xfe" + utf16.encode("utf-16-le"), True),
+                ("utf-16 be", b"\xfe\xff" + utf16.encode("utf-16-be"), True),
+                ("utf-16 cyrillic", ("\u0436\u201c \n" + utf16).encode("utf-16"), True),
+                ("utf-16 be cjk", b"\xfe\xff" + ("\u4e2d\u6587\n" + utf16).encode("utf-16-be"), True), ("marked -diff", key + b"\n", True),
+                ("binary", b"\x89PNG\0\xff\xfe" + key + b"\n", False)):
+            root = self.verified()
+            git(root, "checkout", "-q", "--", ".")
+            write(root / ".gitattributes", "*.lock -diff\n")
+            git(root, "add", ".")
+            git(root, "commit", "-qm", "attributes")
+            git(root, "checkout", "-qb", "feat")
+            name = "a b\u00e9.lock" if why == "marked -diff" else "conf.env"
+            want = [f"review-preflight: potential secret added in {name}: AWS access key ID (remove and rotate)"] * found
+            (root / name).write_bytes(data)
+            with self.subTest(why, state="untracked"):
+                self.assertEqual(rp.run("main", root=root)[1], want)
+            git(root, "add", ".")
+            with self.subTest(why, state="staged"):
+                self.assertEqual(rp.run("main", root=root)[1], want)
+            git(root, "commit", "-qm", "it")
+            with self.subTest(why, state="committed"):
+                self.assertEqual(rp.run("main", root=root, committed_only=True)[1], want)
+            git(root, "checkout", "-q", "main")
+            with self.subTest(why, state="named head"):
+                self.assertEqual(rp.run("main", "feat", root=root)[1], want)
+
+    def test_a_utf16_adr_is_compared_as_any_other(self):
+        for encoding in ("utf-16", "latin-1"):
+            root = self.verified()
+            text = self.ADR.replace("a queue", "a queue caf\u00e9")
+            adr = root / "docs/adr/0001-a.md"
+            adr.parent.mkdir()
+            adr.write_bytes(text.encode(encoding))
+            git(root, "add", ".")
+            git(root, "commit", "-qm", "adr")
+            git(root, "checkout", "-qb", "feat")
+            for new, bad in (("a cron caf\u00e9", True), ("a queue caf\u00e8", True), ("a queue caf\u00e9", False)):
+                adr.write_bytes(text.replace("a queue caf\u00e9", new).replace("Why.", "Because.").encode(encoding))
+                git(root, "commit", "-qam", "edit")
+                for committed in (False, True):
+                    with self.subTest(encoding, new=new, committed=committed):
+                        said = rp.run("main", root=root, committed_only=committed)[1]
+                        self.assertEqual(["modifies existing" in p for p in said], [True] * bad)
+        adr.write_bytes(b"\0\xff\0")
+        self.assertIn("0001-a.md cannot be compared: not a text file", str(rp.run("main", root=root)[1]))
+
+    def test_utf16_is_scanned_for_secrets_only_staged_or_not(self):
+        root = self.verified()
+        git(root, "checkout", "-q", "--", ".")
+        (root / "app.test.js").write_bytes(("it." + "skip('x'); eval" + "(a); // lean" + ": later\n").encode("utf-16"))
+        for state in ("untracked", "staged"):
+            with self.subTest(state):
+                model, problems, _ = rp.run("main", root=root)
+                self.assertEqual((problems, model["security_hazards"]), ([], []))
+            git(root, "add", ".")
+
+    def test_odd_names_and_kinds_do_not_stop_the_check(self):
+        root = self.verified()
+        git(root, "checkout", "-q", "--", ".")
+        for name in ("sub.bin", "link.bin", "gone.bin"):
+            (root / name).write_bytes(b"\0\xff")
+        git(root, "add", ".")
+        git(root, "commit", "-qm", "binaries")
+        head = subprocess.run(["git", "-C", str(root), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+        git(root, "checkout", "-qb", "feat")
+        write(root.parent / "outside.txt", self.KEY)
+        for name in ("sub.bin", "link.bin", "gone.bin"):
+            (root / name).unlink()
+        (root / "link.bin").symlink_to("../outside.txt")
+        secret = f"{self.KEY}\n".encode("utf-16")
+        with open(os.path.join(os.fsencode(root), b"caf\xe9.bin"), "wb") as out:
+            out.write(secret)
+        (root / "tab\t").write_bytes(secret)
+        git(root, "add", ".")
+        git(root, "update-index", "--add", "--cacheinfo", f"160000,{head},sub.bin")
+        git(root, "commit", "-qm", "odd")
+        write(root / "app/x.py", "x\n")
+        git(root, "config", "diff.relative", "true")
+        said = "potential secret added in {}: AWS"
+        for where in (root, root / "app"):
+            for committed in (False, True):
+                with self.subTest(where.name, committed=committed):
+                    model, problems, code = rp.run("main", root=where, committed_only=committed)
+                    self.assertEqual(code, 1, problems)
+                    self.assertEqual(sorted(p.partition(": ")[2][:len(said) + 4].partition(": ")[0] for p in problems), [
+                        "potential secret added in caf\ufffd.bin", "potential secret added in tab\t"])
+                    "\n".join(problems).encode("utf-8")  # can be printed
+
+    def test_an_adr_whose_name_is_not_utf8_can_be_reported(self):
+        root = self.verified()
+        write(root / "docs/adr/0002-b.md", "x\n")
+        with open(os.path.join(os.fsencode(root), b"docs/adr/0001-caf\xe9.md"), "w") as out:
+            out.write(self.ADR)
+        git(root, "add", ".")
+        git(root, "commit", "-qm", "adr")
+        os.unlink(os.path.join(os.fsencode(root), b"docs/adr/0001-caf\xe9.md"))
+        code, out = self.preflight(root, "HEAD")
+        self.assertIn("0001-caf\ufffd.md is removed", out)
+        out.encode("utf-8")
+
+    def test_every_byte_of_a_utf16_file_counts(self):
+        # Both hold a carriage return byte: U+4E0D and U+010D.
+        root, adr = self.base_adr("x\n")
+        text = self.ADR.replace("a queue", "\u4e0d\u7528 \u010d")
+        adr.write_bytes(text.encode("utf-16"))
+        (root / "a.env").write_bytes(f"\u010d {self.KEY}\n".encode("utf-16"))
+        git(root, "add", ".")
+        git(root, "commit", "-qm", "base")
+        git(root, "checkout", "-qb", "feat")
+        (root / "a.env").write_bytes(f"\u010d {self.KEY}\nmore\n".encode("utf-16"))
+        for new, bad in ((text.replace("Why.", "So."), False), (text.replace("\n", "\r\n"), False),
+                         (text.replace("\u4e0d", "\u4e0a"), True)):
+            adr.write_bytes(new.encode("utf-16"))
+            git(root, "commit", "-qam", "edit")
+            for committed in (False, True):
+                with self.subTest(new[:60], committed=committed):
+                    said = rp.run("main", root=root, committed_only=committed)[1]
+                    self.assertEqual(["modifies existing" in p for p in said], [True] * bad)
+        (root / "b.env").write_bytes(b"\xff\xfe" + f"\u0d0a\n{self.KEY}\n".encode("utf-16-le"))
+        git(root, "add", ".")
+        git(root, "commit", "-qm", "key")
+        self.assertIn("secret added in b.env", str(rp.run("main", root=root, committed_only=True)[1]))
+
+    def test_an_untracked_file_whose_name_is_not_utf8_is_scanned(self):
+        root = self.verified()
+        with open(os.path.join(os.fsencode(root), b"caf\xe9.env"), "w") as out:
+            out.write(self.KEY)
+        self.assertEqual(rp.run("main", root=root)[1], [
+            "review-preflight: potential secret added in caf\ufffd.env: AWS access key ID (remove and rotate)"])
+
+    def test_files_that_are_no_part_of_the_change(self):
+        root = self.verified()
+        git(root, "checkout", "-q", "--", ".")
+        write(root / ".gitattributes", "*.lock -diff\n")
+        write(root / "a.lock", "x\n")
+        git(root, "add", ".")
+        git(root, "commit", "-qm", "base")
+        git(root, "checkout", "-qb", "feat")
+        write(root / ".gitignore", "a.lock\n")
+        git(root, "rm", "-q", "--cached", "a.lock")
+        write(root / "a.lock", self.KEY)  # a local copy, no longer shared
+        os.mkfifo(root / "pipe")
+        (root / "to-pipe").symlink_to("pipe")
+        self.assertEqual(rp.run("main", root=root)[1], [])
+
+    def test_a_hidden_name_is_not_a_pattern(self):
+        root = self.verified()
+        write(root / ".gitattributes", "*.lock -diff\n")
+        write(root / ":x.lock", self.KEY)
+        write(root / ":!y.lock", "x\n")
+        git(root, "add", ".")
+        git(root, "commit", "-qm", "it")
+        self.assertIn("secret added in :x.lock", str(rp.run("HEAD~1", root=root, committed_only=True)[1]))
+
+    def test_a_very_large_hidden_file_is_named_not_read(self):
+        root = self.verified()
+        git(root, "checkout", "-q", "--", ".")
+        git(root, "checkout", "-qb", "feat")
+        (root / "a.bin").write_bytes(f"{self.KEY}\n".encode("utf-16"))
+        git(root, "add", ".")
+        git(root, "commit", "-qm", "big")
+        with mock.patch.object(rp, "HIDDEN_LIMIT", 10):
+            for committed in (False, True):
+                model, problems, _ = rp.run("main", root=root, committed_only=committed)
+                self.assertEqual((problems, model["not_checked"]), ([], ["secrets not scanned: a.bin is over 10 bytes"]))
+        git(root, "checkout", "-qb", "next")
+        (root / "a.bin").write_bytes(f"{self.KEY}\n".encode("utf-16")[:-4])
+        with mock.patch.object(rp, "HIDDEN_LIMIT", 41):
+            for committed in (False, True):
+                model, problems, _ = rp.run("feat", root=root, committed_only=committed)
+                self.assertEqual((problems, model["not_checked"]), (
+                    [], ["secrets not scanned: a.bin was over 41 bytes before"]))
+                git(root, "commit", "--allow-empty", "-qam", "smaller")
+
+    def test_a_generated_file_is_scanned_for_secrets_only(self):
+        root = self.verified()
+        git(root, "checkout", "-q", "--", ".")
+        write(root / ".gitattributes", "*.min.js -diff\n")
+        write(root / "tests/app.test.min.js", "it." + "skip('x'); eval" + "(a); // lean" + ": later\n")
+        git(root, "add", ".")
+        model, problems, _ = rp.run("main", root=root)
+        self.assertEqual((problems, model["security_hazards"], model["silent_failures"]), ([], [], []))
+
+    def test_a_secret_that_was_there_is_not_added(self):
+        root = self.verified()
+        (root / "a.env").write_bytes(f"{self.KEY}\n".encode("utf-16"))
+        git(root, "add", ".")
+        git(root, "commit", "-qm", "old")
+        git(root, "checkout", "-qb", "feat")
+        (root / "a.env").write_bytes(f"{self.KEY}\r\n".encode("utf-16"))  # only its line ends changed
+        self.assertEqual(rp.run("main", root=root)[1], [])
+        git(root, "config", "diff.renames", "false")
+        (root / "a.env").rename(root / "b.env")
+        (root / "b.env").write_bytes(f"{self.KEY}\nmore\n".encode("utf-16"))
+        git(root, "add", ".")
+        self.assertEqual(rp.run("main", root=root)[1], [])
+        (root / "b.env").unlink()
+        self.assertEqual(rp.run("main", root=root)[1], [])
+
+    def test_a_file_that_is_not_utf8_does_not_stop_the_check(self):
+        root = self.verified()
+        (root / "docs/adr").mkdir()
+        (root / "docs/adr/0001-a.md").write_bytes(self.ADR.replace("Why.", "caf\u00e9").encode("latin-1"))
+        git(root, "add", ".")
+        git(root, "commit", "-qm", "adr")
+        git(root, "checkout", "-qb", "feat")
+        (root / "docs/adr/0001-a.md").write_bytes(self.ADR.replace("Why.", "caf\u00e9!").encode("latin-1"))
+        model, problems, code = rp.run("main", root=root)
+        self.assertEqual((code, problems, model["changed_files"]), (0, [], 1))
+
+    def test_a_hidden_file_that_cannot_be_read_is_a_problem(self):
+        root = self.verified()
+        real = rp.cli.runner("git")
+
+        def failing(args):
+            if "--numstat" in args:
+                raise subprocess.CalledProcessError(128, "git", stderr="fatal: bad object")
+            return real(args)
+        self.assertEqual(rp.run("main", root=root, git=failing), (None, ["review-preflight: git diff failed: fatal: bad object"], 2))
 
     def verified(self):
         """A repo whose run was verified, then its code changed."""
