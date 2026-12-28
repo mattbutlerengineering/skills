@@ -1293,10 +1293,9 @@ def assumptions(run_dir):
         p = rdir / name
         if not p.is_file():
             continue
-        fm = protocol.read_frontmatter(p) or {}
-        val = fm.get("assumptions")
-        if val:
-            entries.append({"artifact": name, "assumptions": val})
+        items = protocol.frontmatter_list(p.read_text(encoding="utf-8"), "assumptions")
+        if items:
+            entries.append({"artifact": name, "assumptions": items})
     repo_root = _find_repo_root(rdir)
     records, _ = kp.adr_records(repo_root)
     prov_adrs = [
@@ -1574,7 +1573,8 @@ def _run(argv):
         if problems:
             return cli.report(LABEL, problems)
         _emit(model, as_json, lambda m: (
-            [print(f"  {a['artifact']}: {a['assumptions']}") for a in m["assumptions"]],
+            [print(f"  {a['artifact']}: {item}") for a in m["assumptions"] for item in a["assumptions"]]
+            or print(f"{LABEL}: no assumptions logged"),
             [print(f"  provisional {p['id']}: {p['title']} ({p['file']})") for p in m["provisional_adrs"]],
         ))
         return 0

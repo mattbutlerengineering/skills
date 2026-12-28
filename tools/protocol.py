@@ -220,6 +220,87 @@ def _nested_map(lines):
     return entries
 
 
+def frontmatter_list(text, key):
+    """The items of the frontmatter field KEY, in any form YAML writes a
+    list: `- item` lines, `[a, b]`, a `|` block (one item a line), or a
+    single value. [] when it is absent, empty, `[]` or `none`.
+    parse_frontmatter reads a `- item` list as empty."""
+    lines = text.splitlines()
+    end = frontmatter_end(lines)
+    if end is None:
+        return []
+    at = next((n for n in range(1, end) if lines[n].startswith(f"{key}:")), None)
+    if at is None:
+        return []
+    value, body = _uncomment(lines[at][len(key) + 1:].strip()), []
+    for line in lines[at + 1:end]:
+        if line.strip() and not line[0].isspace() and line[0] not in "-#]":
+            break
+        if line.strip() and not line.startswith("#"):
+            body.append(line)
+    if value[:1] == "|":
+        items = body
+    elif value[:1] == ">":
+        items = [" ".join(line.strip() for line in body)]
+    elif value[:1] == "[":
+        items = _flow_items(" ".join([value, *(line.strip() for line in body)]))
+    elif value:
+        items = [" ".join([value, *(line.strip() for line in body)])]
+    else:
+        items = _block_items(body)
+    items = [_scalar(item.strip()) for item in items]
+    return [] if [item.lower() for item in items] == ["none"] else [i for i in items if i]
+
+
+def _block_items(body):
+    """One string per entry: a line at the first line's indent opens one,
+    and every other line continues the one above it."""
+    items = []
+    indent = len(body[0]) - len(body[0].lstrip()) if body else 0
+    dashed = bool(body) and body[0].lstrip().startswith("-")
+    for line in body:
+        text = line.strip()
+        opens = len(line) - len(line.lstrip()) <= indent and (
+            not dashed or text == "-" or text.startswith("- "))
+        if opens:
+            items.append(text[1:].strip() if dashed else text)
+        elif items:
+            items[-1] = f"{items[-1]} {text}"
+    return items
+
+
+def _flow_items(value):
+    """The items of a `[a, "b, c"]` list: split at each comma outside
+    quotes and inner brackets, up to the bracket that closes the list."""
+    items, item, depth, quote = [], "", 0, None
+    for at, char in enumerate(value[1:], 1):
+        if quote:
+            quote = None if char == quote and value[at - 1] != "\\" else quote
+        elif char in "\"'" and (not item.strip() or char == value[at - 1] == "'"):
+            quote = char  # an item's first, or the second of a doubled ''
+        elif char in "[{":
+            depth += 1
+        elif char in "]}":
+            if not depth:
+                break
+            depth -= 1
+        elif char == "," and not depth:
+            items.append(item)
+            item = ""
+            continue
+        item += char
+    return [*items, item]
+
+
+def _scalar(item):
+    """ITEM without its comment and quotes, its quote escapes undone."""
+    item = _uncomment(item)
+    plain = _unquote(item)
+    if plain != item:
+        return plain.replace("''", "'") if item[0] == "'" else re.sub(r'\\(["\\])', r"\1", plain)
+    return plain
+
+
 # Pi (oh-my-pi) caps a skill description at 1024 chars; a longer one
 # loads on Claude but silently drops the skill on omp (ADR-0027).
 SKILL_DESCRIPTION_LIMIT = 1024

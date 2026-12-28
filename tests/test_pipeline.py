@@ -160,6 +160,40 @@ class TestHtmlComments(unittest.TestCase):
         self.assertLess(time.monotonic() - started, 5)
 
 
+class TestAssumptions(unittest.TestCase):
+    def test_every_way_to_write_the_list_is_read(self):
+        for written, items in (
+                ('assumptions:\n  - "Autorun-driven: no live\n    interview."\n  - plain # note\n', ["Autorun-driven: no live interview.", "plain"]),
+                ("assumptions:\n- at the margin\n\n# a comment\n- 'it''s #2'\n", ["at the margin", "it's #2"]),
+                ('assumptions: ["a, b", c, \'d\']\n', ["a, b", "c", "d"]),
+                ("assumptions: ['it''s a, b', c]\n", ["it's a, b", "c"]),
+                ('assumptions: [\n  "a: b",\n  c [x, y],\n]\n', ["a: b", "c [x, y]"]),
+                ("assumptions: |\n  one\n  two\n", ["one", "two"]),
+                ("assumptions: >-\n  one\n  two\n", ["one two"]),
+                ("assumptions: users have\n  accounts\n", ["users have accounts"]),
+                ('assumptions:\n  - "say \\"hi\\" \\\\w"\n  - text: a\n    why: b\n', ['say "hi" \\w', "text: a why: b"]),
+                ("assumptions:\n  prd: a\n  ux: b\n", ["prd: a", "ux: b"]),
+                ("assumptions: []\n", []), ("assumptions:\n", []), ("assumptions: none\n", []),
+                ("assumptions: # none yet\n", []), ("run: x\n", [])):
+            for eol in ("\n", "\r\n"):
+                with self.subTest(written=written, eol=eol):
+                    text = f"---\nstage: prd\n{written}date: 2026-12-20\n---\n- not: this\n".replace("\n", eol)
+                    self.assertEqual(protocol.frontmatter_list(text, "assumptions"), items)
+        self.assertEqual(protocol.frontmatter_list("no block\nassumptions: x\n", "assumptions"), [])
+
+    def test_the_command_lists_each_one(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            write(Path(tmp) / "docs/features/f/prd.md", "---\nassumptions:\n  - a\n  - b\n---\n")
+            write(Path(tmp) / "docs/features/f/review.md", "---\nassumptions: []\n---\n")
+            code, out = cli_contract.capture(pipeline.main, ["assumptions", tmp + "/docs/features/f"])
+            self.assertEqual((code, out), (0, "  prd.md: a\n  prd.md: b\n"))
+            code, out = cli_contract.capture(pipeline.main, ["assumptions", tmp + "/docs/features/f", "--json"])
+            self.assertEqual(json.loads(out)["assumptions"], [{"artifact": "prd.md", "assumptions": ["a", "b"]}])
+            write(Path(tmp) / "docs/features/g/idea.md", "---\nstage: idea\n---\n")
+            code, out = cli_contract.capture(pipeline.main, ["assumptions", tmp + "/docs/features/g"])
+            self.assertEqual((code, out), (0, "pipeline: no assumptions logged\n"))
+
+
 class TestStopAfter(unittest.TestCase):
     FORMS = ("stop-after: {}", "- stop-after: {}", "**stop-after:** {}", "* **stop-after**: {}",
              "1. stop-after: `{}`", "`stop-after: {}`", "- `stop-after:` {}", "`stop-after:` `{}` then stop", "`stop-after:` {} (gate)", "Stop after: {}.",
