@@ -143,13 +143,12 @@ class TestAutomateScan(cli_contract.ReportContract,
             [{"command": "./a.ps1", "shell": "powershell"}], {"a.ps1": ""}), [])
 
     def test_a_path_that_cannot_be_read_is_not_called_missing(self):
-        def refuse(_path, **_kwargs):
-            raise PermissionError(13, "Permission denied")
-        with mock.patch.object(Path, "stat", refuse), mock.patch.object(Path, "exists", refuse):
-            problems = []
-            automate_scan._check_command(Path("/r"), "x", "bash /root/a.sh", str, problems)
-            automate_scan._check_command(Path("/r"), "x", "/root/a.sh", str, problems)
-        self.assertEqual(problems, [])
+        for silent, lock in locked.both("/root"):
+            with self.subTest(silent=silent), lock:
+                problems = []
+                automate_scan._check_command(Path("/r"), "x", "bash /root/a.sh", str, problems)
+                automate_scan._check_command(Path("/r"), "x", "/root/a.sh", str, problems)
+                self.assertEqual(problems, [])
 
     def test_antigravity_commands_run_beside_hooks_json(self):
         hooks = json.dumps({"lint": {"Stop": [{"type": "command", "command": c} for c in (
@@ -736,6 +735,72 @@ class TestTopChurn(unittest.TestCase):
         self.git("merge", "-q", "--no-ff", "-m", "m", "side")
         with mock.patch.object(automate_scan, "CHURN_COMMITS", 2):
             self.assertEqual(self.churn(), {"a.py": 1, "b.py": 1})
+
+
+class TestALockedFolder(unittest.TestCase):
+    """A folder the scan reads that cannot be opened is one problem."""
+
+    FOLDERS = (".claude", ".claude/rules", ".claude/agents", ".claude/agents/deep/er", ".claude/skills", ".claude/skills/a",
+               ".agents", ".agents/rules", ".agents/plugins", ".agents/skills", ".codex", ".codex/agents", ".codex/skills",
+               ".opencode", ".opencode/agents", ".opencode/plugins", ".opencode/skills", ".pi", ".pi/skills", ".omp", ".omp/skills",
+               ".github", ".github/workflows", ".claude-plugin", ".antigravity-plugin", ".codex-plugin", "skills", "skills/a")
+
+    def scan(self, root):
+        return automate_scan.scan(root, which=lambda _: None)[1]
+
+    def denied(self, root, rel):
+        return f"automate-scan: cannot open {rel}: [Errno 13] Permission denied: '{root if rel == '.' else root / rel}'"
+
+    def test_each_folder_it_reads(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            for rel in self.FOLDERS:
+                (root / rel).mkdir(parents=True, exist_ok=True)
+            self.assertEqual(self.scan(root), [])
+            for rel in (".", *self.FOLDERS):
+                for silent, lock in locked.both(root / rel):
+                    with self.subTest(rel, silent=silent), lock:
+                        self.assertEqual(self.scan(root), [self.denied(root, rel)])
+
+    def test_a_listing_is_asked_for_only_where_names_are_looked_for(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            for rel in ("docs/a", *self.FOLDERS):
+                (root / rel).mkdir(parents=True, exist_ok=True)
+            for rel in (".agents", ".codex", ".opencode", ".github", ".claude-plugin", "skills/a"):
+                with self.subTest(rel), locked.listing(root / rel):
+                    self.assertEqual(self.scan(root), [])
+            for rel in ("docs", "docs/a", ".claude", ".claude/skills", ".pi", ".omp", "skills", ".github/workflows"):
+                with self.subTest(rel), locked.listing(root / rel):
+                    self.assertEqual(self.scan(root), [self.denied(root, rel)])
+
+    def test_two_are_named_in_order_and_others_are_not_its_business(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            for rel in ("docs/b", "docs/a", ".claude/worktrees/x", "src"):
+                (root / rel).mkdir(parents=True)
+            with locked.folder(root / "docs/b"), locked.folder(root / "docs/a"), locked.folder(root / ".claude/worktrees"), locked.folder(root / "src"):
+                self.assertEqual(self.scan(root), [self.denied(root, "docs/a"), self.denied(root, "docs/b")])
+
+    def test_an_agent_that_may_be_in_it_is_not_called_unknown(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            write(root / ".claude/agents/one.md", "---\nname: one\ndescription: x\n---\n")
+            write(root / ".claude/agents/team/two.md", "---\nname: two\ndescription: x\n---\n")
+            write(root / ".claude/skills/a/SKILL.md", '---\nname: a\ndescription: x\n---\nsubagent_type: "two"\n')
+            self.assertEqual(self.scan(root), [])
+            for silent, lock in locked.both(root / ".claude/agents/team"):
+                with self.subTest(silent=silent), lock:
+                    self.assertEqual(self.scan(root), [self.denied(root, ".claude/agents/team")])
+
+    def test_a_pi_skills_folder_that_may_be_there_is_not_called_absent(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            write(root / "package.json", '{"pi": {"skills": ["lib/skills", "gone"]}}')
+            (root / "lib/skills").mkdir(parents=True)
+            for silent, lock in locked.both(root / "lib"):
+                with self.subTest(silent=silent), lock:
+                    self.assertEqual(self.scan(root), ["automate-scan: package.json pi.skills entry 'gone' does not exist"])
 
 
 class TestALockedDocsFolder(unittest.TestCase):
