@@ -705,15 +705,10 @@ def _check_defect(rel, fm, text, problems):
         problems.append(f"{LABEL}: {rel}: frontmatter re-entry: must be 'implement' or 'architect' (got {re_entry!r})")
         return
     work_sec = _section_text(text, "Work items")
-    _, total = protocol.checkbox_progress(Path(rel)) if False else (0, 0)
-    unfenced_lines = [ln for _, ln in kp.unfenced(text.splitlines())]
-    boxes = sum(1 for ln in unfenced_lines if protocol._CHECKBOX.match(ln + "\n"))
-    if re_entry == "implement" and boxes == 0:
+    if re_entry == "implement" and not protocol.checkboxes(text):
         problems.append(f"{LABEL}: {rel}: re-entry: implement requires at least one unfenced checkbox")
     if re_entry == "architect" and work_sec is not None:
-        sec_boxes = sum(1 for _, ln in kp.unfenced(work_sec.splitlines())
-                        if protocol._CHECKBOX.match(ln + "\n"))
-        if sec_boxes > 0:
+        if protocol.checkboxes(work_sec):
             problems.append(f"{LABEL}: {rel}: re-entry: architect must not keep inline checkboxes in ## Work items")
 
 

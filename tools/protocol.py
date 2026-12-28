@@ -364,11 +364,29 @@ def checkbox_progress(path):
     path = Path(path)
     if not path.is_file():
         return (0, 0)
-    boxes = [match.group(1) for match in map(
-        _CHECKBOX.match,
-        _unfenced(path.read_text(encoding="utf-8").splitlines(True)))
-        if match]
+    boxes = checkboxes(path.read_text(encoding="utf-8"))
     return (sum(1 for box in boxes if box in "xX"), len(boxes))
+
+
+def checkboxes(text):
+    """The state (`x`, `X` or a space) of each checkbox in TEXT. One in a
+    fenced code block or an HTML comment is not a work item."""
+    lines = _unfenced(drop_commented_lines(text.splitlines(True)))
+    return [match.group(1) for match in map(_CHECKBOX.match, lines) if match]
+
+
+def _fence_after(line, fence):
+    """The marker of the fenced block open after LINE, else None; FENCE is
+    the one open before it."""
+    if fence is not None:
+        close = _FENCE_CLOSE.match(line)
+        closes = (close and close.group(1)[0] == fence[0]
+                  and len(close.group(1)) >= len(fence))
+        return None if closes else fence
+    opened = _FENCE_OPEN.match(line)
+    if opened and not (opened.group(1)[0] == "`" and "`" in opened.group(2)):
+        return opened.group(1)
+    return None
 
 
 def _unfenced(lines):
@@ -376,18 +394,48 @@ def _unfenced(lines):
     swallows the rest, as knowledge_plane.unfenced does."""
     fence = None
     for line in lines:
-        if fence is not None:
-            close = _FENCE_CLOSE.match(line)
-            if close and close.group(1)[0] == fence[0] \
-                    and len(close.group(1)) >= len(fence):
-                fence = None
-            continue
-        opened = _FENCE_OPEN.match(line)
-        if opened and not (opened.group(1)[0] == "`"
-                           and "`" in opened.group(2)):
-            fence = opened.group(1)
-            continue
-        yield line
+        before, fence = fence, _fence_after(line, fence)
+        if before is None and fence is None:
+            yield line
+
+
+def drop_commented_lines(lines):
+    """LINES with each one a comment has commented out blanked, so the
+    numbering holds. When in doubt a line stays: hiding open work would let
+    a stage pass, so a comment counts only where Markdown hides it
+    (_comment_end)."""
+    lines, fence, at = list(lines), None, 0
+    while at < len(lines):
+        before, fence = fence, _fence_after(lines[at], fence)
+        end = _comment_end(lines, at) if before is None and fence is None else at
+        lines[at + 1:end + 1] = [""] * (end - at)
+        at = end + 1
+    return lines
+
+
+def _indent(line):
+    """The columns LINE is indented, a tab reaching the next multiple of 4
+    as Markdown counts it."""
+    return len(line[:len(line) - len(line.lstrip(" \t"))].expandtabs(4))
+
+
+def _comment_end(lines, at):
+    """The index of the line closing the comment that starts lines[at], or
+    AT itself when it hides no further line: the comment does not start its
+    line, another one opens before it closes, or a line in it is indented
+    less, which ends the list item it sits in."""
+    text = lines[at].lstrip(" \t")
+    if not text.startswith("<!--") or "-->" in text:
+        return at
+    indent = _indent(lines[at])
+    for index in range(at + 1, len(lines)):
+        line = lines[index]
+        inside, close, _rest = line.partition("-->")
+        if "<!--" in inside or (line.strip() and _indent(line) < indent):
+            return at
+        if close:
+            return index
+    return at
 
 
 def _all_boxes_checked(path):
