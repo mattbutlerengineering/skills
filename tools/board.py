@@ -188,8 +188,10 @@ def _xml(text):
 def _truncate(text, limit, wide=_WIDE):
     """TEXT cut to LIMIT columns, the last of them for the `…`."""
     def width(char):
-        if unicodedata.category(char) in ("Mn", "Me", "Cf"):
-            return 0  # it sits on the character before it, or is not seen
+        # It sits on the character before it, is not seen, or is the vowel or
+        # the end of a Korean syllable written in parts.
+        if unicodedata.category(char) in ("Mn", "Me", "Cf") or "\u1160" <= char <= "\u11ff":
+            return 0
         return wide if unicodedata.east_asian_width(char) in "WF" else 100
 
     ends = list(accumulate(map(width, text)))

@@ -283,7 +283,7 @@ class TestOddNames(unittest.TestCase):
 
 class TestLongNames(unittest.TestCase):
     """A name stays in its place, whatever it is written in: Chinese,
-    Japanese and Korean characters are drawn twice as wide."""
+    Japanese and Korean characters are wider than Latin ones."""
 
     def drawn(self, **changes):
         model = {"generated": "2026-10-01T00:00:00+00:00", "repo": "r", "attention": [],
@@ -300,13 +300,16 @@ class TestLongNames(unittest.TestCase):
                             # Marks that sit on the letter before them, half-width kana, Cyrillic.
                             ("\u304b\u3099" * 14, "\u304b\u3099" * 14), ("e\u0301" * 24, "e\u0301" * 24),
                             ("\u304b\u3099" * 15, "\u304b\u3099" * 13 + "\u2026"),
-                            ("\uff76" * 24, "\uff76" * 24), ("\u0416" * 24, "\u0416" * 24), ("", None)):
+                            ("\uff76" * 24, "\uff76" * 24), ("\u0416" * 24, "\u0416" * 24), ("", None),
+                            # Decomposed Korean, joined letters, and a name that XML writes longer.
+                            ("\u1112\u1161\u11ab" * 14, "\u1112\u1161\u11ab" * 14), ("a\u200d" * 24, "a\u200d" * 24),
+                            ("&" * 24, "&" * 24)):
             with self.subTest(slug=slug):
                 run = {"ref": "feature:" + slug, "kind": "feature", "slug": slug, "dir": "d", "progress": None, "ladder": []}
                 self.assertEqual(self.drawn(runs=[run])[0]["slug"], shown)
 
     def test_the_repo_name_fits_the_page_and_the_title_has_all_of_it(self):
-        for repo, shown in (("r" * 80, "r" * 80), ("r" * 81, "r" * 79 + "\u2026"), ("\u65e5" * 41, "\u65e5" * 41), ("\u65e5" * 42, "\u65e5" * 40 + "\u2026"), ("", None)):
+        for repo, shown in (("r" * 80, "r" * 80), ("&" * 80, "&" * 80), ("r" * 81, "r" * 79 + "\u2026"), ("\u65e5" * 41, "\u65e5" * 41), ("\u65e5" * 42, "\u65e5" * 40 + "\u2026"), ("", None)):
             with self.subTest(repo=repo):
                 drawn, title = self.drawn(repo=repo)
                 self.assertEqual((drawn["title"], repo in title), (shown, True))
