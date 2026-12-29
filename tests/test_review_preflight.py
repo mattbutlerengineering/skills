@@ -1093,6 +1093,43 @@ class TestReviewPreflight(cli_contract.ReportContract,
         self.assertIn("removed interface signals not checked: app/web/a.tsx cannot be read: [Errno 13]",
                       [note.split("] ")[0] + "]" for note in model["not_checked"]])
 
+    def test_an_edited_line_that_keeps_its_signal_removed_none(self):
+        kept = [
+            ('#a:hover { color: var(--t) }', '#a:hover, #a:focus-visible { color: var(--t) }'),
+            ('a { color: var(--a) }', 'a { color: var(--b) }'),
+            ('<a aria-label="Go">x</a>', '<a\n  class="b"\n  aria-label="Go">x</a>'),
+            ('<img alt="">', '<img class="a" alt="">'),
+            ('<i tabindex="-1" />', '<b tabindex="-1" />'),
+            ('a { outline: none }', 'b { outline: none }'),
+            ('<a aria-label="a">\n<a aria-label="b">', '<b aria-label="b">\n<b aria-label="a">'),
+        ]
+        lost = [
+            ('<a aria-label="Go">', '<a>', "aria-label"),
+            ('<a aria-label="Go">', '<a aria-label="">', "aria-label"),
+            ("<a aria-label='Go'>", "<a aria-label={''}>", "aria-label"),
+            ('<img alt="Logo">', '<img alt="">', "alt="),
+            ('<img alt="Logo">', '<img alt>', "alt="),
+            ('<i tabindex="0" />', '<i tabindex="-1" />', "tabindex"),
+            ('<i tabIndex={0} />', '<i tabIndex={-1} />', "tabindex"),
+            ('a { outline: 2px solid }', 'a { outline: 0 }', "outline"),
+            ('a { color: var(--a); fill: var(--b) }', 'a { color: var(--a); fill: red }', "var(--"),
+            # It keeps the first signal and loses the second.
+            ('<a aria-label="a" lang="de">', '<a aria-label="a">', "lang="),
+            # The line that has one now is another element, past a line that did not change.
+            ('<a aria-label="Go">\n<hr>\n<p>', '<a>\n<hr>\n<p aria-label="x">', "aria-label"),
+        ]
+        for before, after, signal in [(*pair, None) for pair in kept] + lost:
+            for ending in ("\n", ""):
+                with self.subTest(before=before, after=after, ending=ending), tempfile.TemporaryDirectory() as tmp:
+                    root = Path(tmp)
+                    init_repo(root)
+                    write(root / "a.tsx", before + ending)
+                    git(root, "add", ".")
+                    git(root, "commit", "-m", "base")
+                    write(root / "a.tsx", after + ending)
+                    problems = [p for p in rp.run("HEAD", root=root)[1] if "signal removed" in p]
+                    self.assertEqual(problems, [f"review-preflight: interface signal removed in a.tsx: '{signal}'"] if signal else [])
+
     def test_a_line_that_only_moved_in_a_tracked_ui_file_is_still_named(self):
         root = self._repo()
         rest = "".join(f"<p>{n}</p>\n" for n in range(9))

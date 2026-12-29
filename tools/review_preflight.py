@@ -116,6 +116,9 @@ _INTERFACE_DROPPED = (
     "prefers-reduced-motion", "margin-inline", "padding-inline",
     "inset-inline", "border-inline", "lang=", "dir=", "var(--",
 )
+# A signal with nothing in it, or that takes away what it stands for.
+_INTERFACE_EMPTY = re.compile(
+    r"""(?:aria-label|alt|lang|dir)\s*=\s*(?:\{\s*)?(?:""|''|``)|tabindex\s*=\s*["'{]*-|outline\s*:\s*(?:none|0)\b""")
 _INTERFACE_ADDED_BAD = re.compile(r"outline\s*:\s*(?:none|0)\b|tabindex\s*=\s*[\"'][1-9]", re.IGNORECASE)
 _MIGRATION_BAD = (
     (re.compile(r"\bDROP\s+TABLE\b", re.IGNORECASE), "destructive DROP TABLE"),
@@ -596,16 +599,52 @@ def _bare(line):
     return line.replace("\ufeff", "").strip()
 
 
+def _signals(lines):
+    """Counter of the accessibility signals in LINES, and of those that say
+    something, as (signal, True)."""
+    text = "\n".join(lines).lower()
+    said = _INTERFACE_EMPTY.sub("", text)
+    return Counter({key: found for sig in _INTERFACE_DROPPED
+                    for key, found in ((sig, text.count(sig)), ((sig, True), said.count(sig)))})
+
+
+def _changes(diff_text):
+    """Yield (current_file, removed lines, added lines) for each run of
+    changed lines, which ends at a line that did not change."""
+    cur, in_hunk, header, removed, added = None, False, "-" * 3 + " ", [], []
+    for line in diff_text.split("\n"):
+        if in_hunk and line[:1] in ("-", "+", "\\"):
+            if line[0] != "\\":
+                (removed if line[0] == "-" else added).append(line[1:])
+            continue
+        if removed:
+            yield cur, removed, added
+        removed, added = [], []
+        if line.startswith("diff --git "):
+            cur, in_hunk = None, False
+        elif line.startswith("@@ "):
+            in_hunk = True
+        elif not in_hunk and line.startswith(header):
+            cur = _header_path(line[4:])
+    if removed:
+        yield cur, removed, added
+
+
 def _dropped_signals(root, diff_text, ui_set, include_worktree, unread, raw):
-    """A problem for each removed line that held an accessibility signal. A
+    """A problem for each removed line that held an accessibility signal the
+    lines in its place hold fewer of. A
     file taken out of git may still be on disk, as it was: there, the line
     must be gone from the file. Why one was not compared is added to UNREAD."""
     found = []
-    for fpath, text, _ in _scan_diff(diff_text, "-") if ui_set else ():
-        low = text.lower()
-        dropped = next((sig for sig in _INTERFACE_DROPPED if sig in low), None)
-        if fpath in ui_set and dropped:
-            found.append((fpath, text, dropped))
+    for fpath, removed, added in _changes(diff_text) if ui_set else ():
+        if fpath not in ui_set:
+            continue
+        lost = _signals(removed) - _signals(added)
+        for text in removed if lost else ():
+            low = text.lower()
+            dropped = next((sig for sig in _INTERFACE_DROPPED if sig in low and (lost[sig] or lost[sig, True])), None)
+            if dropped:
+                found.append((fpath, text, dropped))
     kept = {}
     if found and include_worktree:
         top = Path(os.fsdecode(raw(["-C", str(root), "rev-parse", "--show-toplevel"]).rstrip(b"\n")))
