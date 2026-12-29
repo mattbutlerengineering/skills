@@ -552,7 +552,7 @@ class TestQueueHelper(unittest.TestCase):
     def test_batch_plan_reads_the_ways_to_name_a_file(self):
         for body in ("`src/a.py::test_x`", "`src/a.py::T::test_x[1-2]`", "`src/a.py:foo()`", "`src/a.py:12:3`", "`src/a.py#foo`", "See https://github.com/o/r/blob/main/src/a.py.",
                      "**https://github.com/o/r/blob/main/src/a.py**, new", "`/src/a.py`",
-                     "- src/a.py", "* **src/a.py**: the parser", "[src/a.py](src/a.py)", "Change src/a.py, then stop.", "In src/a.py:12 it fails.",
+                     "- src/a.py", "The node -> src/a.py", "For go src/a.py", "* **src/a.py**: the parser", "[src/a.py](src/a.py)", "Change src/a.py, then stop.", "In src/a.py:12 it fails.",
                      "See (./src/a.py).", "| src/a.py | new |", "https://github.com/o/r/blob/main/src/a.py#L3-L9",
                      "[here](https://github.com/o/r/edit/0f3c/src/a.py)", "`src\\a.py`"):
             with self.subTest(body):
@@ -567,6 +567,7 @@ class TestQueueHelper(unittest.TestCase):
     def test_batch_plan_leaves_paths_that_name_no_file_to_change(self):
         for body in ("`python3 tools/run_tests.py -j 4`", "Run python3 tools/run_tests.py and node bin/x.js.", "$ ./scripts/x.sh",
                      "Run pytest tests/a.py", "python3 -m unittest -v tests/a.py", "python -m pytest tests/a.py", "uv run tools/a.py", "npx jest src/a.test.ts",
+                     "uv run python tools/a.py", "npx tsx src/a.ts", "vitest src/a.test.ts, jest src/b.test.ts",
                      "go run cmd/main.go", "node --max-old-space-size=4096 bin/x.js", "deno run -A x/a.ts", "sh x/a.sh, bash -e x/b.sh, ruby x/a.rb, tsx x/a.ts",
                      "https://github.com/o/r/blob/main/src/a",
                      "https://example.com/src/a.py", "```\npython3 tools/a.py\nsrc/a.py\n```", "`**/*.py`", "`*.py`", "`skills/*/SKILL.md`", "`^/[^/]+*`", "`re.sub(r\"/*\", x)`", "either/or", "`GET /users/x.json`",
@@ -575,7 +576,7 @@ class TestQueueHelper(unittest.TestCase):
                 self.assertEqual(self.files(body), [])
 
     def test_batch_plan_reads_the_files_of_a_long_body_fast(self):
-        for body in ("a/" * 30000, "a" * 60000, "`" * 60000, "+" * 60000, "a+" * 30000, "+---" * 15000, "python -m " * 6000, "`a/" * 20000, "{a," * 20000, "`" + "{a,b}" * 12000 + "`", "`x/" + "{a,b}" * 30 + ".py`",
+        for body in ("a/" * 30000, "a" * 60000, "`" * 60000, "+" * 60000, "a+" * 30000, "+---" * 15000, "python -m " * 6000, "uv run python " * 4600, "`a/" * 20000, "{a," * 20000, "`" + "{a,b}" * 12000 + "`", "`x/" + "{a,b}" * 30 + ".py`",
                      "a.py " * 12000, "src/a.py " * 7000, "[a](" * 15000, "`{" + "a," * 20000 + "}" + "b" * 25000 + "`", "src/a.py:" * 7000, " " * 60000):
             with self.subTest(body[:20]), linear_time.quick(3):
                 self.files(body)

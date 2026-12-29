@@ -94,7 +94,7 @@ _FILE_PATTERN = re.compile(r"(?:\./|/)?((?:[\w.@+()\[\]-]+/)+)(?:\*\*(?:/[\w.*?/
 _BLOB = re.compile(r"https://github\.com/[\w.-]+/[\w.-]+/(?:blob|edit)/[\w.-]+/([^\s()<>#?]+)")
 _NO_PROSE = re.compile(r"`[^`\n]*`|\bhttps?://[^\s)>]+|^[ \t]*\$ .*"
                        r"|\b(?:python[\d.]*|node|deno|bash|sh|ruby|go(?= run )|uv|npx|tsx|pytest|jest|vitest)"
-                       r"(?: +(?:-m +[\w.]+|-\S+|run|jest|vitest|pytest)(?= ))* +\S+", re.M)
+                       r"(?: +(?:-m +[\w.]+|--?\w\S*|run|python[\d.]*|node|tsx|jest|vitest|pytest)(?= ))* +\S+", re.M)
 _PROSE_PATH = re.compile(
     r"(?<![\w/.@:$\\+-])(?:\./|/)?([\w.+-]+(?:/(?:[\w.@+-]+|\([\w.-]+\)|\[[\w.-]+\]))*/[\w.-]+" + _SUFFIX + r")(?![\w/-]|\.\w)")
 
