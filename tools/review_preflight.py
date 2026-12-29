@@ -116,9 +116,16 @@ _INTERFACE_DROPPED = (
     "prefers-reduced-motion", "margin-inline", "padding-inline",
     "inset-inline", "border-inline", "lang=", "dir=", "var(--",
 )
-# A signal with nothing in it, or that takes away what it stands for.
-_INTERFACE_EMPTY = re.compile(
-    r"""(?:aria-label|alt|lang|dir)\s*=\s*(?:\{\s*)?(?:""|''|``)|tabindex\s*=\s*["'{]*-|outline\s*:\s*(?:none|0)\b""")
+# What belongs to a signal after its name: a value, a declaration, a feature.
+_VALUE = r"""(?:"[^"]*"|'[^']*'|\{[^{}\n]*\}|[^\s>"'{]*)"""
+_SIGNAL_REST = {
+    ":focus-visible": "", "var(--": r"[\w-]*", "prefers-reduced-motion": r"[^)\n]*",
+    "outline": r"""[\w-]*(?:["']?\s*:[^;}\n]*)?""",
+    "alt=": _VALUE, "lang=": _VALUE, "dir=": _VALUE,
+    "aria-label": rf"""[\w-]*[\]"']?(?:\s*[=:]\s*{_VALUE})?""", "tabindex": rf"""[\w-]*[\]"']?(?:\s*[=:]\s*{_VALUE})?""",
+}
+_SIGNAL = {sig: re.compile(re.escape(sig) + _SIGNAL_REST.get(sig, r"[\w-]*")) for sig in _INTERFACE_DROPPED}
+_WORD_END = re.compile(r"""[\s;{}<>(),"'`]""")
 _INTERFACE_ADDED_BAD = re.compile(r"outline\s*:\s*(?:none|0)\b|tabindex\s*=\s*[\"'][1-9]", re.IGNORECASE)
 _MIGRATION_BAD = (
     (re.compile(r"\bDROP\s+TABLE\b", re.IGNORECASE), "destructive DROP TABLE"),
@@ -599,13 +606,26 @@ def _bare(line):
     return line.replace("\ufeff", "").strip()
 
 
-def _signals(lines):
-    """Counter of the accessibility signals in LINES, and of those that say
-    something, as (signal, True)."""
-    text = "\n".join(lines).lower()
-    said = _INTERFACE_EMPTY.sub("", text)
-    return Counter({key: found for sig in _INTERFACE_DROPPED
-                    for key, found in ((sig, text.count(sig)), ((sig, True), said.count(sig)))})
+def _uncommented(text):
+    """TEXT without `//` lines and without `/*` and `<!--` comments that end in it."""
+    text = re.sub(r"(?m)^[ \t]*//.*", "", text)
+    for start, end in (("/*", "*/"), ("<!--", "-->")):
+        first, *rest = text.split(start)
+        text = first + " ".join(part.split(end, 1)[1] if end in part else start + part for part in rest)
+    return text
+
+
+def _signals(texts):
+    """Counter of (signal, its text) in TEXTS, each read by itself. The text
+    is the word it stands in and its value, so that `alt="a"` is not
+    `alt=""`, nor `.a:focus-visible` that of `.b`."""
+    found = Counter()
+    for sig, pattern in _SIGNAL.items():
+        for text in map(str.lower, texts):
+            for match in pattern.finditer(text) if sig in text else ():
+                before = _WORD_END.split(text[max(0, match.start() - 80):match.start()])[-1]
+                found[sig, before + "".join(match[0].split())] += 1
+    return found
 
 
 def _changes(diff_text):
@@ -631,18 +651,19 @@ def _changes(diff_text):
 
 
 def _dropped_signals(root, diff_text, ui_set, include_worktree, unread, raw):
-    """A problem for each removed line that held an accessibility signal the
-    lines in its place hold fewer of. A
+    """A problem for each removed line that held an accessibility signal
+    which the lines in its place, comments aside, do not hold as it was. A
     file taken out of git may still be on disk, as it was: there, the line
     must be gone from the file. Why one was not compared is added to UNREAD."""
     found = []
     for fpath, removed, added in _changes(diff_text) if ui_set else ():
         if fpath not in ui_set:
             continue
-        lost = _signals(removed) - _signals(added)
+        after = _uncommented("\n".join(added))
+        # A value may begin on the line below its name.
+        lost = _signals(removed) - (_signals([after]) | _signals(after.split("\n")))
         for text in removed if lost else ():
-            low = text.lower()
-            dropped = next((sig for sig in _INTERFACE_DROPPED if sig in low and (lost[sig] or lost[sig, True])), None)
+            dropped = next((sig for sig, whole in _signals([text]) if (sig, whole) in lost), None)
             if dropped:
                 found.append((fpath, text, dropped))
     kept = {}
