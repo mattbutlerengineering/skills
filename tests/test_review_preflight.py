@@ -146,13 +146,14 @@ class TestReviewPreflight(cli_contract.ReportContract,
             git(root, "add", ".")
             git(root, "commit", "-m", "base")
             for name in ("idea-to-prod-runtime/a.py", "src/idea-to-prod-runtime/b/c.py",
-                         "idea-to-prod-runtime-notes/a.py", "my-idea-to-prod-runtime/a.py", "x/idea-to-prod-runtime"):
+                         "idea-to-prod-runtime-notes/a.py", "my-idea-to-prod-runtime/a.py", "x/idea-to-prod-runtime",
+                         "z\n0/idea-to-prod-runtime/a.py"):
                 write(root / name, "#!/usr/bin/env python3\neval(x)\nx.innerHTML = y\n")
             model, _, _ = rp.run("main", root=root)
         self.assertEqual({lead["file"] for lead in model["security_hazards"]},
                          {"idea-to-prod-runtime-notes/a.py", "my-idea-to-prod-runtime/a.py", "x/idea-to-prod-runtime"})
         self.assertEqual(model["not_checked"], [
-            "searched for secrets only: 2 changed file(s) in idea-to-prod-runtime, src/idea-to-prod-runtime, as an installed copy of this plugin"])
+            "searched for secrets only: 3 changed file(s) in idea-to-prod-runtime, src/idea-to-prod-runtime, z 0/idea-to-prod-runtime, as an installed copy of this plugin"])
 
     def test_a_document_about_migrations_is_no_migration(self):
         with tempfile.TemporaryDirectory() as tmp:

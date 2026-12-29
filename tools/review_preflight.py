@@ -745,7 +745,9 @@ def run(base, head="HEAD", root=".", run_dir=None, committed_only=False, git=Non
 
     own_copies = list(filter(None, map(_own_copy, paths)))
     if own_copies:
-        unread.append(f"searched for secrets only: {len(own_copies)} changed file(s) in {', '.join(sorted(set(own_copies)))}, "
+        # A name made to break the line must not hide it.
+        where = "".join(c if c.isprintable() else " " for c in ", ".join(sorted(set(own_copies))))
+        unread.append(f"searched for secrets only: {len(own_copies)} changed file(s) in {where}, "
                       "as an installed copy of this plugin")
     seen_secrets = set()
     security_hazards = []
