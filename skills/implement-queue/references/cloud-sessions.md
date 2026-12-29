@@ -20,7 +20,9 @@ tools were retired):
 
 - `preflight`: REST `gh api repos/{owner}/{repo}/commits/<sha>/check-runs --paginate`
   (Phase 0, step 2; with a `required_check`, a name or a list of names,
-  every named check must be present and `completed` with `success`),
+  every named check must be present and `completed` with `success`; one
+  with no check run may be a commit status, read with
+  `gh api repos/{owner}/{repo}/commits/<sha>/status --paginate`),
   with `<sha>` from
   `gh api repos/{owner}/{repo}/branches/main --jq .commit.sha` and the
   push-run read as `gh api 'repos/{owner}/{repo}/actions/runs?head_sha=<sha>&event=push'`;
@@ -72,8 +74,17 @@ tools were retired):
   `method: update` and `labels` set to the full resulting set, never
   only the label added.
 - `ci-status`: REST `gh api repos/{owner}/{repo}/commits/<head-sha>/check-runs --paginate`,
+  **and** `gh api repos/{owner}/{repo}/commits/<head-sha>/status --paginate`,
   with `<head-sha>` from `gh api repos/{owner}/{repo}/pulls/<N> --jq .head.sha`.
-  MCP (only if present): `pull_request_read` with `method: get_check_runs`.
+  The second holds the commit statuses, through which some CI services
+  report instead of check runs; `gh pr checks` lists both kinds. Green
+  needs both reads to succeed, no check run red or pending (`skipped`
+  and `neutral` are neither, as in `gh pr checks`), and every entry of
+  `statuses` at `success` (`failure` and `error` are red). Read the
+  entries, not the top-level `state`: that is `pending` at `total_count`
+  0 too, when no service reports there. MCP (only if present):
+  `pull_request_read` with `method: get_check_runs` and with
+  `method: get_status`.
 - `changed-files`: REST (already the default)
   `gh api repos/{owner}/{repo}/pulls/<N>/files --paginate` (every
   `filename` plus every `previous_filename`, checked against
