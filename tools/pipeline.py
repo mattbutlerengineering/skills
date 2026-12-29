@@ -490,25 +490,26 @@ _RUN_DIRS = ("docs/features", "docs/fixes")
 def _branch_run_paths(git, root, base, branch):
     """Run-artifact paths BRANCH changes since it left BASE. A shallow clone
     or unrelated history has no merge base, so `...` fails there: compare
-    the two tips instead, which can over-report but never hides a run."""
+    the two tips instead, which can over-report but never hides a run, not
+    even one that git takes for a run of BASE under a new name."""
     args = ["-C", str(root), "diff", "--name-only", "-z"]
     try:
         out = git([*args, f"{base}...{branch}", "--", *_RUN_DIRS]).stdout
     except cli.CLI_FAILURES:
-        out = git([*args, "--diff-filter=AM", base, branch, "--", *_RUN_DIRS]).stdout
+        out = git([*args, "--no-renames", "--diff-filter=AM", base, branch, "--", *_RUN_DIRS]).stdout
     return [p for p in out.split("\0") if p]
 
 
-def _worktree_runs(git, path, base, place):
-    """Run directories (`docs/features/<slug>`) that the project at PATH,
-    which stands at PLACE in its worktree, has uncommitted work in, or
-    commits BASE lacks: every worktree also holds the merged runs, which are
-    not in flight."""
+def _worktree_runs(git, path, base):
+    """Run directories (`docs/features/<slug>`) that the project at PATH in a
+    worktree has uncommitted work in, or commits BASE lacks: every worktree
+    also holds the merged runs, which are not in flight."""
     status = git(["-C", str(path), "status", "--porcelain", "-z", "-uall",
                   "--no-renames", "--", *_RUN_DIRS]).stdout
     paths = [entry[3:] for entry in status.split("\0") if entry]
     if base is not None:
         paths += _branch_run_paths(git, path, base, "HEAD")
+    place = cli.place(path, git)
     paths = [p.removeprefix(place) for p in paths]
     return sorted({"/".join(p.split("/")[:3]) for p in paths if p.count("/") >= 3})
 
@@ -582,7 +583,7 @@ def in_flight(root, base=None, git=None, gh=None):
             if project.resolve() == root or wt["head"] is None or not project.is_dir():
                 continue  # this checkout, a bare repo, a prunable leftover, or one without this project
             try:
-                runs = _worktree_runs(git, project, base, place)
+                runs = _worktree_runs(git, project, base)
             except cli.CLI_FAILURES as err:
                 result["worktrees_status"] = f"unavailable: {wt_path}: {cli.detail(err)}"
                 continue

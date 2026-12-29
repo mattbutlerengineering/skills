@@ -1135,6 +1135,34 @@ class TestCheckArtifactAndHelpers(unittest.TestCase):
         self.assertEqual(self._in_flight(app)["worktrees_status"], "ok")
         self.assertEqual(runs(app), {"two": ["docs/features/pay"]})
 
+    def test_in_flight_finds_a_run_like_one_that_only_the_base_has(self):
+        root = self._repo_with_a_merged_run()
+        self._git(root, "checkout", "-q", "-b", "feat")
+        write(root / "docs/features/new/idea.md", "the same first lines\n" * 9 + "new\n")
+        self._commit(root)
+        self._git(root, "checkout", "-q", "main")
+        write(root / "docs/features/other/idea.md", "the same first lines\n" * 9 + "other\n")
+        self._commit(root)
+        shallow = root.parent / "shallow"
+        git_repo.clone(root.as_uri(), shallow, "--depth", "1", "--no-single-branch")
+        for renames in ("true", "copies", "false"):
+            self._git(shallow, "config", "diff.renames", renames)
+            with self.subTest(renames=renames):
+                self.assertEqual(self._in_flight(shallow)["branches"], [
+                    {"branch": "origin/feat", "paths": ["docs/features/new/idea.md"]}])
+
+    def test_in_flight_names_a_run_from_its_project_where_the_folder_is_a_link(self):
+        root = self._repo_with_a_merged_run()
+        write(root / "packages/app/docs/backlog.md", "x\n")
+        self._commit(root)
+        moved = root.parent / "moved"
+        self._git(root, "worktree", "add", "-b", "moved", str(moved))
+        (moved / "apps").mkdir()
+        (moved / "packages/app").rename(moved / "apps/app")
+        (moved / "packages/app").symlink_to("../apps/app")
+        write(moved / "apps/app/docs/features/search/idea.md", "x\n")
+        self.assertEqual([w["runs"] for w in self._in_flight(root / "packages/app")["worktrees"]], [["docs/features/search"]])
+
     def test_in_flight_ignores_a_deleted_worktree(self):
         root = self._repo_with_a_merged_run()
         wt = root.parent / "wt"
