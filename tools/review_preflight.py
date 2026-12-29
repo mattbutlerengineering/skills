@@ -238,18 +238,18 @@ _SECURITY_HAZARDS = (
                 rf"""|(?:\b(?:alg|algorithms)|\bjwt\.(?:sign|encode)\([^\n]{{0,200}}\balgorithm)['"]?\]?{_SPACE}(?::|=>|=){_SPACE}(?:\[[^\]\n]{{0,200}})?['"][Nn]one['"]"""
                 rf"""|\bignoreExpiration['"]?{_SPACE}[:=]{_SPACE}true\b|\.ParseUnverified\(|\bUnsafeAllowNoneSignatureType\b"""
                 r"|\bJWT\.decode[ (][^,\n]{1,100},[^,\n]{1,100},[ \t]?false\b"), "token accepted without a check"),
-    (re.compile(rf"@csrf_exempt\b|(?<!def )\bcsrf_exempt\(|\bWTF_CSRF_ENABLED['\"]?\]?{_SPACE}[:=]{_SPACE}False\b|\bcsrf(?:\(\))?\.(?:disable|exempt)\("
+    (re.compile(rf"@csrf[._]exempt\b|@method_decorator\(csrf_exempt\b|\ballow_forgery_protection{_SPACE}={_SPACE}false\b|(?<!def )\bcsrf_exempt\(|\bWTF_CSRF_ENABLED['\"]?\]?{_SPACE}[:=]{_SPACE}False\b|\bcsrf(?:\(\))?\.(?:disable|exempt)\("
                 r"|\bcsrf\(\w{1,40}(?:::|[ \t]?[-=]>[ \t]?\w{1,40}\.)disable\b|\bcsrf[ \t]?\{[ \t]?(?:it\.)?disable\(|\bskip_before_action[ (]:verify_authenticity_token\b"
-                r"|\bskip_forgery_protection\b|\[IgnoreAntiforgeryToken\b"), "cross-site request check turned off"),
+                r"|\bskip_forgery_protection\b|[\[,][ \t]?IgnoreAntiforgeryToken\b"), "cross-site request check turned off"),
     # A name in capitals is a constant.
     (re.compile(rf"(?<!def )\brender_template_string\((?!{_FIXED}|{_FIXED_COMMAND}|[ \t]?[A-Z][A-Z0-9_]{{0,60}}[ \t]?[,)]|\s*$)"
                 r"|\bTemplate\(r?f['\"]"), "template built from text"),
     # The random number is part of what the name is given, not of a condition.
-    (re.compile(rf"""(?<!\bif )(?<!\bnot )(?<!\bwhile )(?<!\? )\b\w{{0,40}}(?:token|secret|password|passwd|nonce|(?<![a-z])otp|session_?id|api_?key)['"]?\]?{_SPACE}(?::[ \t]?\w{{1,20}}[ \t]?(?==))?(?::=|=|:)(?!=)"""
-                r"(?:[^\n;,<]|\([ \t]?['\"][^'\"\n]{0,40}['\"],){0,120}?(?:\bMath\.random\(|\brandom\.(?:randint|randrange|random|getrandbits|randbytes)\("
+    (re.compile(rf"""(?<!\bif )(?<!\bnot )(?<!\bwhile )(?<!\? )\b\w{{0,40}}(?:token|secret|password|passwd|nonce|(?<![a-z])otp|session_?id|api_?key)['"]?\]?{_SPACE}(?::[ \t]?\w{{1,20}}[ \t]?(?==))?(?::=|[+.]?=(?!>[^\n]{{0,120}}\bMath\.)|:)(?!=)(?![ \t]?[\w.|\[\]]{{1,40}}\)[^\n(]{{0,40}}(?:=>|\{{))"""
+                r"(?:(?!['\"}][ \t]\w{1,30}=[{$]|&\w{1,20}=)[^\n;,<]|\([ \t]?['\"][^'\"\n]{0,40}['\"],){0,120}?(?:\bMath\.random\(|\brandom\.(?:randint|randrange|random|getrandbits|randbytes)\("
                 r"|\brandom\.(?:choices?|sample)\([^\n]{0,60}?(?:string\.|ascii|digits|letters|alphabet|chars|['\"]\w{10})"
                 r"|\brand\.Int(?:n|31n?|63n?)\(|(?<![\w.:>])(?:mt_rand|rand|uniqid)\()(?!\)[ \t]?[<>])", re.I), "secret from a guessable random"),
-    (re.compile(r"(?:(?<!def )(?<!function )(?<!func )\b(?:md5|sha1)\(|\bhashlib\.new\(['\"](?:md5|sha1)['\"],"
+    (re.compile(r"(?:(?<!def )(?<!function )(?<!func )(?<!def self\.)\b(?:md5|sha1)\((?!\w{1,30}[ \t]\w{1,30}[ \t]?[,)]|\w{1,30}\??:)|\bhashlib\.new\(['\"](?:md5|sha1)['\"],"
                 r"|\bcreateHash\(['\"](?:md5|sha1)['\"]\)\.update\(|\bDigest::(?:MD5|SHA1)\.\w{1,20}[ (])[^;\n]{0,60}?passw", re.I),
      "password hashed with MD5 or SHA-1"),
 )
