@@ -659,18 +659,24 @@ class TestQueueHelper(unittest.TestCase):
                      "Dependencies: #2, #3", "Dependency: #2, #3", "Prerequisites: #2, #3", "### Prerequisite\n#2, #3", "Pre-requisites:\n- #2\n- #3",
                      "Waiting on #2 and #3", "Waits for #2, #3", "Waiting for: #2, #3", "Depends on both #2 and #3", "Blocked by both #2 and #3", "Depends on: PRs #2 and #3",
                      "Blocked until #2 and #3 are merged", "After #2 and #3 land, drop it.", "Once #2, #3 are merged, drop it.", "Do this after #2 and #3 are done.",
-                     "Depends on the parser (#2, #3).", "Blocked by the lexer work (#2 and #3)", "Depends on the parser (#2) and the lexer (#3) for tokens.", "Blocked by a parser (#2), a lexer (#3)", "After #2 lands and once #3 has been merged"):
+                     "Depends on the parser (#2, #3).", "Blocked by the lexer work (#2 and #3)", "Depends on the parser (#2 and #3) for tokens.", "After #2 lands and once #3 has been merged"):
             with self.subTest(body=body):
                 self.assertEqual(self.deps(body), [2, 3])
-        self.assertEqual(self.deps("After PR #2 ships"), [2])
+        for body in ("After PR #2 ships", "After #2 is fixed", "Once #2 has been released", "Wait for #2", "Prereqs: #2", "Depends on the parser (#2) and blocks the lexer (#3)",
+                     "Blocked by the parser (#2), split from the epic (#3)", "## Dependencies\n- Blocked by:\n  - #2\n- Blocks:\n  - #3", "## Dependencies\n\n- Depends on:\n  - #2\n- Required by:\n  - #3",
+                     "## Dependencies\n- #2\n- Blocks:\n  - #3", "## Dependencies\n- #3 is blocked by this\n- #2", "Dependencies:\n- #2 needs this doc\n- #3 (depends on this issue)"):
+            with self.subTest(body=body):
+                self.assertEqual(self.deps(body), [2])
         self.assertEqual(self.deps("Depends on the parser (#2) that replaced the old one (#3)"), [2])
         for body in ("No longer needs #2", "This no longer requires #2", "Dependencies: none\n\nSee #2", "It needs a rethink (#2)", "Requires Node 20 (see #2)",
                      "Requirements: #2", "After #2 we saw this", "Once #2 was open", "Look after #2", "Aftermath of #2", "Hereafter #2 lands", "Needs more. #2 is one.",
                      "Depends on the parser. See (#2)", "Depends on the order (it was #2)", "Depends on the parser, see the old one (#2)", "Blocked by the parser (#2 and more)", "Blocked by " + "x" * 90 + " (#2)", "Depends on none of them (#2)", "Follow-up to #2", "Blocks #2", "Parent: #2",
-                     "Depends on:\n- `a.py` (see #2)", "Needs triage\n#2 is another", "The dependencies\n- lodash 4 (see #2)"):
+                     "Depends on:\n- `a.py` (see #2)", "Needs triage\n#2 is another", "The dependencies\n- lodash 4 (see #2)", "Dependencies:\n- lodash 4 (#2)", "## User needs\n- Faster load (#2)", "## Dependencies\n- Blocks the lexer (#2)",
+                     "## Dependencies\n- #2 depends on this", "## Dependencies\n- None\n- Blocks:\n  - #2", "## Dependencies\n- Parent epic (#2)", "Nothing else needs #2", "It never needs #2",
+                     "Even after #2 lands this stays broken", "Can land before or after #2 lands", "No dependencies: #2 landed", "Reverse dependencies: #2", "Downstream dependencies: #2"):
             with self.subTest(body=body):
                 self.assertEqual(self.deps(body), [])
-        for body in ("Needs " * 20000, "Dependencies:\n" + "- x\n" * 20000, "After #2 " * 10000, "Depends on x (" * 10000, "After " + "#2, " * 20000, "Once #" + "2" * 5000):
+        for body in ("Needs " * 20000, "Dependencies:\n" + "- x\n" * 20000, "After #2 " * 10000, "Depends on x (" * 10000, "After " + "#2, " * 20000, "Depends on x (#2), " * 5000, "Once #" + "2" * 5000):
             with self.subTest(body=body[:20]), linear_time.quick(2):
                 self.deps(body)
 

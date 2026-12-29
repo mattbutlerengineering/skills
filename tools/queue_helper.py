@@ -68,11 +68,14 @@ _NO_ISSUES = ("none", "no issues", "no issues found", "n/a", "nothing")
 # no more; and the start of a list item.
 _DEPENDS_ON = re.compile(
     r"(?<!not )(?<!n['\u2019]t )(?<!longer )(?<![^\W_])(?:(?P<plain>(?:Depends|Dependent)[ -](?:up)?on|Blocked[ -](?:by|on|until))"
-    r"|Requires|Needs|Dependenc(?:y|ies)|Pre-?requisites?|Wait(?:s|ing)[ -](?:on|for)|(?P<when>After|Once))(?![^\W_])[*_:| \t]*(?:-[ \t]*)?(?:both[ \t]+)?", re.IGNORECASE)
-# `the parser (`, in `Depends on the parser (#1) and the lexer (#2)`.
-_BY_NAME = re.compile(r"(,|[ \t]+and\b)?([^.,;:()\n]{1,80})\(")
+    r"|(?<!never )(?<!else )(?<!nothing )(?<!even )(?<!or )(?<!no )(?<!reverse )(?<!downstream )(?:Requires|Needs|Dependenc(?:y|ies)|Pre-?req(?:uisite)?s?"
+    r"|Wait(?:s|ing)?[ -](?:on|for)|(?P<when>After|Once)))(?![^\W_])[*_:| \t]*(?:-[ \t]*)?(?:both[ \t]+)?", re.IGNORECASE)
+# `the parser (`, in `Depends on the parser (#1)`.
+_BY_NAME = re.compile(r"([^.,;:()\n]{1,80})\(")
+# After an issue in a `Dependencies` list, that it is the one to wait.
+_WAITS_FOR_THIS = re.compile(r"[ \t]*\(?(?:is[ \t]+)?(?:depends on|blocked by|waiting on|waits for) this\b", re.IGNORECASE)
 # What `After #1` and `Once #1` wait for.
-_DONE = re.compile(r"[ \t]+(?:(?:is|are|has|have|been)[ \t]+){0,2}(?:lands?|merges?|ships?|clos(?:es?|ed)|landed|merged|shipped|done|finished|completed?)\b", re.IGNORECASE)
+_DONE = re.compile(r"[ \t]+(?:(?:is|are|has|have|been)[ \t]+){0,2}(?:lands?|merges?|ships?|clos(?:es?|ed)|landed|merged|shipped|done|finished|fixed|resolved|released|completed?)\b", re.IGNORECASE)
 _ISSUE_URL = r"https://github\.com/([\w.-]+/[\w.-]+)/(?:issues|pull)/([0-9]{1,18})"
 _ISSUE_REF = re.compile(
     rf"(?:(?:issues?|PRs?|pull requests?|tickets?)[ \t]+)?{_MARKS}(?:\[[^\[\]\n]{{0,300}}\]\({_ISSUE_URL}[^)\s]*\)|<?{_ISSUE_URL}[^\s,;)>\]]*>?"
@@ -716,12 +719,14 @@ def _closing_ref(line, at):
     return refs if end == len(text) - 1 else []
 
 
-def _listed_refs(body, at, indent, named, read):
+def _listed_refs(body, at, indent, named, read, plain=True):
     """The refs in the list, or on the one line, that starts at AT, below the
     words `Depends on`. INDENT is that of the list item the words are in, None
     when they are in none: an item beside it counts only when it opens with a
     ref. So does every item when the words' own line NAMED one. READ holds
-    where the items read before start, so that none is read twice."""
+    where the items read before start, so that none is read twice. Below words
+    that are not PLAIN, such as `Dependencies`, the list ends at the first item
+    that opens with no ref: `Blocks:` and its own list may follow."""
     refs, listed, empty = [], False, False
     while at < len(body) and at not in read:
         start, end = at, body.find("\n", at) + 1 or len(body)
@@ -735,7 +740,11 @@ def _listed_refs(body, at, indent, named, read):
             found, stop = _refs_at(body, item.end())
             if not found and indent is not None and len(item[1]) <= indent:
                 break
-            if not found and not named:
+            if not found and not plain:
+                break
+            if not plain and _WAITS_FOR_THIS.match(body, stop):
+                found = []
+            elif not found and not named:
                 found = _closing_ref(line, item.end() - start)
             listed, empty = True, False
         elif line and (empty or not (listed and line[0].isspace())):
@@ -760,18 +769,15 @@ def _dependencies(body, own_repo):
             refs += found if _DONE.match(body, at) else []
             continue
         name = not found and words["plain"] and _BY_NAME.match(body, at)
-        while name and not _NO_ITEM.match(name[2].lstrip()):
+        if name and not _NO_ITEM.match(name[1].lstrip()):
             more, end = _refs_at(body, name.end())
-            if not more or body[end:end + 1] != ")":
-                break
-            found, at = found + more, end + 1
-            name = _BY_NAME.match(body, at)
-            name = name if name and name[1] else None
+            if body[end:end + 1] == ")":
+                found, at = more, end + 1
         refs += found
         line_end = _REFS_END.match(body, at)
         if line_end:
             item = _LIST_ITEM.match(body, body.rfind("\n", 0, words.start()) + 1)
-            refs += _listed_refs(body, line_end.end(), len(item[1]) if item else None, bool(found), read)
+            refs += _listed_refs(body, line_end.end(), len(item[1]) if item else None, bool(found), read, words["plain"])
     own = (own_repo or "").lower()
     return [number for link, name, number in refs
             if (not link or not own or link.lower() == own) and (not name or name.lower() == own)]
