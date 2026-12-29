@@ -281,6 +281,37 @@ class TestOddNames(unittest.TestCase):
         self.assertIn("d\ufffd \u2014 bad \ufffd mark", "".join(ElementTree.fromstring(board.render_svg(model)).itertext()))
 
 
+class TestLongNames(unittest.TestCase):
+    """A name stays in its place, whatever it is written in: Chinese,
+    Japanese and Korean characters are drawn twice as wide."""
+
+    def drawn(self, **changes):
+        model = {"generated": "2026-10-01T00:00:00+00:00", "repo": "r", "attention": [],
+                 "runs": [{"ref": "feature:x", "kind": "feature", "slug": "x", "dir": "d", "progress": None,
+                           "ladder": [{"stage": "idea", "state": "current"}]}], **changes}
+        svg = ElementTree.fromstring(board.render_svg(model))
+        space = "{http://www.w3.org/2000/svg}"
+        return {text.get("class"): text.text for text in svg.iter(space + "text")}, svg.find(space + "title").text
+
+    def test_a_slug_fits_its_column(self):
+        for slug, shown in (("a" * 24, "a" * 24), ("a" * 25, "a" * 23 + "\u2026"),
+                            ("\u65e5" * 12, "\u65e5" * 12), ("\u65e5" * 13, "\u65e5" * 11 + "\u2026"),
+                            ("ab" + "\ud55c" * 12, "ab" + "\ud55c" * 10 + "\u2026"), ("\uff21" * 13, "\uff21" * 11 + "\u2026")):
+            with self.subTest(slug=slug):
+                run = {"ref": "feature:" + slug, "kind": "feature", "slug": slug, "dir": "d", "progress": None, "ladder": []}
+                self.assertEqual(self.drawn(runs=[run])[0]["slug"], shown)
+
+    def test_the_repo_name_fits_the_page_and_the_title_has_all_of_it(self):
+        for repo, shown in (("r" * 80, "r" * 80), ("r" * 81, "r" * 79 + "\u2026"), ("\u65e5" * 41, "\u65e5" * 39 + "\u2026")):
+            with self.subTest(repo=repo):
+                drawn, title = self.drawn(repo=repo)
+                self.assertEqual((drawn["title"], repo in title), (shown, True))
+
+    def test_an_attention_row_fits_the_page(self):
+        row = self.drawn(attention=[{"dir": "\u65e5" * 100, "reason": "bad"}])[0]["warnrow"]
+        self.assertEqual(row, "\u65e5" * 64 + "\u2026")
+
+
 class TestALockedDocsFolder(unittest.TestCase):
     def test_it_is_the_one_entry_in_attention(self):
         with tempfile.TemporaryDirectory() as tmp:

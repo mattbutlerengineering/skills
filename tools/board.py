@@ -16,7 +16,10 @@ import os
 import re
 import sys
 import tempfile
+import unicodedata
+from bisect import bisect_right
 from datetime import datetime
+from itertools import accumulate
 from pathlib import Path
 from xml.sax.saxutils import escape
 
@@ -25,8 +28,11 @@ from knowledge_plane import active_runs
 from protocol import breakdown_path, checkbox_progress, run_ref, stage_states
 
 
-# An attention row is one mono-10 line inside the 832px content width.
 REASON_MAX = 120
+# The widths that fit, in columns: a Latin letter is one, a Chinese, Japanese
+# or Korean character two. An attention row is one mono-10 line inside the
+# 832px content width.
+TITLE_MAX = 80
 SLUG_MAX = 24
 ATTENTION_MAX = 130
 _COL_HEADS = ("Idea", "PRD", "UX", "Arch", "Dcmp",
@@ -177,7 +183,9 @@ def _xml(text):
 
 
 def _truncate(text, limit):
-    return text if len(text) <= limit else text[:limit - 1] + "…"
+    """TEXT cut to LIMIT columns, the last of them for the `…`."""
+    ends = list(accumulate(2 if unicodedata.east_asian_width(char) in "WF" else 1 for char in text))
+    return text if not ends or ends[-1] <= limit else text[:bisect_right(ends, limit - 1)] + "…"
 
 
 def _glyph_svg(state, stage, cx, cy, progress):
@@ -225,7 +233,7 @@ def render_svg(model):
         "</style>",
         f'<rect x="0" y="0" width="880" height="{height}" fill="var(--paper)"/>',
         '<text class="eyebrow" x="24" y="34">Pipeline board</text>',
-        f'<text class="title" x="24" y="58">{repo}</text>',
+        f'<text class="title" x="24" y="58">{_xml(_truncate(str(model["repo"]), TITLE_MAX))}</text>',
         f'<text class="subtitle" x="24" y="76">{n_runs} active {run_word} · snapshot {generated}</text>',
         '<g class="colhead">',
     ]
