@@ -146,7 +146,7 @@ _MIGRATION_BAD = (
 )
 _NAME = r"""(?:[\w$]+|"[^"]{0,200}"|`[^`]{0,200}`|\[[^\]]{0,200}\])"""
 _TABLE = rf"({_NAME}(?:\.{_NAME}){{0,3}})"
-_CREATE_TABLE = re.compile(rf"\bCREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?{_TABLE}", re.IGNORECASE)
+_CREATE_TABLE = re.compile(rf"\bCREATE\s+(?:UNLOGGED\s+|(?:(?:GLOBAL|LOCAL)\s+)?TEMP(?:ORARY)?\s+)?TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?{_TABLE}", re.IGNORECASE)
 _ALTER_TABLE = re.compile(rf"\bALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?(?:ONLY\s+)?{_TABLE}", re.IGNORECASE)
 _CREATE_INDEX = re.compile(r"\bCREATE\s+(?:UNIQUE\s+)?INDEX\b(?!\s+CONCURRENTLY\b)", re.IGNORECASE)
 _INDEXED = re.compile(rf"\bON\s+(?:ONLY\s+)?{_TABLE}", re.IGNORECASE)
@@ -166,6 +166,7 @@ _SP_RENAME = re.compile(r"\bsp_rename\b(?!(?:(?!\bsp_rename\b)[^;]){0,600}'(?:IN
                         r"\s*,\s*(?:@newname\s*=\s*)?N?'([^']{1,200})'(\s*,\s*(?:@objtype\s*=\s*)?N?'COLUMN')?)?", re.IGNORECASE)
 _SET_NOT_NULL = re.compile(rf"\bALTER\s+(?:COLUMN\s+)?({_NAME})\s+SET\s+NOT\s+NULL\b", re.IGNORECASE)
 _ROWS_CHANGED = re.compile(rf"\b(?:UPDATE|DELETE\s+FROM|TRUNCATE(?:\s+TABLE)?)\s+(?:ONLY\s+)?{_TABLE}", re.IGNORECASE)
+_ALSO_TRUNCATED = re.compile(rf"\s*(?:\*\s*)?,\s*(?:ONLY\s+)?{_TABLE}", re.IGNORECASE)
 # SQL Server needs no `;` before the next statement.
 _NEXT_CHANGE = re.compile(r",\s*(?:ADD|ALTER|CHANGE|DROP|MODIFY|RENAME)\b|\n[ \t]*(?:ALTER|CREATE|DROP|DECLARE|EXEC|EXECUTE|UPDATE|INSERT|DELETE|BEGIN|END"
                           r"|IF(?!\s+NOT\s+EXISTS\s+[\w\"`\[]))\b", re.IGNORECASE)
@@ -194,11 +195,24 @@ _CODE_CHANGES = (
      "RENAME breaks code that uses the old name"),
     (re.compile(r"\b(?:change_column|changeColumn|t\.change)(?:\(| (?!=))|->change\(\)|\.AlterColumn<"), "a column type change can rewrite the table"),
 )
-_CODE_CALL = re.compile(r"\b(?:(?P<add>add_(?:column|reference|belongs_to)|addColumn)|(?P<alter>alter_column)|(?P<null>change_column_null))(?=[ (])")
+_CODE_CALL = re.compile(r"\b(?:(?P<add>add_(?:column|reference|belongs_to)|addColumn)|(?P<alter>alter_column)|(?P<null>change_column_null)"
+                        r"|(?P<index>add_index|(?<!->)(?<!function )addIndex|(?<=\bop\.)create_index|(?<=\bmigrations\.)AddIndex))(?=[ (])")
 # The arguments of a call without brackets, which may go on after a comma.
 _CODE_ARGS = re.compile(r"(?:[^\n]{0,600},[ \t]{0,40}(?:#[^\n]{0,200})?\n){0,9}[^\n]{0,600}")
 _CODE_NAME = re.compile(r"""[ (]\s{0,99}[:'"]{1,2}([\w.]+)""")
-_CODE_NEW_TABLE = re.compile(r"""\b(?:create_table|createTable)[ (]\s{0,99}[:'"]{1,2}([\w.]+)""")
+# A table is a name in quotes, a constant or Sequelize's `{ tableName: 't' }`.
+_CODE_TABLE = r"""[ (]\s{0,99}(?:\{[^{}]{0,200}?\btableName:\s{0,9})?[:'"`]{0,2}([\w.]+)"""
+_CODE_NEW_TABLE = re.compile(rf"""\b(?:create_table|createTable){_CODE_TABLE}|\bmigrations\.CreateModel\(\s{{0,99}}name\s?=\s?['"]([\w.]+)""")
+_CODE_INDEXED = re.compile(_CODE_TABLE)
+# Alembic and Django name the table of an index, or Alembic has it second.
+_CODE_INDEXED_BY_NAME = re.compile(r"""\b(?:table|model)_name\s?=\s?['"]?([\w.]+)""")
+_CODE_INDEXED_SECOND = re.compile(r"""\([^,]{1,300},\s{0,99}['"]?([\w.]+)""")
+# The arguments of an index without brackets: a list goes on over lines.
+_CODE_INDEX_ARGS = re.compile(r"(?:\[[^\]]{0,600}\]|\\\n|,[ \t]{0,40}(?:#[^\n]{0,200})?\n|[^\n])*")
+# What Django only notes, as another operation does it in the database.
+_CODE_STATE = re.compile(r"\bstate_operations\s?=\s?(?=\[)")
+_SQUARE = re.compile(r"[\[\]]")
+_CODE_CONCURRENT = re.compile(r"concurrently\b(?!\s?[:=]\s?false)", re.IGNORECASE)
 _CODE_NOT_NULL = re.compile(r"\bnull:\s*false\b|\bnullable\s*=\s*False\b|\ballowNull:\s*false\b")
 # The `default=` of SQLAlchemy is not one of the database.
 _CODE_FILLED = re.compile(r"\b(?:default:|defaultValue:|server_default\s*=|(?:Identity|Computed)\()")
@@ -801,6 +815,19 @@ def _add_tables(tables, names):
         tables.setdefault(table, set()).add(schema)
 
 
+def _rows_changed(text, end=None):
+    """The names of the tables whose rows TEXT changes before END."""
+    end = len(text) if end is None else end
+    names, at = [], 0
+    while match := _ROWS_CHANGED.search(text, at, end):
+        truncated = match[0][:8].upper() == "TRUNCATE"
+        while match:
+            names.append(match[1])
+            at = match.end()
+            match = truncated and _ALSO_TRUNCATED.match(text, match.end(), end)
+    return names
+
+
 def _is_new(match, new):
     """Whether the table that MATCH names is one of NEW, {table: schemas}. One
     written without its schema is taken for the one of that name."""
@@ -859,20 +886,46 @@ def _call_text(text, at):
     return _CODE_ARGS.match(text, at)[0]
 
 
-def _code_hazards(text):
+def _state_spans(text):
+    """(start, end) of each `state_operations=[...]` of TEXT."""
+    spans, at = [], 0
+    while state := _CODE_STATE.search(text, at):
+        depth, at = 0, len(text)
+        for mark in _SQUARE.finditer(text, state.end()):
+            depth += 1 if mark[0] == "[" else -1
+            if not depth:
+                at = mark.end()
+                break
+        spans.append((state.start(), at))
+    return spans
+
+
+def _code_hazards(text, new):
     """The hazards in TEXT, the forward part of a migration in code, that it
-    writes as calls."""
+    writes as calls. NEW are the tables that the migration makes."""
     found = [label for pattern, label in _CODE_CHANGES for _ in pattern.findall(text)]
-    new = set(_CODE_NEW_TABLE.findall(text))
+    states = _state_spans(text)
     changed = _CODE_ROWS_CHANGED.search(text)
     for call in _CODE_CALL.finditer(text):
         args = _call_text(text, call.end())
         table = _CODE_NAME.match(args)
+        if call["index"]:
+            while states and states[0][1] <= call.start():
+                states.pop(0)
+            if states and states[0][0] < call.start():
+                continue
+            if text[call.end()] == " ":
+                args = _CODE_INDEX_ARGS.match(text[call.end():call.end() + 1200])[0]
+            table = (_CODE_INDEXED.match(args) if call["index"] in ("add_index", "addIndex")
+                     else _CODE_INDEXED_BY_NAME.search(args) or _CODE_INDEXED_SECOND.match(args))
+            if not _CODE_CONCURRENT.search(args) and not (table and table[1].lower() in new):
+                found.append("CREATE INDEX without CONCURRENTLY")
+            continue
         refused = _CODE_NULL_REFUSED.search(args) if call["null"] else _CODE_NOT_NULL.search(args)
         if call["alter"]:
             found += [label for word, label in (("new_column_name", "RENAME breaks code that uses the old name"), ("type_", "a column type change can rewrite the table"))
                       if re.search(rf"\b{word}\s*=", args)]
-        if not refused or table and table[1] in new:
+        if not refused or table and table[1].lower() in new:
             continue
         if call["add"]:
             found += [] if _CODE_FILLED.search(args) else ["ADD COLUMN NOT NULL without DEFAULT"]
@@ -885,7 +938,9 @@ def _migration_hazards(blocks, sql):
     """The hazards in BLOCKS, the runs of added lines of one migration. SQL is
     read by statement, without its comments; other code line by line, and
     then for the calls of a framework."""
-    found = [] if sql else [label for block in blocks for label in _code_hazards(_forward(block))]
+    code = [] if sql else [_forward(block) for block in blocks]
+    created = {(name or model).lower() for text in code for name, model in _CODE_NEW_TABLE.findall(text)}
+    found = [label for text in code for label in _code_hazards(text, created)]
     new = {}  # the tables made so far, which have no rows and no users yet
     changed_rows = {}  # those whose rows were changed so far
     filled = set()  # (table, column) of the columns added with a value
@@ -898,7 +953,7 @@ def _migration_hazards(blocks, sql):
         found += ["DELETE FROM without WHERE" for rows in _DELETE.split(text)[1:] if not _WHERE.search(rows)]
         table = _ALTER_TABLE.search(text)
         made = _CREATE_TABLE.findall(text) if sql else []
-        _add_tables(changed_rows, _ROWS_CHANGED.findall(text, 0, table.start() if table else len(text)))
+        _add_tables(changed_rows, _rows_changed(text, table.start() if table else None))
         if _is_new(table, new):
             made += _RENAME_TABLE.findall(text)
         else:
@@ -929,7 +984,7 @@ def _migration_hazards(blocks, sql):
             if table and (_NEW_TYPE.search(text) or _MODIFY.search(text) or True in changed):
                 found.append("a column type change can rewrite the table")
         _add_tables(new, made)
-        _add_tables(changed_rows, _ROWS_CHANGED.findall(text))
+        _add_tables(changed_rows, _rows_changed(text))
     return found
 
 
