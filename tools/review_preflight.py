@@ -452,14 +452,19 @@ def classify_domains(paths):
     return {k: v for k, v in found.items() if v}
 
 
-def _collect_changes(root, base, head, include_worktree, git):
+def _collect_changes(root, base, head, include_worktree, git, raw):
     """Return (paths, untracked, full_diff, error_problem)."""
+    def patch(*revisions):
+        # Read as bytes, since a lone carriage return would come as the end of
+        # a line there, and what follows it as a line that git wrote.
+        return raw(["-C", str(root), *_PATCH_DIFF, "-M", *revisions]).decode("utf-8", "replace").replace("\r\n", "\n")
+
     if not include_worktree:
         paths, prob = fast_path.changed_paths(lambda args: git(["-C", str(root), *args]), base, head)
         if prob:
             return None, None, None, prob.replace("fast-path:", f"{LABEL}:", 1)
         try:
-            full_diff = git(["-C", str(root), *_PATCH_DIFF, "-M", f"{base}...{head}"]).stdout
+            full_diff = patch(f"{base}...{head}")
         except cli.CLI_FAILURES as err:
             return None, None, None, f"{LABEL}: git diff failed: {cli.detail(err)}"
         return paths, [], full_diff, None
@@ -472,7 +477,7 @@ def _collect_changes(root, base, head, include_worktree, git):
     try:
         tracked_out = git(["-C", str(root), "diff", "--name-only", "--no-renames", "-z", merge_base]).stdout
         untracked_out = git(["-C", str(root), "ls-files", "--others", "--exclude-standard", "-z"]).stdout
-        full_diff = git(["-C", str(root), *_PATCH_DIFF, "-M", merge_base]).stdout
+        full_diff = patch(merge_base)
     except cli.CLI_FAILURES as err:
         return None, None, None, f"{LABEL}: git diff failed: {cli.detail(err)}"
 
@@ -653,21 +658,21 @@ def _scan_diff(diff_text, sign):
     """Yield (current_file, line_text, hunk number, line number) for each hunk line starting with sign ("+" or "-").
 
     Headers are read only outside hunks, so a content line that looks like
-    one (`++ b/x` added) stays content."""
+    one (`++ b/x` added) stays content. A line with carriage returns in it is
+    yielded in the parts between them."""
     cur, in_hunk, header, hunk, number = None, False, sign * 3 + " ", 0, 0
-    place = re.compile(rf" [{sign}](\d{{1,18}})")
+    place = re.compile(rf" [{sign}](\d+)")
     for line in diff_text.split("\n"):
         if line.startswith("diff --git "):
             cur, in_hunk = None, False
         elif line.startswith("@@ "):
             in_hunk = True
             hunk += 1
-            # What follows a lone carriage return in a file may look like one.
-            at = place.search(line)
-            number = int(at[1]) if at else number
+            number = int(place.search(line)[1])
         elif in_hunk:
             if line.startswith(sign):
-                yield cur, line[1:], hunk, number
+                for text in line[1:].split("\r"):
+                    yield cur, text, hunk, number
                 number += 1
         elif line.startswith(header):
             cur = _header_path(line[4:])
@@ -1076,7 +1081,7 @@ def _changes(diff_text):
     for line in diff_text.split("\n"):
         if in_hunk and line[:1] in ("-", "+", "\\"):
             if line[0] != "\\":
-                (removed if line[0] == "-" else added).append(line[1:])
+                (removed if line[0] == "-" else added).extend(line[1:].split("\r"))
             continue
         if removed:
             yield cur, removed, added
@@ -1227,7 +1232,7 @@ def run(base, head="HEAD", root=".", run_dir=None, committed_only=False, git=Non
     git = git or cli.runner("git", errors="replace")
     include_worktree = (head == "HEAD" and not committed_only)
     paths, untracked, full_diff, err_prob = _collect_changes(
-        root, base, head, include_worktree, git
+        root, base, head, include_worktree, git, raw
     )
     if err_prob:
         return None, [err_prob], 2
