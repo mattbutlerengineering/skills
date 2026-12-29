@@ -210,8 +210,9 @@ _CODE_INDEXED_SECOND = re.compile(r"""\([^,]{1,300},\s{0,99}['"]?([\w.]+)""")
 # The arguments of an index without brackets: a list goes on over lines.
 _CODE_INDEX_ARGS = re.compile(r"(?:\[[^\]]{0,600}\]|\\\n|,[ \t]{0,40}(?:#[^\n]{0,200})?\n|[^\n])*")
 # The block that changes a table: `change_table` of Rails, `alterTable` of Knex.
-_CODE_BLOCK = re.compile(rf"""\bchange_table{_CODE_TABLE}[^\n|]{{0,200}}(?:\bdo|\{{)[ \t]?\|[ \t]?(\w+)[ \t]?\|"""
-                         r"""|\.(?:alterTable|table)\(\s{0,99}['"`]?([\w.]+)['"`]?,\s{0,99}(?:async\s{1,9})?(?:function\s{0,9}\w{0,40}\s{0,9})?\(?\s{0,9}(\w+)(?:\s?:[^\n()=]{1,80})?\s{0,9}\)?\s{0,9}(?:=>|\{)""")
+_CODE_BLOCK = re.compile(rf"""\bchange_table{_CODE_TABLE}(?:[^\n|]|,\n){{0,200}}(?:\bdo|\{{)[ \t]?\|[ \t]?(\w+)[ \t]?\|"""
+                         r"""|\.(?:alterTable|table)\(\s{0,99}['"`]?([\w.]+)['"`]?,\s{0,99}(?:async\s{1,9})?(?:function\s{0,9}\w{0,40}\s{0,9})?\(?\s{0,9}(\w+)(?:\s?:[^\n()=]{1,80})?\s{0,9}(?:\)(?:\s?:\s?[\w.<>]{1,60})?)?\s{0,9}(?:=>|\{)""")
+_CODE_BLOCK_KEPT = re.compile(r"\s*\.\s?(?:change|remove|column_exists)")
 _CODE_BLOCK_NOT_NULL = re.compile(r"\bnull:\s*false\b|\.notNull(?:able)?\(")
 _CODE_BLOCK_FILLED = re.compile(r"\bdefault:|\.defaultTo\(")
 _CODE_BLOCK_ALTERED = re.compile(r"\.alter\(")
@@ -934,9 +935,10 @@ def _block_hazards(text, new, changed):
     while block := _CODE_BLOCK.search(text, at):
         at = block.end()
         table, name = (block[1], block[2]) if block[1] else (block[3], block[4])
-        # It ends at the line that is indented no more than its first one.
+        # It ends at the line that is indented no more than its first one, or
+        # where the chain or the migration goes on to another table.
         first = text[text.rfind("\n", 0, block.start()) + 1:block.start() + 1]
-        end = re.compile(rf"\n[ \t]{{0,{len(first) - len(first.lstrip())}}}(?![ \t])").search(text, at)
+        end = re.compile(rf"\n[ \t]{{0,{len(first) - len(first.lstrip())}}}(?![ \t])|\.(?:createTable|alterTable|table)\(|\b(?:create|change)_table\b").search(text, at)
         inside = text[at:end.start() if end else len(text)]
         at += len(inside)
         if table.lower() in new:
@@ -951,7 +953,7 @@ def _block_hazards(text, new, changed):
                        and not re.search(r",\s*(?:true\b|false\s*,)", call)) or required and altered
             if refused:
                 found += [] if changed and changed.start() < block.start() else ["SET NOT NULL fails on rows that hold NULL"]
-            elif required and not _CODE_BLOCK_FILLED.search(call):
+            elif required and not _CODE_BLOCK_FILLED.search(call) and not _CODE_BLOCK_KEPT.match(call):
                 found.append("ADD COLUMN NOT NULL without DEFAULT")
     return found
 

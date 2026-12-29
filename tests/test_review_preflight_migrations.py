@@ -294,6 +294,15 @@ class TestMigrations(unittest.TestCase):
                 ("migrations/1.js", knex % ".alterTable('t', t => {\n    t.string('a').notNullable().alter();\n  })", [fails, kind]),
                 ("migrations/1.js", knex % "\n    .createTable('t', t => {\n      t.string('a').notNullable();\n      t.index('a');\n    })\n    .alterTable('t', t => {\n      t.index('b');\n    })\n    .dropTable('v')", [table]),
                 ("migrations/1.js", knex % ".alterTable('t', t => {\n    t.string('a');\n  })\n  .createTable('u', t => {\n    t.string('b').notNullable();\n    t.index('b');\n  })", []),
+                # What changes or removes a column adds none.
+                ("db/migrate/1.rb", rails % "change_table :t do |t|\n      t.change :a, :string, null: false\n    end", [kind]),
+                ("db/migrate/1.rb", rails % "change_table :t do |t|\n      t.remove :a, type: :string, null: false\n      t.remove_references :b, null: false\n    end", [column]),
+                ("db/migrate/1.rb", rails % "change_table :t do |t|\n      t.string :a unless t.column_exists?(:a, :string, null: false)\n      t.string :changed, null: false\n    end", [null]),
+                ("db/migrate/1.rb", rails % "change_table :t,\n      bulk: true do |t|\n      t.index :a\n    end", [index]),
+                # The block ends where the chain goes on, wherever its last line begins.
+                ("migrations/1.js", knex % ".alterTable('t', t => {\n      t.string('a');\n    })\n    .createTable('u', t => {\n      t.string('b').notNullable();\n      t.index('b');\n    })", []),
+                ("migrations/1.js", knex % ".createTable('u', t => {\n      t.string('b').notNullable();\n    }).alterTable('u', t => { t.index('b'); }).alterTable('T', t => { t.index('b'); })", [index]),
+                ("migrations/1.ts", knex % ".alterTable('t', (t: Knex.AlterTableBuilder): void => {\n    t.index('a');\n    t.string('b').notNull();\n  })", [index, null]),
                 ("migrations/1.js", knex % ".table('t').where('a', 1)", [])):
             with self.subTest(code=code):
                 self.assertEqual(sorted(self._hazards({path: code})), sorted(hazards))
