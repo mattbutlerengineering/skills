@@ -89,8 +89,8 @@ _HELD = re.compile(
     r"|(?:need|do|merge|land|ship|finish))(?:[:*]{1,3})? ", re.IGNORECASE)
 # What says that this is not so, in the clause that such words are in, or
 # strikes them out.
-_DENIED = re.compile(r"(?:\b(?:not|cannot|never|no|nor|neither|none|nothing|whether|without|instead of|rather than|nobody|avoid|unnecessary|(?<!no )(?<!without )doubt)|n['\u2019]t)\b(?!-| (?:forget|doubt)\b)"
-                     r"(?![^\n]*(?:[.,;:!?()|\u2013\u2014\u2026]| (?:--?|/) | \w[^*\n]*\*\*|\b(?:and|but|so|as|since|while|when|because|until|unless|before)\b))|(?<![^\s(*-])~~(?!\s)[^~\n]*\Z", re.IGNORECASE)
+_DENIED = re.compile(r"(?:\b(?:not|cannot|never|no|nor|neither|none|nothing|whether|without|instead of|rather than|nobody|(?<=\bI )doubt)|n['\u2019]t)\b(?!-(?!one\b|longer\b)| (?:forget|doubt)\b)"
+                     r"(?![^\n]*(?:[.,;:!?()|\u2013\u2014\u2026]| - |\b(?:and|but|so|as|since|because|until|unless|before)\b))|(?<![^\s(*-])~~(?![\s.,;:!?)])[^~\n]*\Z", re.IGNORECASE)
 _FIRST = re.compile(r",? first\b", re.IGNORECASE)
 _GOES_FIRST = re.compile(r" (?:(?:must|should|has to|have to|needs? to) (?:be )?(?:land(?:ed)?|merged?|ship(?:ped)?|closed?|done|finish(?:ed)?|go|come) (?:first\b|before this\b)"
                          r"|(?:blocks?|(?:is|are) blocking) this(?: issue| one| ticket| task)?[ \t]*(?:[.,;:!)\n]|\Z))", re.IGNORECASE)
