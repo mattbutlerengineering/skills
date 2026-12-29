@@ -16,8 +16,8 @@ author is the independent second opinion. It catches what CI cannot:
 | -------------------- | --------------------------------------------------------------------------------------- |
 | `diff`               | The PR's full diff. Over 40,000 characters, clip it and append `... (diff truncated)`.  |
 | `verificationOutput` | The worker's gate output. Over 10,000 characters, clip it and append `... (truncated)`. |
-| `taskDescription`    | The issue title and body.                                                               |
-| `acceptanceCriteria` | The issue's criteria, one string each.                                                  |
+| `taskDescription`    | The issue title and body the worker got. A later session that lacks them reads the issue. |
+| `acceptanceCriteria` | The criteria in the text the worker got, one string each.                               |
 | `changedFiles`       | Paths the diff touches.                                                                 |
 | `commitMessage`      | The worker's commit message.                                                            |
 | `headSha`            | The head SHA the gate recorded; the worktree is at it, and the review covers only it.   |

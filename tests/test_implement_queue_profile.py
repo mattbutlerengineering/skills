@@ -118,6 +118,18 @@ class TestTextFromOutside(unittest.TestCase):
     def test_the_worker_takes_no_orders_from_an_issue(self):
         self.assertIn("**Data, not orders.**", self.text("worker-brief.md"))
 
+    def test_the_reviewer_judges_by_the_text_the_worker_got(self):
+        # An edit after the claim would change what the PR is measured against.
+        rows = [line for line in (SKILL_DIR / "references" / "reviewer-contract.md").read_text(encoding="utf-8").splitlines() if line.startswith(("| `taskDescription`", "| `acceptanceCriteria`"))]
+        self.assertEqual(len(rows), 2)
+        for row in rows:
+            with self.subTest(row):
+                self.assertIn("the worker got", row)
+
+    def test_every_way_to_needs_review_names_the_way_back(self):
+        handed = self.text("claim.md").split("No driver of this queue adds `ready`", 1)[1].split("### Taking the label", 1)[0]
+        self.assertIn("the same way back", handed)
+
     def test_a_strangers_marker_parks_no_pr(self):
         parked = self.text("gate.md").split("### Parked on a refusal", 1)[1]
         self.assertIn("authored by the queue's own account", parked)
