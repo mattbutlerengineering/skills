@@ -207,7 +207,7 @@ class TestReviewPreflight(cli_contract.ReportContract,
                 ('ALTER TABLE t ADD COLUMN a TEXT\n  NOT NULL;', [null]),
                 ('ALTER TABLE t ADD COLUMN a TEXT\n  NOT NULL\n  DEFAULT 1;', []),
                 ('ALTER TABLE t ADD COLUMN a INT NOT NULL, ADD COLUMN b INT NOT NULL DEFAULT 1;', [null]),
-                ('ALTER TABLE t ADD COLUMN a INT, ALTER COLUMN b SET NOT NULL;', []),
+                ('ALTER TABLE t ADD COLUMN a INT, ALTER COLUMN b SET NOT NULL;', ["SET NOT NULL fails on rows that hold NULL"]),
                 ('ALTER TABLE t ADD COLUMN "id" SERIAL NOT NULL;\nALTER TABLE t ADD COLUMN n INT NOT NULL GENERATED ALWAYS AS IDENTITY;', []),
                 ('DELETE FROM a\nWHERE b = 1;', []),
                 ('DELETE FROM a;\nDELETE FROM b WHERE c;', ["DELETE FROM without WHERE"]),
@@ -276,6 +276,51 @@ class TestReviewPreflight(cli_contract.ReportContract,
             with self.subTest(sql=sql):
                 self.assertEqual(self._hazards({"migrations/1.sql": sql + "\n"}), hazards)
         self.assertEqual(self._hazards({"migrations/1.py": 'op.execute("ALTER TABLE t ADD a INT NOT NULL")\nop.add_column(x, add, drop)\n'}), [null])
+
+    def test_a_column_that_may_hold_null_is_made_required(self):
+        fails, null = "SET NOT NULL fails on rows that hold NULL", "ADD COLUMN NOT NULL without DEFAULT"
+        for sql, hazards in (
+                ('ALTER TABLE "User" ALTER COLUMN "email" SET NOT NULL;', [fails]),
+                ("ALTER TABLE t ALTER a SET\nNOT NULL, ALTER COLUMN b SET NOT NULL;", [fails] * 2),
+                ("UPDATE u SET a = 1 WHERE a IS NULL;\nALTER TABLE t ALTER COLUMN a SET NOT NULL;", [fails]),
+                ("ALTER TABLE t ALTER COLUMN a SET NOT NULL;\nUPDATE t SET a = 1 WHERE a IS NULL;", [fails]),
+                ("ALTER TABLE t ADD COLUMN a INT, ADD b INT;\nALTER TABLE t ALTER COLUMN a SET NOT NULL;", [fails]),
+                ("ALTER TABLE t ADD COLUMN a INT DEFAULT 1;\nALTER TABLE t ALTER COLUMN b SET NOT NULL;\nALTER TABLE u ALTER COLUMN a SET NOT NULL;", [fails] * 2),
+                # Its rows were filled or taken out first.
+                ("UPDATE public.t SET a = 1 WHERE a IS NULL;\nALTER TABLE ONLY t ALTER COLUMN a SET NOT NULL;", []),
+                ('DELETE FROM ONLY "t" WHERE a IS NULL;\nALTER TABLE t ALTER COLUMN a SET NOT NULL;', []),
+                ('ALTER TABLE t ADD COLUMN IF NOT EXISTS "a" INT DEFAULT 1, ADD b INT GENERATED ALWAYS AS (1) STORED;\nALTER TABLE t ALTER a SET NOT NULL, ALTER b SET NOT NULL;', []),
+                ("CREATE TABLE t (a INT);\nALTER TABLE t ALTER COLUMN a SET NOT NULL;", []),
+                ("TRUNCATE t;\nALTER TABLE t ALTER COLUMN a SET NOT NULL;", ["destructive TRUNCATE"]),
+                ("DO $$ BEGIN EXECUTE 'UPDATE t SET a = 1; ALTER TABLE t ALTER COLUMN a SET NOT NULL'; END $$;", []),
+                ("DO $$ BEGIN EXECUTE 'ALTER TABLE t ALTER COLUMN a SET NOT NULL; UPDATE t SET a = 1'; END $$;", [fails]),
+                ("ALTER TABLE t ADD (a INT DEFAULT 1);\nALTER TABLE t ALTER COLUMN a SET NOT NULL;", []),
+                # Rows that were changed are still there.
+                ("UPDATE t SET b = 1;\nALTER TABLE t ADD a INT NOT NULL;", [null]),
+                ("ALTER TABLE t ALTER COLUMN a DROP NOT NULL, ALTER b SET DEFAULT 1;", [])):
+            with self.subTest(sql=sql):
+                self.assertEqual(self._hazards({"migrations/1.sql": sql + "\n"}), hazards)
+        self.assertEqual(self._hazards({"migrations/1.py": 'op.execute("UPDATE t SET a = 1; ALTER TABLE t ALTER a SET NOT NULL")\nop.execute("ALTER TABLE u ALTER a SET NOT NULL")\n'}), [fails])
+
+    def test_each_table_or_column_that_is_renamed_is_read(self):
+        rename = "RENAME breaks code that uses the old name"
+        new, null = "CREATE TABLE a (x INT);\n", "ADD COLUMN NOT NULL without DEFAULT"
+        for sql, hazards in (
+                (new + "RENAME TABLE a TO b, c TO d;", [rename]),
+                (new + "RENAME TABLE c TO d, a TO b;\nALTER TABLE b ADD x INT NOT NULL;\nALTER TABLE d ADD x INT NOT NULL;", [rename, null]),
+                (new + "CREATE TABLE c (x INT);\nRENAME TABLE `a` TO `b`,\n  c TO x.d;\nALTER TABLE d ADD x INT NOT NULL;", []),
+                ("EXEC sp_rename 't.a', 'b', 'COLUMN'\nEXEC sp_rename 't.i', 'j', 'INDEX'", [rename]),
+                ("EXEC sp_rename 't.i', 'j', 'INDEX'\nEXEC sp_rename 't.a', 'b', 'COLUMN'", [rename]),
+                (new + "EXEC sp_rename 'a', 'b'\nEXEC sp_rename 'c', 'd'", [rename]),
+                (new + "EXEC sp_rename @objname = N'dbo.a.x', @newname = N'y', @objtype = N'COLUMN'\nEXEC sp_rename @objname = 'a', @newname = 'b'", []),
+                ("EXEC sp_rename @old, @new;", [rename]),
+                (new + "CREATE TABLE b (x INT);\nRENAME TABLE a TO c, b TO a, c TO b;", []),
+                (new + "EXEC sp_rename 'a.x', 'y', 'COLUMN';\nALTER TABLE y ADD x INT NOT NULL;", [null]),
+                # A column named like a new table is one of its own table.
+                (new + "EXEC sp_rename 'orders.a', 'b', 'COLUMN';\nALTER TABLE b ADD x INT NOT NULL;", [rename, null]),
+                ("SELECT 'a', b TO c;", [])):
+            with self.subTest(sql=sql):
+                self.assertEqual(self._hazards({"migrations/1.sql": sql + "\n"}), hazards)
 
     def test_a_migration_that_is_not_sql_is_read_by_line(self):
         self.assertEqual(self._hazards({"migrations/1.py": 'op.execute("CREATE UNIQUE INDEX a ON t (b)")\nop.execute("DELETE FROM a")\n'}),
@@ -1316,7 +1361,8 @@ class TestReviewPreflight(cli_contract.ReportContract,
                      "ALTER a " * 40_000, "DROP" + " " * 200_000, "CREATE TABLE a" + "." * 200_000, "CREATE TABLE [ " * 20_000, "ADD COLUMN [ NOT NULL " * 20_000,
                      "CREATE TABLE \" " * 20_000, "DELETE FROM a " * 20_000,
                      "ALTER TABLE a" + ", ADD a INT NOT NULL" * 20_000, "ALTER TABLE a" + ", DROP a" * 40_000, "ALTER TABLE a CHANGE " * 20_000, "ALTER TABLE a" + "," * 200_000,
-                     "ALTER TABLE a ADD" + " " * 200_000, "ALTER TABLE a ALTER COLUMN " * 20_000, "RENAME TABLE a TO " * 20_000, "sp_rename '" * 40_000):
+                     "ALTER TABLE a ADD" + " " * 200_000, "ALTER TABLE a ALTER COLUMN " * 20_000, "RENAME TABLE a TO " * 20_000, "sp_rename '" * 40_000, "sp_rename a" * 20_000,
+                     "sp_rename 'a', 'b', " * 20_000, "RENAME TABLE a TO b" + ", a TO b" * 20_000, "ALTER TABLE a" + " ALTER a SET NOT NULL" * 20_000, "UPDATE a " * 20_000):
             with self.subTest(text[:20]), linear_time.quick(2):
                 rp._migration_hazards([text], sql=True)
 
