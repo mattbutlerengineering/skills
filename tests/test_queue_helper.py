@@ -493,7 +493,9 @@ class TestQueueHelper(unittest.TestCase):
                      "**Depends on** - #2, #3", "Depends on: - #2\n- #3", "Depends on:\n#2,\n#3", "## Depends on\n\n#2 and\n#3",
                      "Depends on:\n- #2 (a),\n  #3 (b)", "Depends on:\n#2\n, #3", "Depends on: #2, & #3", "Depends on:\n1) #2a\n+ #3_b",
                      "Depends on:\n- [The parser](https://github.com/o/r/issues/2)\n- Lexer [#3](https://github.com/o/r/issues/3).",
-                     "Depends on:\n- #2 depends on\n- #3", "Depends on:\n- \n#2, #3", "Depends on:\n#2,\n#2\n- #3"):
+                     "Depends on:\n- #2 depends on\n- #3", "Depends on:\n- \n#2, #3", "Depends on:\n#2,\n#2\n- #3",
+                     "Depends on:\u00a0#2\n-\u00a0#3", "_This is blocked by_ #2, #3", "_Depends on_: #2, #3", "Depends on -\n#2, #3",
+                     "Depends on: #2\n- \n#3", "Depends on:\n- #2\n-\n  #3", "Depends on:\n- No-JS page (#2)\n- #3"):
             with self.subTest(body):
                 self.assertEqual(self.deps(body), [2, 3])
 

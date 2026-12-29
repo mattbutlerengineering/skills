@@ -66,15 +66,15 @@ _NO_ISSUES = ("none", "no issues", "no issues found", "n/a", "nothing")
 # `owner/name#1`; what stands between two issues; the end of a line that names
 # no more; and the start of a list item.
 _DEPENDS_ON = re.compile(
-    r"(?<!not )(?<!n['\u2019]t )(?<!longer )\b(?:(?:Depends|Dependent)[ -](?:up)?on|Blocked[ -](?:by|on))\b[*_:| \t]*(?:-[ \t]+)?", re.IGNORECASE)
+    r"(?<!not )(?<!n['\u2019]t )(?<!longer )(?<![^\W_])(?:(?:Depends|Dependent)[ -](?:up)?on|Blocked[ -](?:by|on))(?![^\W_])[*_:| \t]*(?:-[ \t]*)?", re.IGNORECASE)
 _ISSUE_URL = r"https://github\.com/([\w.-]+/[\w.-]+)/(?:issues|pull)/([0-9]{1,18})"
 _ISSUE_REF = re.compile(
     rf"(?:(?:issues?|PRs?|pull requests?|tickets?)[ \t]+)?{_MARKS}(?:\[[^\[\]\n]{{0,300}}\]\({_ISSUE_URL}[^)\s]*\)|<?{_ISSUE_URL}[^\s,;)>\]]*>?"
     rf"|\[?(?:([\w.-]+/[\w.-]+)?#|GH-)([0-9]{{1,18}})(?:\]\([^)\n]*\)|\])?){_MARKS}", re.IGNORECASE)
 _REF_NEXT = re.compile(r"(?:[ \t]*\([^()\n]*\))?(?:\s*[,;/+&]\s*(?:(?:and\b|or\b|&)\s*)?|\s*\b(?:and|or)\s+|[ \t]+)", re.IGNORECASE)
 _REFS_END = re.compile(r"[ \t]*(?:\([^()\n]*\))?[*_:| \t]*(?:\n|\Z)")
-_NO_ITEM = re.compile(r"[*_]*(?:none|nothing|no|n/a)\b", re.IGNORECASE)
-_LIST_ITEM = re.compile(r"([ \t]*)(?:[-*+]|\d+[.)])[ \t]+(?:\[[ xX]\][ \t]+)?")
+_NO_ITEM = re.compile(r"[*_]*(?:none|nothing|no|n/a)\b(?!-)", re.IGNORECASE)
+_LIST_ITEM = re.compile(r"([ \t]*)(?:[-*+]|\d+[.)])(?:[ \t]+(?:\[[ xX]\][ \t]+)?|(?=\n))")
 # A backticked path, with an optional :line, :line-line or #L suffix. A name
 # with no slash counts only when it looks like a file, not `os.path`.
 _FILE_PATH_RE = re.compile(
@@ -576,13 +576,13 @@ def _listed_refs(body, at, indent, named, read):
     when they are in none: an item beside it counts only when it opens with a
     ref. So does every item when the words' own line NAMED one. READ holds
     where the items read before start, so that none is read twice."""
-    refs, listed = [], False
+    refs, listed, empty = [], False, False
     while at < len(body) and at not in read:
         start, end = at, body.find("\n", at) + 1 or len(body)
         line, item = body[at:end].rstrip(), _LIST_ITEM.match(body, at, end)
         found, stop = [], at
         if item and not body[item.end():end].strip():
-            line = ""  # an item with nothing in it is a blank line
+            line, empty = "", True  # it may be on the next line
         elif item:
             read.add(start)
             found, stop = _refs_at(body, item.end())
@@ -591,8 +591,8 @@ def _listed_refs(body, at, indent, named, read):
             if not found and not named:
                 found = _closing_ref(line, item.end() - start)
             listed = True
-        elif line and not (listed and line[0].isspace()):
-            if not (listed or named or refs):
+        elif line and (empty or not (listed and line[0].isspace())):
+            if empty or not (listed or named or refs):
                 found, stop = _refs_at(body, start + len(line) - len(line.lstrip()))
             if not found:
                 break
@@ -604,7 +604,7 @@ def _listed_refs(body, at, indent, named, read):
 def _dependencies(body, own_repo):
     """The numbers of the issues BODY says it depends on, in OWN_REPO. When
     that is None, a link is taken to be in it, and `owner/name#1` is not."""
-    body, refs = body.replace("\r\n", "\n"), []
+    body, refs = re.sub(r"[^\S\n]", " ", body.replace("\r\n", "\n")), []
     read = set()
     for words in _DEPENDS_ON.finditer(body):
         found, at = _refs_at(body, words.end())
