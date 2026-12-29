@@ -542,12 +542,12 @@ def _place(root, git):
         return ""
 
 
-def _load_standards(root, paths, place=""):
+def _load_standards(root, paths, own):
     """(standards that apply to PATHS, those of other domains, entries left
     out, why nothing could be read or None). A standard applies when it names
     no domain or all of them, or when a path holds every word of one of its
     domains, which are a list or a text with commas, `|`, `;` or ` / `. A repo
-    without docs/standards.json has none. PLACE is where ROOT stands."""
+    without docs/standards.json has none. OWN holds the names of PATHS from ROOT."""
     rel = "docs/standards.json"
     text, problem = cli.read_file(Path(root) / rel, rel, str)
     if text is None:
@@ -563,7 +563,6 @@ def _load_standards(root, paths, place=""):
         return [], [], [], f'{rel} is not a list, and has no "standards" list'
     touched = [_words(path) for path in paths]
     # The domains of this pipeline go by folder.
-    own = [path.removeprefix(place) for path in paths]
     if any(path.startswith(("skills/", "docs/")) for path in own):
         touched.append({"pipeline", "docs"})
     if any(path.startswith("evals/") for path in own):
@@ -1076,10 +1075,9 @@ def _check_stale_verification(root, run_dir, head, include_worktree, untracked, 
         cut_off = end and git(["-C", str(root), "rev-parse", "--is-shallow-repository"]).stdout.strip() == "true"
     except cli.CLI_FAILURES as err:
         return [f"{LABEL}: stale-verification check failed: {cli.detail(err)}"], None
-    changed = [p for p in later.split("\0") if p]
-    if include_worktree:
-        changed.extend(untracked)
-    code_changes = sorted({p for p in changed if not p.removeprefix(place).startswith("docs/")})
+    code_changes = {p for p in later.split("\0") if p and not p.removeprefix(place).startswith("docs/")}
+    if include_worktree:  # git names these from ROOT
+        code_changes.update(p for p in untracked if not p.startswith("docs/"))
     if code_changes:
         return [
             f"{LABEL}: stale-verification gap: {len(code_changes)} non-doc file(s) changed since {rel_ver} was last committed"
@@ -1113,7 +1111,8 @@ def run(base, head="HEAD", root=".", run_dir=None, committed_only=False, git=Non
         return None, [f"{LABEL}: git diff failed: {cli.detail(err)}"], 2
 
     place = _place(root, git)
-    standards, other_standards, left_out, no_standards = _load_standards(root, paths, place)
+    own = {*untracked, *(p.removeprefix(place) for p in {*paths}.difference(untracked))}
+    standards, other_standards, left_out, no_standards = _load_standards(root, paths, own)
     if left_out:
         unread.append(f"standards not checked: {len(left_out)} without the status enforced or advisory: "
                       f"{', '.join(left_out[:10])}{f' and {len(left_out) - 10} more' if len(left_out) > 10 else ''}")
@@ -1122,7 +1121,7 @@ def run(base, head="HEAD", root=".", run_dir=None, committed_only=False, git=Non
     stale, not_checked = _check_stale_verification(root, run_dir, head, include_worktree, untracked, git, place)
     problems.extend(stale)
 
-    if any(p.removeprefix(place).startswith("docs/spec/") for p in paths):
+    if any(p.startswith("docs/spec/") for p in own):
         for p in spec_lint.check_specs(root):
             problems.append(f"{LABEL}: {p}")
 

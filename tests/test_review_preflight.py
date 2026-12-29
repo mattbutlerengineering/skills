@@ -1511,7 +1511,24 @@ class TestAProjectBelowTheTopOfItsRepo(Repo, unittest.TestCase):
 
     def test_a_folder_that_only_ends_like_docs_is_code(self):
         gap = "stale-verification gap: 1 non-doc file(s) changed since docs/features/f1/verification.md was last committed"
-        self.check("packages/app/src/docs/a.py", [gap], [])
+        self.check("packages/app/src/docs/spec/a.py", [gap], [])
+
+    def test_a_domain_may_name_the_folder_of_the_project(self):
+        write(self.app / "docs/standards.json", '[{"id": "S3", "status": "enforced", "statement": "x", "domain": "app"}]')
+        git(self.root, "commit", "-qam", "standards")
+        git(self.root, "branch", "-f", "main")
+        write(self.app / "docs/standards.json", '[{"id": "S3", "status": "enforced", "statement": "y", "domain": "app"}]')
+        self.assertEqual([s["id"] for s in rp.run("main", root=self.app)[0]["standards"]], ["S3"])
+
+    def test_a_new_file_in_a_project_named_docs_keeps_its_own_name(self):
+        site = self.root / "docs"
+        write(site / "docs/features/f1/verification.md", "# Verified\n")
+        write(site / "docs/standards.json", (self.app / "docs/standards.json").read_text(encoding="utf-8"))
+        git(self.root, "add", ".")
+        git(self.root, "commit", "-m", "site")
+        git(self.root, "branch", "-f", "main")
+        self.check("docs/docs/notes.md", [], ["S1"], root=site)
+        self.check("docs/docs/spec/auth.md", ["spec-lint: docs/spec/auth.md: expected docs/spec/<product>/<capability>.md"], ["S1"], root=site)
 
 
 if __name__ == "__main__":
