@@ -14,7 +14,8 @@ owed when a commit since then touched a shipped path.
                             the plugin manifests
 
 A minor bump when any counted commit is a `feat`, else a patch; never an
-automatic major. Problems print as label-prefixed strings and exit 1.
+automatic major. Problems print as label-prefixed strings and exit 1;
+any other argument prints the usage and exits 2.
 Root-only: no payload tool imports it.
 """
 import json
@@ -35,6 +36,7 @@ SHIPPED_PREFIXES = ("skills/", "tools/", "output-styles/",
                     "vendor/", ".claude-plugin/", ".antigravity-plugin/",
                     ".codex-plugin/", ".agents/")
 SHIPPED_FILES = ("docs/pipeline-protocol.md", "CONTEXT.md", "package.json")
+USAGE = "release: usage: python3 tools/release_due.py [--apply]"
 RECORD = "\x1e"
 VERSION = re.compile(r'("version"\s*:\s*")([^"]*)(")')
 SEMVER = re.compile(r"(\d+)\.(\d+)\.(\d+)")
@@ -128,6 +130,9 @@ def _report(problems):
 
 
 def main(argv):
+    if argv not in ([], ["--apply"]):
+        print(USAGE)
+        return 0 if argv in (["-h"], ["--help"]) else 2
     result, problems = plan(git_runner)
     if problems:
         return _report(problems)
@@ -136,7 +141,7 @@ def main(argv):
         return 0
     print(f"due: {result['current']} -> {result['new']}"
           f" ({result['commits']} commit(s))")
-    if "--apply" in argv:
+    if argv:
         try:
             apply(result)
         except FAILURES as err:
