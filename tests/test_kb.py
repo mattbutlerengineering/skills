@@ -664,6 +664,33 @@ class TestStale(unittest.TestCase):
             "kb: docs/kb/api/auth.md is in a subdirectory, which the index"
             " does not read — move it to docs/kb/"])
 
+    def test_a_page_whose_name_the_index_does_not_match_is_reported(self):
+        self.indexed(sources="src/a.py", verified=self.sha)
+        folder = self.root / "docs" / "kb"
+        for name in ("auth.MD", "cache.markdown", "api/deploy.Markdown"):
+            write(folder / name, page())
+        # Notes, hidden files and other kinds are no pages.
+        for name, text in (("notes.markdown", "# Notes\n"), (".old.MD", page()), ("page.txt", page()), ("page.md.bak", page())):
+            write(folder / name, text)
+        self.assertEqual(kb.lint(self.root), [
+            "kb: docs/kb/auth.MD does not end in .md, so the index does not read it — rename it to docs/kb/auth.md",
+            "kb: docs/kb/cache.markdown does not end in .md, so the index does not read it — rename it to docs/kb/cache.md",
+            "kb: docs/kb/api/deploy.Markdown is in a subdirectory, which the index does not read — move it to docs/kb/deploy.md"])
+
+    def test_what_cannot_be_read_in_a_subdirectory_is_reported(self):
+        self.indexed(sources="src/a.py", verified=self.sha)
+        folder = self.root / "docs" / "kb"
+        write(folder / "shut" / "auth.md", page())
+        write(folder / "api" / "deploy.md", page())
+        (folder / "api" / "deploy.md").write_bytes(b"\xff" + page().encode())
+        (folder / "api" / "folder.md").mkdir()
+        problems = kb.lint(self.root)
+        self.assertEqual(len(problems), 2, problems)
+        self.assertTrue(problems[0].startswith("kb: docs/kb/api/deploy.md cannot be read: 'utf-8' codec"), problems)
+        for silent, lock in locked.both(folder / "shut"):
+            with self.subTest(silent=silent), lock:
+                self.assertIn(f"kb: docs/kb/shut cannot be read: [Errno 13] Permission denied: '{folder / 'shut'}", "\n".join(kb.lint(self.root)))
+
     def test_sources_with_spaces_and_non_ascii_keep_their_names(self):
         # Issue #1882: split() broke "my notes.md" in two and git
         # C-quotes a non-ASCII path unless asked for -z.
@@ -833,6 +860,11 @@ class TestMain(Tree):
             stats["index_bytes"],
             len(kb.render_index(kb.pages(self.root)).encode("utf-8")))
         self.assertEqual(stats["page_lines"], {"cache": 10})
+
+    def test_a_flag_is_never_read_as_the_root(self):
+        for verb in ("index", "lint", "stats"):
+            code, out = run_main([verb, "--json"])
+            self.assertEqual((code, out.splitlines()[0]), (2, "usage: python3 tools/kb.py index|lint|stats|drift [root]"))
 
     def test_usage(self):
         code, out = run_main(["frobnicate"])
