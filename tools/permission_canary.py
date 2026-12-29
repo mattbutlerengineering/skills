@@ -400,13 +400,15 @@ def _remove_tree(root):
 
 @contextlib.contextmanager
 def _signals_raise():
-    """Turn SIGTERM and SIGHUP into _Signalled; a repeat cannot cut cleanup short."""
+    """Turn SIGTERM and SIGHUP into _Signalled; a repeat cannot cut cleanup short.
+    One that is ignored from the start stays so, as `nohup` asks for SIGHUP."""
     def stop(signum, frame):
         for each in _STOP_SIGNALS:
             signal.signal(each, signal.SIG_IGN)
         raise _Signalled(signum)
 
-    previous = {signum: signal.signal(signum, stop) for signum in _STOP_SIGNALS}
+    previous = {signum: signal.signal(signum, stop) for signum in _STOP_SIGNALS
+                if signal.getsignal(signum) != signal.SIG_IGN}
     try:
         yield
     finally:

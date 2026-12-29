@@ -593,7 +593,7 @@ class _Runs:
 
     def on_signal(self, signum, frame):
         """Stop the runs, and let the main thread find out in check(). An
-        exception raised here could come anywhere: a finalizer drops it, and
+        exception raised here could come anywhere: a finalizer drops it, and in
         the thread pool it leaves locks behind that the pool waits for. A
         signal that comes a second later or more ends the tool at once."""
         if self._signum is None:
