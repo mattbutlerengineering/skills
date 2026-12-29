@@ -78,6 +78,18 @@ _BY_NAME = re.compile(r"([^.,;:()\n]{1,80})\(")
 _WAITS_FOR_THIS = re.compile(r"[^#\n]{0,80}\b(?:depends on|blocked by|waiting on|waits for|requires|needs) this(?: issue| one)?[ \t).,;]*(?:\n|\Z)", re.IGNORECASE)
 # What `After #1` and `Once #1` wait for; `after #1 merged` tells what was.
 _DONE = re.compile(r"[ \t]+(?:lands?|merges?|ships?|closes?|(?:is|are|has|have)[ \t]+(?:been[ \t]+)?(?:closed|landed|merged|shipped|done|finished|fixed|resolved|released|completed?))\b", re.IGNORECASE)
+# Other words that hold this issue back: until #1; until #1 is done; and
+# `Do #1 first`.
+_HELD = re.compile(
+    r"(?<!not )(?<!n['\u2019]t )(?<!no need to )(?<!not need to )(?<!n['\u2019]t need to )(?<!not have to )(?<!n['\u2019]t have to )(?<!never )(?<!without )(?<![^\W_])(?:"
+    r"(?P<until>(?:(?:on )?hold(?: off)?|wait(?:s|ing)?|(?:(?:do|must|should|can) ?not|(?:don|can|mustn|shouldn)['\u2019]?t) (?:be )?(?:start(?:ed)?|begin|merged?|land(?:ed)?|ship(?:ped)?)(?: this| it)?) (?:until|before)"
+    r"|(?:must|should|has to|needs to|can only) (?:be )?(?:start(?:ed)?|begin|merged?|land(?:ed)?|ship(?:ped)?|go) after"
+    r"|(?:(?<=\A)|(?<=\n)|(?<=: )|(?<=\*\*)|(?<=[-*] ))(?:pending|required(?=:|\*\*:|:\*\*)))"
+    r"|(?P<when>(?<!\w )(?:when|as soon as))"
+    r"|(?:need|do|merge|land|ship|finish))(?:[:*]{1,3})? ", re.IGNORECASE)
+_FIRST = re.compile(r",? first\b", re.IGNORECASE)
+_GOES_FIRST = re.compile(r" (?:(?:must|should|has to|have to|needs? to) (?:be )?(?:land(?:ed)?|merged?|ship(?:ped)?|closed?|done|finish(?:ed)?|go|come) (?:first\b|before this\b)"
+                         r"|(?:blocks?|(?:is|are) blocking) this(?: issue| one| ticket| task)?[ \t]*(?:[.,;:!)\n]|\Z))", re.IGNORECASE)
 _ISSUE_URL = r"https://github\.com/([\w.-]+/[\w.-]+)/(?:issues|pull)/([0-9]{1,18})"
 _ISSUE_REF = re.compile(
     rf"(?:(?:issues?|PRs?|pull requests?|tickets?)[ \t]+)?{_MARKS}(?:\[[^\[\]\n]{{0,300}}\]\({_ISSUE_URL}[^)\s]*\)|<?{_ISSUE_URL}[^\s,;)>\]]*>?"
@@ -793,9 +805,20 @@ def _dependencies(body, own_repo):
         if line_end:
             item = _LIST_ITEM.match(body, body.rfind("\n", 0, words.start()) + 1)
             refs += _listed_refs(body, line_end.end(), len(item[1]) if item else None, bool(found), read, words["plain"])
+    for words in _HELD.finditer(body):
+        found, at = _refs_at(body, words.end())
+        if words["until"] or (_DONE if words["when"] else _FIRST).match(body, at):
+            refs += found
+    for words in _GOES_FIRST.finditer(body):
+        before = body[max(words.start() - 200, 0):words.start()]
+        ref = _ISSUE_REF.search(before)
+        while ref:
+            found, at = _refs_at(before, ref.start())
+            refs += found if at == len(before) else []
+            ref = _ISSUE_REF.search(before, at)
     own = (own_repo or "").lower()
-    return [number for link, name, number in refs
-            if (not link or not own or link.lower() == own) and (not name or name.lower() == own)]
+    return list(dict.fromkeys(number for link, name, number in refs
+                              if (not link or not own or link.lower() == own) and (not name or name.lower() == own)))
 
 
 def batch_plan(issues, priorities=(), max_items=3):

@@ -737,6 +737,26 @@ class TestQueueHelper(unittest.TestCase):
             with self.subTest(body=body[:20]), linear_time.quick(2):
                 self.deps(body)
 
+    def test_batch_plan_reads_what_has_to_come_first(self):
+        for body in ("Need #2 first.", "We need PR #2 first", "**Required:** #2", "Pending #2", "Status: pending #2", "**Pending:** #2", "On hold until #2", "Hold until #2 lands.",
+                     "Waits until #2 is merged", "Wait until #2 lands", "This has to wait until #2 is closed", "Do not start until #2 is merged.", "Don't start this before #2 lands", "Don\u2019t merge until #2 is in.",
+                     "Cannot start until #2", "Must land after #2.", "This can only start after #2", "When #2 lands, do this.", "When #2 is merged, rename it.", "As soon as #2 lands, drop it",
+                     "Do #2 first.", "Merge #2 first", "#2 must land first.", "#2 has to be merged before this", "This is small, but #2 needs to ship first", "#2 blocks this", "#2 is blocking this issue.", "- [#2](https://github.com/o/r/issues/2) must merge first",
+                     "Must land after #2 lands"):
+            with self.subTest(body=body):
+                self.assertEqual(self.deps(body), [2])
+        for body in ("Need #2 and #3 first", "On hold until #2 and #3 land", "#2 and #3 must land first", "Do #2 first. #3 blocks this."):
+            with self.subTest(body=body):
+                self.assertEqual(self.deps(body), [2, 3])
+        for body in ("We need #2 to see why", "Need to look at #2 first", "Not required: #2", "Required by: #2", "The build was pending #2", "Pending:\n- #2", "No need to wait until #2 lands", "Does not have to wait until #2 lands",
+                     "Don't wait until #2 lands", "When #2 was merged this broke", "It fails when #2 is merged", "What happens when #2 lands?", "Blocks #2", "This blocks #2", "This must land before #2", "This must land first, then #2",
+                     "#2 does not block this", "#2 blocks this approach", "#2 need not land first", "#2 landed first", "Seen in #2 first", "Do not close #2 first", "Follow-up to #2", "Builds on #2", "I read #2 first", "Don't do #2 first"):
+            with self.subTest(body=body):
+                self.assertEqual(self.deps(body), [])
+        for body in ("Need " * 20000, "#2 " * 20000, "#2, " * 20000, "Do #2 " * 20000, "Do not start " * 10000, "Need #" + "2" * 5000, "Pending" + " " * 40000, "a" * 40000, ("a" * 200 + " must land first ") * 1000):
+            with self.subTest(body=body[:20]), linear_time.quick(2):
+                self.deps(body)
+
     def test_batch_plan_reports_dependencies_it_cannot_see(self):
         plan = qh.batch_plan([{"number": 1, "body": "Depends on: #9, #8"}, {"number": 2}])
         self.assertEqual([i["unverified_deps"] for i in plan["selected"]], [[8, 9], []])
