@@ -175,7 +175,7 @@ _Avoid_: knowledge plane (taken), wiki, memory bank
 **Trace view**:
 The dated report that joins one run's, or one file's, tickets,
 requirements, meetings, decisions and feedback, derived on demand from
-their owners by `trace.py` and never committed (ADR-0092, ADR-0150). A
+their owners by `trace.py` and never committed (ADR-0092, ADR-0150, ADR-0152). A
 reader, not a store: it owns no fact.
 _Avoid_: timeline index, knowledge graph, trace log
 
