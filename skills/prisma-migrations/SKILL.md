@@ -25,8 +25,8 @@ It detects Prisma 5–6 vs 7 `migrate diff` flags, package manager, schema
 and migrations paths, edited, deleted or missing `migration.sql` files,
 directory naming drift, unsafe CI commands, and hardcoded database URLs.
 `schema=unknown` means that the config computes the path: read it there.
-In a monorepo whose root has no schema, it names each package that has
-one and does not check it: run it again with that package as the root.
+In a monorepo whose root has no schema, it names up to ten packages
+that have one and does not check their schemas: run it again with that package as the root.
 
 Paths below assume Prisma's defaults (`prisma/schema.prisma`,
 `prisma/migrations/`) and `npx` as the runner. Read the repo's actual

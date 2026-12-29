@@ -332,7 +332,7 @@ def _schemas_below(root, git):
             below[:] = [name for name in below if name != "node_modules" and not name.startswith(".")]
             found += [(Path(folder) / name).relative_to(root).as_posix() for name in files if name.endswith(".prisma")]
     return sorted({rel for rel in found if "node_modules" not in Path(rel).parts
-                   and not Path(rel).name.startswith("._") and (root / rel).is_file()})
+                   and not Path(rel).name.startswith("._") and os.path.isfile(root / rel)})
 
 
 def _unchecked(root, git):
@@ -348,7 +348,7 @@ def _unchecked(root, git):
     projects = list(dict.fromkeys(projects))
     more = len(projects) - _SHOWN
     return [f"{LABEL}: {text}" for text in projects[:_SHOWN]] + (
-        [f"{LABEL}: and {more} more Prisma projects were not checked"] if more > 0 else [])
+        [f"{LABEL}: and {more} more Prisma project{'s were' if more > 1 else ' was'} not checked"] if more > 0 else [])
 
 
 def inspect(root, diff_base=None, git=None):
@@ -356,7 +356,7 @@ def inspect(root, diff_base=None, git=None):
     git = git or cli.runner("git")
     problems = []
     info = _detect_prisma(root, problems)
-    if not (info["schema_path"] or info["schema_unread"] or info["migrations_dir"]):
+    if not (info["schema_path"] or info["schema_unread"]):
         problems += _unchecked(root, git)
     scope = _scope(git, root, info["migrations_dir"])
     try:

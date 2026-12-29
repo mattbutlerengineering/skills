@@ -11,6 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import linear_time  # noqa: E402
 import cli_contract  # noqa: E402
 import git_repo  # noqa: E402
+import locked  # noqa: E402
 import prisma_inspect  # noqa: E402
 
 
@@ -540,11 +541,25 @@ class TestPrismaInspect(unittest.TestCase):
                     ([db, web], [named("apps/web"), named("packages/db")]),
                     (["package.json", "prisma/models.prisma"], ["prisma/models.prisma was not checked: no config or package.json names it as the schema"]),
                     (["package.json"], []), ([], []), (["node_modules/x/prisma/schema.prisma", "a/node_modules/x/schema.prisma"], []),
-                    (["packages/db/prisma/._schema.prisma"], []), (["prisma/schema.prisma", db], []), (["prisma/migrations/0_init/migration.sql", db], [])):
+                    (["packages/db/prisma/._schema.prisma"], []), (["prisma/schema.prisma", db], []), (["prisma/migrations/0_init/migration.sql", db], [named("packages/db")]),
+                    (["package.json", "prisma/schema/schema.prisma", "prisma/migrations/0_init/migration.sql"],
+                     ["prisma/schema/schema.prisma was not checked: no config or package.json names it as the schema"])):
                 with self.subTest(files=files, git=git):
                     self.assertEqual([p for p in problems(files, git) if "untracked" not in p], found)
             self.assertEqual(problems(["packages/db/package.json", db], git, "packages/db"), [])
         self.assertEqual(problems([".gitignore", "a/generated/client/schema.prisma"]), [])
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            git_repo.init(root)
+            write(root / "a/schema.prisma", "")
+            write(root / "b/schema.prisma", "")
+            self._git(root, "add", ".")
+            (root / "a/schema.prisma").unlink()
+            self.assertEqual(len(prisma_inspect.inspect(root)[1]), 1)
+            for silent, lock in locked.both(root / "b"):
+                with self.subTest(silent=silent), lock:
+                    prisma_inspect.inspect(root)
+        self.assertEqual(problems([f"p{n:02}/schema.prisma" for n in range(11)])[-1], "and 1 more Prisma project was not checked")
         many = problems([f"p{n:02}/schema.prisma" for n in range(12)])
         self.assertEqual((len(many), many[-1]), (11, "and 2 more Prisma projects were not checked"))
 
