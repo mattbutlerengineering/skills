@@ -532,7 +532,7 @@ class TestUiAudit(unittest.TestCase):
     def test_an_outline_is_missed_only_where_nothing_else_shows_the_focus(self):
         rule = "outline-removed"
         for text in (".b{outline:none}.b:focus-visible{outline:2px solid}", ".b:focus{outline:0;box-shadow:0 0 0 2px red}", ".b:focus{outline:none;border-color:red}",
-                     ".b:focus:not(:focus-visible){outline:none}", ".b{outline:none}.b:focus{background:#eee}", ".x .b.c{outline:none}.b:focus-visible{outline:auto}",
+                     ".b:focus:not(:focus-visible){outline:none}", ".b{outline:none}.b:focus{background:#eee}", ".b{outline:none}.b:focus{stroke:red;stroke-width:2px}", ".x .b.c{outline:none}.b:focus-visible{outline:auto}",
                      ".b{outline:none}:focus-visible{outline:2px solid}", ".b{outline:none}*:focus-visible{outline:2px solid}", ".b{outline:none}button:focus-visible{box-shadow:0 0 1px}",
                      ".b{outline:none}:is(a,button):focus-visible{outline:auto}", ".b{outline:none;&:focus-visible{outline:auto}}", ".a,.b{outline:none;&:focus-visible{outline:auto}}",
                      ".b{outline:none}.a:focus-visible,.b:focus-visible{outline:auto}", ".s:focus-within{box-shadow:0 0 1px}.s input{outline:none}", ".s>.b{outline:none}.s:focus-within{border:1px solid}",

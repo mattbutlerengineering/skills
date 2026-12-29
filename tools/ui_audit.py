@@ -356,7 +356,7 @@ def _states(selector, state):
 
 _NO_OUTLINE = re.compile(r"\s*outline\s*:\s*(?:none|0)(?![\w.])", re.IGNORECASE)
 _SHOWS_FOCUS = re.compile(
-    r"\s*(?:outline|box-shadow|border|background|text-decoration)(?:-(?!offset|radius)[a-z-]+)?\s*:"
+    r"\s*(?:outline|box-shadow|border|background|stroke|text-decoration)(?:-(?!offset|radius)[a-z-]+)?\s*:"
     r"\s*(?!(?:none|0(?:px)?|transparent|inherit|initial|unset|\d+(?:px)?\s+solid\s+transparent)\s*(?:!|\Z))\S", re.IGNORECASE)
 _NAME = re.compile(r"[.#]?(?:[\w-]|\\.|[\x01-\x03])+|\[[^\[\]]*\]")
 
