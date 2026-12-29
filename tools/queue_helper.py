@@ -367,28 +367,39 @@ def ci_status(text, head, required=()):
     1 not green, 2 when TEXT, the REST pages of its check runs and of its
     combined commit status, does not tell. Green needs a success, nothing red
     or pending, and a success of every REQUIRED name."""
-    kinds = {"check runs": ("check_runs", "name", []), "commit statuses": ("statuses", "context", [])}
-    totals = {}
+    no_answer = f"{LABEL}: this is not the REST answer for the checks of a commit", 2
+    kinds = {"check_runs": ("check runs", {}, []), "statuses": ("commit statuses", {}, [])}
     for page in _json_pages(text):
-        kind = next((kind for kind, (key, _, _) in kinds.items() if isinstance(page, dict) and isinstance(page.get(key), list)), None)
-        if kind is None or type(page.get("total_count")) is not int:
-            return f"{LABEL}: this is not the REST answer for the checks of a commit", 2
-        key, name, found = kinds[kind]
-        totals[kind] = page["total_count"]
-        for row in page[key]:
-            state = row.get("state", row.get("conclusion") if row.get("status") == "completed" else "pending") if isinstance(row, dict) else None
-            if not (state and isinstance(state, str) and isinstance(row.get(name), str)):
-                return f"{LABEL}: this is not the REST answer for the checks of a commit", 2
-            found.append((row[name], state))
-        for sha in [page["sha"]] if "sha" in page else [row.get("head_sha") for row in page[key]]:
+        key = [key for key in kinds if isinstance(page, dict) and isinstance(page.get(key), list)]
+        if len(key) != 1 or type(page.get("total_count")) is not int:
+            return no_answer
+        kind, found, totals = kinds[key[0]]
+        totals.append(page["total_count"])
+        shas = [page.get("sha")] if key == ["statuses"] else []
+        for row in page[key[0]]:
+            if not isinstance(row, dict):
+                return no_answer
+            if key == ["statuses"]:
+                name, state = row.get("context"), row.get("state")
+            else:
+                name, state = row.get("name"), row.get("conclusion") if row.get("status") == "completed" else "pending"
+                shas.append(row.get("head_sha"))
+            if not (state and isinstance(state, str) and isinstance(name, str) and type(row.get("id")) is int):
+                return no_answer
+            if row["id"] in found:
+                return f"{LABEL}: the same result is listed twice, so another may be missing: read both again", 2
+            found[row["id"]] = name, state
+        for sha in shas:
             if sha != head:
                 return f"{LABEL}: a result is of another commit, {sha}", 2
-    for kind, (_, _, found) in kinds.items():
-        if kind not in totals:
+    for kind, found, totals in kinds.values():
+        if not totals:
             return f"{LABEL}: the {kind} are not in the input", 2
-        if len(found) != totals[kind]:
-            return f"{LABEL}: the list has {len(found)} of {totals[kind]} {kind}", 2
-    runs, statuses = (found for _, _, found in kinds.values())
+        if len(set(totals)) > 1:
+            return f"{LABEL}: the pages of the {kind} are not of one moment: read both again", 2
+        if len(found) != totals[0]:
+            return f"{LABEL}: the list has {len(found)} of {totals[0]} {kind}", 2
+    runs, statuses = (list(found.values()) for _, found, _ in kinds.values())
     results = runs + statuses
     red = [f"{name}: {state}" for name, state in results
            if state not in ("success", "pending") and (name in required or state not in ("skipped", "neutral"))]

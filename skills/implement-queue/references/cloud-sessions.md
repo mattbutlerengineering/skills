@@ -81,9 +81,10 @@ tools were retired):
   them with the tool, never by eye: pipe what both print, one after the
   other, to
   `python3 <this skill's directory>/../../tools/queue_helper.py ci-status <head-sha>`,
-  with one `--required <name>` for each `required_check` name. Only exit
+  with one `--required '<name>'` for each `required_check` name. Only exit
   0, `ci-status: green`, is green. Exit 1 names what is red, pending or
-  missing; exit 2 says what could not be read. A `cancelled` check run is
+  missing (`nothing succeeded`: every check was skipped); exit 2 says what
+  could not be read, and one more read may help. A `cancelled` check run is
   red; a `skipped` or `neutral` one is neither red nor a success. The
   top-level `state` of the second read decides nothing: it is `pending`
   at `total_count` 0 too, when no service reports there. MCP (only if present):

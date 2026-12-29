@@ -795,14 +795,17 @@ class TestQueueHelper(unittest.TestCase):
 class TestCiStatus(unittest.TestCase):
     SHA = "a" * 40
 
+    def setUp(self):
+        self.ids = iter(range(1, 10_000))
+
     def runs(self, *runs, total=None, sha=None):
         """The check-runs endpoint's page of RUNS, (name, conclusion) or (name, None) for one that has not ended."""
-        rows = [{"name": name, "status": "completed" if end else "in_progress", "conclusion": end, "head_sha": sha or self.SHA}
+        rows = [{"id": next(self.ids), "name": name, "status": "completed" if end else "in_progress", "conclusion": end, "head_sha": sha or self.SHA}
                 for name, end in runs]
         return json.dumps({"total_count": len(rows) if total is None else total, "check_runs": rows})
 
     def statuses(self, *states, total=None, sha=None):
-        rows = [{"context": name, "state": state} for name, state in states]
+        rows = [{"id": next(self.ids), "context": name, "state": state} for name, state in states]
         return json.dumps({"state": "pending", "statuses": rows, "sha": sha or self.SHA, "total_count": len(rows) if total is None else total})
 
     def judge(self, text, *required):
@@ -857,6 +860,34 @@ class TestCiStatus(unittest.TestCase):
                             (good + self.statuses(sha="b" * 40), "a result is of another commit, " + "b" * 40)):
             with self.subTest(words):
                 self.assertEqual(self.judge(text), (f"queue-helper: {words}", 2))
+
+    def test_a_page_read_twice_hides_no_other(self):
+        # A re-run between two reads moves each row to a later place.
+        page, statuses = self.runs(("a", "success"), total=2), self.statuses()
+        self.assertEqual(self.judge(page + page + statuses), ("queue-helper: the same result is listed twice, so another may be missing: read both again", 2))
+        page = self.statuses(("x", "success"), total=2)
+        self.assertEqual(self.judge(self.runs(("a", "success")) + page + page)[1], 2)
+        moved = self.runs(("a", "success"), total=5) + self.runs(("b", "success"), total=2) + statuses
+        self.assertEqual(self.judge(moved), ("queue-helper: the pages of the check runs are not of one moment: read both again", 2))
+
+    def test_a_row_is_judged_by_its_own_fields(self):
+        def changed(**fields):
+            page = json.loads(self.runs(("a", "success"), ("b", "success")))
+            page["check_runs"][1].update(fields)
+            return json.dumps(page) + self.statuses()
+        self.assertEqual(self.judge(changed(status="queued")), ("ci-status: pending (b)", 1))
+        self.assertEqual(self.judge(changed(conclusion="failure", state="success")), ("ci-status: red (b: failure)", 1))
+        for fields in ({"id": None}, {"conclusion": None}, {"conclusion": True}, {"name": 5}, {"name": None}, {"head_sha": None}):
+            with self.subTest(fields):
+                self.assertEqual(self.judge(changed(**fields))[1], 2)
+        rows = json.loads(self.runs(("a", "success"), sha="b" * 40))
+        good, status = self.runs(("a", "success")), json.loads(self.statuses())
+        for text in (json.dumps(rows | {"sha": self.SHA}) + self.statuses(), json.dumps(json.loads(good) | {"statuses": []}) + self.statuses(),
+                     good + json.dumps({key: status[key] for key in status if key != "sha"}),
+                     good + json.dumps(status | {"total_count": "0"}), json.dumps(json.loads(good) | {"total_count": 0}) + self.statuses(),
+                     json.dumps(json.loads(good) | {"total_count": True}) + self.statuses()):
+            with self.subTest(text):
+                self.assertEqual(self.judge(text)[1], 2)
 
     def test_the_command(self):
         text = self.runs(("check", "success"), ("test (3.12, linux)", "success")) + self.statuses()
