@@ -106,6 +106,14 @@ _SECRET_PATTERNS = (
     (re.compile(r"\bshpat_[a-fA-F0-9]{32}\b"), "Shopify token"),
     (re.compile(r"\blin_api_[A-Za-z0-9]{40}\b"), "Linear API key"),
 )
+# A text in quotes that a name such as `api_key` or `password` stands for.
+_NAMED_VALUE = re.compile(
+    r"""((?P<password>pass(?:word|wd|phrase))|secret|token|(?:api|access|secret|private|auth|encryption|signing)[_-]?key)"""
+    r"""["']?\]?[ \t]{0,20}(?::[ \t]?\w{1,20}[ \t]{0,4}(?==))?(?:=>|:=|={1,3}|:)[ \t]{0,20}(?:[\w.]{1,60}[ \t]?(?:\|\||\?\?|\bor\b)[ \t]?)?[bru]?"""
+    r"""(?P<quote>["'])(?P<value>[^\s"'`$<>{}\\()]{8,200})(?P=quote)""", re.IGNORECASE)
+# One that only shows where the value goes, or that is itself a name or a path.
+_NO_VALUE = re.compile(r"example|change.?me|your|placeholder|dummy|sample|fake|mock|redacted|test|(.)\1{5}|(..)\2{3}|^https?:|^[./]"
+                       r"|^[a-z]+(?:[_.:/-][a-z]+)+\d{0,3}$|^(?:[a-z]+[_.:/-])+(?:[a-z0-9]{1,8}[_.:/-])*[a-z0-9]{1,8}$|^[A-Za-z]+[Vv]?\d$", re.IGNORECASE)
 # What to hide after a match: the rest of its word, or of a key block.
 _SECRET_REST = re.compile(r"[\w-]*")
 _KEY_REST = re.compile(r".*?(?:-----END[\w ]*-----|\Z)", re.DOTALL)
@@ -262,6 +270,17 @@ def shown(text, limit=80):
         if text.startswith("-----BEGIN", start):
             at = _KEY_REST.match(text, end).end()
     return out + text[at:limit]
+
+
+def _without_values(text):
+    """TEXT with each password or key that is written into it left out."""
+    def hide(m):
+        value = m["value"]
+        if (_NO_VALUE.search(value) or not (re.search(r"\d", value) and re.search(r"[A-Za-z]", value))
+                or len(value) < 16 and not m["password"]):
+            return m[0]
+        return f"{m[0][:m.start('value') - m.start()]}[value]{m['quote']}"
+    return _NAMED_VALUE.sub(hide, text)
 
 
 def classify_domains(paths):
@@ -929,7 +948,7 @@ def run(base, head="HEAD", root=".", run_dir=None, committed_only=False, git=Non
         key = (fpath, kind)
         if key not in seen:
             seen.add(key)
-            target.append({"file": fpath, "kind": kind, "snippet": shown(snippet)})
+            target.append({"file": fpath, "kind": kind, "snippet": shown(_without_values(snippet))})
 
     def _scan_secrets(fpath, text):
         for pat, kind in _SECRET_PATTERNS:
@@ -976,6 +995,8 @@ def run(base, head="HEAD", root=".", run_dir=None, committed_only=False, git=Non
                     # The yaml.load of JavaScript is safe.
                     if pat.search(text) and not (kind == _PY_YAML and low_path.endswith(_JS_EXTS)):
                         _add_lead(security_hazards, seen_sec_leads, fpath, kind, stripped)
+                if not comment and _without_values(stripped) != stripped:
+                    _add_lead(security_hazards, seen_sec_leads, fpath, "password or key in the code", stripped)
                 if not comment and low_path.endswith(_CODE_EXEC_EXTS) and _EVAL_EXEC_RE.search(text):
                     _add_lead(security_hazards, seen_sec_leads, fpath, "dynamic eval/exec call", stripped)
                 if _SILENT_EXCEPT_PASS_RE.match(text):
