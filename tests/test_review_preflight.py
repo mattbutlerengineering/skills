@@ -170,6 +170,7 @@ class TestReviewPreflight(cli_contract.ReportContract,
 
     def test_a_migration_is_read_by_statement(self):
         index, null = "CREATE INDEX without CONCURRENTLY", "ADD COLUMN NOT NULL without DEFAULT"
+        rename, every = "RENAME breaks code that uses the old name", "DELETE FROM without WHERE"
         for sql, hazards in (
                 ('CREATE UNIQUE INDEX "User_email_key" ON "User"("email");', [index]),
                 ('CREATE UNIQUE INDEX "a"\nON "User"("email");', [index]),
@@ -184,6 +185,24 @@ class TestReviewPreflight(cli_contract.ReportContract,
                 ('CREATE INDEX i ON a (b)\nCREATE INDEX j ON a (c)', [index] * 2),
                 ('DELETE FROM a\nGO\nSELECT 1 WHERE 1\ngo\n', ["DELETE FROM without WHERE"]),
                 ('ALTER TABLE t ALTER COLUMN type SET DEFAULT 1;', []),
+                # A name or a text that says DEFAULT fills no row.
+                ('ALTER TABLE t ADD COLUMN "default" BOOLEAN NOT NULL;', [null]),
+                ('ALTER TABLE t ADD COLUMN IF NOT EXISTS serial TEXT NOT NULL;', [null]),
+                ("ALTER TABLE t ADD COLUMN `sn` INT NOT NULL COMMENT 'Serial number';", [null]),
+                ("ALTER TABLE t ADD COLUMN a TEXT NOT NULL\nCHECK (a IN ('default', 'pro'));", [null]),
+                ("ALTER TABLE t ADD COLUMN `a` INT NOT NULL,\n    MODIFY `b` INT NOT NULL DEFAULT 1;", [null]),
+                ("ALTER TABLE t ADD COLUMN a INT NOT NULL, CHANGE COLUMN b c INT DEFAULT 1;", [null]),
+                ("DO $$ BEGIN\nIF EXISTS (SELECT 1 FROM a WHERE b) THEN\nDELETE FROM c;\nEND IF; END $$;", [every]),
+                ('WITH a AS (SELECT 1 FROM b WHERE c)\nDELETE FROM d USING a;', [every]),
+                ('DELETE FROM a\nDELETE FROM b WHERE c;', [every]),
+                ('DELETE FROM a\n--> statement-breakpoint\nUPDATE b SET c = 1 WHERE d;', [every]),
+                ('/*!50000 DROP TABLE a */;', ["destructive DROP TABLE"]),
+                ('ALTER TABLE a RENAME  CONSTRAINT b TO c;\nALTER TABLE a RENAME\nINDEX b TO c;\nALTER TABLE a RENAME KEY b TO c;', []),
+                # The new table takes the old one's name only later.
+                ('ALTER TABLE a RENAME TO a_old;\nCREATE TABLE a (b int);\nCREATE INDEX i ON a (b);', [rename]),
+                ('CREATE INDEX i ON a (b);\nDROP TABLE a;\nCREATE TABLE a (b int);', [index, "destructive DROP TABLE"]),
+                ('CREATE TABLE "new_T" (a int);\nALTER TABLE "new_T" RENAME TO "T";\nCREATE UNIQUE INDEX i ON "T"("a");', []),
+                ("INSERT INTO a VALUES ('; WHERE');\nCREATE TABLE [dbo].[T] (a int);\nCREATE INDEX i ON dbo.t (a);", []),
                 ('CREATE TABLE "new_T" (a int);\nDROP TABLE "T";\nALTER TABLE "new_T" RENAME TO "T";', ["destructive DROP TABLE"]),
                 ('ALTER TABLE t ADD COLUMN a TEXT\n  NOT NULL;', [null]),
                 ('ALTER TABLE t ADD COLUMN a TEXT\n  NOT NULL\n  DEFAULT 1;', []),
@@ -1240,7 +1259,8 @@ class TestReviewPreflight(cli_contract.ReportContract,
 
     def test_a_migration_is_read_in_linear_time(self):
         for text in ("/*" * 100_000, "'" * 100_001, "--" * 100_000, "ADD COLUMN a NOT NULL, " * 20_000, "CREATE INDEX a " * 20_000, "ALTER TABLE a " * 20_000,
-                     "ALTER a " * 40_000, "DROP" + " " * 200_000, "CREATE TABLE a" + "." * 200_000, "DELETE FROM a " * 20_000):
+                     "ALTER a " * 40_000, "DROP" + " " * 200_000, "CREATE TABLE a" + "." * 200_000, "CREATE TABLE [ " * 20_000, "ADD COLUMN [ NOT NULL " * 20_000,
+                     "CREATE TABLE \" " * 20_000, "DELETE FROM a " * 20_000):
             with self.subTest(text[:20]), linear_time.quick(2):
                 rp._migration_hazards([text], sql=True)
 
