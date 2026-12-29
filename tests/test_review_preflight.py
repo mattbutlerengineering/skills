@@ -291,10 +291,16 @@ class TestReviewPreflight(cli_contract.ReportContract,
                 ('DELETE FROM ONLY "t" WHERE a IS NULL;\nALTER TABLE t ALTER COLUMN a SET NOT NULL;', []),
                 ('ALTER TABLE t ADD COLUMN IF NOT EXISTS "a" INT DEFAULT 1, ADD b INT GENERATED ALWAYS AS (1) STORED;\nALTER TABLE t ALTER a SET NOT NULL, ALTER b SET NOT NULL;', []),
                 ("CREATE TABLE t (a INT);\nALTER TABLE t ALTER COLUMN a SET NOT NULL;", []),
+                ("TRUNCATE t;\nALTER TABLE t ALTER COLUMN a SET NOT NULL;", ["destructive TRUNCATE"]),
+                ("DO $$ BEGIN EXECUTE 'UPDATE t SET a = 1; ALTER TABLE t ALTER COLUMN a SET NOT NULL'; END $$;", []),
+                ("DO $$ BEGIN EXECUTE 'ALTER TABLE t ALTER COLUMN a SET NOT NULL; UPDATE t SET a = 1'; END $$;", [fails]),
+                ("ALTER TABLE t ADD (a INT DEFAULT 1);\nALTER TABLE t ALTER COLUMN a SET NOT NULL;", []),
+                # Rows that were changed are still there.
+                ("UPDATE t SET b = 1;\nALTER TABLE t ADD a INT NOT NULL;", [null]),
                 ("ALTER TABLE t ALTER COLUMN a DROP NOT NULL, ALTER b SET DEFAULT 1;", [])):
             with self.subTest(sql=sql):
                 self.assertEqual(self._hazards({"migrations/1.sql": sql + "\n"}), hazards)
-        self.assertEqual(self._hazards({"migrations/1.py": 'op.execute("UPDATE t SET a = 1")\nop.execute("ALTER TABLE t ALTER a SET NOT NULL")\nop.execute("ALTER TABLE u ALTER a SET NOT NULL")\n'}), [fails])
+        self.assertEqual(self._hazards({"migrations/1.py": 'op.execute("UPDATE t SET a = 1; ALTER TABLE t ALTER a SET NOT NULL")\nop.execute("ALTER TABLE u ALTER a SET NOT NULL")\n'}), [fails])
 
     def test_each_table_or_column_that_is_renamed_is_read(self):
         rename = "RENAME breaks code that uses the old name"
@@ -308,6 +314,8 @@ class TestReviewPreflight(cli_contract.ReportContract,
                 (new + "EXEC sp_rename 'a', 'b'\nEXEC sp_rename 'c', 'd'", [rename]),
                 (new + "EXEC sp_rename @objname = N'dbo.a.x', @newname = N'y', @objtype = N'COLUMN'\nEXEC sp_rename @objname = 'a', @newname = 'b'", []),
                 ("EXEC sp_rename @old, @new;", [rename]),
+                (new + "CREATE TABLE b (x INT);\nRENAME TABLE a TO c, b TO a, c TO b;", []),
+                (new + "EXEC sp_rename 'a.x', 'y', 'COLUMN';\nALTER TABLE y ADD x INT NOT NULL;", [null]),
                 # A column named like a new table is one of its own table.
                 (new + "EXEC sp_rename 'orders.a', 'b', 'COLUMN';\nALTER TABLE b ADD x INT NOT NULL;", [rename, null]),
                 ("SELECT 'a', b TO c;", [])):
