@@ -115,7 +115,14 @@ _OUTAGE = re.compile(
     r"dial tcp\b.{0,200}i/o timeout|no space left on device|toomanyrequests|pull rate limit|"
     r"50[234]\s+(?:Bad Gateway|Service|Gateway)|returned error: (?:429|50[234])|"
     r"\[remote rejected\].{0,200}\(Internal Server Error\)|runner has received a shutdown signal|"
-    r"runner lost communication|not acquired by Runner)(?![\w/-]|\.\w)", re.IGNORECASE)
+    r"runner(?:: [\w.-]{1,100})? lost communication|not acquired by Runner|"
+    r"GitHub Actions has encountered an internal error|couldn't respond to your request in time|API rate limit exceeded|"
+    r"does not indicate success: (?:429|5\d\d)|Failed request: \((?:429|5\d\d)\)|"
+    r"resolve action download info\. Error: (?:Service Unavailable|Internal Server Error)|"
+    r"HTTP(?: Error)? (?:429|50[234])|unexpected HTTP status: 5\d\d|Request failed \W{0,3}5\d\d|ERR_PNPM_FETCH_(?:429|5\d\d)|"
+    r"status code:? (?:429|50[234])(?=,? (?:from server|reason phrase))|server returned code 5\d\d|Connection failed \[IP|"
+    r"request canceled while waiting for connection|fatal: early EOF|\[\d+\] Timeout was reached|"
+    r"npm (?:ERR!|error) (?:code ENOTFOUND|network socket hang up))(?![\w/-]|\.\w)", re.IGNORECASE)
 # A failure in the code under test, as its tool reports it.
 _PATCH_PATTERNS = re.compile(
     r"\b(?:AssertionError|FAIL(?=:)|(?:Type|Syntax|Name|Import|ModuleNotFound|Key|Value|Attribute|Index|Reference|Range)Error|"
@@ -134,7 +141,7 @@ _STEP_START = re.compile(r"##\[group\]Run ")
 # The time, after the job and step in what `gh run view --log` prints.
 _STAMP = re.compile(r"^(?:[^\t\n]*\t[^\t\n]*\t)?\ufeff?\d{4}-\d\d-\d\dT[\d:.]+Z ?", re.MULTILINE)
 _NEAR_END = 20  # lines; an outage that ends a step is among its last
-_FAILED = re.compile(r"\bFAILED\b")
+_FAILED = re.compile(r"\b(?<!BUILD )FAILED\b")  # Gradle and others say BUILD FAILED of an outage too
 # How a failed step ends whatever the cause, so weaker than a named outage.
 _ENDED = re.compile(r"\b(?<!\b0 )(?:failed|exit code 1)\b", re.IGNORECASE)
 

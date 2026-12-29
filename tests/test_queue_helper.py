@@ -339,7 +339,22 @@ class TestQueueHelper(unittest.TestCase):
         "Temporary failure in name resolution", "failed to do request: Head \"https://ghcr.io/v2\": dial tcp 1.2.3.4:443: i/o timeout",
         "net/http: TLS handshake timeout", "The hosted runner lost communication with the server.",
         "The runner has received a shutdown signal.", "The job was not acquired by Runner of type hosted even after multiple attempts",
-        " ! [remote rejected] main -> main (Internal Server Error)\nerror: failed to push some refs to 'https://github.com/x/y'")
+        " ! [remote rejected] main -> main (Internal Server Error)\nerror: failed to push some refs to 'https://github.com/x/y'",
+        "Failed to ListArtifacts: Received non-retryable error: Failed request: (502) Bad Gateway", "Failed to CreateArtifact: Failed request: (500) Internal Server Error",
+        "Failed to download action 'https://api.github.com/x'. Error: Response status code does not indicate success: 429 (Too Many Requests).",
+        "Failed to resolve action download info. Error: Service Unavailable", "Failed to resolve action download info. Error: Internal Server Error",
+        "GitHub Actions has encountered an internal error when running your job.", "We couldn't respond to your request in time. Sorry about that.",
+        "The self-hosted runner: box-1 lost communication with the server.",
+        "HTTP 502: Bad Gateway (https://api.github.com/repos/x/y/pulls)", "gh: Server Error (HTTP 502)", "urllib.error.HTTPError: HTTP Error 503: Service Unavailable",
+        "gh: API rate limit exceeded for installation ID 1. (HTTP 403)", "fatal: early EOF\nfatal: fetch-pack: invalid index-pack output",
+        "Error response from daemon: Get \"https://registry-1.docker.io/v2/\": net/http: request canceled while waiting for connection (Client.Timeout exceeded while awaiting headers)",
+        "Error response from daemon: Head \"https://registry-1.docker.io/v2/x\": received unexpected HTTP status: 500 Internal Server Error",
+        "npm error code ENOTFOUND\nnpm error network request to https://registry.npmjs.org/x failed, reason: getaddrinfo ENOTFOUND registry.npmjs.org",
+        "npm error network Socket hang up", "error An unexpected error occurred: \"https://registry.yarnpkg.com/x.tgz: Request failed \\\"500 Internal Server Error\\\"\".",
+        "ERR_PNPM_FETCH_502  GET https://registry.npmjs.org/x: Bad Gateway - 502", "Caused by:\n  [28] Timeout was reached",
+        "> Could not GET 'https://repo.maven.apache.org/x.pom'. Received status code 503 from server: Service Unavailable\nBUILD FAILED in 9s",
+        "[ERROR] Could not transfer artifact x: status code: 502, reason phrase: Bad Gateway (502)", "Error: Download failed: server returned code 503",
+        "E: Failed to fetch https://x.example/InRelease  Connection failed [IP: 192.0.2.4 80]")
     CODE_FAILURES = (
         "B: PR body has no Closes #N link\ngates: 1 problem(s)\nmake: *** [Makefile:44: check] Error 1",
         "tests: 2850 tests across 126 modules in 11.0s on 6 workers, 2 problem(s)",
@@ -366,6 +381,18 @@ class TestQueueHelper(unittest.TestCase):
             for end in ("", self.END):
                 with self.subTest(text=text, end=end):
                     self.assertEqual(qh.classify_ci(text + end)["classification"], "patch")
+
+    def test_classify_ci_never_reruns_what_would_fail_again(self):
+        for text in ("Failed to download action 'x'. Error: Response status code does not indicate success: 404 (Not Found).",
+                     "Unable to resolve action `actions/checkout@v99`, unable to find version `v99`",
+                     "E: Failed to fetch http://archive.ubuntu.com/x.deb  404  Not Found\nE: Unable to fetch some archives, maybe run apt-get update",
+                     "Could not GET 'https://repo.maven.apache.org/x.pom'. Received status code 401 from server: Unauthorized\nBUILD FAILED in 9s",
+                     "gh: Not Found (HTTP 404)", "ERR_PNPM_FETCH_404  GET https://registry.npmjs.org/x: Not Found - 404",
+                     "BUILD FAILED in 9s", "npm error code E404", "getaddrinfo ENOTFOUND db"):
+            for end in ("", self.END):
+                with self.subTest(text=text, end=end):
+                    self.assertNotEqual(qh.classify_ci(text + end)["classification"], "environment")
+        self.assertEqual(qh.classify_ci("BUILD FAILED in 9s")["classification"], "patch")
 
     def test_classify_ci_never_reruns_a_code_failure_beside_an_outage(self):
         for failure in self.CODE_FAILURES:
