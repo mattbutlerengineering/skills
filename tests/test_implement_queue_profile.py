@@ -126,6 +126,15 @@ class TestTextFromOutside(unittest.TestCase):
             with self.subTest(row):
                 self.assertIn("the worker got", row)
 
+    def test_an_edit_after_the_claim_holds_the_pr(self):
+        # The Owner may have added a criterion that neither worker nor reviewer saw.
+        gate = self.text("gate.md")
+        holds = gate.split("2. **Holds.**", 1)[1].split("3. **Fast path.**", 1)[0]
+        for part in ("differs from the text the worker got", "no review, no merge", "`needs-review`"):
+            with self.subTest(part):
+                self.assertIn(part, holds)
+        self.assertIn("step 2, read again, still finds no hold", gate.split("All pass", 1)[1][:200])
+
     def test_every_way_to_needs_review_names_the_way_back(self):
         handed = self.text("claim.md").split("No driver of this queue adds `ready`", 1)[1].split("### Taking the label", 1)[0]
         self.assertIn("the same way back", handed)

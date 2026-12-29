@@ -40,7 +40,13 @@ that needs it. A phrase such as "this file", "above", "below" or
    recorded head) and step 5 passes or the fast path applies. Red CI
    after a `pass` never merges.
 2. **Holds.** A `hold_labels` label on the PR or its issue ends the gate
-   here: no review, no merge.
+   here: no review, no merge. So does an issue whose title or body, read
+   now, differs from the text the worker got by more than ticked boxes:
+   the Owner may have asked for something the PR lacks. Run the
+   `transition` hook to `needs-review` on the issue and report what
+   changed. A session that lacks the worker's text cannot compare and
+   says so in its report. Under `source: work-orders` the text is the
+   order's breakdown row, and nothing is compared here.
 3. **Fast path.** If the `fast-path` hook says the diff at the recorded
    head is low-risk
    **and** no specialist reviewer matches it, skip step 4. That
@@ -143,7 +149,8 @@ that needs it. A phrase such as "this file", "above", "below" or
    reviewer's `issues`, `resolutions` and `deferred` findings under
    three separate headings, `Issues`, `Resolutions` and `Deferred`, so
    a later re-review takes its `priorIssues` from `Issues` alone. All pass
-   → the Merge policy, once step 1's CI is green. A derived `flag` or a specialist `block` → the
+   → the Merge policy, once step 1's CI is green and step 2, read again,
+   still finds no hold (on the fast path too). A derived `flag` or a specialist `block` → the
    [retry policy](review-outcomes.md#retry-policy) (one retry on the
    same branch, then
    `needs-review` and no merge). After a re-review, file its `deferred`
