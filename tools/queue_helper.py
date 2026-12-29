@@ -77,14 +77,24 @@ _NO_ITEM = re.compile(r"[*_]*(?:none|nothing|no|n/a)\b(?!-)", re.IGNORECASE)
 _LIST_ITEM = re.compile(r"([ \t]*)(?:[-*+]|\d+[.)])(?:[ \t]+(?:\[[ xX]\][ \t]+)?|(?=\n))")
 # A backticked path, with an optional :line, :line-line or #L suffix. A name
 # with no slash counts only when it looks like a file, not `os.path`.
+_SUFFIX = (r"\.(?:md|py|js|mjs|cjs|jsx|ts|tsx|json|ya?ml|toml|lock|cfg|ini|txt|sh"
+           r"|html|css|scss|sql|prisma|go|mod|rs|rb|java|kt|swift|cs|php|vue|svelte)")
 _FILE_PATH_RE = re.compile(
     r"`(?:\./)?("
     r"[\w.@+()\[\]-]+(?:/[\w.@+()\[\]-]+)+/?"
     r"|[\w.@+-]+/"
-    r"|[\w.-]+\.(?:md|py|js|mjs|cjs|jsx|ts|tsx|json|ya?ml|toml|lock|cfg|ini|txt|sh"
-    r"|html|css|scss|sql|prisma|go|mod|rs|rb|java|kt|swift|cs|php|vue|svelte)"
+    rf"|[\w.-]+{_SUFFIX}"
     r"|Makefile|Dockerfile|Gemfile"
     r")(?::[0-9]+(?:-[0-9]+)?|#L[0-9]+(?:-L[0-9]+)?)?`")
+# The other ways to name a file, each with a suffix above: between code marks
+# with more after it or a wildcard in it, in a link to GitHub, and in prose,
+# where a command that runs a file changes none.
+_FILE_NAME = re.compile(rf"(?:\./|/)?((?:[\w.@+()\[\]-]+/)*[\w.()\[\]-]+{_SUFFIX})(?:[:#].*)?", re.S)
+_FILE_PATTERN = re.compile(r"(?:\./|/)?((?:[\w.@+()\[\]-]+/)+)(?:\*\*(?:/[\w.*?/-]*)?|[\w.-]*[*?][\w.*?-]*)")
+_BLOB = re.compile(r"https://github\.com/[\w.-]+/[\w.-]+/(?:blob|edit)/[\w.-]+/([^\s()<>#?]+)")
+_NO_PROSE = re.compile(r"`[^`\n]*`|\bhttps?://[^\s)>]+|^[ \t]*\$ .*|\b(?:python[\d.]*|node|deno|bash|sh|ruby|npx|tsx)(?: +-[\w-]+)* +\S+", re.M)
+_PROSE_PATH = re.compile(
+    r"(?<![\w/.@:$\\-])(?:\./|/)?([\w.+-]+(?:/(?:[\w.@+-]+|\([\w.-]+\)|\[[\w.-]+\]))*/[\w.-]+" + _SUFFIX + r")(?![\w/-]|\.\w)")
 
 # Not inside a path or a name: `src/network.ts` is no network failure.
 _ENV_PATTERNS = re.compile(
@@ -547,6 +557,35 @@ def _path_overlap(files, claimed):
     return sorted(f for f in files if any(touches(f, c) for c in claimed))
 
 
+def _named_files(code):
+    """The files that CODE, the text between two code marks, names; for a
+    pattern such as `src/*.py` or `src/**`, the directory it is in."""
+    if "{" in code:
+        head, _, rest = code.partition("{")
+        names, _, tail = rest.partition("}")
+        codes = [f"{head}{name.strip()}{tail}" for name in names.split(",")] if len(code) <= _LONG else []
+    else:
+        codes = code.split(",")
+    found = set()
+    for one in codes:
+        one = one.strip().replace("\\", "/")
+        name = _FILE_NAME.fullmatch(one) or _FILE_PATTERN.fullmatch(one)
+        if name:
+            found.add(name[1])
+    return found
+
+
+def _files(body):
+    """The paths BODY names, as the files the issue is to change."""
+    found = set(_FILE_PATH_RE.findall(body))
+    text = "\n".join(line for _, line, fence in knowledge_plane.fenced(body.splitlines()) if fence is None and line)
+    found.update(path for path in _BLOB.findall(text) if _FILE_NAME.fullmatch(path))
+    for other in _NO_PROSE.findall(text):
+        if other.startswith("`"):
+            found |= _named_files(other.strip("`"))
+    return found | set(_PROSE_PATH.findall(_NO_PROSE.sub(" ", text)))
+
+
 def _refs_at(text, at):
     """([(the repo of a link, the repo in `owner/name#1`, number)] of the
     issues TEXT names from AT on, where they end)"""
@@ -581,19 +620,21 @@ def _listed_refs(body, at, indent, named, read):
         start, end = at, body.find("\n", at) + 1 or len(body)
         line, item = body[at:end].rstrip(), _LIST_ITEM.match(body, at, end)
         found, stop = [], at
+        if item:
+            read.add(start)
         if item and not body[item.end():end].strip():
             line, empty = "", True  # it may be on the next line
         elif item:
-            read.add(start)
             found, stop = _refs_at(body, item.end())
             if not found and indent is not None and len(item[1]) <= indent:
                 break
             if not found and not named:
                 found = _closing_ref(line, item.end() - start)
-            listed = True
+            listed, empty = True, False
         elif line and (empty or not (listed and line[0].isspace())):
             if empty or not (listed or named or refs):
                 found, stop = _refs_at(body, start + len(line) - len(line.lstrip()))
+                empty = False
             if not found:
                 break
         refs += found
@@ -643,7 +684,7 @@ def batch_plan(issues, priorities=(), max_items=3):
         if open_deps:
             skipped.append({"number": num, "reason": f"blocked by open dep(s): {open_deps}"})
             continue
-        files = set(_FILE_PATH_RE.findall(body))
+        files = _files(body)
         overlap = _path_overlap(files, claimed_files)
         if overlap:
             skipped.append({"number": num, "reason": f"file overlap: {overlap}"})

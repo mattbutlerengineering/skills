@@ -495,7 +495,8 @@ class TestQueueHelper(unittest.TestCase):
                      "Depends on:\n- [The parser](https://github.com/o/r/issues/2)\n- Lexer [#3](https://github.com/o/r/issues/3).",
                      "Depends on:\n- #2 depends on\n- #3", "Depends on:\n- \n#2, #3", "Depends on:\n#2,\n#2\n- #3",
                      "Depends on:\u00a0#2\n-\u00a0#3", "_This is blocked by_ #2, #3", "_Depends on_: #2, #3", "Depends on -\n#2, #3",
-                     "Depends on: #2\n- \n#3", "Depends on:\n- #2\n-\n  #3", "Depends on:\n- No-JS page (#2)\n- #3"):
+                     "Depends on: #2\n- \n#3", "Depends on:\n-\n- #2 the parser\n  which reads a.py\n- #3 the lexer", "Depends on:\n- \n#2, #3\n#7 is next",
+                     "Depends on:\n- #2\n-\n  #3", "Depends on:\n- No-JS page (#2)\n- #3"):
             with self.subTest(body):
                 self.assertEqual(self.deps(body), [2, 3])
 
@@ -514,14 +515,14 @@ class TestQueueHelper(unittest.TestCase):
         for body in ("Depends on: none\n\n#2", "Depends on: nothing. See #2", "Depends on the parser. #2 is another.",
                      "Depends on:\n- the parser\n\n## Notes\n- #2", "Depends on x/y#2", "- Depends on: none\n- #2", "- Depends on:\n- Follows #2",
                      "Not blocked on #2", "This does not depend on #2", "Depends on:\n\n```\n- #2\n```",
-                     "Isn\u2019t blocked by #2", "Blocked by:\n- None, #2 is merged", "Blocked by:\n- None (#2)", "Blocked by:\n- n/a (#2)",
+                     "Isn\u2019t blocked by #2", "Blocked by:\n- None, #2 is merged", "Blocked by:\n- None (#2)", "Blocked by:\n- No blockers (#2)", "Blocked by:\n- n/a (#2)",
                      "Depends on:\n- Blocks #2", "Files this depends on:\n- `a.py` (see #2)", "Depends on:\n- step #2 of the plan", "Depends on:\n- parser (#2 and more)", "Depends on:\n- parser\n#2 is next",
                      "- Depends on:\n- Parser work (#2)"):
             with self.subTest(body):
                 self.assertEqual(self.deps(body), [])
         self.assertEqual(self.deps("Depends on #3. See #2"), [3])
         self.assertEqual(self.deps("Depends on: #3\n- The parser (#2)"), [3])
-        for body in ("Depends on: #3\n#2 is next", "Depends on:\n#3\n#2 is next", "Depends on:\n- #3\n#2 is next"):
+        for body in ("Depends on: #3\n#2 is next", "Depends on:\n#3\n#2 is next", "Depends on:\n- #3\n#2 is next", "Depends on:\n-\n- #3 the parser\n#2 is next"):
             with self.subTest(body):
                 self.assertEqual(self.deps(body), [3])
         self.assertEqual(self.deps("Depends on #3 (split from #2)"), [3])
@@ -536,7 +537,7 @@ class TestQueueHelper(unittest.TestCase):
     def test_batch_plan_reads_a_long_body_fast(self):
         for body in ("Depends on " * 20000, "Depends on:\n" + "- #2 x\n" * 20000, "Depends on #2" + ", #2" * 40000, "Depends on [" + "[" * 40000,
                      "Depends on:" + "\n" * 40000, "Depends on:" + " " * 40000, "Depends on:\n- x\n" * 9000,
-                     "Depends on:\n- " + "*" * 40000, "Depends on " + "`" * 40000, "- #2 depends on\n" * 4000, "Depends on:\n- " + "(" * 40000 + ")",
+                     "Depends on:\n- " + "*" * 40000, "Depends on " + "`" * 40000, "- #2 depends on\n" * 4000, "-\n#2 depends on\n" * 4000, "Depends on:\n- " + "(" * 40000 + ")",
                      "Depends on #" + "2" * 5000):
             with self.subTest(body[:30]), linear_time.quick(3):
                 self.deps(body)
@@ -544,6 +545,36 @@ class TestQueueHelper(unittest.TestCase):
     def test_batch_plan_reports_dependencies_it_cannot_see(self):
         plan = qh.batch_plan([{"number": 1, "body": "Depends on: #9, #8"}, {"number": 2}])
         self.assertEqual([i["unverified_deps"] for i in plan["selected"]], [[8, 9], []])
+
+    def files(self, body):
+        return qh.batch_plan([{"number": 1, "body": body}])["selected"][0]["files"]
+
+    def test_batch_plan_reads_the_ways_to_name_a_file(self):
+        for body in ("`src/a.py::test_x`", "`src/a.py::T::test_x[1-2]`", "`src/a.py:foo()`", "`src/a.py:12:3`", "`src/a.py#foo`", "`/src/a.py`",
+                     "- src/a.py", "* **src/a.py**: the parser", "[src/a.py](src/a.py)", "Change src/a.py, then stop.", "In src/a.py:12 it fails.",
+                     "See (./src/a.py).", "| src/a.py | new |", "https://github.com/o/r/blob/main/src/a.py#L3-L9",
+                     "[here](https://github.com/o/r/edit/0f3c/src/a.py)", "`src\\a.py`"):
+            with self.subTest(body):
+                self.assertEqual(self.files(body), ["src/a.py"])
+        self.assertEqual(self.files("- app/(shop)/[id]/page.tsx"), ["app/(shop)/[id]/page.tsx"])
+        self.assertEqual(self.files("`src/a.py, src/b.py`"), ["src/a.py", "src/b.py"])
+        self.assertEqual(self.files("`src/{a,b}.py`"), ["src/a.py", "src/b.py"])
+        for body in ("`src/*.py`", "`src/**`", "`src/**/x.ts`", "`src/a?.py`"):
+            with self.subTest(body):
+                self.assertEqual(self.files(body), ["src/"])
+
+    def test_batch_plan_leaves_paths_that_name_no_file_to_change(self):
+        for body in ("`python3 tools/run_tests.py -j 4`", "Run python3 tools/run_tests.py and node bin/x.js.", "$ ./scripts/x.sh",
+                     "https://example.com/src/a.py", "```\npython3 tools/a.py\nsrc/a.py\n```", "`**/*.py`", "`*.py`", "`skills/*/SKILL.md`", "`^/[^/]+*`", "`re.sub(r\"/*\", x)`", "either/or", "`GET /users/x.json`",
+                     "o/r#2", "x@example.com/a.py", "1.5/2.md5"):
+            with self.subTest(body):
+                self.assertEqual(self.files(body), [])
+
+    def test_batch_plan_reads_the_files_of_a_long_body_fast(self):
+        for body in ("a/" * 30000, "a" * 60000, "`" * 60000, "`a/" * 20000, "{a," * 20000, "`" + "{a,b}" * 12000 + "`", "`x/" + "{a,b}" * 30 + ".py`",
+                     "a.py " * 12000, "src/a.py " * 7000, "[a](" * 15000, "`{" + "a," * 20000 + "}" + "b" * 25000 + "`", "src/a.py:" * 7000, " " * 60000):
+            with self.subTest(body[:20]), linear_time.quick(3):
+                self.files(body)
 
     def test_batch_plan_sees_the_same_file_written_differently(self):
         for one, other in (("README.md", "README.md"), ("Makefile", "Makefile"),
