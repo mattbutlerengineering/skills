@@ -155,6 +155,8 @@ SHELL_TOKEN = re.compile(r"""[ \t\r]+|(?P<redirect>\d?(?:<<<|<<|<[&>]?|>>|>[&|]?
 QUOTED = re.compile(r"""'([^']*)'|"((?:[^"\\]|\\.)*)"|\\(.)""", re.DOTALL)
 # What may stand before the program of a simple command.
 BEFORE_PROGRAM = frozenset(("do", "then", "else", "{", "!", "sudo", "time", "command"))
+# What says nothing of a command when it also edits a file.
+NO_CHECK = frozenset(("cd", "echo", "printf", "set", "export", "}", "done", "fi"))
 # Not `perl -Mstrict`.
 IN_PLACE = re.compile(r"-(?![MI])[A-Za-z0-9]{0,9}i|--in-place\b")
 SCRIPT_OPTION = re.compile(r"(-[A-Za-z0-9]{0,9}e|--expression|-f|--file)(?:$|=)|-[ef]")
@@ -443,7 +445,7 @@ def _edits(command, cwd):
     command = command.replace("\\\n", " ")
     kept, bodies = _without_heredocs(command)
     found, folder, outer, before, rest = {}, cwd, [], [], 0
-    leading = True
+    leading, start = True, 0
     for words, redirects, end, at in _commands(kept) or ():
         words = list(itertools.dropwhile(lambda word: word in BEFORE_PROGRAM or ENV_ASSIGN.match(word), words))
         if words[:1] == ["cd"]:
@@ -451,8 +453,8 @@ def _edits(command, cwd):
             known = folder is not None and len(folder) < 400 and not re.match(r"[-~]|.*[$`*?{]", to)
             folder = os.path.join(folder, to) if known else None
         written = dict.fromkeys(_written(words, redirects, bodies))
-        if leading and words and words[0] != "cd" and not written:
-            leading, before = False, list(found) if rest else []
+        if leading and words and words[0] not in NO_CHECK and not written:
+            leading, before, rest = False, list(found), start if rest else 0
         for path in written:
             if not path or re.search(r"[$`*?{\n]|^~", path) or folder is None and not path.startswith("/"):
                 continue
@@ -461,6 +463,7 @@ def _edits(command, cwd):
                 found[path] = True
         if leading and written:
             rest = at
+        start = at
         if end == "(":  # a `cd` in a subshell ends with it
             outer.append(folder)
         elif end == ")" and outer:

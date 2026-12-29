@@ -359,7 +359,11 @@ class TestMine(Tree):
                 ("make check", "python3 - <<'E'\np = 'a.py'; open(p, 'w')\nE\nmake check", ["a.py"]),
                 ("python3 - <<'E'\nimport a\nE", f"{edit}\npython3 - <<'E'\nimport a\nE", ["a.py"]),
                 ('node -e "f(\'it\')"', f'{heredoc}node -e "f(\'it\')"', ["b.py"]),
+                ("make check", "(cd sub && sed -i s/a/b/ a.py); make check", ["sub/a.py"]), ("make check", "echo a; sed -i s/a/b/ a.py; echo b; make check", ["a.py"]),
+                ("make check", "{ echo x > a.py; } && make check", ["a.py"]), ("make check", "echo x > a.py # it's\n\nmake check", ["a.py"]),
+                ("make check", "echo x > a.py; set -e; make check", ["a.py"]), ("make check", "echo x | tee a.py; make check", ["a.py"]),
                 # Another check, or nothing was edited before it.
+                ("make check", "for x in 1; do sed -i s/a/b/ a.py; done; make check", None), ("make check", "echo a; make check", None),
                 ("make check", f"{edit} && make lint", None), ("make check", f"make check && {edit}", None), ("make check", "sed -n 1p a.py; make check", None),
                 (f"{edit} && make check", "make check", None), ("python3 - <<'E'\nimport a\nE", f"{edit}\npython3 - <<'E'\nimport b\nE", None)):
             with self.subTest(first=first, then=then):
