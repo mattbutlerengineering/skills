@@ -155,7 +155,7 @@ hook:
 | No usable change | `agent-failed` |
 | Second failure on the same issue | `stealable` |
 | PR closed unmerged, the issue's first ([rule](references/lifecycle.md#a-pr-closed-unmerged)) | `ready` |
-| PR closed unmerged, the issue's second or later | `needs-review` |
+| PR closed unmerged, the issue's second or later, or an issue [from outside](references/claim.md#text-the-owner-has-not-read) | `needs-review` |
 
 Then run the `telemetry` hook, if any, with the worker's real usage and
 its [peak context and compaction count](references/worker-finish.md#telemetry).

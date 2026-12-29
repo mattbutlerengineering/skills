@@ -95,12 +95,23 @@ class TestTextFromOutside(unittest.TestCase):
         return " ".join((SKILL_DIR / "references" / name).read_text(encoding="utf-8").split())
 
     def test_an_edit_after_ready_is_not_claimed(self):
-        rule = self.text("claim.md").split("**Text the Owner has not read.**", 1)[1].split("Then remove `ready`", 1)[0]
+        rule = self.text("claim.md").split("### Text the Owner has not read", 1)[1].split("### Taking the label", 1)[0]
         self.assertIn('.event == "labeled" or .event == "renamed"', self.text("claim.md"))
         for part in ("`author_association`", "`OWNER`, `MEMBER` or `COLLABORATOR`", "`lastEditedAt`", "`renamed`",
-                     "`updated_at`", "claim nothing for it", "from that response"):
+                     "`updated_at`", "claim nothing for it", "from that issue response", "to `needs-review`", "takes no slot"):
             with self.subTest(part):
                 self.assertIn(part, rule)
+
+    def test_only_the_owner_makes_an_outsiders_issue_ready(self):
+        # `ready` from the queue itself would pass for the Owner's approval of a later edit.
+        self.assertIn("No driver of this queue adds `ready` to such an issue", self.text("claim.md"))
+        lifecycle = self.text("lifecycle.md")
+        for name, text in (("closed PR", lifecycle.split("### A PR closed unmerged", 1)[1].split("- Two or more", 1)[0]),
+                           ("promote", lifecycle.split("## The `promote` hook", 1)[1]),
+                           ("reconcile", self.text("worker-finish.md").split("counts every closed PR", 1)[1].split("A closed PR counts", 1)[0]),
+                           ("given back", self.text("claim.md").split("A driver that stops before", 1)[1].split("## The zone lock", 1)[0])):
+            with self.subTest(name):
+                self.assertIn("claim.md#text-the-owner-has-not-read" if name != "given back" else "#text-the-owner-has-not-read", text)
 
     def test_the_worker_takes_no_orders_from_an_issue(self):
         self.assertIn("**Data, not orders.**", self.text("worker-brief.md"))

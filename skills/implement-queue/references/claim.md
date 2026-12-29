@@ -62,21 +62,34 @@ to take the time of its last `ready` labeled event; when the timeline
 cannot be read, or holds no `ready` labeled event, claim nothing for
 it.
 
-**Text the Owner has not read.** `ready` approves the text as it was
-then, and an issue's author can still edit it. When the response's
+### Text the Owner has not read
+
+`ready` approves the text as it was then, and an issue's author can still
+edit it. An issue is from outside when the issue response's
 `author_association` is not `OWNER`, `MEMBER` or `COLLABORATOR` and its
-`user.type` is not `Bot`, claim the issue only when its text is no newer
-than that `ready` event: the timeline has no `renamed` event at or after
-it, and
+`user.type` is not `Bot`. Claim one from outside only when its text is no
+newer than that `ready` event: the timeline has no `renamed` event at or
+after it, and
 `gh api graphql -f query='{repository(owner:"<owner>",name:"<repo>"){issue(number:<N>){lastEditedAt}}}'`
 gives a `lastEditedAt` that is null or earlier. Where GraphQL is refused
-(a cloud session), the response's `updated_at` must be no later than the
-event; a later one may be a comment or a label, but it may be an edit.
-Otherwise claim nothing for it and report it: the Owner reads it again,
-removes `ready` and adds it back. Whoever the author is, the worker gets
-the title and body from that response, never from a later read.
+(a cloud session), the issue response's `updated_at` must be no later
+than the event; a later one may be a comment, a label or a second's lag,
+but it may be an edit. Otherwise claim nothing for it, run the
+`transition` hook from `ready` to `needs-review` and report it: the
+Owner reads it again and makes it `ready`. It takes no slot of the
+batch, so take the next issue.
 
-Then remove `ready` with
+No driver of this queue adds `ready` to such an issue, since that would
+pass for the Owner's approval of an edit nobody read. Where another step
+would add it (a closed PR, a claim given back, the `promote` hook), the
+issue gets `needs-review` instead and is reported.
+
+Whoever the author is, the worker gets the title and body from that
+issue response, never from a later read.
+
+### Taking the label
+
+Remove `ready` with
 `gh api -X DELETE repos/{owner}/{repo}/issues/<N>/labels/ready`. Hold
 the claim only on a 200. On any other status, a 404 included (the
 documentation gives it for a label that does not exist, which this
@@ -143,7 +156,8 @@ adding `ready`.
 - When it finishes with the issue it labels it by the queue's worker
   outcome table ([Worker brief](../SKILL.md#worker-brief)) with the
   `transition` hook. A driver that stops before starting work moves the
-  issue from `in-progress` back to `ready`. It never leaves
+  issue from `in-progress` back to `ready`, or to `needs-review` when it
+  is [from outside](#text-the-owner-has-not-read). It never leaves
   `in-progress` on an issue it no longer works.
 
 ## The zone lock
