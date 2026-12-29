@@ -270,6 +270,43 @@ class TestMigrations(unittest.TestCase):
         # The two may be in two edited places of one file.
         self.assertEqual(rp._migration_hazards(["    create_table :t do |t|\n", "    add_index :t, :a\n    add_index :u, :a\n"], sql=False), [index])
 
+    def test_a_change_inside_the_block_of_a_table_is_read(self):
+        """`change_table` of Rails and `alterTable` of Knex."""
+        index, null, fails = "CREATE INDEX without CONCURRENTLY", "ADD COLUMN NOT NULL without DEFAULT", "SET NOT NULL fails on rows that hold NULL"
+        column, kind, table = "destructive DROP COLUMN", "a column type change can rewrite the table", "destructive DROP TABLE"
+        rails = "class A < ActiveRecord::Migration[7.1]\n  def change\n    %s\n  end\nend\n"
+        knex = "exports.up = function (knex) {\n  return knex.schema%s;\n};\n\nexports.down = (knex) => knex.schema.alterTable('t', (t) => {\n  t.index('z');\n  t.dropColumn('a');\n});\n"
+        for path, code, hazards in (
+                ("db/migrate/1.rb", rails % "change_table :t do |t|\n      t.index :a\n      t.string :b, null: false\n      t.remove :c\n    end", [index, null, column]),
+                ("db/migrate/1.rb", rails % "change_table(:t, bulk: true) do |table|\n      table.index [:a, :b],\n        unique: true\n      table.references :u, null: false,\n        foreign_key: true\n    end", [index, null]),
+                ("db/migrate/1.rb", rails % "change_table(:t) { |t| t.column :a, :string, null: false }", [null]),
+                ("db/migrate/1.rb", rails % "change_table :t do |t|\n      t.index :a, algorithm: :concurrently\n      t.string :b, null: false, default: ''\n      t.string :c\n      t.remove_index :d\n      t.change_null :e, true\n    end", []),
+                ("db/migrate/1.rb", rails % "change_table :t do |t|\n      t.change_null :a, false\n      t.change_null :b, false, 0\n    end", [fails]),
+                ("db/migrate/1.rb", rails % "execute 'UPDATE t SET a = 1'\n    change_table :t do |t|\n      t.change_null :a, false\n    end", []),
+                ("db/migrate/1.rb", rails % "create_table :t do |t|\n      t.string :a, null: false\n      t.index :a\n    end\n    change_table :t do |t|\n      t.index :b\n    end", []),
+                ("db/migrate/1.rb", rails % "change_table :t do |t|\n      t.string :a\n    end\n    create_table :u do |t|\n      t.string :b, null: false\n      t.index :b\n    end", []),
+                ("db/migrate/1.rb", rails % "change_table :t do |t|\n      t.string :a\n      # t.index :a\n    end", []),
+                ("migrations/1.js", knex % ".alterTable('t', (table) => {\n    table.string('a').notNullable();\n    table.index('a');\n    table.dropColumn('b');\n  })", [null, index, column]),
+                ("migrations/1.js", knex % ".table('t', function (table) {\n    table\n      .integer('a')\n      .unsigned()\n      .notNullable();\n    table.unique(['a', 'b']);\n  })", [null, index]),
+                ("migrations/1.ts", knex % "\n    .withSchema('s')\n    .alterTable('t', (t: Knex.AlterTableBuilder) => {\n      t.string('a').notNullable().defaultTo('');\n      t.string('b').nullable();\n      t.string('c');\n      t.dropIndex('d');\n    })", []),
+                ("migrations/1.js", knex % ".alterTable('t', async t => { t.string('a').notNullable(); t.string('b').defaultTo('') })", [null]),
+                ("migrations/1.js", knex % ".alterTable('t', t => {\n    t.string('a', 50).alter();\n    t.dropNullable('b');\n  })", [kind, fails]),
+                ("migrations/1.js", knex % ".alterTable('t', t => {\n    t.string('a').notNullable().alter();\n  })", [fails, kind]),
+                ("migrations/1.js", knex % "\n    .createTable('t', t => {\n      t.string('a').notNullable();\n      t.index('a');\n    })\n    .alterTable('t', t => {\n      t.index('b');\n    })\n    .dropTable('v')", [table]),
+                ("migrations/1.js", knex % ".alterTable('t', t => {\n    t.string('a');\n  })\n  .createTable('u', t => {\n    t.string('b').notNullable();\n    t.index('b');\n  })", []),
+                # What changes or removes a column adds none.
+                ("db/migrate/1.rb", rails % "change_table :t do |t|\n      t.change :a, :string, null: false\n    end", [kind]),
+                ("db/migrate/1.rb", rails % "change_table :t do |t|\n      t.remove :a, type: :string, null: false\n      t.remove_references :b, null: false\n    end", [column]),
+                ("db/migrate/1.rb", rails % "change_table :t do |t|\n      t.string :a unless t.column_exists?(:a, :string, null: false)\n      t.string :changed, null: false\n    end", [null]),
+                ("db/migrate/1.rb", rails % "change_table :t,\n      bulk: true do |t|\n      t.index :a\n    end", [index]),
+                # The block ends where the chain goes on, wherever its last line begins.
+                ("migrations/1.js", knex % ".alterTable('t', t => {\n      t.string('a');\n    })\n    .createTable('u', t => {\n      t.string('b').notNullable();\n      t.index('b');\n    })", []),
+                ("migrations/1.js", knex % ".createTable('u', t => {\n      t.string('b').notNullable();\n    }).alterTable('u', t => { t.index('b'); }).alterTable('T', t => { t.index('b'); })", [index]),
+                ("migrations/1.ts", knex % ".alterTable('t', (t: Knex.AlterTableBuilder): void => {\n    t.index('a');\n    t.string('b').notNull();\n  })", [index, null]),
+                ("migrations/1.js", knex % ".table('t').where('a', 1)", [])):
+            with self.subTest(code=code):
+                self.assertEqual(sorted(self._hazards({path: code})), sorted(hazards))
+
     def test_the_part_that_takes_a_migration_back_gives_no_lead(self):
         for path, up, down in (
                 ("migrations/1.php", "    public function safeUp()\n    {\n        $this->dropColumn('t', 'a');\n    }\n", "    public function safeDown()\n    {\n        $this->dropTable('{{%t}}');\n    }\n"),
@@ -323,7 +360,10 @@ class TestMigrations(unittest.TestCase):
             with self.subTest(text[:20]), linear_time.quick(2):
                 rp._migration_hazards([text], sql=True)
         for text in ("add_column(" * 5_000, "add_column a,\n" * 10_000, "add_column " * 10_000, "add_column(')" * 20_000, "alter_column((" * 5_000, "add_column :a," + "\n" * 50_000, "def down\n" * 20_000,
-                     "change_column_null a" * 20_000, "create_table " * 20_000, " " * 200_000 + "down", "create_table a\n" * 20_000 + "add_reference :b, null: false\n" * 5_000, "async " * 40_000, "op.create_index(op.f(" * 10_000, "addIndex((" * 10_000, "add_index :a, [" * 10_000, "state_operations=[" * 10_000, "state_operations=[]" * 10_000):
+                     "change_column_null a" * 20_000, "create_table " * 20_000, " " * 200_000 + "down", "create_table a\n" * 20_000 + "add_reference :b, null: false\n" * 5_000, "async " * 40_000, "op.create_index(op.f(" * 10_000, "addIndex((" * 10_000, "add_index :a, [" * 10_000, "state_operations=[" * 10_000, "state_operations=[]" * 10_000,
+                     "a" + " " * 100_000, "change_table :a do |t|\n  t" + " " * 100_000, "x.table('a', function" + " " * 100_000,
+                     "change_table :a do |t|\n" * 10_000, "change_table :a do |t|\n" + "  t.index :a, " * 10_000, "change_table :a do |t|\n" + "  t.string :a,\n" * 10_000, "change_table :a " + "do " * 40_000, "x.table('a', (" * 10_000,
+                     "x.alterTable('a', t => {\n" + "  t.string('a')\n" * 10_000, "x.alterTable('a', t => {\n" * 10_000, "x.alterTable('a', t => { t.a(" * 5_000):
             with self.subTest(text[:20]), linear_time.quick(2):
                 rp._migration_hazards([text], sql=False)
 
