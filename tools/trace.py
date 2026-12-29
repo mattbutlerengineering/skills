@@ -28,7 +28,7 @@ those whose message closes issue `#N`. The report links them as it does a
 file's commits, lists the other commits that cite `#N` as FEEDBACK, and ends
 with the commits' MESSAGE and FILES.
 
-Words that are no key at all (`merge queue`) list the ADRs, runs,
+Words that are no key at all (`merge queue`) list the ADRs, `docs/kb/` pages, runs,
 meetings and commit subjects that hold every one of them, so that a key
 can be picked. A word matches the start of a word in any case and in its
 other forms (`retired` finds `retire`), and `merge-queue` only the two
@@ -84,7 +84,7 @@ from knowledge_plane import (ADR_TOKEN, CLOSES_TOKEN, PRD_TOKEN, WO_TOKEN,
                              unfenced,
                              work_orders)
 from protocol import (MAINTENANCE_STAGE_ARTIFACTS, STAGE_ARTIFACTS,
-                      parse_frontmatter, run_ref)
+                      frontmatter_end, parse_frontmatter, run_ref)
 
 LABEL = "trace"
 # The ways people write a key; read_key turns them into the one the rest reads.
@@ -106,7 +106,7 @@ NAMED_OTHERS = 5
 TOPIC_SHOWN = 10
 SECTIONS = ("tickets", "requirements", "meetings", "decisions", "feedback")
 # A file view answers "why" first: the byte cap cuts from the bottom.
-FILE_SECTIONS = ("decisions", "requirements", "meetings", "tickets",
+FILE_SECTIONS = ("decisions", "pages", "requirements", "meetings", "tickets",
                  "feedback")
 MEETINGS_DIR = Path("docs") / "meetings"
 # A meeting's date is its file name's, so it has one owner.
@@ -572,6 +572,31 @@ def read_meetings(root, notes):
             found.append({"rel": rel, "path": path, "date": match.group(1),
                           "title": _title(lines) or path.stem, "text": text,
                           "ids": _tokens(lines)})
+    return found
+
+
+def read_pages(root, notes):
+    """[{rel, name, title, summary, text}] for each page of docs/kb/, its
+    text without the frontmatter: what a page is linked to is not what it
+    says."""
+    found = []
+    folder = root / "docs" / "kb"
+    err = refused(folder)
+    if err:
+        notes.append(f"cannot read docs/kb: {err}")
+    for path in [] if err else sorted(folder.glob("[!.]*.md")):
+        rel = path.relative_to(root).as_posix()
+        text, problem = read_file(path, rel, str)
+        if problem:
+            notes.append(problem)
+        elif text is not None:
+            lines = text.splitlines()
+            body = lines[(frontmatter_end(lines) or -1) + 1:]
+            summary = (parse_frontmatter(text) or {}).get("summary")
+            summary = summary if isinstance(summary, str) else ""
+            title = _title(body) or path.stem
+            found.append({"rel": rel, "name": path.stem, "title": title, "summary": sanitize(summary) or title,
+                          "text": "\n".join([summary, *body])})
     return found
 
 
@@ -1260,6 +1285,13 @@ def build_topic(root, key, words, runs, notes, since, git):
         (m["title"], m["path"].stem, m["text"], m["date"],
          lambda why, m=m: event(m["date"], m["date"], f"{m['title']} ({why})", ref=m["rel"]))
         for m in read_meetings(root, notes)])
+
+    def changed(page):
+        return git(["-C", str(root), "-c", "log.showSignature=false", "log", "-1", "--format=%aI", "--", page["rel"]]).strip()
+    pages = best("pages", [
+        (p["title"], p["name"], p["text"], lambda p=p: _utc(changed(p)),
+         lambda why, p=p: event(changed(p), None, f"{p['rel']}: {p['summary']} ({why})", ref=p["rel"]))
+        for p in read_pages(root, notes)])
     changes = []
     below = git(["-C", str(root), "rev-parse", "--show-prefix"]).strip()
     log = git(["-C", str(root), "-c", "log.showSignature=false", "log", "-z", "--encoding=UTF-8",
@@ -1272,7 +1304,7 @@ def build_topic(root, key, words, runs, notes, since, git):
     if len(changes) > TOPIC_SHOWN:
         notes.append(f"older commits that hold it: {len(changes) - TOPIC_SHOWN}")
     changes = changes[:TOPIC_SHOWN]
-    if not (decisions or wanted or meetings or changes):
+    if not (decisions or pages or wanted or meetings or changes):
         return None
     return {
         "key": key, "run": None, "prd": None,
@@ -1281,7 +1313,7 @@ def build_topic(root, key, words, runs, notes, since, git):
         "issue_history": "not read (a topic view reads git only)",
         "notes": notes + problems + _shallow(root, git),
         "requirements": _plain(wanted), "meetings": _plain(meetings), "decisions": _plain(decisions),
-        "changes": _ordered(changes),
+        "pages": _plain(pages), "changes": _ordered(changes),
     }
 
 
@@ -1341,7 +1373,7 @@ def render(view):
     lines = [f"{view['run'] or view['key']}{prd} as of {view['head']}"]
     lines += [f"note: {n}" for n in view["notes"]]
     for name in SECTIONS if view["run"] else FILE_SECTIONS:
-        if name not in view or name == "meetings" and not view[name]:
+        if name not in view or name in ("meetings", "pages") and not view[name]:
             continue
         lines.append(name.upper())
         lines += [_line(e) for e in view[name]]

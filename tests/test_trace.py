@@ -1403,6 +1403,27 @@ class TestTopicView(Repo):
     def test_words_may_be_shared_by_the_name_and_the_title(self):
         self.assertIn("ADR-0003 accepted: Use a merge queue (in its name)", self.trace("0003 merge")[1])
 
+    def test_the_knowledge_pages_that_hold_the_words_are_listed(self):
+        page = "---\nsummary: {}\nsources: docs/zebra.md\nverified: abc\nrelated: lion\n---\n\n# {}\n\n{}\n"
+        kb = self.root / "docs" / "kb"
+        write(kb / "gate.md", page.format("Main has no \x1bgate.", "Main is open", "The zebra waits."))
+        write(kb / "bare.md", "# Zebra\n\nNo fields.\n")
+        write(kb / "map.md", "---\nsummary:\n  a: b\n---\n\n# Zebra map\n")
+        write(kb / "sub" / "deep.md", "# Zebra deep\n")
+        self.change("pages", when="2026-01-07T10:00:00+00:00")
+        write(kb / "new.md", page.format("Tiger, not yet committed.", "New", "x"))
+        (kb / "bad.md").write_bytes(b"# zebra \xff\n")
+        _, out = self.trace("zebra")
+        self.assertIn("\nPAGES\n  2026-01-07  docs/kb/bare.md: Zebra (in its title)\n  2026-01-07  docs/kb/map.md: Zebra map (in its title)\n"
+                      "  2026-01-07  docs/kb/gate.md: Main has no gate. (in its text)\nREQUIREMENTS\n", out)
+        self.assertIn("note: cannot read docs/kb/bad.md: ", out)
+        self.assertIn("  ----------  docs/kb/new.md: Tiger, not yet committed. (in its text)\n", self.trace("tiger")[1])
+        self.assertIn("  docs/kb/gate.md: Main has no gate. (in its name)\n", self.trace("why is the gate open")[1])
+        self.assertEqual(self.trace("lion")[0], 1)  # what a page is linked to is not what it says
+        self.assertNotIn("PAGES", self.trace("merge queue")[1])
+        self.assertEqual(json.loads(self.trace("tiger", "--json")[1])["pages"],
+                         [{"date": None, "text": "docs/kb/new.md: Tiger, not yet committed. (in its text)", "commit": None, "ref": "docs/kb/new.md"}])
+
     def test_a_topic_only_a_meeting_holds_is_found(self):
         write(self.root / "docs" / "meetings" / "2026-01-06-zebra.md", "# Plan\n\nx\n")
         self.assertIn("  2026-01-06  Plan (in its name)\n", self.trace("zebra")[1])
