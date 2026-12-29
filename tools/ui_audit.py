@@ -249,15 +249,57 @@ def _selectors(text):
     return parts
 
 
+_FEW = r"\s*-?(?:1?\d(?:\.\d+)?|\.\d+)(?:px)?\s*"
+# Declarations that change only how a thing looks that was there already: a
+# partial opacity, and a move of a few pixels or a little scaling, too.
+_REPAINTS = re.compile(
+    r"(?:-(?:webkit|moz|ms|o)-)?(?:(?:(?:background|border|outline|text-decoration|transition)(?:-[a-z-]+)?|color|fill|stroke|cursor|box-shadow|text-shadow"
+    r"|(?:backdrop-)?filter)\s*:(?!.*\b(?:url|image-set|cross-fade)\()|opacity\s*:\s*(?:0?\.[1-9]\d*|[1-9]\d(?:\.\d+)?%)\s*(?:!|\Z)"
+    r"|transform\s*:(?:\s*(?:translate(?:[XY]|3d)?\((?=[^()]*[1-9])" + _FEW + "(?:," + _FEW + r"){0,2}\)"
+    r"|rotate\([^()]*\)|scale\((?:0?\.9\d*|1\.[01]\d*)\)))+\s*(?:!|\Z))",
+    re.IGNORECASE | re.DOTALL)
+# What hides a thing until such a declaration brings it back.
+_CLEAR = (r"(?:transparent|none)\b|#(?:[\da-f]{3}0|[\da-f]{6}00)\b"
+          r"|(?:(?:rgb|hsl)a?\([^(),;{}]*,[^(),;{}]*,[^(),;{}]*,|(?:rgb|hsl)a\([^,;{}]{1,200},"  # Sass: `rgba(#fff, 0)`
+          r"|[a-z]{3,5}\([^/;{}]{1,200}/)\s*(?:0?\.)?0+%?\s*\)")
+_HIDES = tuple((name, re.compile(rf"(?<![\w-])(?:-webkit-)?{name}\s*:\s*(?:{value})", re.IGNORECASE)) for name, value in (
+    ("opacity", r"0?\.0|\d(?:\.\d+)?%|0+(?:\.0*)?%?\s*(?:[;}!]|\Z)"),
+    ("color", _CLEAR), ("fill", _CLEAR), ("stroke", _CLEAR),
+    ("filter", r"[^;{}]{0,200}\b(?:blur|opacity)\("),
+    ("transform", r"[^;{}]{0,200}(?:scale[XY]?\(\s*(?:0[.0]*|\.0+)\s*[,)]|\b1\d\d%|rotate[XY]\()")))
+_PAINT = re.compile(r"(?<![\w-])(color|background(?:-color)?)\s*:\s*([^;{}!]+)", re.IGNORECASE)
+
+
+def _hidden(css):
+    """The properties by which CSS hides something: `color` and the background
+    too when a rule gives them the same colour."""
+    hidden = {name for name, hides in _HIDES if hides.search(css)}
+    for block in re.split(r"[{}]", css):
+        paints = {name.lower()[:5]: value.strip().lower() for name, value in _PAINT.findall(block)}
+        if "color" in paints and paints["color"] == paints.get("backg"):
+            hidden |= {"color", "background", "background-color"}
+    return hidden
+
+
+def _repaints(declaration, hidden):
+    """True for no declaration, or one that shows nothing new. HIDDEN has the
+    properties by which the file hides something."""
+    declaration = declaration.strip()
+    return not declaration or (declaration.split(":")[0].strip().lower().removeprefix("-webkit-") not in hidden
+                               and bool(_REPAINTS.match(declaration)))
+
+
 def _css_rules(css):
-    """[(offset, selector, full, body)] for each rule. FULL is the selector
-    with the one around it, as Sass and nested CSS have it, and BODY its own
-    declarations without those of the rules inside it."""
+    """[(offset, selector, full, body, shows)] for each rule. FULL is the
+    selector with the one around it, as Sass and nested CSS have it, BODY its
+    own declarations without those of the rules inside it, and SHOWS whether
+    any of these does more than repaint."""
     shown = _CSS_ASIDE.sub(lambda m: m[1] or re.sub(r"[^\n]", " ", m[0]), css)
     # Braces that open no rule: in a string, an address, an interpolation.
     hide = str.maketrans("{};", "\1\2\3")
     css = _CSS_ASIDE.sub(lambda m: m[0].translate(hide), shown)
     css = re.sub(r"[#@$]\{[^{}]*\}", lambda m: m[0].translate(hide), css)
+    hidden = _hidden(css)
     rules, stack, at = [], [], 0
     for m in re.finditer(r"[{};]", css):
         piece, start, at = css[at:m.start()], at, m.end()
@@ -274,13 +316,16 @@ def _css_rules(css):
                 full = own.replace("&", parent, 20)
             else:
                 full = own if own != selector else f"{parent} {own}".strip()
-            stack.append((start + len(piece) - len(piece.lstrip("` \t\r\n\f")), selector, full, []))
+            stack.append((start + len(piece) - len(piece.lstrip("` \t\r\n\f")), selector, full, [], []))
         elif stack:
             stack[-1][3].append(piece)
             if m[0] == "}":
-                offset, selector, full, body = stack.pop()
+                offset, selector, full, body, inner = stack.pop()
+                shows = any(inner) or not all(_repaints(piece, hidden) for piece in body)
+                if stack:
+                    stack[-1][4].append(shows)
                 selector = " ".join(shown[offset:offset + len(selector)].split())
-                rules.append((offset, selector, full, ";".join(body)))
+                rules.append((offset, selector, full, ";".join(body), shows))
     return sorted(rules)
 
 
@@ -463,10 +508,10 @@ def scan_polish(root, paths, unread=None):
                                          "detail": "<input> uses placeholder without label/id/aria-label"})
         if is_css or "<style" in text.lower():
             rules = _css_rules(text if is_css else _css_of(text))
-            focused = {part for _, _, full, _ in rules for part in _states(full, "focus")}
-            for offset, sel, full, body in rules:
+            focused = {part for _, _, full, *_ in rules for part in _states(full, "focus")}
+            for offset, sel, full, body, shows in rules:
                 # A disabled control cannot take the focus.
-                if (re.search(":hover", sel, re.I) and ":focus" not in sel
+                if (shows and re.search(":hover", sel, re.I) and ":focus" not in sel
                         and not re.match(r"@(?!at-root|nest\b|\{)", sel)
                         and _states(",".join(part for part in _selectors(full)
                                              if not _hovers_disabled(part)), "hover") - focused):
