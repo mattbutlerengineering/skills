@@ -14,6 +14,7 @@ import re
 import stat
 import sys
 from collections import Counter
+from itertools import combinations
 from pathlib import Path, PurePosixPath
 
 import cli
@@ -34,7 +35,7 @@ _CODE_SUFFIXES = _UI_SUFFIXES | {".ts", ".js", ".mjs", ".cjs"}
 _I18N_SUFFIXES = {".json", ".po", ".pot", ".arb", ".strings", ".ftl"}
 _CATALOGUE_PATHS = ("i18n", "locale", "lang", "messages", "strings")  # what a .json catalogue has in its path
 
-_OUTLINE_NONE = re.compile(r"outline\s*:\s*(?:none|0)\b", re.IGNORECASE)
+_OUTLINE_NONE = re.compile(r"(?<![\w$@-])outline\s*:\s*(?:none|0)\b", re.IGNORECASE)
 # An unterminated tag is given up after this many characters.
 _TAG_LIMIT = 5000
 _TAG_OPEN = re.compile(r"<(div|span|button|img|input|meta)(?=[\s/>])", re.IGNORECASE)
@@ -353,6 +354,75 @@ def _states(selector, state):
     return {re.sub("§+", "§", " ".join(part.split())) for part in marked if "§" in part}
 
 
+_NO_OUTLINE = re.compile(r"\s*outline\s*:\s*(?:none|0)(?![\w.])", re.IGNORECASE)
+_SHOWS_FOCUS = re.compile(
+    r"\s*(?:outline|box-shadow|border|background|text-decoration)(?:-(?!offset|radius)[a-z-]+)?\s*:"
+    r"\s*(?!(?:none|0(?:px)?|transparent|inherit|initial|unset|\d+(?:px)?\s+solid\s+transparent)\s*(?:!|\Z))\S", re.IGNORECASE)
+_NAME = re.compile(r"[.#]?(?:[\w-]|\\.|[\x01-\x03])+|\[[^\[\]]*\]")
+
+
+def _elements(part):
+    """[the names in it] for each step of one selector, as `.a > b.c` has two:
+    {.a} and {b, .c}. What stands in brackets is one step."""
+    steps, depth = [""], 0
+    for piece in re.split(r"([()\[\]]|[\s>+~]+)", part[-500:]):
+        depth += (piece in ("(", "[")) - (piece in (")", "]"))
+        if depth <= 0 and piece and not piece.strip(" \t\r\n\f>+~"):
+            steps.append("")
+        else:
+            steps[-1] += piece
+    return [frozenset(_NAME.findall(step)) for step in steps if step]
+
+
+def _focus_shown(rules):
+    """(the elements some rule gives a focus style, those that get one when
+    the focus is inside them), each as the names in its selector. An empty one
+    is a rule for any element, and so is one that names no class or id."""
+    own, inside = set(), set()
+    for _, _, full, body, _ in rules:
+        if ":focus" not in full.lower() or not any(map(_SHOWS_FOCUS.match, body.split(";"))):
+            continue
+        for part in _states(full, "focus"):
+            within = re.search(r":focus-within", full, re.I)
+            around = part.split("§")[0] if within else part.replace("§", "")
+            for each in _selectors(around.strip()[1:-1]) if re.fullmatch(r"\s*\([^()]*\)\s*", around) else [around]:
+                steps = _elements(each)
+                names = steps[-1] if steps else frozenset()
+                (inside if within else own).add(names if within or any(n[0] in ".#" for n in names) else frozenset())
+    return own, inside
+
+
+def _is_shown(part, shown):
+    """Whether a rule in SHOWN is for the element of the selector PART."""
+    own, inside = shown
+
+    def covers(names, those):
+        few = sorted(names)[:6]  # more names than that, and only a rule for one of them, or for all, counts
+        return any(frozenset(some) in those for size in range(len(few) + 1) for some in combinations(few, size)) or (
+            names in those or any(frozenset((name,)) in those for name in names))
+    steps = _elements(_PLAIN_PSEUDO.sub("", _NOT.sub("", part)))
+    return bool(steps) and (covers(steps[-1], own) or any(names and covers(names, inside) for names in steps))
+
+
+def _unseen(selector, full, body, shown):
+    """Whether a rule takes the outline away where nothing else shows the
+    focus. One for a pointer (`:hover`), for an element that only a script
+    can focus, or for a focus that needs no ring, takes nothing away."""
+    declarations = body.split(";")
+    if not any(map(_NO_OUTLINE.match, declarations)):
+        return False
+    shows = [each for each in declarations if _SHOWS_FOCUS.match(each)]
+    if any(each.strip().lower().startswith("outline") for each in shows):
+        return False
+    for part in _selectors(full):
+        focused = re.search(r"(?<!\\):focus", _NOT.sub("", part), re.I)
+        if (re.search(r":not\(\s*:focus-visible\s*\)|\[tabindex=[\"']?-1", part, re.I) or focused and shows
+                or not focused and re.search(r"(?<!\\):(?:hover|active)\b", part, re.I) or _is_shown(part, shown)):
+            continue
+        return True
+    return False
+
+
 def _labels(text):
     """Yield (offset, name, label) for each button, link and heading whose
     whole label is literal text, inline markup and script around it aside."""
@@ -460,9 +530,13 @@ def scan_polish(root, paths, unread=None):
             continue
         text = _without_comments(text)
         is_css = path.suffix.lower() in {".css", ".scss", ".sass", ".less"}
-        has_focus_vis = ":focus-visible" in text
-        if not has_focus_vis:
-            for m in _OUTLINE_NONE.finditer(text):
+        css = text if is_css else _css_of(text) if "<style" in text.lower() else ""
+        rules = _css_rules(css)
+        # What is no rule: an attribute, a script's string, the indented syntax.
+        loose = "" if is_css and rules else text if not rules else "".join(
+            kept if kept == "\n" or styled.isspace() else " " for kept, styled in zip(text, css.ljust(len(text))))
+        if ":focus-visible" not in text:
+            for m in _OUTLINE_NONE.finditer(loose):
                 findings.append({"file": rel, "line": _line_of(text, m.start()),
                                  "rule": "outline-removed", "wcag": "2.4.7",
                                  "detail": "outline removed without :focus-visible"})
@@ -506,8 +580,8 @@ def scan_polish(root, paths, unread=None):
                         findings.append({"file": rel, "line": line,
                                          "rule": "placeholder-only-input", "wcag": "3.3.2",
                                          "detail": "<input> uses placeholder without label/id/aria-label"})
-        if is_css or "<style" in text.lower():
-            rules = _css_rules(text if is_css else _css_of(text))
+        if css:
+            shown = _focus_shown(rules)
             focused = {part for _, _, full, *_ in rules for part in _states(full, "focus")}
             for offset, sel, full, body, shows in rules:
                 # A disabled control cannot take the focus.
@@ -518,6 +592,10 @@ def scan_polish(root, paths, unread=None):
                     findings.append({"file": rel, "line": _line_of(text, offset),
                                      "rule": "hover-without-focus", "wcag": "1.4.13",
                                      "detail": f"selector '{sel[:50]}' styles :hover without :focus"})
+                if _unseen(sel, full, body, shown):
+                    findings.append({"file": rel, "line": _line_of(text, offset),
+                                     "rule": "outline-removed", "wcag": "2.4.7",
+                                     "detail": f"selector '{sel[:50]}' removes the outline, and nothing else shows the focus"})
                 if _clips_text(body):
                     findings.append({"file": rel, "line": _line_of(text, offset),
                                      "rule": "fixed-height-clipped", "wcag": "1.4.4",

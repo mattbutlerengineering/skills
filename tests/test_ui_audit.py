@@ -529,6 +529,34 @@ class TestUiAudit(unittest.TestCase):
             (Path(tmp) / name).write_text(text, encoding="utf-8")
             return [(f["line"], f["rule"]) for f in ui_audit.scan_polish(tmp, [])]
 
+    def test_an_outline_is_missed_only_where_nothing_else_shows_the_focus(self):
+        rule = "outline-removed"
+        for text in (".b{outline:none}.b:focus-visible{outline:2px solid}", ".b:focus{outline:0;box-shadow:0 0 0 2px red}", ".b:focus{outline:none;border-color:red}",
+                     ".b:focus:not(:focus-visible){outline:none}", ".b{outline:none}.b:focus{background:#eee}", ".x .b.c{outline:none}.b:focus-visible{outline:auto}",
+                     ".b{outline:none}:focus-visible{outline:2px solid}", ".b{outline:none}*:focus-visible{outline:2px solid}", ".b{outline:none}button:focus-visible{box-shadow:0 0 1px}",
+                     ".b{outline:none}:is(a,button):focus-visible{outline:auto}", ".b{outline:none;&:focus-visible{outline:auto}}", ".a,.b{outline:none;&:focus-visible{outline:auto}}",
+                     ".b{outline:none}.a:focus-visible,.b:focus-visible{outline:auto}", ".s:focus-within{box-shadow:0 0 1px}.s input{outline:none}", ".s>.b{outline:none}.s:focus-within{border:1px solid}",
+                     "[tabindex='-1']:focus{outline:none}", "a:active,a:hover{outline:0}", ".b{outline:none;outline:2px solid}", ".b{outline:0.5px solid}", ".b{outline-offset:0}",
+                     ".b:focus::after{border:1px solid}.b{outline:none}", ".b{outline:none}@media print{.b:focus-visible{outline:auto}}", "$outline: none;"):
+            with self.subTest(text):
+                self.assertEqual(self.css(text, "a.scss"), [])
+        for text, name in ((".b{outline:none}", ".b"), (".b{ OUTLINE : 0 !important }", ".b"), (".b:focus{outline:none}", ".b:focus"), (".b:focus{outline:none;box-shadow:none}", ".b:focus"),
+                           (".b:focus{outline:none;border:0;color:red}", ".b:focus"), (".b:focus{outline:none;border-color:transparent}", ".b:focus"),
+                           (".b{outline:none;box-shadow:0 0 1px}", ".b"), (".b{outline:none}.c:focus-visible{outline:auto}", ".b"), (".b{outline:none}.b.c:focus-visible{outline:auto}", ".b"),
+                           (".b{outline:none}.b:focus-visible{outline:none}", ".b"), (".b,.c{outline:none}.b:focus{outline:auto}", ".b,.c"), (".a{.b{outline:none}}", ".b"),
+                           (".s .b{outline:none}.t:focus-within{border:1px solid}", ".s .b"), (".b{outline:none}.s:focus-within{border:1px solid}", ".b"), ("a,a:hover{outline:0}", "a,a:hover")):
+            with self.subTest(text):
+                found = self.scan(ui_audit.scan_polish, "a.scss", text)
+                self.assertEqual({f["rule"] for f in found}, {rule})
+                self.assertEqual(found[0]["detail"], f"selector '{name}' removes the outline, and nothing else shows the focus")
+        page = "<style>\n.b{outline:none}\n.c{outline:none}.c:focus-visible{outline:auto}\n</style>\n"
+        self.assertEqual(self.css(page, "a.html"), [(2, rule)])
+        # What is no rule of a style sheet is judged by the file.
+        for text, name in (("<i style='outline: none'>", "a.html"), ("const B = styled.b`outline: none;`", "a.jsx"), (".b\n  outline: none\n", "a.sass")):
+            with self.subTest(text):
+                self.assertEqual([r for _, r in self.css(text, name)], [rule])
+                self.assertEqual(self.css(f"{text}\n.c:focus-visible\n", name), [])
+
     def test_a_hover_style_that_only_repaints_is_not_a_finding(self):
         for body in ("color:red", "background:#eee;border-color:var(--a, #{$b})", "BACKGROUND-COLOR : red !important ; Box-Shadow:0 1px 2px #0003",
                      "text-decoration:underline;cursor:pointer;transition:none", "fill:red;stroke:red;filter:brightness(1.1);outline:1px solid",
@@ -656,7 +684,8 @@ class TestUiAudit(unittest.TestCase):
 
     def test_a_hostile_stylesheet_is_read_quickly(self):
         for text in ("a{overflow:hidden;height:" + "1" * 50000, "a{" * 20000, "&:hover{" * 20000 + "}" * 20000, "a /*" * 20000,
-                     "url(" * 20000, "a{opacity:" + "0" * 50000 + "x}", "a:hover{opacity:" + "0" * 50000 + "x}", "a{" + "transform:" * 20000, "a{" + "filter:blur" * 20000, "a{color:" + "rgb(0,0,0," * 20000,
+                     "url(" * 20000, "a{opacity:" + "0" * 50000 + "x}", "a:hover{opacity:" + "0" * 50000 + "x}", ".a{outline:none}" * 9000 + "".join(f".b{n}:focus{{border:1px}}" for n in range(9000)), "a.b" * 20000 + "{outline:none}",
+                     "(" * 20000 + "a:focus{outline:none}", ".a " * 20000 + "{outline:none}", ".a," * 20000 + "a{outline:none}", "a{" + "outline:none;" * 20000, "a{" + "transform:" * 20000, "a{" + "filter:blur" * 20000, "a{color:" + "rgb(0,0,0," * 20000,
                      "a{scale(" + "0" * 50000, "a{transform:scale(" + " " * 50000, "a{" + "color:red;" * 20000, "a:hover{transform:" + "translate(1px) " * 20000 + "x}", "&&{" * 20000 + "}" * 20000, "a:hover," * 20000 + "{}", "a:hover" + "[disabled=" * 20000 + "{}", "<style " * 20000, "<style <%" * 20000, "<style `" * 20001, "<script " * 20000, "<script>" * 20000, "<style>" * 20000,
                      "<style =>" * 20000, "<style {" + "{}" * 20000, "<style " + "{" * 20000, "<style" + " {% %}" * 20000, "<style>{'" * 20000, "<style>{" + "`${" * 20000, "<style>{" + "`${`" * 20000, "<style>{" + "`" * 20001, "<style a=" * 20000):
             for name in ("a.scss", "a.html"):
