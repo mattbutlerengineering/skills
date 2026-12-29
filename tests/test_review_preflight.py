@@ -106,6 +106,51 @@ class TestReviewPreflight(cli_contract.ReportContract,
             self.assertIn("ADD COLUMN NOT NULL without DEFAULT", joined)
             self.assertEqual(len(data["standards"]), 1)
 
+    def test_this_plugins_own_installed_copy_is_searched_for_secrets_only(self):
+        # `npx skills add` puts the tools, whose patterns match themselves, into the user's repo.
+        bad = "# lean: naive\neval(x)\ntry:\n    f()\nexcept:\n    pass\n"
+        key = "AKIA" + "Q3EGRJ7XWM2PLZKT"
+        for committed in (True, False):
+            with self.subTest(committed=committed), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                init_repo(root)
+                ours = root / ".agents/skills/idea-to-prod-runtime/tools"
+                write(ours / "old.html", '<p aria-label="x">\n')
+                git(root, "add", ".")
+                git(root, "commit", "-m", "base")
+                git(root, "checkout", "-b", "feat")
+                write(ours / "old.html", "<style>a { outline: none }</style>\n")
+                write(ours / "migrations/a.sql", "DROP TABLE t;\n")
+                write(ours / "a.py", bad)
+                if committed:
+                    git(root, "add", ".")
+                    git(root, "commit", "-m", "install")
+                model, problems, code = rp.run("main", root=root)
+                self.assertEqual((problems, code), ([], 0))
+                self.assertEqual((model["security_hazards"], model["silent_failures"]), ([], []))
+                self.assertEqual(model["not_checked"], [
+                    "searched for secrets only: 3 file(s) of idea-to-prod-runtime, the installed copy of this plugin"])
+                write(ours / "a.py", bad + f"key = '{key}'\n")
+                write(root / "src/a.py", bad)
+                model, problems, _ = rp.run("main", root=root)
+                self.assertEqual([p.split(" in ", 1)[1].split(":")[0].split(" ")[0] for p in problems],
+                                 [".agents/skills/idea-to-prod-runtime/tools/a.py", "src/a.py"])
+                self.assertEqual({lead["file"] for lead in model["security_hazards"] + model["silent_failures"]}, {"src/a.py"})
+
+    def test_a_document_about_migrations_is_no_migration(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            init_repo(root)
+            write(root / "a.txt", "a\n")
+            git(root, "add", ".")
+            git(root, "commit", "-m", "base")
+            write(root / "docs/migrations/plan.md", "Never `DROP TABLE users`.\n")
+            write(root / "db/migrations/README.MD", "CREATE INDEX i ON t (c);\n")
+            write(root / "db/migrations/1.sql", "DROP TABLE users;\n")
+            model, problems, _ = rp.run("main", root=root)
+        self.assertEqual(problems, ["review-preflight: migration hazard in db/migrations/1.sql: destructive DROP TABLE"])
+        self.assertEqual(len(model["domains"]["Migrations"]), 3)
+
     def test_includes_staged_unstaged_and_untracked_changes_unless_committed_only(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

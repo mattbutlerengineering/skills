@@ -562,6 +562,12 @@ def _skips_a_test(path, line):
     return bool(skip.search(line))
 
 
+def _in_own_copy(path):
+    """True for a file of this plugin as `npx skills add` installs it, whose
+    patterns match themselves."""
+    return lean_markers.OWN_COPY in path.split("/")[:-1]
+
+
 def _iter_added_lines(root, diff_text, untracked, unread):
     """Yield (file_path, line_text, hunk number) across tracked diff
     additions and untracked text files, whose number is 0: the lines of one
@@ -712,9 +718,12 @@ def run(base, head="HEAD", root=".", run_dir=None, committed_only=False, git=Non
         return None, [err_prob], 2
 
     domains = classify_domains(paths)
+    ui_set = {path for path in domains.get("Interface", ()) if not _in_own_copy(path)}
+    # A document in a folder of migrations runs no SQL.
+    mig_set = {path for path in domains.get("Migrations", ()) if not path.lower().endswith(".md")}
     try:
         hidden, unread = _hidden_lines(root, base, head, include_worktree, untracked, raw)
-        dropped = _dropped_signals(root, full_diff, set(domains.get("Interface", ())), include_worktree, unread, raw)
+        dropped = _dropped_signals(root, full_diff, ui_set, include_worktree, unread, raw)
     except (OSError, *cli.CLI_FAILURES) as err:
         return None, [f"{LABEL}: git diff failed: {cli.detail(err)}"], 2
 
@@ -731,8 +740,9 @@ def run(base, head="HEAD", root=".", run_dir=None, committed_only=False, git=Non
         for p in spec_lint.check_specs(root):
             problems.append(f"{LABEL}: {p}")
 
-    ui_set = set(domains.get("Interface", ()))
-    mig_set = set(domains.get("Migrations", ()))
+    own_copy = sum(map(_in_own_copy, paths))
+    if own_copy:
+        unread.append(f"searched for secrets only: {own_copy} file(s) of {lean_markers.OWN_COPY}, the installed copy of this plugin")
     seen_secrets = set()
     security_hazards = []
     seen_sec_leads = set()
@@ -761,6 +771,9 @@ def run(base, head="HEAD", root=".", run_dir=None, committed_only=False, git=Non
 
     for fpath, text, hunk in _iter_added_lines(root, full_diff, untracked, unread):
         if not text or text.isspace():
+            continue
+        if fpath and _in_own_copy(fpath):
+            _scan_secrets(fpath, text)
             continue
         if fpath and _skips_a_test(fpath, text):
             problems.append(f"{LABEL}: broken-verification gap in {fpath}: {_shown(text)}")
