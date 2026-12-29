@@ -133,7 +133,8 @@ and wrong on the glass.
   the static pattern scan:
   `python3 <this skill's directory>/../../tools/ui_audit.py --mode polish [repo root] [paths...]`
   (checks deterministic WCAG 2.2 code patterns from `references/moves.md`
-  before visual review). Then render the surface in each
+  before visual review; "nothing was checked" means that it reads no file
+  of this kind, such as a native screen). Then render the surface in each
   theme the product ships. With real-length content: the long name, the
   empty list, the error. With the keyboard alone.
 - **Measure what you claim.** A contrast ratio is computed, not

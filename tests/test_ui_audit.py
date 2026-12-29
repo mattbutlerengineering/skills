@@ -167,6 +167,7 @@ class TestUiAudit(unittest.TestCase):
     def test_an_unreadable_glossary_or_patterns_page_is_a_problem(self):
         with tempfile.TemporaryDirectory() as tmp:
             write(Path(tmp) / "docs/ux-patterns.md", "")
+            write(Path(tmp) / "a.html", "")
             for name in ("docs/ux-patterns.md", "terms.md"):
                 (Path(tmp) / name).write_bytes(b"\xe9")
             for mode, unread in (("polish", []), ("patterns", ["cannot read docs/ux-patterns.md"]), ("writing", ["cannot read docs/ux-patterns.md"])):
@@ -385,6 +386,7 @@ class TestUiAudit(unittest.TestCase):
 
     def test_json_that_is_no_catalogue_is_not_judged(self):
         with tempfile.TemporaryDirectory() as tmp:
+            write(Path(tmp) / "a.html", "")
             for name, text in (("data/a.json", "{"), ("locales/package.json", "{"), ("locales/empty.json", ""), ("locales/blank.json", " \n")):
                 write(Path(tmp) / name, text)
             self.assertEqual(self.audit("writing", tmp)[:2], (0, []))
@@ -674,6 +676,46 @@ class TestUiAudit(unittest.TestCase):
     def test_a_commented_css_rule_is_not_judged(self):
         self.assertEqual(self.scan(ui_audit.scan_polish, "a.css",
                                    "/* a { outline: none } */\n"), [])
+
+    def test_a_scan_that_finds_no_file_to_read_is_a_problem(self):
+        reads = {"polish": ".tsx", "patterns": ".ts", "writing": ".po"}
+        with tempfile.TemporaryDirectory() as tmp:
+            for name in ("README.md", "ios/View.swift", "lib/a.ts", "node_modules/x/a.html", "package.json", "web/a.html", "web/data.json", "empty/a.html"):
+                write(Path(tmp) / name, "{}" if name.endswith(".json") else "")
+            for mode, suffix in reads.items():
+                for args, where in ((("ios",), "ios"), (("ios", "node_modules/x/none"), "ios, node_modules/x/none"), (("lib",), "lib" if mode == "polish" else None),
+                                    (("empty",), None), (("ios", "web"), None), (("ios/View.swift",), None), ((), None)):
+                    (Path(tmp) / "node_modules/x/none").mkdir(exist_ok=True)
+                    with self.subTest(mode=mode, args=args):
+                        code, unread, out = self.audit(mode, tmp, *args)
+                        self.assertEqual((code, len(unread)), (1, 1) if where else (0, 0))
+                        if where:
+                            self.assertIn(f"ui-audit: nothing was checked: no file in {where} is of a kind that {mode} mode reads (", out)
+                            self.assertRegex(out, rf"\{suffix}[,)]")
+                with self.subTest(mode=mode, root="ios"):
+                    self.assertIn("nothing was checked: no file in the root is of a kind", self.audit(mode, f"{tmp}/ios")[2])
+            write(Path(tmp) / "go/package.json", "{}")
+            write(Path(tmp) / "go/data.json", "{}")
+            for args in (("go",), ("go/data.json",)):
+                code, _unread, out = self.audit("writing", tmp, *args)
+                self.assertEqual(code, 1)
+                self.assertIn("; .json only where the path has i18n, locale, lang, messages or strings in it)", out)
+            out = self.audit("polish", tmp, "ios")[2]
+            self.assertNotIn(".ts,", out)
+            self.assertNotIn(".json", out)
+            self.assertIn("(.astro, .css, ", out)
+
+    def test_a_patterns_page_that_was_read_is_not_nothing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            write(Path(tmp) / "ios/View.swift", "")
+            page = Path(tmp) / "docs/ux-patterns.md"
+            for text, found in ((b"See `ios/View.swift`.\n", (0, [])), (b"See `ios/Gone.swift`.\n", (1, [])),
+                                (b"", (1, ["nothing was checked"])), (b"\xe9", (1, ["cannot read docs/ux-patterns.md"]))):
+                page.parent.mkdir(exist_ok=True)
+                page.write_bytes(text)
+                with self.subTest(text=text):
+                    self.assertEqual(self.audit("patterns", tmp)[:2], found)
+                    self.assertEqual(self.audit("patterns", tmp, "ios")[:2], found)
 
     def test_a_missing_path_is_an_error_not_a_clean_scan(self):
         with tempfile.TemporaryDirectory() as tmp:
