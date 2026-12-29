@@ -388,6 +388,7 @@ class TestQueueHelper(unittest.TestCase):
         "  [16] Error in the HTTP2 framing layer",
         "  [7] Could not connect to server (Failed to connect to static.crates.io port 443 after 130 ms: Could not connect to server)",
         "  [7] Couldn't connect to server (Failed to connect to index.crates.io port 443 after 9 ms: Couldn't connect to server)",
+        "  [7] Could not connect to server (Failed to connect to index.crates.io:443 after 0 ms: Could not connect to server)",
         "E: Failed to fetch http://archive.ubuntu.com/ubuntu/pool/a.deb  Connection timed out [IP: 192.0.2.4 80]")
     CODE_FAILURES = (
         "B: PR body has no Closes #N link\ngates: 1 problem(s)\nmake: *** [Makefile:44: check] Error 1",
@@ -459,6 +460,13 @@ class TestQueueHelper(unittest.TestCase):
                      "fatal: unable to access 'https://127.0.0.1:8443/repo.git/': OpenSSL SSL_connect: SSL_ERROR_SYSCALL in connection to 127.0.0.1:8443",
                      "fatal: unable to access 'https://u:p@localhost:8443/r/': OpenSSL SSL_connect: SSL_ERROR_SYSCALL in connection to localhost:8443",
                      "requests.exceptions.ReadTimeout: HTTPSConnectionPool(host='api.example.com', port=443): Read timed out.", "java.net.SocketException: Connection reset",
+                     "Failed to fetch data: Connection timed out", "Error: Failed to fetch /api/users Connection timed out",
+                     "Error: Failed to fetch http://localhost:3000/api Connection timed out", "Error: Failed to fetch http://api:3000/users Connection timed out",
+                     "E: Failed to fetch http://localhost:8081/a.deb  Connection timed out [IP: 127.0.0.1 8081]",
+                     "[ERROR] Could not transfer metadata a:b/maven-metadata.xml from/to local (http://localhost:8081/r): Read timed out",
+                     "[ERROR] Could not transfer artifact a:b:pom:1 from/to local (http://127.0.0.1:8081/r): Connect timed out",
+                     "[ERROR] Could not transfer artifact a:b:pom:1 from/to local (http://localhost:8081/r): Connection reset",
+                     "fatal: unable to access 'https://0.0.0.0:8443/r/': Empty reply from server",
                      "ssh: connect to host deploy.corp port 22: Connection timed out", "curl: (52) Empty reply from server", "curl: (22) The requested URL returned error: 500", "urllib3.exceptions.IncompleteRead: IncompleteRead(1 bytes read)",
                      "fatal: unable to access 'https://localhost:8443/r/': Empty reply from server", "fatal: unable to access 'https://127.0.0.1:8443/r/': The requested URL returned error: 500",
                      "Error: HTTP 502: from http://localhost:3000", "Error: API rate limit exceeded", "Error: server returned code 503",

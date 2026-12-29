@@ -119,6 +119,7 @@ _ENV_PATTERNS = re.compile(
     r"could not resolve host|service unavailable)(?![\w/-]|\.\w)",
     re.IGNORECASE,
 )
+_LOCAL_HOST = r"(?:localhost|127\.|0\.0\.0\.0)"  # the app under test, not the network
 # An outage by name, which outweighs the words below that end any failed step.
 # A status code counts only as the tool that met it words it: the app under test may answer 503 too.
 _OUTAGE = re.compile(
@@ -135,14 +136,18 @@ _OUTAGE = re.compile(
     r"unexpected HTTP status: 5\d\d|unexpected error occurred: .{0,300}Request failed \W{0,3}5\d\d|ERR_PNPM_FETCH_(?:429|5\d\d)|"
     r"Received status code (?:429|50[234]) from server|transfer artifact .{0,300}status code: (?:429|50[234]), reason|"
     r"Download failed: server returned code 5\d\d|Connection failed \[IP|"
-    r"from daemon: .{0,300}request canceled while waiting for connection|fatal: early EOF|Failed to fetch \S{1,300}\s{1,9}Connection timed out|"
-    r"\[\d+\] (?:Timeout was reached|Error in the HTTP2 framing layer|Could(?: not|n't) connect to server \(Failed to connect to (?:static|index)\.crates\.io port|SSL connect error(?!.{0,200}(?:wrong version|alert))|"
+    r"from daemon: .{0,300}request canceled while waiting for connection|fatal: early EOF|E: Failed to fetch https?://"
+    rf"(?!{_LOCAL_HOST})\S{{1,300}}\s{{1,9}}Connection timed out \[IP|"
+    r"\[\d+\] (?:Timeout was reached|Error in the HTTP2 framing layer|Could(?: not|n't) connect to server \(Failed to connect to (?:static|index)\.crates\.io(?: port|:443)|SSL connect error(?!.{0,200}(?:wrong version|alert))|"
     r"Failure when receiving data from the peer(?! \((?:CONNECT tunnel|Received HTTP code)))|"
-    r"unable to access 'https://(?!localhost|127\.)([\w.-]{1,253})(?::\d{1,5})?/[^'\n]{0,300}': (?:Failed to connect to \1 port|"
+    r"unable to access 'https://"
+    rf"(?!{_LOCAL_HOST})"
+    r"([\w.-]{1,253})(?::\d{1,5})?/[^'\n]{0,300}': (?:Failed to connect to \1 port|"
     r"(?:Open|Libre)SSL SSL_\w{1,20}(?!.{0,200}\balert\b)|Empty reply from server|The requested URL returned error: 500|"
     r"Recv failure: Connection timed out|gnutls_handshake\(\) failed: (?:The TLS connection was non-properly terminated|Error in the pull function))|"
     r"connect to host github\.com port 22: Connection timed out|failed to connect to github\.com port|"
-    r"transfer (?:artifact|metadata) .{0,300}: (?:Connection reset|(?:Read|Connect) timed out|Connect to .{1,200} failed: Connection timed out)|"
+    rf"transfer (?:artifact|metadata) (?!.{{0,300}}\(https?://{_LOCAL_HOST}).{{0,300}}: "
+    r"(?:Connection reset|(?:Read|Connect) timed out|Connect to .{1,200} failed: Connection timed out)|"
     r"Failed to \w{1,40}: Unable to make request: (?:ENOTFOUND|ECONNREFUSED)|Failed to make request after \d+ attempts: Request timeout|Our services aren't available right now|"
     r"pip\._vendor\.urllib3\.exceptions\.(?:(?:ReadTimeout|Protocol)Error|IncompleteRead)|unexpected error occurred: .{0,300}ESOCKETTIMEDOUT|RemoteFetcher::FetchError: Net::(?:Open|Read)Timeout|"
     r"Could not reach host \S{1,200}\. Check your network|"
