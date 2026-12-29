@@ -1275,14 +1275,15 @@ def render(view):
 
 def cap(lines, budget):
     """The lines that fit in `budget` bytes, newline-terminated; when
-    they do not all fit, the last line kept is a marker saying so."""
+    they do not all fit, the last line kept is a marker saying so. A name
+    that is not UTF-8 holds surrogates."""
     text = "".join(f"{line}\n" for line in lines)
-    if len(text.encode("utf-8")) <= budget:
+    if len(text.encode("utf-8", "surrogatepass")) <= budget:
         return text
     marker = f"... cut at {budget} bytes; raise --budget\n"
     kept, size = [], len(marker.encode("utf-8"))
     for line in lines:
-        size += len(f"{line}\n".encode("utf-8"))
+        size += len(f"{line}\n".encode("utf-8", "surrogatepass"))
         if size > budget:
             break
         kept.append(f"{line}\n")
