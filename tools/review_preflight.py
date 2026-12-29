@@ -247,11 +247,11 @@ _FIXED_COMMAND = (r"""(?:(?:[rb]{1,2})?(?:\"\"\"(?:(?!\"\"\")[^\n]){0,1000}(?:\"
                   r"""|"(?:[^"\\\n]|\\.){0,1000}(?:"|\\$)|'(?:[^'\\\n]|\\.){0,1000}(?:'|\\$))|`(?:[^`\\$\n]|\\.|\$(?!\{)){0,1000}(?:`|$))[ \t]{0,40}(?:[,)}\]]|$)""")
 # A value that whoever sends the request picks. Not a header: a page that is
 # opened by a link sets none.
-_FROM_REQUEST = (r"(?:\b(?:req|request|ctx|ctx\.request|c\.req)\.(?:query|params?|body)\b|\bsearchParams\.get\(|\brequest\.(?:args|form|values|GET|POST|json|files|query_params|path_params)\b"
+_FROM_REQUEST = (r"(?:\b(?:req|request|ctx|ctx\.request|c\.req)\.(?:query|params?|body)\b|\bsearchParams\.get\(|\brequest\.(?:args|form|values|GET|POST|json|files|query_params|path_params)\b|\brequest\.get_json\("
                  r"|\bparams\[:|\$_(?:GET|POST|REQUEST|COOKIE)\[|\$request->(?:input|get|query|post)\(|\b(?:req|request)\.getParameter\(|\b(?:r|req)\.(?:URL\.Query\(\)|(?:Post)?FormValue\()"
                  r"|\bRequest\.(?:Query|Form)\[|\bc\.(?:Query|Param|PostForm)\()")
 # It is the start of the address, so it picks the host too.
-_AS_ADDRESS = rf"(?:url=)?(?:[`\"'](?:\$\{{|(?=\$_))|(?:new URL|URI(?:\.parse)?|decodeURIComponent|unquote|String|str)\(){{0,2}}(?:\w{{1,20}}\.){{0,2}}{_FROM_REQUEST}"
+_AS_ADDRESS = rf"(?:url=)?(?:[`\"'](?:[$#]\{{|\{{?(?=\$(?:_|request->)))|(?:new URL|URI(?:\.parse)?|decodeURIComponent|unquote|String|str)\(){{0,2}}(?:\w{{1,20}}\.){{0,2}}{_FROM_REQUEST}"
 _SECURITY_HAZARDS = (
     (re.compile(r"\bsubprocess\.[^(]+\([^)]*shell\s*=\s*True\b"), "subprocess shell=True"),
     (re.compile(r"\bpickle\.loads\s*\("), "pickle.loads deserialization"),
@@ -312,15 +312,21 @@ _SECURITY_HAZARDS = (
                 r"|\bDigestUtils\.(?:md5|sha1?)(?:Digest)?(?:As)?(?:Hex)?\(|\b(?:md5|sha1)\.(?:Sum|HashData|convert)\(|\b(?:md5|sha1)\w{0,30}(?:(?:\.Create)?\(\))?\.ComputeHash\("
                 r"|\bcreateHash\(['\"](?:md5|sha1)['\"]\)\.update\(|\bDigest::(?:MD5|SHA1)\.\w{1,20}[ (])[^;\n]{0,60}?passw", re.I),
      "password hashed with MD5 or SHA-1"),
-    (re.compile(rf"\b(?:(?:[rR]edirect(?:_to|Response)?|sendRedirect|HttpResponseRedirect|RedirectResponse)(?:\(|(?<=_to) )[ \t]?(?:(?:\d{{3}}|http\.Status\w{{1,30}}),[ \t]?|w,[ \t]?(?:r|req),[ \t]?)?{_AS_ADDRESS}"
-                rf"|header\([ \t]?['\"][lL]ocation:[ \t]?(?:['\"][ \t]?\.[ \t]?)?{_FROM_REQUEST})"), "redirect to an address from the request"),
-    (re.compile(r"\b(?:(?:(?<![.\w])|(?<=\bwindow\.)|(?<=\bglobalThis\.))fetch|axios(?:\.(?:get|post|put|request|head))?|got(?:\.(?:get|post))?|requests\.(?:get|post|put|head)|httpx\.(?:get|post)|urlopen|http\.Get|file_get_contents"
-                rf"|curl_init|Net::HTTP\.get(?:_response)?|HTTParty\.get|URI\.open)\([ \t]?{_AS_ADDRESS}"), "address from the request is fetched"),
+    (re.compile(rf"\b(?:(?:[rR]edirect(?:_to|Response)?|sendRedirect|HttpResponse(?:Permanent)?Redirect|RedirectResponse|redirect\(\)->(?:to|away)|Redirect::(?:to|away))(?:\(|(?<=_to) )[ \t]?(?:(?:\d{{3}}|http\.Status\w{{1,30}}),[ \t]?|w,[ \t]?(?:r|req),[ \t]?)?{_AS_ADDRESS}"
+                rf"|header\([ \t]?['\"][lL]ocation:[ \t]?(?:['\"][ \t]?\.[ \t]?|\{{)?{_FROM_REQUEST})"), "redirect to an address from the request"),
+    (re.compile(r"\b(?:(?:(?<![.\w])|(?<=\bwindow\.)|(?<=\bglobalThis\.)|(?<=\bundici\.))fetch|undici\.request|(?<![.\w])https?\.(?:get|request)|axios(?:\.(?:get|post|put|request|head))?|got(?:\.(?:get|post))?|requests\.(?:get|post|put|head)|httpx\.(?:get|post)|urlopen|http\.Get|file_get_contents"
+                rf"|curl_init|Net::HTTP\.get(?:_response)?|URI\.open|Http::(?:\w{{1,30}}\([^()\n]{{0,60}}\)->){{0,4}}(?:get|post|put|patch|head|delete))\([ \t]?{_AS_ADDRESS}|\b(?:HTTParty|Faraday|RestClient)\.(?:get|post|put|head)[ (][ \t]?{_AS_ADDRESS}"
+                # The address after something else.
+                rf"|\baxios(?:\.request)?\([ \t]?\{{[^{{}}\n]{{0,200}}?\burl:[ \t]?{_AS_ADDRESS}|\b(?:requests|httpx)\.request\((?:['\"]\w{{1,10}}['\"]|[\w.]{{1,40}}),[ \t]?{_AS_ADDRESS}"
+                rf"|\bcurl_setopt\([^,\n]{{1,40}},[ \t]?CURLOPT_URL,[ \t]?{_AS_ADDRESS}"), "address from the request is fetched"),
     # What takes the folders out of the name, or keeps it below one, is in
     # between; or the value is the name of a download. The server itself picks
     # the path of an upload.
-    (re.compile(rf"(?:{_NO_METHOD}(?:open(?=\()|fopen|readfile|(?:include|require)(?:_once)?(?=[^\n,;]{{0,160}}\$(?:[_{{]|request->))|send_file|FileResponse)|\b(?:sendFile|readFile(?:Sync)?|createReadStream|unlink(?:Sync)?|os\.(?:Open|ReadFile)"
-                rf"|File\.(?:read|open|ReadAllText|ReadAllBytes))|\.download(?!\((?!(?:req|request|ctx)\.)[\w.]{{1,60}},))[ (](?![^\n]{{0,200}}(?:\broot:|,[ \t]?\{{(?:[^{{}}\n]{{0,80}},)? ?root ?[,}}]))(?:(?!basename|filepath\.Base|secure_filename|safe_join|name[:=]|as_attachment=|disposition:)(?:(?<=\w)(?<!function)\(\)|[^\n;)])){{0,120}}?"
+    (re.compile(rf"(?:{_NO_METHOD}(?:open(?=\()|fopen|readfile|(?:include|require)(?:_once)?(?=[^\n,;]{{0,160}}\$(?:[_{{]|request->))|send_file|FileResponse)|\b(?:sendFile|readFile(?:Sync)?|createReadStream|unlink(?:Sync)?|os\.(?:Open|ReadFile)|http\.ServeFile|c\.File(?:Attachment)?|(?:response\(\)->(?:download|file)|Storage::(?:disk\([^()\n]{{0,40}}\)->)?(?:get|download|delete))"
+                # A comma before any value of the request: it is the name or a header.
+                r"(?=\((?!(?:(?!\$request->|\$_)[^,()\n]|\((?:(?!\$request->|\$_)[^()\n]){0,60}\)){1,100},))"
+                rf"|new File(?:(?:In|Out)putStream|Reader|Writer)?(?=\((?!\[)(?![^;\n]{{0,160}}\)\.getName\())"
+                rf"|File\.(?:read|open|ReadAllText|ReadAllBytes))|\.download(?!\((?!(?:req|request|ctx)\.)[\w.]{{1,60}},))[ (](?![^\n]{{0,200}}(?:\broot:|,[ \t]?\{{(?:[^{{}}\n]{{0,80}},)? ?root ?[,}}]))(?:(?!basename|\bpath\.Base|filepath\.Base|secure_filename|safe_join|getName\(|[gG]etFileName\(|name[:=]|as_attachment=|disposition:)(?:(?<=\w)(?<!function)\(\)|[^\n;)])){{0,120}}?"
                 rf"{_FROM_REQUEST}(?!(?:\w{{1,40}}\]\[:)?\w{{1,40}}\]\.(?:path|tempfile)\b)"),
      "file path from the request"),
 )
