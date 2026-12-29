@@ -72,6 +72,7 @@ import os
 import re
 import sys
 from datetime import date, datetime, timezone
+from functools import cache
 from pathlib import Path
 from urllib.parse import unquote
 
@@ -1268,7 +1269,7 @@ def build_topic(root, key, words, runs, notes, since, git):
         return event(when, when[:10] or None, said, sha, run["ref"])
     held = "its words" if len(words) == len(key.split()) else sanitize(", ".join(words))
     words = words.values()
-    notes.append(f"{key} is no key, so these are what holds {held}; trace one for its history")
+    notes.append(f"{key} is no key, so these are what holds {held}; open or trace one")
     found, problems = adr_records(root)
     records = {f"ADR-{r['number']}": r for r in found}
     made = None
@@ -1286,11 +1287,19 @@ def build_topic(root, key, words, runs, notes, since, git):
          lambda why, m=m: event(m["date"], m["date"], f"{m['title']} ({why})", ref=m["rel"]))
         for m in read_meetings(root, notes)])
 
-    def changed(page):
-        return git(["-C", str(root), "-c", "log.showSignature=false", "log", "-1", "--format=%aI", "--", page["rel"]]).strip()
+    @cache
+    def changed(rel):
+        """(when, what to add when a cut-off history cannot say when) of the
+        last commit to the page REL."""
+        sha, _, when = git(["-C", str(root), "--literal-pathspecs", "-c", "log.showSignature=false",
+                            "log", "-1", "--format=%h %aI", "--", rel]).strip().partition(" ")
+        return when, ", from this commit or an earlier one" if sha and _is_edge(sha, edges) else ""
+
+    def page_event(page, why):
+        when, unsure = changed(page["rel"])
+        return event(when, None, f"{sanitize(page['rel'])}: {page['summary']} ({why}){unsure}", ref=page["rel"])
     pages = best("pages", [
-        (p["title"], p["name"], p["text"], lambda p=p: _utc(changed(p)),
-         lambda why, p=p: event(changed(p), None, f"{p['rel']}: {p['summary']} ({why})", ref=p["rel"]))
+        (p["title"], p["name"], p["text"], lambda p=p: _utc(changed(p["rel"])[0]), lambda why, p=p: page_event(p, why))
         for p in read_pages(root, notes)])
     changes = []
     below = git(["-C", str(root), "rev-parse", "--show-prefix"]).strip()

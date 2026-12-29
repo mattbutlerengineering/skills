@@ -1297,7 +1297,7 @@ class TestTopicView(Repo):
         self.assertEqual(gh.calls, [])
         self.assertEqual(out.splitlines(), [
             f"merge-queue as of {self.e}",
-            "note: merge-queue is no key, so these are what holds its words; trace one for its history",
+            "note: merge-queue is no key, so these are what holds its words; open or trace one",
             "DECISIONS",
             "  2026-01-03  ADR-0003 accepted: Use a merge queue (in its title)",
             "  2026-01-04  ADR-0004 accepted: Other (in its text)",
@@ -1322,7 +1322,7 @@ class TestTopicView(Repo):
                           ("how was the merge-queue chosen", "merge-queue")):
             with self.subTest(key):
                 want, out = (self.trace(each)[1].splitlines() for each in (kept.replace(",", ""), key))
-                self.assertEqual(out[1], f"note: {key} is no key, so these are what holds {kept}; trace one for its history")
+                self.assertEqual(out[1], f"note: {key} is no key, so these are what holds {kept}; open or trace one")
                 self.assertEqual(out[2:], want[2:])
         self.assertNotIn("\x1b", self.trace("why merge \x1bqueue")[1])
         # Words that say nothing are all there is to look for here.
@@ -1423,6 +1423,26 @@ class TestTopicView(Repo):
         self.assertNotIn("PAGES", self.trace("merge queue")[1])
         self.assertEqual(json.loads(self.trace("tiger", "--json")[1])["pages"],
                          [{"date": None, "text": "docs/kb/new.md: Tiger, not yet committed. (in its text)", "commit": None, "ref": "docs/kb/new.md"}])
+
+    def test_a_page_has_the_date_of_its_own_last_change(self):
+        kb = self.root / "docs" / "kb"
+        for day, name in ((7, "b.md"), (8, "[b].md"), (9, "c.md"), (10, "b.md")):
+            write(kb / name, f"# Zebra {day}\n")
+            self.change(f"day {day}", when=f"2026-01-{day:02}T10:00:00+00:00")
+        write(kb / ".hidden.md", "# Zebra\n")
+        dates = re.findall("(2026-\\S+)  docs/kb/(.*?).md: ", self.trace("zebra")[1])
+        self.assertEqual(dates, [("2026-01-10", "b"), ("2026-01-09", "c"), ("2026-01-08", "[b]")])
+
+    def test_a_page_older_than_a_shallow_clone_says_so(self):
+        write(self.root / "docs" / "kb" / "zebra.md", "# Zebra\n")
+        self.change("page")
+        self.change("later", when="2026-01-09T10:00:00+00:00")
+        cut = self.root / "cut"
+        git_repo.clone(self.root.as_uri(), cut, "--depth", "1")
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            trace_view.main(["zebra", "--root", str(cut)], run=FakeGh(), environ=CI)
+        self.assertIn("  2026-01-09  docs/kb/zebra.md: Zebra (in its title), from this commit or an earlier one\n", out.getvalue())
 
     def test_a_topic_only_a_meeting_holds_is_found(self):
         write(self.root / "docs" / "meetings" / "2026-01-06-zebra.md", "# Plan\n\nx\n")
