@@ -379,6 +379,17 @@ def project_root(*holds):
     return str(root)
 
 
+def shallow_edges(root, git):
+    """The full shas of the commits that a shallow clone ends at. Git shows
+    each as one with no parent, which added every file; what it changed
+    cannot be known here. GIT returns the output of a git command."""
+    path = Path(root) / git(["-C", str(root), "rev-parse", "--git-path", "shallow"]).strip()
+    try:
+        return path.read_text(encoding="utf-8").split()
+    except (OSError, UnicodeDecodeError):
+        return []
+
+
 def runner(binary, timeout=None, errors=None):
     """A run(args, input=None, cwd=None) callable shelling out to
     `binary`, returning the CompletedProcess. A failed or missing binary

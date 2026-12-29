@@ -216,6 +216,37 @@ class TestRunReport(Repo):
         ]) + "\n")
 
 
+class TestAShallowClone(Repo):
+    """Git shows the oldest commit it has as one that added every file."""
+
+    def clone(self, depth):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = git_repo.clone(self.root.as_uri(), Path(tmp.name) / "c", "--depth", str(depth))
+
+    def test_a_run_claims_nothing_of_the_edge_commit(self):
+        self.clone(3)  # design is the edge
+        lines = self.trace("feature:demo")[1].splitlines()
+        self.assertIn(f"  2026-01-02  prd.md created (PRD-0001) in this commit or an earlier one  {self.b}", lines)
+        self.assertIn(f"  2026-01-04  prd.md changed, 1 in this shallow clone  {self.c}", lines)
+        self.assertNotIn("idea.md changed", " ".join(lines))
+        self.assertTrue(any("release.md created" in line and self.d in line for line in lines), lines)
+        self.assertEqual(lines[lines.index("CHANGES SINCE 2026-01-02") + 1:], [
+            f"  2026-01-04  prd.md: tweak prd  {self.c}", f"  2026-01-05  release.md: ship  {self.d}",
+            f"  2026-01-05  retro.md: ship  {self.d}"])
+
+    def test_a_file_was_not_changed_by_the_edge_commit(self):
+        self.clone(1)
+        code, out = self.trace("docs/adr/0002-new.md")
+        self.assertEqual(code, 0, out)
+        self.assertTrue(out.endswith("CHANGES SINCE 2026-01-05\n"), out)
+
+    def test_a_clone_that_holds_the_root_commit_says_it_all(self):
+        whole = self.trace("feature:demo")[1]
+        self.clone(9)
+        self.assertEqual(self.trace("feature:demo")[1], whole)
+
+
 class TestKeyResolution(Repo):
     def header(self, key):
         code, out = self.trace(key)
