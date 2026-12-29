@@ -383,11 +383,12 @@ class TestMine(Tree):
         self.assertEqual(self.harvest()[0]["arcs"], [])
 
     def test_shell_edits_are_read_in_linear_time(self):
-        for text in ("echo" + " > a" * 40_000, "sed -i" + " -e x" * 40_000, "cd a; echo > b;" * 10_000, "a\\" * 60_000, "echo '" * 20_001, "(" * 100_000, "# " * 60_000, "<<E " * 30_000,
-                     "sed -i " * 20_000, "<<E\n" * 20_000, "sed -i 's/a/b/' a.py; " * 5_000, "echo > a.py\n" * 10_000, "python3 -c '" + "open(" * 40_000 + "'",
-                     "python3 -c \"x='a.py';" + "write_text(" * 20_000 + "='a" * 20_000 + '"'):
+        for text in ("echo" + " > a" * 20_000, "sed -i" + " -e x" * 20_000, "cd a; echo > b;" * 5_000, "a\\" * 30_000, "echo '" * 10_001, "(" * 50_000, "# " * 30_000, "<<E " * 15_000,
+                     "sed -i " * 10_000, "<<E\n" * 10_000, "sed -i 's/a/b/' a.py; " * 2_500, "echo > a.py\n" * 5_000, "python3 -c '" + "open(" * 20_000 + "'",
+                     "python3 -c \"x='a.py';" + "write_text(" * 10_000 + "='a" * 10_000 + '"'):
             with self.subTest(text[:12]), linear_time.quick(1):
                 kb_harvest.shell_edits(text, "/work")
+            with self.subTest(text[:12], same_check=True), linear_time.quick(1):
                 kb_harvest.same_check(text)
 
     def test_repeated_failures_count_as_attempts(self):

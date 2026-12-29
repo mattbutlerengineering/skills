@@ -58,6 +58,7 @@ parent of git's common dir) first, so the same transcripts are found.
 No flag scans the newest top-level session; --days N scans every
 transcript, subagents included, modified in the last N days.
 """
+import functools
 import itertools
 import json
 import os
@@ -438,13 +439,14 @@ def _written(words, redirects, bodies):
     return []
 
 
+@functools.lru_cache(maxsize=4)  # one command is asked about several times
 def _edits(command, cwd):
     """(files, before, rest): the files that a Bash command writes, those it
     writes before it goes on to something else, and that rest of it, which is
     all of COMMAND when it does nothing else, or nothing before."""
     command = command.replace("\\\n", " ")
     kept, bodies = _without_heredocs(command)
-    found, folder, outer, before, rest = {}, cwd, [], [], 0
+    found, folder, outer, seen, before, rest = {}, cwd, [], set(), [], 0
     leading, start = True, 0
     for words, redirects, end, at in _commands(kept) or ():
         words = list(itertools.dropwhile(lambda word: word in BEFORE_PROGRAM or ENV_ASSIGN.match(word), words))
@@ -456,8 +458,9 @@ def _edits(command, cwd):
         if leading and words and words[0] not in NO_CHECK and not written:
             leading, before, rest = False, list(found), start if rest else 0
         for path in written:
-            if not path or re.search(r"[$`*?{\n]|^~", path) or folder is None and not path.startswith("/"):
+            if not path or (folder, path) in seen or re.search(r"[$`*?{\n]|^~", path) or folder is None and not path.startswith("/"):
                 continue
+            seen.add((folder, path))
             path = _relative(os.path.normpath(os.path.join(folder or "", path)), cwd)
             if not path.startswith(NOT_KEPT) and cut(path, SEARCHED) == path:
                 found[path] = True
@@ -477,7 +480,7 @@ def shell_edits(command, cwd):
     """The files that a Bash command writes, as far as its text shows them:
     not through a variable, `cp`, `patch` or a tool it calls, and none in a
     scratch folder, unless the repository is there."""
-    return _edits(command, cwd)[0]
+    return list(_edits(command, cwd)[0])
 
 
 def events(records):
