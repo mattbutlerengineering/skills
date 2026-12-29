@@ -92,9 +92,11 @@ _FILE_PATH_RE = re.compile(
 _FILE_NAME = re.compile(rf"(?:\./|/)?((?:[\w.@+()\[\]-]+/)*[\w.()\[\]-]+{_SUFFIX})(?:[:#].*)?", re.S)
 _FILE_PATTERN = re.compile(r"(?:\./|/)?((?:[\w.@+()\[\]-]+/)+)(?:\*\*(?:/[\w.*?/-]*)?|[\w.-]*[*?][\w.*?-]*)")
 _BLOB = re.compile(r"https://github\.com/[\w.-]+/[\w.-]+/(?:blob|edit)/[\w.-]+/([^\s()<>#?]+)")
-_NO_PROSE = re.compile(r"`[^`\n]*`|\bhttps?://[^\s)>]+|^[ \t]*\$ .*|\b(?:python[\d.]*|node|deno|bash|sh|ruby|npx|tsx)(?: +-[\w-]+)* +\S+", re.M)
+_NO_PROSE = re.compile(r"`[^`\n]*`|\bhttps?://[^\s)>]+|^[ \t]*\$ .*"
+                       r"|\b(?:python[\d.]*|node|deno|bash|sh|ruby|go(?= run )|uv|npx|tsx|pytest|jest|vitest)"
+                       r"(?: +(?:-m +[\w.]+|-\S+|run|jest|vitest|pytest)(?= ))* +\S+", re.M)
 _PROSE_PATH = re.compile(
-    r"(?<![\w/.@:$\\-])(?:\./|/)?([\w.+-]+(?:/(?:[\w.@+-]+|\([\w.-]+\)|\[[\w.-]+\]))*/[\w.-]+" + _SUFFIX + r")(?![\w/-]|\.\w)")
+    r"(?<![\w/.@:$\\+-])(?:\./|/)?([\w.+-]+(?:/(?:[\w.@+-]+|\([\w.-]+\)|\[[\w.-]+\]))*/[\w.-]+" + _SUFFIX + r")(?![\w/-]|\.\w)")
 
 # Not inside a path or a name: `src/network.ts` is no network failure.
 _ENV_PATTERNS = re.compile(
@@ -579,7 +581,7 @@ def _files(body):
     """The paths BODY names, as the files the issue is to change."""
     found = set(_FILE_PATH_RE.findall(body))
     text = "\n".join(line for _, line, fence in knowledge_plane.fenced(body.splitlines()) if fence is None and line)
-    found.update(path for path in _BLOB.findall(text) if _FILE_NAME.fullmatch(path))
+    found.update(path for path in (link.rstrip(".,;:!*_'\"") for link in _BLOB.findall(text)) if _FILE_NAME.fullmatch(path))
     for other in _NO_PROSE.findall(text):
         if other.startswith("`"):
             found |= _named_files(other.strip("`"))
