@@ -350,6 +350,26 @@ class TestMine(Tree):
         for command in ("sed -i s/a/b/ src/a.py", "cat > /tmp/repo/src/a.py <<E\nE"):
             self.assertEqual(kb_harvest.shell_edits(command, "/tmp/repo"), ["src/a.py"])
 
+    def test_a_check_behind_an_edit_in_one_command_is_that_check(self):
+        edit, heredoc = "sed -i s/a/b/ a.py", "cat > b.py <<'E'\nmake it; x\nE\n"
+        for first, then, files in (
+                ("make check", f"{edit} && make check", ["a.py"]), ("make check", f"{edit}; make check | tail -3", ["a.py"]), ("make check", heredoc + "make check", ["b.py"]),
+                (f"{edit} && make check", f"{edit}; {heredoc}cd sub && CI=1 make check", ["a.py", "b.py"]),
+                ("cd /work/acme.app && make check", f"cd /work/acme.app\n{edit}\nmake check\necho x > c.txt", ["a.py"]),
+                ("make check", "python3 - <<'E'\np = 'a.py'; open(p, 'w')\nE\nmake check", ["a.py"]),
+                ("python3 - <<'E'\nimport a\nE", f"{edit}\npython3 - <<'E'\nimport a\nE", ["a.py"]),
+                ('node -e "f(\'it\')"', f'{heredoc}node -e "f(\'it\')"', ["b.py"]),
+                # Another check, or nothing was edited before it.
+                ("make check", f"{edit} && make lint", None), ("make check", f"make check && {edit}", None), ("make check", "sed -n 1p a.py; make check", None),
+                (f"{edit} && make check", "make check", None), ("python3 - <<'E'\nimport a\nE", f"{edit}\npython3 - <<'E'\nimport b\nE", None)):
+            with self.subTest(first=first, then=then):
+                self.save(Session().bash(first, "Exit code 2\nboom", error=True).bash(then, "ok"))
+                self.assertEqual([arc["fixed_by"] for arc in self.harvest()[0]["arcs"]], [files] if files else [])
+
+    def test_a_command_that_only_edits_keeps_its_name(self):
+        for command in ("sed -i s/a/b/ a.py", "cd x && sed -i s/a/b/ a.py", "sed -i s/a/b/ a.py; echo x > b.txt", "sed -i s/a/b/ 'a.py"):
+            self.assertEqual(kb_harvest.check_key(command), "sed -i s/a/b/")
+
     def test_a_check_is_not_fixed_by_its_own_edit(self):
         script = "python3 - <<'E'\nopen('out.txt', 'w').write('')\nE"
         self.save(Session().bash(script, "Exit code 1\nboom", error=True).bash(script, "ok"))
@@ -364,6 +384,7 @@ class TestMine(Tree):
                      "python3 -c \"x='a.py';" + "write_text(" * 20_000 + "='a" * 20_000 + '"'):
             with self.subTest(text[:12]), linear_time.quick(1):
                 kb_harvest.shell_edits(text, "/work")
+                kb_harvest.same_check(text)
 
     def test_repeated_failures_count_as_attempts(self):
         self.save(Session()
