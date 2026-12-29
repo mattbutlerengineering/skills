@@ -379,6 +379,16 @@ def project_root(*holds):
     return str(root)
 
 
+def place(root, git):
+    """Where ROOT stands in its repo, as `packages/app/`, or "" for the top
+    and outside a repo. Git names a changed file from the top, whatever
+    folder it is run in. GIT returns a completed git command."""
+    try:
+        return git(["-C", str(root), "rev-parse", "--show-prefix"]).stdout.removesuffix("\n")
+    except CLI_FAILURES:
+        return ""
+
+
 def shallow_edges(root, git):
     """The full shas of the commits that a shallow clone ends at. Git shows
     each as one with no parent, which added every file; what it changed

@@ -499,15 +499,17 @@ def _branch_run_paths(git, root, base, branch):
     return [p for p in out.split("\0") if p]
 
 
-def _worktree_runs(git, path, base):
-    """Run directories (`docs/features/<slug>`) a worktree has uncommitted
-    work in, or commits BASE lacks: every worktree also holds the merged
-    runs, which are not in flight."""
+def _worktree_runs(git, path, base, place):
+    """Run directories (`docs/features/<slug>`) that the project at PATH,
+    which stands at PLACE in its worktree, has uncommitted work in, or
+    commits BASE lacks: every worktree also holds the merged runs, which are
+    not in flight."""
     status = git(["-C", str(path), "status", "--porcelain", "-z", "-uall",
                   "--no-renames", "--", *_RUN_DIRS]).stdout
     paths = [entry[3:] for entry in status.split("\0") if entry]
     if base is not None:
         paths += _branch_run_paths(git, path, base, "HEAD")
+    paths = [p.removeprefix(place) for p in paths]
     return sorted({"/".join(p.split("/")[:3]) for p in paths if p.count("/") >= 3})
 
 
@@ -572,13 +574,15 @@ def in_flight(root, base=None, git=None, gh=None):
         except cli.CLI_FAILURES as err:
             result["branches_status"] = f"unavailable: {cli.detail(err)}"
     try:
+        place = cli.place(root, git)
         wt_out = git(["-C", str(root), "worktree", "list", "--porcelain", "-z"]).stdout
         for wt in reap_worktrees.parse_worktrees(wt_out):
             wt_path = Path(wt["path"])
-            if wt_path.resolve() == root or wt["head"] is None or not wt_path.is_dir():
-                continue  # this checkout, a bare repo, or a prunable leftover
+            project = wt_path / place
+            if project.resolve() == root or wt["head"] is None or not project.is_dir():
+                continue  # this checkout, a bare repo, a prunable leftover, or one without this project
             try:
-                runs = _worktree_runs(git, wt_path, base)
+                runs = _worktree_runs(git, project, base, place)
             except cli.CLI_FAILURES as err:
                 result["worktrees_status"] = f"unavailable: {wt_path}: {cli.detail(err)}"
                 continue
