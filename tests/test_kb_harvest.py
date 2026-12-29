@@ -411,6 +411,38 @@ class TestMine(Tree):
                 self.save(Session().bash(first, "Exit code 1\nboom", error=True).edit(f"{REPO}/a.py").bash(then, "ok"))
                 self.assertEqual([a["check"] for a in self.harvest()[0]["arcs"]], [kb_harvest.check_key(then)])
 
+    def test_a_field_of_another_type_hides_no_other_record(self):
+        good = (Talk("s2").human("go").bash("make check", "Exit code 1\nerror: x", error=True).edit(f"{REPO}/a.py").bash("make check")
+                .human("No, stop"))
+        self.save(good, age_days=1)
+        wanted = self.harvest(days=7)[0]
+        whole = [json.loads(line) for line in Talk().say("a?").bash("x", [{"type": "text", "text": "Exit code 1\nerror: x"}], error=True)
+                 .edit("a").human([{"type": "text", "text": "go"}]).lines]
+
+        def places(value, at=()):
+            yield at
+            for key in value if isinstance(value, dict) else range(len(value)) if isinstance(value, list) else ():
+                yield from places(value[key], (*at, key))
+
+        for at in places(whole):
+            for bad in (None, 5, "", [], {}, ["a", None], {"a": 1}):
+                records = json.loads(json.dumps(whole))
+                holder = records
+                for key in at[:-1]:
+                    holder = holder[key]
+                if at:
+                    holder[at[-1]] = bad
+                with self.subTest(at=at, bad=bad):
+                    broken = Talk()
+                    broken.lines = [json.dumps(record) for record in records]
+                    self.save(broken, age_days=1)
+                    result, problems = self.harvest(days=7)
+                    self.assertEqual(problems, [])
+                    self.assertEqual([arc for arc in result["arcs"] if arc["session"] == "s2"], wanted["arcs"])
+                    self.assertEqual([turn for turn in result["human_turns"] if turn["session"] == "s2"], wanted["human_turns"])
+                    json.dumps(result)
+                    kb_harvest.summary(result)
+
     def test_malformed_lines_are_counted_not_fatal(self):
         path = self.save(Session().bash("ls", "a"))
         path.write_text(path.read_text(encoding="utf-8") + "{not json\n",
