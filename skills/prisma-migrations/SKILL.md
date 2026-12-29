@@ -24,6 +24,7 @@ root (zero database connection required):
 It detects Prisma 5–6 vs 7 `migrate diff` flags, package manager, schema
 and migrations paths, edited, deleted or missing `migration.sql` files,
 directory naming drift, unsafe CI commands, and hardcoded database URLs.
+`schema=unknown` means that the config computes the path: read it there.
 
 Paths below assume Prisma's defaults (`prisma/schema.prisma`,
 `prisma/migrations/`) and `npx` as the runner. Read the repo's actual

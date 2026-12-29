@@ -320,9 +320,26 @@ class TestPrismaInspect(unittest.TestCase):
             with self.subTest(name):
                 root = self._plain((name, text % (up, up)), ("db/a.prisma", f'url = "{self.LEAKS[0]}"'), ("db/m/x/migration.sql", ""))
                 model, problems = prisma_inspect.inspect(root)
-                self.assertEqual((model["prisma"]["schema_path"], model["prisma"]["migrations_dir"]), (name, "db/m"))
+                self.assertEqual([model["prisma"][key] for key in ("config_path", "schema_path", "migrations_dir")], [name, "db/a.prisma", "db/m"])
                 self.assertEqual(problems, ["prisma-inspect: db/m/x: directory name must match YYYYMMDDHHMMSS_snake_case",
                                             "prisma-inspect: db/a.prisma:1: possible hardcoded database URL with credentials"])
+
+    def test_the_schema_is_shown_where_the_config_puts_it(self):
+        config, default = "prisma.config.ts", ("prisma/schema.prisma", "")
+        for schema, shown, files in (
+                ("db/a.prisma", "schema=db/a.prisma config=prisma.config.ts", ((config, "x({ schema: './db/a.prisma' })"), default)),
+                ("prisma/schema.prisma", "schema=prisma/schema.prisma config=prisma.config.ts", ((config, "x({ // schema: 'a'\n })"), default)),
+                ("schema.prisma", "schema=schema.prisma config=prisma.config.ts", ((config, "x({})"), ("schema.prisma", ""))),
+                (None, "schema=unknown config=prisma.config.ts", ((config, "x({ schema: env('A') })"), default)),
+                (None, "schema=none config=prisma.config.ts", ((config, "x({})"),)),
+                # Prisma reads no package.json where there is a config.
+                ("prisma/schema.prisma", "schema=prisma/schema.prisma config=prisma.config.ts",
+                 ((config, "x({})"), default, ("package.json", '{"prisma": {"schema": "b.prisma"}}'))),
+                ("b.prisma", "schema=b.prisma migrations", (default, ("package.json", '{"prisma": {"schema": "b.prisma"}}')))):
+            with self.subTest(files=files):
+                root = self._plain(*files)
+                self.assertEqual(prisma_inspect.inspect(root)[0]["prisma"]["schema_path"], schema)
+                self.assertIn(shown, cli_contract.capture(prisma_inspect.main, [str(root)])[1])
 
     def test_a_path_joined_from_its_parts_is_read(self):
         for path in ('path.join("db", "schema")', "join('db/', 'schema',)", 'path.resolve(__dirname, "db", "schema")',

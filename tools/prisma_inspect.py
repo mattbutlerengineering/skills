@@ -78,15 +78,19 @@ def _node_path(source, folder):
     return Path(os.path.normpath(path)).as_posix()
 
 
+def _config_text(root, name):
+    """The text of the config file NAME, without its comments."""
+    text, _problem = cli.read_file(root / name, name, str)
+    return re.sub(r"/\*.*?\*/|(?:^|(?<=\s))//[^\n]*", "", text or "", flags=re.S | re.M)
+
+
 def _config(root):
     """(file, schema, migrations path) of the project's Prisma config, None for
     what it does not say. A path in it starts from the folder it is in."""
     name = next((name for name in _CONFIGS if (root / name).is_file()), None)
     if not name:
         return None, None, None
-    text, _problem = cli.read_file(root / name, name, str)
-    text = re.sub(r"/\*.*?\*/|(?:^|(?<=\s))//[^\n]*", "", text or "", flags=re.S | re.M)
-
+    text = _config_text(root, name)
     folder = Path(name).parent
 
     def path(found):
@@ -110,7 +114,7 @@ def _schema_files(root, schema):
     """What says which database to use: the config, and the schema it
     or package.json names (a file, or the directory a split schema is in)."""
     config, named, _placed = _config(root)
-    named = named or (schema if schema != config else None)
+    named = named or schema
     found = [config] if config else []
     for place in [named] if named else ["prisma/schema.prisma", "schema.prisma"]:
         if (root / place).is_dir():
@@ -231,10 +235,11 @@ def _detect_prisma(root, problems):
     version_raw, major = _version(root, package)
     dialect = "unknown" if major is None else "prisma-7" if major >= 7 else "prisma-5-6"
     schema_path = None
-    config = _config(root)[0]
-    if config:
-        schema_path = config
-    elif isinstance(package.get("prisma"), dict) and package["prisma"].get("schema"):
+    config, named, _placed = _config(root)
+    unread = bool(config and not named and re.search(r"\bschema\s*:", _config_text(root, config)))
+    if named or unread:
+        schema_path = named
+    elif not config and isinstance(package.get("prisma"), dict) and package["prisma"].get("schema"):
         schema_path = str(package["prisma"]["schema"])
     elif (root / "prisma" / "schema.prisma").is_file():
         schema_path = "prisma/schema.prisma"
@@ -246,7 +251,9 @@ def _detect_prisma(root, problems):
         "dialect": dialect,
         "diff_flags": _FLAGS.get(dialect),
         "package_manager": _package_manager(root),
+        "config_path": config,
         "schema_path": schema_path,
+        "schema_unread": unread,
         "migrations_dir": _migrations_dir(root, schema_path),
     }
 
@@ -411,7 +418,9 @@ def main(argv):
         return 1 if problems else 0
     p = model["prisma"]
     print(f"{LABEL}: dialect={p['dialect']} pm={p['package_manager']} "
-          f"schema={p['schema_path'] or 'none'} migrations={p['migrations_dir'] or 'none'}")
+          f"schema={p['schema_path'] or ('unknown' if p['schema_unread'] else 'none')} "
+          + (f"config={p['config_path']} " if p["config_path"] else "") +
+          f"migrations={p['migrations_dir'] or 'none'}")
     shown = {dialect: " / ".join(flags.values()) for dialect, flags in _FLAGS.items()}
     print(f"{LABEL}: diff flags: " + (shown.get(p["dialect"]) or (
         f"Prisma version unknown ({p['version_spec'] or 'not in package.json'}); "
