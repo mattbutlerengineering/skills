@@ -333,6 +333,24 @@ class TestReviewPreflight(Repo, cli_contract.ReportContract,
                     self.assertEqual(len([p for p in problems if "anti-pattern added in b.css" in p]), 1, problems)
             git(root, "reset", "-q", "--hard", "main")
 
+    def test_the_parts_between_carriage_returns_are_lines(self):
+        root = self.verified()
+        (root / "a.tsx").write_bytes(b"// x\r<a alt=\"\">\r<b aria-label=\"y\">\r<i/>\r")
+        write(root / "b.py", "x\n")
+        git(root, "add", ".")
+        git(root, "commit", "-qm", "base")
+        git(root, "checkout", "-qb", "feat")
+        (root / "b.py").write_bytes(b"# x\reval(a)\rtry: f()\rexcept:\r    pass\r")
+        (root / "a.tsx").write_bytes(b"// x\r<a alt=\"\">\r<b aria-label=\"y\">\r<u/>\r")
+        model, problems, _ = rp.run("main", root=root)
+        self.assertEqual([lead["kind"] for lead in model["security_hazards"] + model["silent_failures"]],
+                         ["dynamic eval/exec call", "bare except: pass"])
+        self.assertEqual([p for p in problems if "interface" in p], [])
+        (root / "a.tsx").write_bytes(b"// x\r<u/>\r")
+        self.assertEqual([p for p in rp.run("main", root=root)[1] if "interface" in p],
+                         ["review-preflight: interface signal removed in a.tsx: 'alt='",
+                          "review-preflight: interface signal removed in a.tsx: 'aria-label'"])
+
     def test_every_byte_of_a_utf16_file_counts(self):
         # Both hold a carriage return byte: U+4E0D and U+010D.
         root, adr = self.base_adr("x\n")
