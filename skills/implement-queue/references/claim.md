@@ -24,8 +24,8 @@ When composing a batch from ready issues JSON, run
 `python3 <this skill's directory>/../../tools/queue_helper.py batch-plan [file|-] [--priorities p1,p2] [--max N]`
 to sort by priority, filter open `Depends on: #N` blockers, and prevent
 file-path overlap deterministically.
-It knows only the issues in its input; with their `url`, it leaves out a
-dependency link to another repo. For each selected issue, confirm
+It knows only the issues in its input; when each has its web address, in `url` or
+`html_url`, a dependency link to another repo is left out. For each selected issue, confirm
 every number in `unverified_deps` is closed before claiming: an open
 dependency that is not `ready` is missing from that list, not closed.
 

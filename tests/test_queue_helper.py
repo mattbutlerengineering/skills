@@ -489,7 +489,11 @@ class TestQueueHelper(unittest.TestCase):
     def test_batch_plan_reads_each_item_of_a_dependency_list(self):
         for body in ("Depends on:\n- #2 the parser\n- #3: the lexer", "Depends on:\n- [ ] #2\n- [x] #3",
                      "## Depends on\n\n1. #2 the parser\n   which reads a.py\n\n2. #3", "Blocked by:\r\n* The parser (#2)\r\n* **#3**",
-                     "- Depends on:\n  - #2 a\n  - #3 b\n- Follows #7", "Depends on: #2\n- #3 the lexer\n\nSee #7", "Depends on\n  #2 and #3"):
+                     "- Depends on:\n  - #2 a\n  - #3 b\n- Follows #7", "Depends on: #2\n- #3 the lexer\n\nSee #7", "Depends on\n  #2 and #3",
+                     "**Depends on** - #2, #3", "Depends on: - #2\n- #3", "Depends on:\n#2,\n#3", "## Depends on\n\n#2 and\n#3",
+                     "Depends on:\n- #2 (a),\n  #3 (b)", "Depends on:\n#2\n, #3", "Depends on: #2, & #3", "Depends on:\n1) #2a\n+ #3_b",
+                     "Depends on:\n- [The parser](https://github.com/o/r/issues/2)\n- Lexer [#3](https://github.com/o/r/issues/3).",
+                     "Depends on:\n- #2 depends on\n- #3", "Depends on:\n- \n#2, #3", "Depends on:\n#2,\n#2\n- #3"):
             with self.subTest(body):
                 self.assertEqual(self.deps(body), [2, 3])
 
@@ -507,21 +511,31 @@ class TestQueueHelper(unittest.TestCase):
     def test_batch_plan_leaves_the_issues_that_are_no_dependency(self):
         for body in ("Depends on: none\n\n#2", "Depends on: nothing. See #2", "Depends on the parser. #2 is another.",
                      "Depends on:\n- the parser\n\n## Notes\n- #2", "Depends on x/y#2", "- Depends on: none\n- #2", "- Depends on:\n- Follows #2",
-                     "Not blocked on #2", "This does not depend on #2", "Depends on:\n\n```\n- #2\n```"):
+                     "Not blocked on #2", "This does not depend on #2", "Depends on:\n\n```\n- #2\n```",
+                     "Isn\u2019t blocked by #2", "Blocked by:\n- None, #2 is merged", "Blocked by:\n- None (#2)", "Blocked by:\n- n/a (#2)",
+                     "Depends on:\n- Blocks #2", "Files this depends on:\n- `a.py` (see #2)", "Depends on:\n- step #2 of the plan", "Depends on:\n- parser (#2 and more)", "Depends on:\n- parser\n#2 is next",
+                     "- Depends on:\n- Parser work (#2)"):
             with self.subTest(body):
                 self.assertEqual(self.deps(body), [])
         self.assertEqual(self.deps("Depends on #3. See #2"), [3])
+        self.assertEqual(self.deps("Depends on: #3\n- The parser (#2)"), [3])
+        for body in ("Depends on: #3\n#2 is next", "Depends on:\n#3\n#2 is next", "Depends on:\n- #3\n#2 is next"):
+            with self.subTest(body):
+                self.assertEqual(self.deps(body), [3])
         self.assertEqual(self.deps("Depends on #3 (split from #2)"), [3])
 
     def test_batch_plan_knows_a_link_to_another_repo(self):
         body = "Depends on https://github.com/o/r/issues/2 and https://github.com/x/y/issues/3"
         self.assertEqual(self.deps(body, url="https://github.com/O/r/issues/99"), [2])
+        self.assertEqual(self.deps(body, html_url="https://github.com/o/r/issues/99", url="https://api.github.com/repos/o/r/issues/99"), [2])
         self.assertEqual(self.deps(body), [2, 3])
         self.assertEqual(self.deps("Depends on o/r#2, x/y#3, #4", url="https://github.com/o/r/issues/99"), [2, 4])
 
     def test_batch_plan_reads_a_long_body_fast(self):
         for body in ("Depends on " * 20000, "Depends on:\n" + "- #2 x\n" * 20000, "Depends on #2" + ", #2" * 40000, "Depends on [" + "[" * 40000,
-                     "Depends on:" + "\n" * 40000, "Depends on:" + " " * 40000, "Depends on:\n- x\n" * 9000):
+                     "Depends on:" + "\n" * 40000, "Depends on:" + " " * 40000, "Depends on:\n- x\n" * 9000,
+                     "Depends on:\n- " + "*" * 40000, "Depends on " + "`" * 40000, "- #2 depends on\n" * 4000, "Depends on:\n- " + "(" * 40000 + ")",
+                     "Depends on #" + "2" * 5000):
             with self.subTest(body[:30]), linear_time.quick(3):
                 self.deps(body)
 
