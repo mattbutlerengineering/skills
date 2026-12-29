@@ -14,7 +14,7 @@ the run's artifacts from `--since` (default: the run's first commit).
 
 A key may also be any file git knows, and an `ADR-####` no run cites, or
 a `docs/kb/` page whose `sources` lead to no run, is read as its own
-file. For an ADR that a run does cite, a note gives the file to trace. That answers "why is this file the way it is":
+file. For an ADR that a run does cite, a note gives the file to trace. A file's report answers "why is this file the way it is":
 the runs, ADRs and meetings the file is linked to, each with the
 evidence for the link. DECISIONS come first, strongest evidence first,
 so the byte cap never cuts the answer. A run that only mentions the file
@@ -346,9 +346,9 @@ def resolve_id(root, key, runs):
         primary = row and next(
             (r for r in runs if r["path"] == row["path"].parent), None)
     found, notes = pick(key, primary, _citing(runs, key))
-    own = found and next((path for number, path in adr_paths(root) if f"ADR-{number}" == key), None)
+    own = [path.relative_to(root).as_posix() for number, path in (adr_paths(root) if found else ()) if f"ADR-{number}" == key]
     if own:
-        notes = [*notes, f"this is a run that cites {key}; for the decision itself trace {own.relative_to(root).as_posix()}"]
+        notes = [*notes, f"this is a run that cites {key}; for the decision itself trace {' or '.join(own)}"]
     return found, notes
 
 
