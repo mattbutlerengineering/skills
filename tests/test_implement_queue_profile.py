@@ -95,7 +95,9 @@ class TestBlockedOnGitHub(unittest.TestCase):
         self.assertNotIn("## The claim transition", before)
         rule = " ".join(rule.split("\n## ", 1)[0].split())
         for part in ("""gh api repos/{owner}/{repo}/issues/<N>/dependencies/blocked_by --paginate --jq '.[] | select(.state != "closed") | .html_url'""",
-                     "skip the issue", "keeps `ready`", "takes no slot", "claim nothing for it", "On a 404"):
+                     "Before the claim, read",
+                     "If it names an issue, in this repo or another, skip the issue and report it with what blocks it", "keeps `ready`", "takes no slot",
+                     "only until its batch is full", "the server does not have these links: say so once in the report and go on", "in any other way, claim nothing for it"):
             with self.subTest(part):
                 self.assertIn(part, rule)
         phase = SKILL.read_text(encoding="utf-8").split("## Phase 1", 1)[1].split("## Phase 2", 1)[0]
