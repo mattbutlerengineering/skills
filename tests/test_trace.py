@@ -597,6 +597,41 @@ class TestKeyResolution(Repo):
         self.assertEqual(out.splitlines()[0], f"maintenance:bug as of {self.d}")
 
 
+    def test_an_issue_no_run_tracks_shows_what_cites_it(self):
+        write(self.root / "docs/meetings/2026-01-07-plan.md", "# Plan\n\n- To do: evict (#45)\n- not other/repo#46, #450\n")
+        write(self.root / "docs/kb/evict.md", "---\nsummary: Eviction is manual (#45).\n---\n\n# Evict\n")
+        sha = commit(self.root, "2026-01-07T10:00:00+00:00", "note #45")
+        code, out = self.trace("#45")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(out.splitlines(), [
+            f"#45 as of {sha}",
+            "note: no run tracks #45, so this is what cites it; open or trace one",
+            "note: issue history not read (CI is set)",
+            "DECISIONS",
+            "PAGES",
+            "  2026-01-07  docs/kb/evict.md: Eviction is manual (#45). (in its text)",
+            "REQUIREMENTS",
+            "MEETINGS",
+            "  2026-01-07  Plan (in its text)",
+            "CHANGES SINCE 2026-01-07",
+            f"  2026-01-07  note #45  {sha}",
+        ])
+        self.assertEqual(self.trace("issue 45")[1], out)
+        gh = FakeGh({("api", f"{ISSUES}/45"): json.dumps(rest_issue(45, "Evict", "2026-01-06T00:00:00Z", body="x"))})
+        self.assertNotIn("issue history", self.trace("#45", run=gh, environ={})[1])
+        self.assertIn("  Plan (in its text)\n", self.trace("#45", run=gh, environ={})[1])
+        self.assertEqual(self.trace("#46")[0], 1)
+
+    def test_a_meeting_that_cites_a_runs_issue_is_in_its_view(self):
+        write(self.root / "docs/meetings/2026-01-07-plan.md", "# Plan\n\n- To do: evict (#12)\n")
+        write(self.root / "docs/meetings/2026-01-08-other.md", "# Other\n\n- other/repo#12, #120\n")
+        write(self.root / "docs/meetings/2026-01-09-both.md", "# Both\n\n- ADR-0001 and #12\n")
+        for key in ("feature:demo", "#12"):
+            out = self.trace(key)[1]
+            self.assertIn("  2026-01-07  Plan (cites its issue)\n  2026-01-09  Both (cites ADR-0001; cites its issue)\n", out)
+            self.assertNotIn("Other", out)
+
+
 class TestGhRoot(Repo):
     """Issue #1875: gh reads run in --root, not the process cwd."""
 
