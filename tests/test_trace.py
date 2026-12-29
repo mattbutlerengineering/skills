@@ -466,6 +466,27 @@ class TestKeyResolution(Repo):
         self.assertRegex(out, "^docs/kb/notes.md as of ")
         self.assertIn("  add notes  ", out)
 
+    def test_a_page_no_run_is_behind_is_traced_as_a_file(self):
+        page = "---\nsummary: x\nsources: src/a.py\nverified: abc\nrelated:\n---\n\n# Verdict\n\nPer ADR-0002.\n"
+        write(self.root / "docs/kb/verdict.md", page)
+        sha = commit(self.root, "2026-01-08T10:00:00+00:00", "add the verdict")
+        gh = FakeGh()
+        code, out = self.trace("docs/kb/verdict.md", run=gh, environ={})
+        self.assertEqual((code, gh.calls), (0, []), out)
+        self.assertRegex(out, "^docs/kb/verdict.md as of ")
+        self.assertIn("ADR-0002 accepted: New (the file cites it", out)
+        self.assertIn(f"  2026-01-08  add the verdict  {sha}\n", out)
+        self.assertEqual(self.trace("docs/kb/verdict.md:3")[1], out)
+        (self.root / "docs/kb/verdict.md").rename(self.root / "docs/kb/moved.md")
+        commit(self.root, "2026-01-09T10:00:00+00:00", "move it")
+        out = self.trace("docs/kb/verdict.md")[1]
+        self.assertIn("note: docs/kb/verdict.md is now docs/kb/moved.md\n", out)
+        self.assertIn("  add the verdict  ", out)
+        write(self.root / "docs/kb/draft.md", page)
+        self.assertIn("note: docs/kb/draft.md is not committed\n", self.trace("docs/kb/draft.md")[1])
+        # One whose sources lead to a run is still that run.
+        self.assertRegex(self.trace("docs/kb/page.md")[1], "^(feature|maintenance):")
+
     def test_a_page_that_moved_is_traced_where_it_is_now(self):
         (self.root / "docs/kb/new.md").write_bytes((self.root / "docs/kb/page.md").read_bytes())
         (self.root / "docs/kb/page.md").unlink()

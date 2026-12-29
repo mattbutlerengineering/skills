@@ -12,8 +12,8 @@ lists that run's history in four chronological sections — TICKETS,
 REQUIREMENTS, DECISIONS, FEEDBACK — then CHANGES SINCE, every commit to
 the run's artifacts from `--since` (default: the run's first commit).
 
-A key may also be any file git knows, and an `ADR-####` no run cites is
-read as its own file. That answers "why is this file the way it is":
+A key may also be any file git knows, and an `ADR-####` no run cites, or
+a page whose `sources` lead to no run, is read as its own file. That answers "why is this file the way it is":
 the runs, ADRs and meetings the file is linked to, each with the
 evidence for the link. DECISIONS come first, strongest evidence first,
 so the byte cap never cuts the answer. A run that only mentions the file
@@ -380,6 +380,8 @@ def resolve_issue(root, number, runs, state, run):
 
 
 def resolve_kb(root, key, runs):
+    """(the run a page's sources lead to, notes); (None, []) for a page
+    whose sources lead to none, which file_for reads as a file."""
     page = root / key
     try:
         page.stat()  # from Python 3.14 is_file() says False when refused
@@ -402,8 +404,7 @@ def resolve_kb(root, key, runs):
             found, notes = resolve_id(root, f"ADR-{number}", runs)
             if found:
                 return found, notes
-    return None, [f"{key} cites no run, and no ADR a run cites, in its"
-                  " sources"]
+    return None, []
 
 
 def resolve(root, key, runs, state, run):
@@ -1328,7 +1329,8 @@ def build_topic(root, key, words, runs, notes, since, git):
 
 def file_for(root, key, runs):
     """The file a key is read as, or None when it names a run: a path of
-    no other key kind, or the file of an ADR no run cites."""
+    no other key kind, the file of an ADR no run cites, or a kb page whose
+    sources lead to no run."""
     if ADR_TOKEN.fullmatch(key):
         if _citing(runs, key):
             return None
@@ -1339,7 +1341,8 @@ def file_for(root, key, runs):
             or PRD_TOKEN.fullmatch(key) or WO_TOKEN.fullmatch(key)):
         return None
     if key.startswith("docs/kb/") and key.endswith(".md"):
-        return None
+        found, said = resolve_kb(root, key, runs)
+        return None if found or said else key
     return file_key(root, key)
 
 
