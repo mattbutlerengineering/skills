@@ -436,6 +436,33 @@ class TestLeads(Repo, unittest.TestCase):
             ("a.php", """$r = DB::select("SELECT * FROM t WHERE n = '$name'");""", sql),
             ("a.php", """$r = DB::select("SELECT * FROM t WHERE n = ?", [$name]);""", None),
             ("a.php", """$r = pg_query_params($db, "SELECT * FROM t WHERE n = $1", [$name]);""", None),
+            # What an annotation is given is fixed when the program is built.
+            ("A.java", '@Query("select u from #{#entityName} u where u.lastname = ?1")', None),
+            ("A.java", '@Query("SELECT u FROM User u WHERE u.id = ?#{principal.id}")', None),
+            ("A.java", """@Query("SELECT * FROM " + PREFIX + name + " WHERE id = :id")""", None),
+            ("A.kt", '@Query("SELECT * FROM ${Tables.USERS} WHERE id = :id")', None),
+            # A name in capitals is a constant.
+            ("A.java", 'db.execSQL("DROP TABLE IF EXISTS " + TABLE_NAME);', None),
+            ("A.java", 'db.execSQL("DROP TABLE IF EXISTS " + UserEntry.TABLE_NAME);', None),
+            ("A.kt", 'db.execSQL("DROP TABLE IF EXISTS ${UserEntry.TABLE_NAME}")', None),
+            ("A.java", 'db.execSQL("CREATE TABLE " + TABLE + " (id INTEGER)");', None),
+            ("A.java", 'db.rawQuery("SELECT * FROM " + TABLE_NAME + " WHERE id = ?", args);', None),
+            ("A.java", """db.rawQuery("SELECT * FROM " + TABLE_NAME + " WHERE n = '" + name + "'", null);""", sql),
+            ("A.java", """em.createQuery("SELECT u " + "FROM User u WHERE n = '" + n + "'");""", sql),
+            ("A.java", 'db.execSQL("DROP TABLE " + TABLES[index]);', sql),
+            ("A.cs", 'conn.Query<User>($"SELECT * FROM {nameof(User)} WHERE Id = @id", new { id });', None),
+            ("A.cs", """conn.Query<User>($"SELECT * FROM {nameof(User)} WHERE n = '{name}'");""", sql),
+            ("A.cs", """conn.Query<User>($"SELECT '{{}}' FROM t WHERE n = @n", new { n });""", None),
+            ("A.cs", """var c = new SQLiteCommand("SELECT * FROM t WHERE n = '" + name + "'", conn);""", sql),
+            ("A.kt", """db.rawQuery("SELECT * FROM t WHERE n LIKE '%$name%'", null)""", sql),
+            ("a.php", """$r = mysqli_query($db, "SELECT * FROM t WHERE n LIKE '%$name%'");""", sql),
+            ("a.php", """$r = pg_query($db, "SELECT * FROM t WHERE n LIKE '%{$name}%'");""", sql),
+            ("a.php", """$r = pg_query($db, "SELECT '$1' FROM t");""", None),
+            ("a.py", """rows = session.execute(text(f"SELECT '{{}}' FROM t"))""", None),
+            ("a.py", """rows = session.execute(text("SELECT a " + "FROM t"))""", None),
+            ("a.py", """rows = session.execute(text("SELECT a FROM " + "t"))""", None),
+            ("A.java", 'response.setHeader("Access-Control-Allow-Origin", request.getHeader("Origin"));', cors),
+            ("a.js", "res.setHeader('Access-Control-Allow-Origin', '*'); log(req.headers.origin);", None),
             ("A.java", 'Runtime.getRuntime().exec("convert " + name);', shell),
             ("A.java", 'Process p = Runtime.getRuntime().exec(String.format("convert %s", name));', shell),
             ("A.kt", 'Runtime.getRuntime().exec("convert $name")', shell),
@@ -463,6 +490,14 @@ class TestLeads(Repo, unittest.TestCase):
         for number, (name, line, kind) in enumerate(cases):
             with self.subTest(name=name, line=line):
                 self.assertEqual([lead["kind"] for lead in found if lead["file"] == f"{number}/{name}"], [kind] if kind else [])
+
+    def test_a_table_name_in_capitals_does_not_take_the_place_of_a_lead(self):
+        """A file shows one lead of each kind, its first."""
+        root = self._repo()
+        built = """st.executeQuery("SELECT * FROM t WHERE n = '" + n + "'");"""
+        for name, line in (("Db.java", 'db.execSQL("DROP TABLE IF EXISTS " + TABLE_NAME);'), ("Repo.java", '@Query("select u from #{#entityName} u")')):
+            write(root / name, f"{line}\n{built}\n")
+        self.assertEqual([(lead["file"], lead["snippet"]) for lead in rp.run("HEAD", root=root)[0]["security_hazards"]], [("Db.java", built), ("Repo.java", built)])
 
     def test_a_weakened_sign_in_is_a_lead(self):
         token, csrf, page, guess, weak = (
@@ -855,7 +890,7 @@ class TestLeads(Repo, unittest.TestCase):
                      "algorithms=[" * 20_000, "alg: " * 20_000, "JWT.decode a, " * 20_000, "render_template_string('" * 20_000, "token=" * 20_000, "token: " + "a" * 200_000,
                      "random.choice(" * 20_000, "token=Random(" * 10_000, "md5(" * 20_000, "hash('md5'," * 20_000, "createHash('md5').update(" * 20_000,
                      "redirect(" * 20_000, "redirect(a, " * 20_000, "fetch(" * 20_000, "open(" * 5_000, "include " * 5_000, "header('location:" * 10_000, "axios({ url: " * 20_000, "Http::a()->" * 20_000, "new File(" * 20_000, "requests.request(a, " * 20_000,
-                     "SqlCommand('select " * 20_000, 'Query($"select ' * 20_000, 'Query("select $' * 20_000, "Query<" * 20_000, "text(f'SELECT " * 20_000, "text('SELECT a FROM b " * 20_000,
+                     "SqlCommand('select " * 20_000, 'Query($"select ' * 20_000, 'Query("select $' * 20_000, "Query<" * 20_000, 'Query("select ' + '" + "' * 40_000, 'Query("select ' + '" + A + "' * 25_000, 'Query("select "+A' * 12_000, "text(f'SELECT " * 20_000, "text('SELECT a FROM b " * 20_000,
                      'getRuntime().exec("' * 20_000, "Access-Control-Allow-Origin" * 10_000, "Access-Control-Allow-Origin req." * 10_000, "cors({ credentials: true, " * 20_000, "cors({" + " " * 100_000,
                      ".catch((" + "a" * 100_000, ".catch(" + " " * 100_000):
             write(root / "a.py", line)
