@@ -269,6 +269,15 @@ class TestCheckSpecs(unittest.TestCase):
             self.assertEqual(spec_lint.check_specs(tmp),
                              ["spec-lint: docs/spec/hospitality/notes.txt: expected .md capability spec"])
 
+    def test_a_tilde_or_hash_elsewhere_in_a_name_is_judged(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / ".worktrees/x"
+            names = ["#a.md", "a#.md", "a.md#", "a~b.md", "~a.md"]
+            for name in names:
+                write(root / "docs/spec/shop" / name, VALID_SPEC)
+            problems = spec_lint.check_specs(root)
+        self.assertEqual([p.split(": ")[1] for p in problems], [f"docs/spec/shop/{name}" for name in sorted(names)])
+
     def test_valid_spec_passes(self):
         with tempfile.TemporaryDirectory() as tmp:
             write_tests(tmp)
