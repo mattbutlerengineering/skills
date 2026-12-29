@@ -260,9 +260,10 @@ _REPAINTS = re.compile(
     re.IGNORECASE | re.DOTALL)
 # What hides a thing until such a declaration brings it back.
 _CLEAR = (r"(?:transparent|none)\b|#(?:[\da-f]{3}0|[\da-f]{6}00)\b"
-          r"|(?:rgb|hsl)a?\((?:[^(),;{}]*,[^(),;{}]*,[^(),;{}]*,|[^()/;{}]*/)\s*(?:0?\.)?0+%?\s*\)")
+          r"|(?:(?:rgb|hsl)a?\([^(),;{}]*,[^(),;{}]*,[^(),;{}]*,|(?:rgb|hsl)a\([^,;{}]{1,200},"  # Sass: `rgba(#fff, 0)`
+          r"|[a-z]{3,5}\([^/;{}]{1,200}/)\s*(?:0?\.)?0+%?\s*\)")
 _HIDES = tuple((name, re.compile(rf"(?<![\w-])(?:-webkit-)?{name}\s*:\s*(?:{value})", re.IGNORECASE)) for name, value in (
-    ("opacity", r"0?\.0|0+(?:\.0*)?%?\s*(?:[;}!]|\Z)"),
+    ("opacity", r"0?\.0|\d(?:\.\d+)?%|0+(?:\.0*)?%?\s*(?:[;}!]|\Z)"),
     ("color", _CLEAR), ("fill", _CLEAR), ("stroke", _CLEAR),
     ("filter", r"[^;{}]{0,200}\b(?:blur|opacity)\("),
     ("transform", r"[^;{}]{0,200}(?:scale[XY]?\(\s*(?:0[.0]*|\.0+)\s*[,)]|\b1\d\d%|rotate[XY]\()")))
@@ -270,13 +271,13 @@ _PAINT = re.compile(r"(?<![\w-])(color|background(?:-color)?)\s*:\s*([^;{}!]+)",
 
 
 def _hidden(css):
-    """The properties by which CSS hides something: `color` too when it is
-    the colour of the background it stands on."""
+    """The properties by which CSS hides something: `color` and the background
+    too when a rule gives them the same colour."""
     hidden = {name for name, hides in _HIDES if hides.search(css)}
     for block in re.split(r"[{}]", css):
         paints = {name.lower()[:5]: value.strip().lower() for name, value in _PAINT.findall(block)}
         if "color" in paints and paints["color"] == paints.get("backg"):
-            hidden.add("color")
+            hidden |= {"color", "background", "background-color"}
     return hidden
 
 

@@ -537,7 +537,7 @@ class TestUiAudit(unittest.TestCase):
                      "border:1px solid red;border-bottom-color:red", "-webkit-filter:none;-moz-box-shadow:none", "/* display:block */color:red", "", "&::after{color:red}", "@media print{color:red}"):
             with self.subTest(body):
                 self.assertEqual(self.css(f".b:hover{{{body}}}", "a.scss"), [])
-        for body in ("display:block", "color:red;visibility:visible", "opacity:1", "opacity:0", "opacity: 100%", "transform:none", "transform:translateX(0)", "transform:translate(0, 0px)", "transform:translateY(-2px) translateX(0)", "transform:scale(1)", "transform:scale(1.5)", "transform:scale(.5)",
+        for body in ("display:block", "color:red;visibility:visible", "opacity:1", "opacity:0", "opacity: 100%", "transform:none", "transform:translateX(0)", "transform:translate(0, 0px)", "transform:translateY(-2px) translateX(0)", "transform:scale(1)", "transform:scale(1.5)", "transform:scale(1.2)", "transform:scale(.5)",
                      "opacity:.05", "background:image-set('a.png' 1x)", "background-image:cross-fade(a, b)",
                      "transform:translateX(-100%)", "transform:translateY(-40px)", "max-height:20em", "left:0", "content:'x'", "width:auto", "background:url(x.png)", "--open:1",
                      "@include show", ".show();", "@apply block", "color:red;.tip{display:block}", ".tip{.i{display:block}color:red}", "animation:show 1s", "clip-path:none"):
@@ -545,13 +545,17 @@ class TestUiAudit(unittest.TestCase):
                 self.assertEqual(self.css(f".b:hover{{{body}}}", "a.scss"), [(1, "hover-without-focus")])
         # What the file hides, a hover style may bring back.
         for hidden, body in (("opacity:0", "opacity:.9"), ("opacity: 0.0 !important", "opacity:90%"), ("color:transparent", "color:red"), ("fill: transparent", "fill:red"),
+                             ("color:rgba(#fff, 0)", "color:#333"), ("color:rgba(var(--rgb), 0)", "color:#333"), ("color:rgb(var(--rgb) / 0)", "color:#333"),
+                             ("color:hsla(0, 0%, 0%, 0)", "color:#333"), ("color:oklch(1 0 0 / 0)", "color:#333"), ("opacity:5%", "opacity:.9"), ("filter:grayscale(1) blur(2px)", "filter:none"),
+                             ("background:#222;color:#222 !important", "background:#fff"), ("background-color:#222;color:#222", "background-color:red"),
+                             ("transform:scaleX(0)", "transform:translateX(5px)"), ("transform:scale(0, 0)", "transform:translateX(5px)"),
                              ("opacity:.01", "opacity:.9"), ("stroke:none", "stroke:red"), ("color:rgba(255, 255, 255, 0)", "color:#fff"), ("COLOR:#FFF0", "color:red"),
                              ("color:rgb(0 0 0 / 0%)", "color:red"), ("color:#00000000", "color:red"), ("filter:blur(6px)", "filter:none"), ("filter: opacity(0)", "filter:none"),
                              ("-webkit-filter:blur(6px)", "filter:none"), ("transform:scale(0)", "transform:scale(1.05)"), ("transform:translateX(-100%)", "transform:translateX(5px)"),
                              ("transform:rotateY(90deg)", "transform:rotate(0deg)"), ("background:#222;color:#222", "color:#fff"), ("color:#222;x:y;background-color: #222", "color:#fff")):
             with self.subTest(hidden):
                 self.assertEqual(self.css(f".b i{{{hidden}}}\n.b:hover i{{{body}}}"), [(2, "hover-without-focus")])
-        for hidden in ("background-color:transparent", "opacity:.5", "opacity:0.55", "color:#f00", "color:#ffee00", "color:rgba(0,0,0,.5)", "color:rgb(0,0,0)",
+        for hidden in ("background-color:transparent", "opacity:.5", "opacity:0.55", "color:#f00", "color:#ffee00", "color:rgba(0,0,0,.5)", "color:rgb(0,0,0)", "color:rgba(#fff, .5)", "color:rgb(var(--rgb) / 50%)", "opacity:50%", "transform:scale(0.5)",
                        "filter:grayscale(1)", "transform:translate(-50%, -50%)", "background:#222;color:#fff", "color:#222}i{background:#222"):
             with self.subTest(hidden):
                 self.assertEqual(self.css(f".b{{{hidden}}}.b:hover{{color:red;opacity:.9;filter:none;transform:scale(1.02)}}"), [])
