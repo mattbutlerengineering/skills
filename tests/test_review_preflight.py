@@ -326,6 +326,41 @@ class TestReviewPreflight(cli_contract.ReportContract,
         self.assertEqual(self._hazards({"migrations/1.py": 'op.execute("CREATE UNIQUE INDEX a ON t (b)")\nop.execute("DELETE FROM a")\n'}),
                          ["CREATE INDEX without CONCURRENTLY", "DELETE FROM without WHERE"])
 
+    def test_a_migration_written_with_a_framework_is_read(self):
+        column, table = "destructive DROP COLUMN", "destructive DROP TABLE"
+        rename, kind = "RENAME breaks code that uses the old name", "a column type change can rewrite the table"
+        null, fails = "ADD COLUMN NOT NULL without DEFAULT", "SET NOT NULL fails on rows that hold NULL"
+        alembic = "def upgrade() -> None:\n    %s\n\n\ndef downgrade() -> None:\n    op.drop_column('t', 'z')\n\n    op.drop_table('u')\n"
+        rails = "class A < ActiveRecord::Migration[7.1]\n  def change\n    %s\n  end\nend\n"
+        for path, code, hazards in (
+                ("alembic/versions/1.py", alembic % "op.drop_column('t', 'a')\n    op.drop_table('v')", [column, table]),
+                ("alembic/versions/1.py", alembic % "with op.batch_alter_table('t') as batch_op:\n        batch_op.drop_column('a')\n        batch_op.drop_column('b')", [column] * 2),
+                ("alembic/versions/1.py", alembic % "op.add_column('t', sa.Column('a', sa.String(length=9), nullable=False))", [null]),
+                ("alembic/versions/1.py", alembic % "op.add_column('t', sa.Column('a', sa.String(), nullable=False, default='x'))", [null]),
+                ("alembic/versions/1.py", alembic % "op.add_column('t', sa.Column('a', sa.DateTime(), server_default=sa.text('now()'), nullable=False))", []),
+                ("alembic/versions/1.py", alembic % "op.add_column('t', sa.Column('a', sa.String(), nullable=True))\n    op.create_table('v', sa.Column('b', sa.Integer(), nullable=False))", []),
+                ("alembic/versions/1.py", alembic % "op.alter_column('t', 'a',\n               existing_type=sa.VARCHAR(),\n               nullable=False)", [fails]),
+                ("alembic/versions/1.py", alembic % "op.execute('UPDATE t SET a = 1')\n    op.alter_column('t', 'a', nullable=False)", []),
+                ("alembic/versions/1.py", alembic % "op.alter_column('t', 'a', existing_type=sa.INTEGER(), type_=sa.BigInteger())\n    op.alter_column('t', 'a', new_column_name='b')", [rename, kind]),
+                ("alembic/versions/1.py", alembic % "op.drop_constraint('c', 't', type_='foreignkey')\n    op.drop_index('i')\n    # op.drop_table('v')\n    drop_columns = 1", []),
+                ("app/migrations/2.py", "operations = [\n    migrations.RemoveField(model_name='t', name='a'),\n    migrations.DeleteModel(name='U'),\n    migrations.RenameField('t', 'b', 'c'),\n    migrations.RemoveIndex('t', 'i'),\n]\n",
+                 [column, table, rename]),
+                ("db/migrate/1.rb", rails % "remove_column :t, :a, :string\n    drop_table :u\n    rename_column(:t, :b, :c)\n    change_column :t, :d, :bigint", [column, table, rename, kind]),
+                ("db/migrate/1.rb", rails % "add_reference :t, :user, null: false, foreign_key: true\n    add_column :t, :b, :string, null: false, default: ''", [null]),
+                ("db/migrate/1.rb", rails % "add_column :t, :a, :string,\n               null: false\n    change_column_default :t, :a, from: 1, to: 2", [null]),
+                ("db/migrate/1.rb", rails % "create_table :t do |t|\n      t.string :a, null: false\n    end\n    add_reference :t, :user, null: false", []),
+                ("db/migrate/1.rb", rails % "change_column_null :t, :a, false\n    change_column_null :t, :b, false, 0\n    change_column_null :t, :c, true", [fails]),
+                ("db/migrate/1.rb", rails % "reversible do |dir|\n      dir.up { remove_column :t, :a }\n      dir.down { add_column :t, :a, :string }\n    end\n    remove_column :t, :b", [column] * 2),
+                ("db/migrate/1.rb", rails % "reversible do |dir|\n      dir.down do\n        drop_table :u\n      end\n    end\n    change_table :t do |t|\n      t.remove :a\n    end", [column]),
+                ("database/migrations/1.php", "public function up(): void\n{\n    Schema::table('t', function (Blueprint $table) {\n        $table->dropColumn('a');\n        $table->bigInteger('b')->change();\n    });\n"
+                 "    Schema::rename('u', 'v');\n}\n\npublic function down(): void\n{\n    Schema::dropIfExists('t');\n}\n", [column, rename, kind]),
+                ("migrations/1.js", "exports.up = (knex) => knex.schema.dropTable('u');\nexports.down = function (knex) {\n  return knex.schema.dropTable('t');\n};\n", [table]),
+                ("migrations/1.js", "module.exports = {\n  async up(q, S) {\n    await q.addColumn('t', 'a', { type: S.STRING, allowNull: false });\n  },\n  async down(q) {\n    await q.removeColumn('t', 'a');\n  },\n};\n", [null]),
+                ("src/migrations/1.ts", "  public async up(r: QueryRunner): Promise<void> {\n    await r.renameColumn('t', 'a', 'b');\n  }\n\n  public async down(\n    r: QueryRunner,\n  ): Promise<void> {\n    await r.dropTable('t');\n  }\n", [rename]),
+                ("Data/Migrations/1.cs", "    protected override void Up(MigrationBuilder b)\n    {\n        b.DropColumn(name: \"A\", table: \"T\");\n    }\n\n    protected override void Down(MigrationBuilder b)\n    {\n        b.DropTable(name: \"T\");\n    }\n", [column])):
+            with self.subTest(code=code):
+                self.assertEqual(sorted(self._hazards({path: code})), sorted(hazards))
+
     def test_two_edited_places_of_a_migration_are_no_one_statement(self):
         base = "SELECT 1\n;\n" + "SELECT 2;\n" * 5
         self.assertEqual(self._hazards({"migrations/1.sql": "DELETE FROM a\n;\n" + "SELECT 2;\n" * 4 + "UPDATE a SET b = 1 WHERE c;\n"}, {"migrations/1.sql": base}),
@@ -1365,6 +1400,10 @@ class TestReviewPreflight(cli_contract.ReportContract,
                      "sp_rename 'a', 'b', " * 20_000, "RENAME TABLE a TO b" + ", a TO b" * 20_000, "ALTER TABLE a" + " ALTER a SET NOT NULL" * 20_000, "UPDATE a " * 20_000):
             with self.subTest(text[:20]), linear_time.quick(2):
                 rp._migration_hazards([text], sql=True)
+        for text in ("add_column(" * 20_000, "add_column a,\n" * 20_000, "add_column " * 20_000, "add_column(')" * 20_000, "alter_column((" * 20_000, "add_column :a," + "\n" * 200_000, "def down\n" * 20_000,
+                     "change_column_null a" * 20_000, "create_table " * 20_000, " " * 200_000 + "down", "create_table a\n" * 20_000 + "add_reference :b, null: false\n" * 5_000, "async " * 40_000):
+            with self.subTest(text[:20]), linear_time.quick(2):
+                rp._migration_hazards([text], sql=False)
 
     def test_signals_are_compared_in_linear_time(self):
         for line in ("tabindex=" + " " * 200_000, "outline" * 30_000, "a" * 200_000 + ":focus-visible", "/*" * 100_000, "<!--" * 60_000,

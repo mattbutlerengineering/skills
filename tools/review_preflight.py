@@ -183,6 +183,30 @@ _NEW_TYPE = re.compile(rf"""\bALTER\s+(?:COLUMN\s+)?(?!COLUMN\b)(?:\w+|"[^"]*")\
                        rf"""|\bALTER\s+COLUMN\s+{_NAME}\s+(?!(?:SET|DROP|ADD|TYPE|RESTART|RESET|COMMENT|RENAME|NOT|DEFAULT|UNSET)\b)[A-Za-z\[]""", re.IGNORECASE)
 _DELETE = re.compile(r"\bDELETE\s+FROM\b", re.IGNORECASE)
 _WHERE = re.compile(r"\bWHERE\b", re.IGNORECASE)
+# The same changes in the words of Alembic, Django, Rails, Laravel, Knex,
+# Sequelize, TypeORM and Entity Framework.
+_CODE_CHANGES = (
+    (re.compile(r"\b(?:drop_columns?|dropColumns?|DropColumn|remove_(?:columns?|reference|belongs_to|timestamps)|removeColumn|t\.remove)(?:\(| (?!=))"
+                r"|\bmigrations\.RemoveField\("), "destructive DROP COLUMN"),
+    (re.compile(r"\b(?:drop_(?:join_)?table|dropTable(?:IfExists)?|DropTable)(?:\(| (?!=))|\bmigrations\.DeleteModel\(|\bSchema::drop(?:IfExists)?\("),
+     "destructive DROP TABLE"),
+    (re.compile(r"\b(?:rename_(?:column|table)|[rR]ename(?:Column|Table)|t\.rename)(?:\(| (?!=))|\bmigrations\.Rename(?:Field|Model)\(|\bSchema::rename\("),
+     "RENAME breaks code that uses the old name"),
+    (re.compile(r"\b(?:change_column|changeColumn|t\.change)(?:\(| (?!=))|->change\(\)|\.AlterColumn<"), "a column type change can rewrite the table"),
+)
+_CODE_CALL = re.compile(r"\b(?:(?P<add>add_(?:column|reference|belongs_to)|addColumn)|(?P<alter>alter_column)|(?P<null>change_column_null))(?=[ (])")
+# The arguments of a call without brackets, which may go on after a comma.
+_CODE_ARGS = re.compile(r"[^\n]{0,600}(?:(?<=,)\n[^\n]{0,600}){0,9}")
+_CODE_NAME = re.compile(r"""[ (]\s{0,99}[:'"]{1,2}([\w.]+)""")
+_CODE_NEW_TABLE = re.compile(r"""\b(?:create_table|createTable)[ (]\s{0,99}[:'"]{1,2}([\w.]+)""")
+_CODE_NOT_NULL = re.compile(r"\bnull:\s*false\b|\bnullable\s*=\s*False\b|\ballowNull:\s*false\b")
+# The `default=` of SQLAlchemy is not one of the database.
+_CODE_FILLED = re.compile(r"\b(?:default:|defaultValue:|server_default\s*=|(?:Identity|Computed)\()")
+_CODE_NULL_REFUSED = re.compile(r",\s*false\s*\)?\s*(?:#[^\n]*)?\Z")
+_CODE_ROWS_CHANGED = re.compile(r"\bUPDATE\s+[\w\"`\[]|\bupdate_all\b|(?:\.|->)update\(", re.IGNORECASE)
+# The part that takes the migration back.
+_CODE_DOWN = re.compile(r"[ \t]*(?:(?:(?:export|public|protected|override|async|const|function|def|void)[ \t]+)*down(?:grade)?\b[ \t]*(?:[(=:]|$)"
+                        r"|(?:module\.)?exports\.down\b|\w+\.down\b[ \t]*(?:do\b|\{))", re.IGNORECASE)
 # SQL Server ends a batch with a line that says GO.
 _STATEMENT_END = re.compile(r";|^[ \t]*GO[ \t]*$", re.IGNORECASE | re.MULTILINE)
 _SQL_QUOTE_OR_COMMENT = re.compile(r"""'[^']*'|"[^"]*"|--[^\n]*|/\*.*?(?:\*/|\Z)""", re.DOTALL)
@@ -765,10 +789,64 @@ def _sql_text(match):
     return ";" if text.startswith("--> statement-breakpoint") else " "
 
 
+def _forward(block):
+    """The lines of BLOCK, of a migration in code, without comments and
+    without the part that takes the migration back, which ends at a line that
+    is indented no more than its first one."""
+    kept, down = [], None
+    for line in block.split("\n"):
+        text = line.strip()
+        if not text or _COMMENT_LINE.match(line):
+            continue
+        indent = len(line) - len(line.lstrip())
+        if down is not None and (indent > down or text[0] in "{)"):
+            continue
+        down = None
+        if not _CODE_DOWN.match(line):
+            kept.append(line)
+        elif "{" not in text or text.count("{") > text.count("}"):
+            down = indent
+    return "\n".join(kept)
+
+
+def _call_text(text, at):
+    """The arguments of the call whose name ends at AT of TEXT."""
+    if text[at] == "(":
+        depth = 0
+        for mark in re.finditer(r"[()]", text[at:at + 600]):
+            depth += 1 if mark[0] == "(" else -1
+            if not depth:
+                return text[at:at + mark.end()]
+    return _CODE_ARGS.match(text, at)[0]
+
+
+def _code_hazards(text):
+    """The hazards in TEXT, the forward part of a migration in code, that it
+    writes as calls."""
+    found = [label for pattern, label in _CODE_CHANGES for _ in pattern.findall(text)]
+    new = set(_CODE_NEW_TABLE.findall(text))
+    changed = _CODE_ROWS_CHANGED.search(text)
+    for call in _CODE_CALL.finditer(text):
+        args = _call_text(text, call.end())
+        table = _CODE_NAME.match(args)
+        refused = _CODE_NULL_REFUSED.search(args) if call["null"] else _CODE_NOT_NULL.search(args)
+        if call["alter"]:
+            found += [label for word, label in (("new_column_name", "RENAME breaks code that uses the old name"), ("type_", "a column type change can rewrite the table"))
+                      if re.search(rf"\b{word}\s*=", args)]
+        if not refused or table and table[1] in new:
+            continue
+        if call["add"]:
+            found += [] if _CODE_FILLED.search(args) else ["ADD COLUMN NOT NULL without DEFAULT"]
+        elif not changed or changed.start() > call.start():
+            found.append("SET NOT NULL fails on rows that hold NULL")
+    return found
+
+
 def _migration_hazards(blocks, sql):
     """The hazards in BLOCKS, the runs of added lines of one migration. SQL is
-    read by statement, without its comments; other code line by line."""
-    found = []
+    read by statement, without its comments; other code line by line, and
+    then for the calls of a framework."""
+    found = [] if sql else [label for block in blocks for label in _code_hazards(_forward(block))]
     new = {}  # the tables made so far, which have no rows and no users yet
     changed_rows = {}  # those whose rows were changed so far
     filled = set()  # (table, column) of the columns added with a value
