@@ -39,6 +39,9 @@ class TestMigrations(unittest.TestCase):
                 ('CREATE TABLE "User" (\n  "id" INT\n);\n\n-- CreateIndex\nCREATE UNIQUE INDEX "k" ON "User"("id");', []),
                 ('create table if not exists public.t (a int);\ncreate index i on only "public"."t" (a);\nalter table t add column b int not null;', []),
                 ('CREATE TABLE a (b int);\nCREATE INDEX i ON c (b);', [index]),
+                ('CREATE UNLOGGED TABLE t (a int);\nCREATE INDEX i ON t (a);\nALTER TABLE t ADD b int NOT NULL;', []),
+                ('CREATE TEMP TABLE t (a int);\nCREATE TEMPORARY TABLE IF NOT EXISTS u (a int);\nCREATE GLOBAL TEMPORARY TABLE v (a int);\n'
+                 'CREATE INDEX i ON t (a);\nCREATE INDEX i ON u (a);\nCREATE INDEX i ON v (a);', []),
                 ('CREATE TABLE x.t (b int);\nCREATE INDEX i ON y.t (b);\nCREATE INDEX j ON x.t (b);\nCREATE INDEX k ON t (b);', [index]),
                 ('CREATE INDEX i ON a (b)\nCREATE INDEX j ON a (c)', [index] * 2),
                 ('DELETE FROM a\nGO\nSELECT 1 WHERE 1\ngo\n', ["DELETE FROM without WHERE"]),
@@ -150,6 +153,9 @@ class TestMigrations(unittest.TestCase):
                 ('ALTER TABLE t ADD COLUMN IF NOT EXISTS "a" INT DEFAULT 1, ADD b INT GENERATED ALWAYS AS (1) STORED;\nALTER TABLE t ALTER a SET NOT NULL, ALTER b SET NOT NULL;', []),
                 ("CREATE TABLE t (a INT);\nALTER TABLE t ALTER COLUMN a SET NOT NULL;", []),
                 ("TRUNCATE t;\nALTER TABLE t ALTER COLUMN a SET NOT NULL;", ["destructive TRUNCATE"]),
+                ("TRUNCATE TABLE u, ONLY x.t RESTART IDENTITY;\nALTER TABLE t ALTER COLUMN a SET NOT NULL;\nALTER TABLE u ALTER COLUMN a SET NOT NULL;", ["destructive TRUNCATE"]),
+                ("TRUNCATE u, v;\nALTER TABLE t ALTER COLUMN a SET NOT NULL;", ["destructive TRUNCATE", fails]),
+                ("UPDATE u SET a = 1, t = 2;\nALTER TABLE t ALTER COLUMN a SET NOT NULL;", [fails]),
                 ("DO $$ BEGIN EXECUTE 'UPDATE t SET a = 1; ALTER TABLE t ALTER COLUMN a SET NOT NULL'; END $$;", []),
                 ("DO $$ BEGIN EXECUTE 'ALTER TABLE t ALTER COLUMN a SET NOT NULL; UPDATE t SET a = 1'; END $$;", [fails]),
                 ("ALTER TABLE t ADD (a INT DEFAULT 1);\nALTER TABLE t ALTER COLUMN a SET NOT NULL;", []),
@@ -223,6 +229,30 @@ class TestMigrations(unittest.TestCase):
             with self.subTest(code=code):
                 self.assertEqual(sorted(self._hazards({path: code})), sorted(hazards))
 
+    def test_an_index_that_a_framework_builds_is_read(self):
+        index = "CREATE INDEX without CONCURRENTLY"
+        alembic, rails = "def upgrade():\n    %s\n", "class A < ActiveRecord::Migration[7.1]\n  def change\n    %s\n  end\nend\n"
+        django, sequelize = "operations = [\n    %s\n]\n", "module.exports = {\n  async up(q, S) {\n    %s\n  },\n};\n"
+        for path, code, hazards in (
+                ("db/migrate/1.rb", rails % "add_index :t, :a", [index]),
+                ("db/migrate/1.rb", rails % "add_index(:t, [:a, :b], unique: true)\n    add_index 'u', :a,\n      name: 'i'", [index] * 2),
+                ("db/migrate/1.rb", rails % "add_index :t, :a, algorithm: :concurrently", []),
+                ("db/migrate/1.rb", rails % "add_index :t, :a,\n      unique: true,\n      algorithm: :concurrently", []),
+                ("db/migrate/1.rb", rails % "create_table :t do |t|\n      t.index :a\n    end\n    add_index :t, :a", []),
+                ("db/migrate/1.rb", rails % "remove_index :t, :a\n    # add_index :t, :a", []),
+                ("alembic/versions/1.py", alembic % "op.create_index(op.f('ix_t_a'), 't', ['a'], unique=False)", [index]),
+                ("alembic/versions/1.py", alembic % "op.create_index('i', 't', ['a'], postgresql_concurrently=True)", []),
+                ("alembic/versions/1.py", alembic % "op.create_table('t', sa.Column('a', sa.Integer()))\n    op.create_index(op.f('ix_t_a'), 't', ['a'])\n    op.create_index(\n        'i',\n        't', ['b'])", []),
+                ("alembic/versions/1.py", alembic % "op.create_table('t', sa.Column('a', sa.Integer()))\n    op.create_index('t', 'u', ['a'])", [index]),
+                ("app/migrations/2.py", django % "migrations.AddIndex(\n        model_name='t',\n        index=models.Index(fields=['a'], name='i'),\n    ),", [index]),
+                ("app/migrations/2.py", django % "AddIndexConcurrently(model_name='t', index=models.Index(fields=['a'], name='i')),", []),
+                ("app/migrations/1.py", django % "migrations.CreateModel(\n        name='Order',\n        fields=[],\n    ),\n    migrations.AddIndex(model_name='order', index=models.Index(fields=['a'], name='i')),", []),
+                ("migrations/1.js", sequelize % "await q.addIndex('t', ['a']);", [index]),
+                ("migrations/1.js", sequelize % "await q.addIndex('t', ['a'], { concurrently: true });", []),
+                ("migrations/1.js", sequelize % "await q.createTable('t', {});\n    await q.addIndex('t', ['a']);", [])):
+            with self.subTest(code=code):
+                self.assertEqual(self._hazards({path: code}), hazards)
+
     def test_the_part_that_takes_a_migration_back_gives_no_lead(self):
         for path, up, down in (
                 ("migrations/1.php", "    public function safeUp()\n    {\n        $this->dropColumn('t', 'a');\n    }\n", "    public function safeDown()\n    {\n        $this->dropTable('{{%t}}');\n    }\n"),
@@ -272,11 +302,11 @@ class TestMigrations(unittest.TestCase):
                      "CREATE TABLE \" " * 20_000, "DELETE FROM a " * 20_000,
                      "ALTER TABLE a" + ", ADD a INT NOT NULL" * 20_000, "ALTER TABLE a" + ", DROP a" * 40_000, "ALTER TABLE a CHANGE " * 20_000, "ALTER TABLE a" + "," * 200_000,
                      "ALTER TABLE a ADD" + " " * 200_000, "ALTER TABLE a ALTER COLUMN " * 20_000, "RENAME TABLE a TO " * 20_000, "sp_rename '" * 40_000, "sp_rename a" * 20_000,
-                     "sp_rename 'a', 'b', " * 20_000, "RENAME TABLE a TO b" + ", a TO b" * 20_000, "ALTER TABLE a" + " ALTER a SET NOT NULL" * 20_000, "UPDATE a " * 20_000):
+                     "sp_rename 'a', 'b', " * 20_000, "RENAME TABLE a TO b" + ", a TO b" * 20_000, "ALTER TABLE a" + " ALTER a SET NOT NULL" * 20_000, "UPDATE a " * 20_000, "TRUNCATE a, " * 20_000, "TRUNCATE a" + ", a" * 60_000):
             with self.subTest(text[:20]), linear_time.quick(2):
                 rp._migration_hazards([text], sql=True)
         for text in ("add_column(" * 5_000, "add_column a,\n" * 10_000, "add_column " * 10_000, "add_column(')" * 20_000, "alter_column((" * 5_000, "add_column :a," + "\n" * 50_000, "def down\n" * 20_000,
-                     "change_column_null a" * 20_000, "create_table " * 20_000, " " * 200_000 + "down", "create_table a\n" * 20_000 + "add_reference :b, null: false\n" * 5_000, "async " * 40_000):
+                     "change_column_null a" * 20_000, "create_table " * 20_000, " " * 200_000 + "down", "create_table a\n" * 20_000 + "add_reference :b, null: false\n" * 5_000, "async " * 40_000, "op.create_index(op.f(" * 10_000):
             with self.subTest(text[:20]), linear_time.quick(2):
                 rp._migration_hazards([text], sql=False)
 
