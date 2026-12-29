@@ -319,7 +319,7 @@ _SECURITY_HAZARDS = (
     # between; or the value is the name of a download. The server itself picks
     # the path of an upload.
     (re.compile(rf"(?:{_NO_METHOD}(?:open(?=\()|fopen|readfile|(?:include|require)(?:_once)?(?=[^\n,;]{{0,160}}\$(?:[_{{]|request->))|send_file|FileResponse)|\b(?:sendFile|readFile(?:Sync)?|createReadStream|unlink(?:Sync)?|os\.(?:Open|ReadFile)"
-                rf"|File\.(?:read|open|ReadAllText|ReadAllBytes))|\.download(?!\((?!(?:req|request|ctx)\.)[\w.]{{1,60}},))[ (](?![^\n]{{0,200}}(?:\broot:|,[ \t]?\{{(?:[^{{}}\n]{{0,80}},)? ?root ?[,}}]))(?:(?!basename|filepath\.Base|secure_filename|safe_join|name[:=]|as_attachment=|disposition:)(?:\(\)|[^\n;)])){{0,120}}?"
+                rf"|File\.(?:read|open|ReadAllText|ReadAllBytes))|\.download(?!\((?!(?:req|request|ctx)\.)[\w.]{{1,60}},))[ (](?![^\n]{{0,200}}(?:\broot:|,[ \t]?\{{(?:[^{{}}\n]{{0,80}},)? ?root ?[,}}]))(?:(?!basename|filepath\.Base|secure_filename|safe_join|name[:=]|as_attachment=|disposition:)(?:(?<=\w)(?<!function)\(\)|[^\n;)])){{0,120}}?"
                 rf"{_FROM_REQUEST}(?!(?:\w{{1,40}}\]\[:)?\w{{1,40}}\]\.(?:path|tempfile)\b)"),
      "file path from the request"),
 )
