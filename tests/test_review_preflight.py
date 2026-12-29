@@ -1462,6 +1462,16 @@ class TestReviewPreflight(cli_contract.ReportContract,
             ("a.rb", f"'secret' => '{key}'", "'secret' => '[value]'"),
             ("a.php", f"define('X', 1); $db_password = '{word}';", "define('X', 1); $db_password = '[value]';"),
             ("a.js", f"if (token === '{key}') return;", "if (token === '[value]') return;"),
+            # The same value may stand in the line again.
+            ("a.php", f"['password' => '{word}', 'password_confirmation' => '{word}']", "['password' => '[value]', 'password_confirmation' => '[value]']"),
+            ("a.js", f"try {{ f({{password:'{word}', again: '{word}'}}) }} catch (e) {{}}", "try { f({password:'[value]', again: '[value]'}) } catch (e) {}"),
+            ("a.py", f'api_key: Optional[str] = "{key}"', 'api_key: Optional[str] = "[value]"'),
+            ("a.py", f'password: str | None = "{word}"', 'password: str | None = "[value]"'),
+            ("a.ts", f"apiKey: string | undefined = '{key}';", "apiKey: string | undefined = '[value]';"),
+            ("a.py", f'token = "{key[:16]}"', 'token = "[value]"'), ("a.py", f'token = "{key[:15]}"', None),
+            ("a.py", f'password = "{key[:8]}"', 'password = "[value]"'), ("a.py", f'password = "{key[:7]}"', None),
+            ("a.php", "'password' => 'required|string|min:8',", None), ("a.php", "'token' => 'nullable|string|size:64',", None),
+            ("a.py", 'private_key = "~/.ssh/id_ed25519_deploy"', None), ("a.py", 'private_key = "C:/keys/id_rsa_2048.pem"', None),
             ("a.py", f'eval(x, password="{word}")', 'eval(x, password="[value]")'),
             (".env", f'SIGNING_KEY="{key}"', 'SIGNING_KEY="[value]"'),
             ("a.js", f"const secret = process.env.A || '{key}';", "const secret = process.env.A || '[value]';"),
@@ -1489,7 +1499,7 @@ class TestReviewPreflight(cli_contract.ReportContract,
                 self.assertEqual(found.get((f"d{n}/{name}", kind)), shown)
 
     def test_a_key_in_the_code_is_found_in_linear_time(self):
-        for text in ("token" * 40_000, 'token = "' * 20_000, "token" + " " * 200_000, 'token="' + "a" * 200_000, 'token="' + "a1" * 100_000, 'secret = x || ' * 15_000):
+        for text in ("token" * 40_000, 'token = "' * 20_000, "token" + " " * 200_000, "token: " + "a" * 200_000, "token:" + "a | " * 50_000, "".join(f"token='{n:06}abcdefghijkl' " for n in range(8000)), 'token="' + "a" * 200_000, 'token="' + "a1" * 100_000, 'secret = x || ' * 15_000):
             with self.subTest(text[:12]), linear_time.quick(1):
                 rp._without_values(text)
 

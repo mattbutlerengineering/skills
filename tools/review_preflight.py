@@ -109,10 +109,10 @@ _SECRET_PATTERNS = (
 # A text in quotes that a name such as `api_key` or `password` stands for.
 _NAMED_VALUE = re.compile(
     r"""((?P<password>pass(?:word|wd|phrase))|secret|token|(?:api|access|secret|private|auth|encryption|signing)[_-]?key)"""
-    r"""["']?\]?[ \t]{0,20}(?::[ \t]?\w{1,20}[ \t]{0,4}(?==))?(?:=>|:=|={1,3}|:)[ \t]{0,20}(?:[\w.]{1,60}[ \t]?(?:\|\||\?\?|\bor\b)[ \t]?)?[bru]?"""
+    r"""["']?\]?[ \t]{0,20}(?::[ \t]?[\w\[\].|?& \t]{1,40}(?==))?(?:=>|:=|={1,3}|:)[ \t]{0,20}(?:[\w.]{1,60}[ \t]?(?:\|\||\?\?|\bor\b)[ \t]?)?[bru]?"""
     r"""(?P<quote>["'])(?P<value>[^\s"'`$<>{}\\()]{8,200})(?P=quote)""", re.IGNORECASE)
 # One that only shows where the value goes, or that is itself a name or a path.
-_NO_VALUE = re.compile(r"example|change.?me|your|placeholder|dummy|sample|fake|mock|redacted|test|(.)\1{5}|(..)\2{3}|^https?:|^[./]"
+_NO_VALUE = re.compile(r"example|change.?me|your|placeholder|dummy|sample|fake|mock|redacted|test|(.)\1{5}|(..)\2{3}|^https?:|^(?:~|[a-z]:)?[./]|^\w+\|\w+[|:]"
                        r"|^[a-z]+(?:[_.:/-][a-z]+)+\d{0,3}$|^(?:[a-z]+[_.:/-])+(?:[a-z0-9]{1,8}[_.:/-])*[a-z0-9]{1,8}$|^[A-Za-z]+[Vv]?\d$", re.IGNORECASE)
 # What to hide after a match: the rest of its word, or of a key block.
 _SECRET_REST = re.compile(r"[\w-]*")
@@ -273,14 +273,22 @@ def shown(text, limit=80):
 
 
 def _without_values(text):
-    """TEXT with each password or key that is written into it left out."""
+    """TEXT with each password or key that is written into it left out, also
+    where the same one stands again in the part that a snippet can show."""
+    values = set()
+
     def hide(m):
         value = m["value"]
         if (_NO_VALUE.search(value) or not (re.search(r"\d", value) and re.search(r"[A-Za-z]", value))
                 or len(value) < 16 and not m["password"]):
             return m[0]
+        values.add(value)
         return f"{m[0][:m.start('value') - m.start()]}[value]{m['quote']}"
-    return _NAMED_VALUE.sub(hide, text)
+    text = _NAMED_VALUE.sub(hide, text)
+    start, rest = text[:3000], text[3000:]
+    for value in sorted(values, key=len, reverse=True):
+        start = start.replace(value, "[value]")
+    return start + rest
 
 
 def classify_domains(paths):
