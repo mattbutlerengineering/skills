@@ -81,17 +81,16 @@ Otherwise claim nothing for it and hold it: remove `ready` first, with
 the command below, and only on a 200 add `needs-review`. On any other
 status another session took it, so touch no label. If adding
 `needs-review` fails, the report also says that the issue has no state
-label. Report it with the
-way back: the Owner reads it again, removes `needs-review` first and
-adds `ready` last, because in a cloud session any change after `ready`,
-the removal of a label included, holds it again. A held issue takes no
-slot of the batch: take the next one that passes the same drops.
+label. Report it with the way back: the Owner reads it again, removes
+`needs-review` first and adds `ready` last, because in a cloud session
+any change after `ready`, the removal of a label included, holds it
+again. A held issue takes no slot of the batch: take the next one that
+passes the same drops.
 
 No driver of this queue adds `ready` to such an issue, since that would
 pass for the Owner's approval of an edit nobody read. Where another step
 would add it (a closed PR, a claim given back, the `promote` hook), the
-issue gets `needs-review` instead and is reported with the same way
-back.
+issue gets `needs-review` instead and is reported with the same way back.
 
 Whoever the author is, the worker gets the title and body from that
 issue response, never from a later read.

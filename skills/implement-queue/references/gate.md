@@ -50,7 +50,8 @@ that needs it. A phrase such as "this file", "above", "below" or
    Owner closes it, removes `needs-review` and adds `ready` last. Once
    `needs-review` is gone from an issue held here, the title and body as
    they read then are accepted: that text stands in for the one the worker
-   got. A session that lacks the worker's text cannot compare: it goes on
+   got. If the label could not be set, its absence releases nothing: say
+   so in the report and hold the issue again on the next look. A session that lacks the worker's text cannot compare: it goes on
    with step 3 and says so in its report. Under `source: work-orders`
    nothing is compared here, since the worker got the order's breakdown
    row.

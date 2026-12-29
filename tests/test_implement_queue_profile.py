@@ -132,7 +132,9 @@ class TestTextFromOutside(unittest.TestCase):
         holds = gate.split("2. **Holds.**", 1)[1].split("3. **Fast path.**", 1)[0]
         for part in ("differs from the text the worker got", "no review, no merge", "`needs-review`",
                      # or the Owner's release would be held again on the next pass
-                     "Report the way back", "swaps `needs-review` for `has-pr`", "stands in for the one the worker got"):
+                     "Report the way back", "swaps `needs-review` for `has-pr`", "stands in for the one the worker got",
+                     # a label that was never set is no release
+                     "If the label could not be set"):
             with self.subTest(part):
                 self.assertIn(part, holds)
         self.assertIn("step 2, read again, still finds no hold", gate.split("All pass", 1)[1][:200])
