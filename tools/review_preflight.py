@@ -182,7 +182,9 @@ _FIXED = (r"[ \t]{0,40}r?(?:\"\"\"(?:(?!\"\"\")[^\n]){0,1000}\"\"\"|\'\'\'(?:(?!
 _STATEMENT = (r"[ \t]?(?:select|with|insert|update|delete[ \t]from|replace[ \t]into"
               r"|(?:create|drop|alter|truncate)[ \t](?:unique[ \t]|temp(?:orary)?[ \t])?(?:table|index|view|database|schema|user|role))[ \t]")
 # Text in quotes that no value is put into, where `$NAME` is one of the shell.
-_FIXED_COMMAND = r"""(?:"(?:[^"\\\n]|\\.){0,1000}"|'(?:[^'\\\n]|\\.){0,1000}'|`(?:[^`\\$\n]|\\.|\$(?!\{)){0,1000}`)[ \t]{0,40}(?:[,)}\]]|$)"""
+# It may go on over the next lines.
+_FIXED_COMMAND = (r"""(?:(?:[rb]{1,2})?(?:\"\"\"(?:(?!\"\"\")[^\n]){0,1000}(?:\"\"\"|$)|\'\'\'(?:(?!\'\'\')[^\n]){0,1000}(?:\'\'\'|$)"""
+                  r"""|"(?:[^"\\\n]|\\.){0,1000}(?:"|\\$)|'(?:[^'\\\n]|\\.){0,1000}(?:'|\\$))|`(?:[^`\\$\n]|\\.|\$(?!\{)){0,1000}(?:`|$))[ \t]{0,40}(?:[,)}\]]|$)""")
 _SECURITY_HAZARDS = (
     (re.compile(r"\bsubprocess\.[^(]+\([^)]*shell\s*=\s*True\b"), "subprocess shell=True"),
     (re.compile(r"\bpickle\.loads\s*\("), "pickle.loads deserialization"),
@@ -201,8 +203,10 @@ _SECURITY_HAZARDS = (
                 rf"|\b(?:document\.write(?:ln)?|(?<!def )mark_safe)\((?!{_FIXED})|\.insertAdjacentHTML\((?![^,\n]{{0,40}},{_FIXED})|\.html_safe\b"),
      "HTML written from code"),
     (re.compile(r"\bshell:[ \t]?true\b"
-                r"|(?:(?<!def )(?<!function )\b(?:os\.system|os\.popen|execSync|shell_exec|passthru|execAsync|execPromise|create_subprocess_shell)"
-                rf"|\b(?:child_process|childProcess|cp)(?:['\"]\))?\.exec)\((?!{_FIXED}|\s*$)"
+                rf"|(?<!def )(?<!function )\b(?:os\.system|os\.popen|execSync|shell_exec|passthru)\((?!{_FIXED}|\s*$)"
+                # Not the method of a database client, or its definition.
+                r"|(?:(?<!def )\bcreate_subprocess_shell|(?<!function )(?<!async )(?<!(?<!\bthis)\.)\b(?:execAsync|execPromise)(?!\(\w{1,40}\??:)"
+                rf"|\b(?:child_process|childProcess|cp)(?:['\"]\))?\.exec)\((?!{_FIXED}|{_FIXED_COMMAND}|\s*\)|\s*$)"
                 r"|['\"](?:(?:/usr)?/bin/)?(?:(?:ba|z|da)?sh['\"],[ \t]?\[?[ \t]?['\"]-[a-z]{0,3}c|cmd(?:\.exe)?['\"],[ \t]?\[?[ \t]?['\"]/[cC])['\"],"
                 rf"[ \t]?(?!{_FIXED_COMMAND}|\s|$)"), "shell command from a string"),
     # A statement in quotes with a value put into it, or something added to it.
