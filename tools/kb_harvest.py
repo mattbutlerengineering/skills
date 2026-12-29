@@ -157,7 +157,7 @@ QUOTED = re.compile(r"""'([^']*)'|"((?:[^"\\]|\\.)*)"|\\(.)""", re.DOTALL)
 # What may stand before the program of a simple command.
 BEFORE_PROGRAM = frozenset(("do", "then", "else", "{", "!", "sudo", "time", "command"))
 # What says nothing of a command when it also edits a file.
-NO_CHECK = frozenset(("cd", "echo", "printf", "set", "export", "}", "done", "fi"))
+NO_CHECK = frozenset(("cd", "echo", "printf", "set", "export", "true", "}"))
 # Not `perl -Mstrict`.
 IN_PLACE = re.compile(r"-(?![MI])[A-Za-z0-9]{0,9}i|--in-place\b")
 SCRIPT_OPTION = re.compile(r"(-[A-Za-z0-9]{0,9}e|--expression|-f|--file)(?:$|=)|-[ef]")
@@ -366,7 +366,7 @@ def _with_heredocs(command, bodies):
     """What _without_heredocs took from COMMAND put back."""
     out = []
     for line in command.split("\n"):
-        numbers = [int(n) for n in HEREDOC_NUMBER.findall(line) if int(n) < len(bodies)]
+        numbers = dict.fromkeys(int(n) for n in HEREDOC_NUMBER.findall(line) if int(n) < len(bodies))
         out.append(HEREDOC_NUMBER.sub(lambda m: bodies[int(m[1])][0] if int(m[1]) in numbers else m[0], line))
         out += [one for n in numbers for one in bodies[n][1]]
     return "\n".join(out)
@@ -533,8 +533,15 @@ def _result(use, item, record):
 
 def arcs(stream):
     """Failed -> edited -> passed arcs, one per check that recovered."""
-    found, open_ = [], {}
+    found, open_, failed = [], {}, {}
     for kind, detail in stream:
+        # What the command writes before the check; a command that failed and
+        # is run again is a retry.
+        if kind == "bash" and detail["same"] in open_ and detail["command"] not in failed[detail["same"]]:
+            pending = open_[detail["same"]]
+            for path in _edits(detail["command"], detail["cwd"])[1]:
+                if path not in pending["fixed_by"]:
+                    pending["fixed_by"].append(path)
         if kind == "edit":
             for pending in open_.values():
                 if detail not in pending["fixed_by"]:
@@ -545,11 +552,10 @@ def arcs(stream):
                 "fixed_by": [], "attempts": 0,
                 "session": detail["session"], "failed_at": detail["at"]})
             pending["attempts"] += 1
+            failed.setdefault(detail["same"], set()).add(detail["command"])
         elif kind == "bash" and detail["same"] in open_:
             pending = open_.pop(detail["same"])
-            for path in _edits(detail["command"], detail["cwd"])[1]:
-                if path not in pending["fixed_by"]:
-                    pending["fixed_by"].append(path)
+            del failed[detail["same"]]
             if pending["fixed_by"]:
                 found.append({**pending, "fixed_by": sorted(
                     pending["fixed_by"]), "passed_at": detail["at"]})

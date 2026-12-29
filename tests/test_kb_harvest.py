@@ -361,7 +361,8 @@ class TestMine(Tree):
                 ('node -e "f(\'it\')"', f'{heredoc}node -e "f(\'it\')"', ["b.py"]),
                 ("make check", "(cd sub && sed -i s/a/b/ a.py); make check", ["sub/a.py"]), ("make check", "echo a; sed -i s/a/b/ a.py; echo b; make check", ["a.py"]),
                 ("make check", "{ echo x > a.py; } && make check", ["a.py"]), ("make check", "echo x > a.py # it's\n\nmake check", ["a.py"]),
-                ("make check", "echo x > a.py; set -e; make check", ["a.py"]), ("make check", "echo x | tee a.py; make check", ["a.py"]),
+                ("make check", "echo x > a.py; set -e; make check", ["a.py"]), ("make check", "sed -i s/a/b/ a.py || true; make check", ["a.py"]),
+                ("make check", "printf a; export A=1; sed -i s/a/b/ a.py; make check", ["a.py"]), ("make check", "echo x | tee a.py; make check", ["a.py"]),
                 # Another check, or nothing was edited before it.
                 ("make check", "for x in 1; do sed -i s/a/b/ a.py; done; make check", None), ("make check", "echo a; make check", None),
                 ("make check", f"{edit} && make lint", None), ("make check", f"make check && {edit}", None), ("make check", "sed -n 1p a.py; make check", None),
@@ -369,6 +370,20 @@ class TestMine(Tree):
             with self.subTest(first=first, then=then):
                 self.save(Session().bash(first, "Exit code 2\nboom", error=True).bash(then, "ok"))
                 self.assertEqual([arc["fixed_by"] for arc in self.harvest()[0]["arcs"]], [files] if files else [])
+
+    def test_the_same_command_again_is_a_retry(self):
+        for command in ("sed -i s/a/b/ a.py && make check", "cat > a.py <<'E'\nx\nE\npython3 a.py"):
+            with self.subTest(command=command):
+                self.save(Session().bash(command, "Exit code 2\nboom", error=True).bash(command, "ok"))
+                self.assertEqual(self.harvest()[0]["arcs"], [])
+
+    def test_an_edit_before_a_check_that_fails_again_counts(self):
+        again = "sed -i s/a/b/ b.py && make check"
+        for last, files in (("make check", ["b.py"]), ("sed -i s/a/b/ a.py && make check", ["a.py", "b.py"]), (again, ["b.py"])):
+            with self.subTest(last=last):
+                self.save(Session().bash("make check", "Exit code 2\nboom", error=True).bash(again, "Exit code 2\nboom", error=True).bash(last, "ok"))
+                arc, = self.harvest()[0]["arcs"]
+                self.assertEqual((arc["fixed_by"], arc["attempts"]), (files, 2))
 
     def test_a_command_that_only_edits_keeps_its_name(self):
         for command in ("sed -i s/a/b/ a.py", "cd x && sed -i s/a/b/ a.py", "sed -i s/a/b/ a.py; echo x > b.txt", "sed -i s/a/b/ 'a.py"):
@@ -384,7 +399,7 @@ class TestMine(Tree):
 
     def test_shell_edits_are_read_in_linear_time(self):
         for text in ("echo" + " > a" * 20_000, "sed -i" + " -e x" * 20_000, "cd a; echo > b;" * 5_000, "a\\" * 30_000, "echo '" * 10_001, "(" * 50_000, "# " * 30_000, "<<E " * 15_000,
-                     "sed -i " * 10_000, "<<E\n" * 10_000, "sed -i 's/a/b/' a.py; " * 2_500, "echo > a.py\n" * 5_000, "python3 -c '" + "open(" * 20_000 + "'",
+                     "sed -i " * 10_000, "<<E\n" * 10_000, "sed -i 's/a/b/' a.py; " * 2_500, "echo > a.py\n" * 5_000, "echo x > a.py; cat " + "<<E " * 10_000, "python3 -c '" + "open(" * 20_000 + "'",
                      "python3 -c \"x='a.py';" + "write_text(" * 10_000 + "='a" * 10_000 + '"'):
             with self.subTest(text[:12]), linear_time.quick(1):
                 kb_harvest.shell_edits(text, "/work")
