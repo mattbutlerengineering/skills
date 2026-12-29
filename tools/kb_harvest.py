@@ -433,7 +433,7 @@ def shell_edits(command, cwd):
     for words, redirects, end in _commands(command) or ():
         if words[:1] == ["cd"]:
             to = words[1] if len(words) > 1 else "-"
-            known = folder is not None and len(folder) < 1000 and not re.match(r"[-~]|.*[$`]", to)
+            known = folder is not None and len(folder) < 400 and not re.match(r"[-~]|.*[$`]", to)
             folder = os.path.join(folder, to) if known else None
         for path in dict.fromkeys(_written(words, redirects, bodies)):
             if not path or re.search(r"[$`*?{\n]|^~", path) or folder is None and not path.startswith("/"):
