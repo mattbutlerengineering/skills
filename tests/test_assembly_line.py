@@ -104,7 +104,7 @@ def build_snapshot_tree(tmp):
     write(gap / "idea.md", artifact("idea", "2026-10-09"))
     write(gap / "architecture.md", artifact("architect", "2026-10-10"))
     # The docs/ root holding only architecture.md: the product run.
-    write(root / "docs" / "architecture.md", "# Architecture\n")
+    write(root / "docs" / "architecture.md", frontmatter(stage="architect") + "# Architecture\n")
     # A directory holding no run artifact is not a run.
     write(features / "notes" / "scratch.md", "nothing\n")
     return root

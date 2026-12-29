@@ -154,6 +154,47 @@ class TestOrientAndGate(unittest.TestCase):
                             f"pipeline: cannot open {rel}: [Errno 13] Permission denied: '{root / rel}'"])
                         self.assertNotIn("next stage is idea", cli_contract.capture(pipeline.main, ["orient", tmp])[1])
 
+    def test_a_document_of_the_project_itself_is_no_product_run(self):
+        import assembly_line
+        import doctor
+        own, run = "# Architecture\n\nThree services.\n", "---\nstage: {}\nrun: {}\ndate: 2026-12-01\n---\n# X\n"
+        note = "docs/architecture.md has no stage: or run: line — taken for the project's own document, not for a run"
+        for files, refs, named in (
+                ({"docs/architecture.md": own}, [], True),
+                ({"docs/architecture.md": "---\ntitle: Architecture\n---\n" + own}, [], True),
+                ({"docs/architecture.md": own, "docs/features/dark/idea.md": run.format("idea", "feature:dark")}, ["feature:dark"], True),
+                # One that says it is of a run makes the others its artifacts.
+                ({"docs/architecture.md": own, "docs/idea.md": run.format("idea", "product")}, ["product"], False),
+                ({"docs/idea.md": "---\nrun: product\n---\n# X\n"}, ["product"], False),
+                ({"docs/idea.md": "---\nstage: idea\n"}, ["product"], False),  # its block has no end
+                # The folders of features and fixes hold nothing else.
+                ({"docs/features/dark/idea.md": own}, ["feature:dark"], False),
+                ({"docs/fixes/docs/defect.md": own}, ["maintenance:docs"], False),
+                ({"docs/features/docs/idea.md": own}, ["feature:docs"], False)):
+            with self.subTest(list(files)), tempfile.TemporaryDirectory() as td:
+                root = Path(td).resolve()
+                for name, text in files.items():
+                    write(root / name, text)
+                model, problems = pipeline.orient(root)
+                self.assertEqual(([entry["ref"] for entry in model["runs"]], problems), (refs, []))
+                self.assertEqual(model["own_documents"], ["docs/architecture.md"] if named else [])
+                self.assertEqual([protocol.run_ref(root, path) for path, _, _ in knowledge_plane.active_runs(root)], refs)
+                out = cli_contract.capture(pipeline.main, ["orient", str(root)])[1]
+                self.assertEqual(f"pipeline: {note}\n" in out, named, out)
+                out = cli_contract.capture(doctor.main, [str(root)])[1]
+                self.assertEqual(f"orient: {note}\n" in out, named, out)
+                self.assertEqual("orient: docs ->" in out, "product" in refs, out)
+                self.assertFalse(named and "docs/architecture.md has no frontmatter" in out, out)
+                self.assertEqual([entry["ref"] for entry in assembly_line.gather(root)[0]["runs"]], refs)
+
+    def test_a_document_that_cannot_be_read_may_be_of_a_run(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td).resolve()
+            write(root / "docs/idea.md", "")
+            (root / "docs/idea.md").write_bytes(b"---\nstage: idea\n---\n\xff\n")
+            model = pipeline.orient(root)[0]
+        self.assertEqual((model["own_documents"], [entry["ref"] for entry in model["runs"]]), ([], ["product"]))
+
     def test_orient_needs_no_listing_of_docs_or_a_run(self):
         with tempfile.TemporaryDirectory() as tmp:
             run = Path(tmp) / "docs/features/f"

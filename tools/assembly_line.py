@@ -22,7 +22,7 @@ import board
 import cli
 from knowledge_plane import breakdown_rows, run_dirs
 from protocol import (MAINTENANCE_STAGE_ARTIFACTS, RUN_ARTIFACTS,
-                      STAGE_ARTIFACTS, breakdown_path, is_maintenance_run,
+                      STAGE_ARTIFACTS, breakdown_path, holds_run, is_maintenance_run,
                       read_frontmatter)
 
 COMPLETED = "completed"
@@ -139,10 +139,6 @@ def _work_orders(run_dir, ladder):
             for row in breakdown_rows(lines)]
 
 
-def _is_run(run_dir):
-    return any((run_dir / name).is_file() for name in RUN_ARTIFACTS)
-
-
 def _attention(root, run_dir, reason):
     ref, kind, slug = board.run_identity(root, run_dir)
     return {"ref": ref, "kind": kind, "slug": slug,
@@ -203,7 +199,7 @@ def gather(root, clock=None):
             elif rel in active:
                 runs.append(_placed(root, run_dir, active[rel], "active",
                                     today))
-            elif _is_run(run_dir):
+            elif holds_run(run_dir):
                 entry = board.run_entry(root, run_dir)
                 runs.append(_placed(root, run_dir, entry, COMPLETED, today))
         except (OSError, ValueError) as err:

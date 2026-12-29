@@ -17,7 +17,7 @@ from pathlib import Path
 from urllib.parse import unquote
 
 from cli import read_file
-from protocol import (HEADING, RUN_ARTIFACTS, drop_commented_lines, frontmatter_end, next_stage,
+from protocol import (HEADING, drop_commented_lines, frontmatter_end, holds_run, next_stage,
                       parse_frontmatter)
 
 PRD_TOKEN = re.compile(r"\bPRD-\d{4}\b")
@@ -629,8 +629,7 @@ def active_runs(root):
             closed = refused(run_dir)
             if closed:
                 raise closed
-            if not any((run_dir / artifact).is_file()
-                       for artifact in RUN_ARTIFACTS):
+            if not holds_run(run_dir):
                 continue
             stage = next_stage(run_dir)
         except (OSError, ValueError) as err:
