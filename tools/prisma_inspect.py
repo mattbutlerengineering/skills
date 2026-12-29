@@ -53,6 +53,7 @@ _PLACEHOLDER_RE = re.compile(r"<[^>]*>|[\[{]?(?:(?:YOUR|MY)?[-_]*(?:PASSWORD|API
 # a service container.
 _LOCAL_HOST_RE = re.compile(
     r"(?:(?:localhost|127(?:\.\d+){3}|0\.0\.0\.0|\[::1\]|host\.docker\.internal)(?:\\{1,2}\w+)?|[\w-]+)(?::.*)?")
+_SHOWN = 10  # Prisma projects below a root that holds none, named one by one
 _SECRET = "possible hardcoded database URL with credentials"
 _LOCK_MANAGERS = (
     ("pnpm-lock.yaml", "pnpm"),
@@ -320,11 +321,43 @@ def _scope(git, root, migrations_dir):
     return ["."]
 
 
+def _schemas_below(root, git):
+    """The .prisma files below ROOT that git tracks or would add: a copy that
+    a generator made is mostly ignored. Without git, all but installed ones."""
+    try:
+        found = git(["-C", str(root), "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "*.prisma"]).stdout.split("\0")
+    except cli.CLI_FAILURES:
+        found = []
+        for folder, below, files in os.walk(root):
+            below[:] = [name for name in below if name != "node_modules" and not name.startswith(".")]
+            found += [(Path(folder) / name).relative_to(root).as_posix() for name in files if name.endswith(".prisma")]
+    return sorted({rel for rel in found if "node_modules" not in Path(rel).parts
+                   and not Path(rel).name.startswith("._") and (root / rel).is_file()})
+
+
+def _unchecked(root, git):
+    """A problem for each Prisma project below ROOT, which holds none itself."""
+    projects = []
+    for rel in _schemas_below(root, git):
+        above = [folder for folder in Path(rel).parents if folder != Path()]
+        near = next((f for f in above if any((root / f / name).is_file() for name in ("package.json", *_CONFIGS))), None)
+        beside = Path(rel).parent.parent if Path(rel).parent.name == "prisma" else Path(rel).parent
+        folder = (near or beside).as_posix()
+        projects.append(f"{rel} was not checked: no config or package.json names it as the schema" if folder == "." else
+                        f"no Prisma schema here, and the one in {folder} was not checked: run this on {folder} too")
+    projects = list(dict.fromkeys(projects))
+    more = len(projects) - _SHOWN
+    return [f"{LABEL}: {text}" for text in projects[:_SHOWN]] + (
+        [f"{LABEL}: and {more} more Prisma projects were not checked"] if more > 0 else [])
+
+
 def inspect(root, diff_base=None, git=None):
     root = Path(root).resolve()
     git = git or cli.runner("git")
     problems = []
     info = _detect_prisma(root, problems)
+    if not (info["schema_path"] or info["schema_unread"] or info["migrations_dir"]):
+        problems += _unchecked(root, git)
     scope = _scope(git, root, info["migrations_dir"])
     try:
         # -uall: a new migration is a new directory, which git otherwise
