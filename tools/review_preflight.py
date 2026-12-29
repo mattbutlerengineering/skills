@@ -324,9 +324,9 @@ _SECURITY_HAZARDS = (
     # the path of an upload.
     (re.compile(rf"(?:{_NO_METHOD}(?:open(?=\()|fopen|readfile|(?:include|require)(?:_once)?(?=[^\n,;]{{0,160}}\$(?:[_{{]|request->))|send_file|FileResponse)|\b(?:sendFile|readFile(?:Sync)?|createReadStream|unlink(?:Sync)?|os\.(?:Open|ReadFile)|http\.ServeFile|c\.File|(?:c\.FileAttachment|response\(\)->(?:download|file)|Storage::(?:disk\([^()\n]{{0,40}}\)->)?(?:get|download|delete))"
                 # A comma before any value of the request: it is the name or a header.
-                r"(?=\((?!(?:(?!\$request->|\$_|\bc\.)[^,()\n]|\((?:(?!\$request->|\$_|\bc\.)[^()\n]){0,60}\)){1,100},))"
+                r"(?=\((?!(?:(?!\$request->|\$_|\bc\.(?:Query|Param|PostForm)\()[^,()\n]|\((?:(?!\$request->|\$_|\bc\.(?:Query|Param|PostForm)\()[^()\n]){0,60}\)){1,100},))"
                 rf"|new File(?:(?:In|Out)putStream|Reader|Writer)?(?=\([^;\n]{{0,200}}\.getParameter\()(?![^;\n]{{0,200}}(?:\)\.getName\(|\(['\"]append['\"]))"
-                rf"|File\.(?:read|open|ReadAllText|ReadAllBytes))|\.download(?!\((?!(?:req|request|ctx)\.)[\w.]{{1,60}},))[ (](?![^\n]{{0,200}}(?:\broot:|,[ \t]?\{{(?:[^{{}}\n]{{0,80}},)? ?root ?[,}}]))(?:(?!basename|\bpath\.Base\(|filepath\.Base|secure_filename|safe_join|[gG]et(?:File)?Name\((?!\))|name[:=]|as_attachment=|disposition:)(?:(?<=\w)(?<!function)\(\)|[^\n;)])){{0,120}}?"
+                rf"|File\.(?:read|open|ReadAllText|ReadAllBytes))|\.download(?!\((?!(?:req|request|ctx)\.)[\w.]{{1,60}},))[ (](?![^\n]{{0,200}}(?:\broot:|,[ \t]?\{{(?:[^{{}}\n]{{0,80}},)? ?root ?[,}}]))(?:(?!basename|\bpath\.Base\(|filepath\.Base|secure_filename|safe_join|\b[gG]et(?:File)?Name\((?!\))|name[:=]|as_attachment=|disposition:)(?:(?<=\w)(?<!function)\(\)|[^\n;)])){{0,120}}?"
                 rf"{_FROM_REQUEST}(?!(?:\w{{1,40}}\]\[:)?\w{{1,40}}\]\.(?:path|tempfile)\b)"),
      "file path from the request"),
 )
