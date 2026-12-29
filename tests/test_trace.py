@@ -216,6 +216,87 @@ class TestRunReport(Repo):
         ]) + "\n")
 
 
+class TestAShallowClone(Repo):
+    """Git shows the oldest commit it has as one that added every file."""
+
+    def clone(self, depth):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = git_repo.clone(self.root.as_uri(), Path(tmp.name) / "c", "--depth", str(depth))
+
+    def test_a_run_claims_nothing_of_the_edge_commit(self):
+        self.clone(3)  # design is the edge
+        lines = self.trace("feature:demo")[1].splitlines()
+        self.assertIn(f"  2026-01-02  prd.md created (PRD-0001) in this commit or an earlier one  {self.b}", lines)
+        self.assertIn(f"  2026-01-04  prd.md changed, 1 in this shallow clone  {self.c}", lines)
+        self.assertNotIn("idea.md changed", " ".join(lines))
+        self.assertTrue(any("release.md created" in line and self.d in line for line in lines), lines)
+        self.assertEqual(lines[lines.index("CHANGES SINCE 2026-01-02") + 1:], [
+            f"  2026-01-04  prd.md: tweak prd  {self.c}", f"  2026-01-05  release.md: ship  {self.d}",
+            f"  2026-01-05  retro.md: ship  {self.d}"])
+
+    def test_a_file_was_not_changed_by_the_edge_commit(self):
+        self.clone(1)
+        code, out = self.trace("docs/adr/0002-new.md")
+        self.assertEqual(code, 0, out)
+        self.assertTrue(out.endswith("CHANGES SINCE 2026-01-05\n"), out)
+
+    def test_words_do_not_date_a_run_by_the_edge_commit(self):
+        write(self.run_dir / "idea.md", "# Zebra one\n")
+        edge = commit(self.root, "2026-01-06T10:00:00+00:00", "one")
+        write(self.root / "docs" / "features" / "new" / "idea.md", "# Zebra two\n")
+        last = commit(self.root, "2026-01-07T10:00:00+00:00", "two")
+        self.clone(2)
+        out = self.trace("zebra")[1]
+        self.assertIn(f"feature:demo (PRD-0001): Zebra one (in its title), from this commit or an earlier one  {edge}\n", out)
+        self.assertIn(f"  2026-01-07  feature:new: Zebra two (in its title)  {last}\n", out)
+
+    def test_a_run_with_one_file_from_the_edge_is_older(self):
+        git = ["git", "-C", str(self.root), "-c", "user.email=t@example.com", "-c", "user.name=T", "-c", "commit.gpgsign=false"]
+        run = self.root / "docs" / "features" / "z"
+        write(run / "prd.md", "# P\n")
+        commit(self.root, "2026-01-06T10:00:00+00:00", "prd")
+        subprocess.run([*git, "checkout", "-qb", "side"], check=True)
+        for day, path in ((7, self.root / "x.md"), (8, run / "idea.md")):
+            write(path, "# Zebra\n")
+            commit(self.root, f"2026-01-0{day}T10:00:00+00:00", "side")
+        subprocess.run([*git, "checkout", "-q", "-"], check=True)
+        for day in (9, 10):
+            write(self.root / "docs" / "notes.md", str(day))  # else git reads only the side
+            commit(self.root, f"2026-01-{day:02}T10:00:00+00:00", "main")
+        env = {**os.environ, "GIT_AUTHOR_DATE": "2026-01-11T10:00:00+00:00", "GIT_COMMITTER_DATE": "2026-01-11T10:00:00+00:00"}
+        subprocess.run([*git, "merge", "-q", "--no-ff", "-m", "both", "side"], check=True, env=env)
+        self.assertNotIn("earlier one", self.trace("zebra")[1])
+        self.clone(3)
+        self.assertRegex(self.trace("zebra")[1], "  2026-01-08  feature:z: Zebra .*, from this commit or an earlier one  ")
+
+    def test_a_merge_leaves_two_edges(self):
+        git = ["git", "-C", str(self.root), "-c", "user.email=t@example.com", "-c", "user.name=T", "-c", "commit.gpgsign=false"]
+        idea = self.run_dir / "idea.md"
+        write(idea, "# Idea\n" + "\nline\n" * 9)
+        commit(self.root, "2026-01-06T10:00:00+00:00", "longer")
+        subprocess.run([*git, "checkout", "-qb", "side"], check=True)
+        write(idea, "# Side\n" + "\nline\n" * 9)
+        commit(self.root, "2026-01-07T10:00:00+00:00", "side")
+        subprocess.run([*git, "checkout", "-q", "-"], check=True)
+        write(idea, "# Idea\n" + "\nline\n" * 9 + "\nend\n")
+        commit(self.root, "2026-01-08T10:00:00+00:00", "ours")
+        env = {**os.environ, "GIT_AUTHOR_DATE": "2026-01-09T10:00:00+00:00", "GIT_COMMITTER_DATE": "2026-01-09T10:00:00+00:00"}
+        subprocess.run([*git, "merge", "-q", "--no-ff", "-m", "both", "side"], check=True, env=env)
+        self.clone(2)
+        code, out = self.trace("feature:demo")
+        self.assertEqual(code, 0, out)
+        lines = [line for line in out.splitlines() if "idea.md" in line]
+        self.assertEqual([line for line in lines if "created in this commit or an earlier one" not in line], [])
+        self.assertEqual(len(lines), 1, out)
+        self.assertTrue(out.endswith("CHANGES SINCE 2026-01-07\n"), out)
+
+    def test_a_clone_that_holds_the_root_commit_says_it_all(self):
+        whole = self.trace("feature:demo")[1]
+        self.clone(9)
+        self.assertEqual(self.trace("feature:demo")[1], whole)
+
+
 class TestKeyResolution(Repo):
     def header(self, key):
         code, out = self.trace(key)

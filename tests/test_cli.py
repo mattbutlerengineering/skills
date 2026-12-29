@@ -29,6 +29,7 @@ import cli
 # added for the sibling capture-helper import
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import cli_contract  # noqa: E402
+import git_repo  # noqa: E402
 
 
 class TestReport(unittest.TestCase):
@@ -1017,6 +1018,35 @@ class TestPidAlivePredicate(unittest.TestCase):
             self.assertFalse(pid_alive(424242),
                              "a process being collected must read as dead")
 
+
+
+class TestShallowEdges(unittest.TestCase):
+    def test_the_list_is_found_from_a_folder_and_a_worktree(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            whole, root, tree = (Path(tmp).resolve() / name for name in ("w", "c", "t"))
+            git_repo.init(whole)
+
+            def git(args):
+                return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", *args],
+                                      check=True, capture_output=True, text=True).stdout
+            for n in "12":
+                (whole / "docs").mkdir(exist_ok=True)
+                (whole / "docs" / "a").write_text(n)
+                git(["-C", str(whole), "add", "."])
+                git(["-C", str(whole), "commit", "-qm", n])
+            git_repo.clone(whole.as_uri(), root, "--depth", "1")
+            git(["-C", str(root), "worktree", "add", "-q", str(tree)])
+            edge = [git(["-C", str(root), "rev-parse", "HEAD"]).strip()]
+            for place, edges in ((root, edge), (root / "docs", edge), (tree, edge), (tree / "docs", edge), (whole, [])):
+                with self.subTest(place.relative_to(whole.parent)):
+                    self.assertEqual(cli.shallow_edges(place, git), edges)
+
+    def test_a_list_that_cannot_be_read_is_no_edge(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "bytes").write_bytes(b"\xff\n")
+            for name in ("bytes", "none", "."):
+                with self.subTest(name):
+                    self.assertEqual(cli.shallow_edges(tmp, lambda args, name=name: f"{name}\n"), [])
 
 
 if __name__ == "__main__":

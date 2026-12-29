@@ -73,7 +73,7 @@ from datetime import date, datetime, timezone
 from pathlib import Path
 from urllib.parse import unquote
 
-from cli import CLI_FAILURES, checkout, detail, gh_read, read_file, report, runner
+from cli import CLI_FAILURES, checkout, detail, gh_read, read_file, report, runner, shallow_edges
 from knowledge_plane import (ADR_TOKEN, CLOSES_TOKEN, PRD_TOKEN, WO_TOKEN,
                              adr_file_number, adr_paths, adr_records,
                              breakdown_rows, enter, local_link_targets,
@@ -460,8 +460,21 @@ def history(root, rel, git):
             if line.count("\t") >= 2]
 
 
-def artifact_events(root, run, git):
-    """{section: events}, plus every commit as a change event."""
+def _is_edge(sha, edges):
+    return any(edge.startswith(sha) for edge in edges)
+
+
+def _changes(events, since, edges):
+    """(the day the changes start at, the events from then on). A commit of
+    EDGES only marks the day: what it changed cannot be known."""
+    start = since or min((e["date"] for e in events), default=None)
+    return start, _ordered([e for e in events if (start is None or e["date"] >= start)
+                            and not _is_edge(e["commit"], edges)])
+
+
+def artifact_events(root, run, git, edges=()):
+    """{section: events}, plus every commit as a change event. A file that
+    a commit of EDGES seems to have added may be older than that."""
     sections = {name: [] for name in SECTIONS}
     changes = []
     for name, section in artifact_sections():
@@ -473,16 +486,18 @@ def artifact_events(root, run, git):
             sections[section].append(
                 event("", None, f"{name} not committed", ref=rel))
             continue
+        known = [c for c in commits if not _is_edge(c[0], edges)]
+        cut = len(known) < len(commits)
         sha, when, _ = commits[0]
         label = (f" ({run['prd']})" if name == "prd.md" and run["prd"]
-                 else "")
+                 else "") + (" in this commit or an earlier one" if cut else "")
         sections[section].append(event(when, when[:10],
                                        f"{name} created{label}", sha, rel))
-        if len(commits) > 1:
-            sha, when, _ = commits[-1]
+        if len(commits) > 1 and known:
+            sha, when, _ = known[-1]
+            count = f"{len(known)} in this shallow clone" if cut else f"{len(commits)} commits"
             sections[section].append(event(
-                when, when[:10], f"{name} changed, {len(commits)} commits",
-                sha, rel))
+                when, when[:10], f"{name} changed, {count}", sha, rel))
         changes += [event(when, when[:10], f"{name}: {subject}", sha, rel)
                     for sha, when, subject in commits]
     return sections, changes
@@ -989,7 +1004,7 @@ def build_file(root, key, rel, runs, notes, since, git):
         linked | prds, refs, names)
     changes = [event(c["when"], c["when"][:10], sanitize(c["subject"]),
                      c["sha"], rel) for c in commits]
-    start = since or min((c["date"] for c in changes), default=None)
+    start, changes = _changes(changes, since, shallow_edges(root, git))
     return {
         "key": key, "run": None, "prd": None,
         "head": git(["-C", str(root), "rev-parse", "--short",
@@ -1002,8 +1017,7 @@ def build_file(root, key, rel, runs, notes, since, git):
         "meetings": _ordered(meetings),
         "decisions": _plain(decisions),
         "feedback": _ordered(feedback),
-        "changes": _ordered([c for c in changes
-                             if start is None or c["date"] >= start]),
+        "changes": changes,
     }, []
 
 
@@ -1137,18 +1151,23 @@ def build_topic(root, key, words, runs, notes, since, git):
         nonlocal made
         made = born(root, git) if made is None else made
         paths = [(run["path"] / name).relative_to(root).as_posix() for name in run["artifacts"]]
-        return min((made[path] for path in paths if path in made),
-                   key=lambda each: _utc(each[1]), default=(None, ""))
+        found = [made[path] for path in paths if path in made]
+        return (*min(found, key=lambda each: _utc(each[1]), default=(None, "")),
+                any(_is_edge(sha, edges) for sha, _ in found))
 
     def run_event(run, why):
         title = _run_title(run)
-        sha, when = started(run)
+        sha, when, cut = started(run)
         label = run["ref"] + (f" ({run['prd']})" if run["prd"] else "")
-        return event(when, when[:10] or None, f"{label}{f': {title}' if title else ''} ({why})", sha, run["ref"])
+        said = f"{label}{f': {title}' if title else ''} ({why})"
+        if cut:
+            said += ", from this commit or an earlier one"
+        return event(when, when[:10] or None, said, sha, run["ref"])
     notes.append(f"{key} is no key, so these are what holds its words; trace one for its history")
     found, problems = adr_records(root)
     records = {f"ADR-{r['number']}": r for r in found}
     made = None
+    edges = shallow_edges(root, git)
     decisions = best("decisions", [
         (r["title"], f"{ref} {r['path'].stem}", "\n".join(r["lines"]), _adr_date(r), lambda why, ref=ref, r=r: event(
             "", _adr_date(r), f"{ref} {_adr_head(r, records)}: {sanitize(r['title'])} ({why})", ref=ref))
@@ -1204,7 +1223,8 @@ def file_for(root, key, runs):
 
 
 def build(root, key, record, notes, state, run, since, git, runs):
-    sections, changes = artifact_events(root, record, git)
+    edges = shallow_edges(root, git)
+    sections, changes = artifact_events(root, record, git, edges)
     sections["decisions"] += adr_events(root, record, state["notes"])
     state["notes"].extend(_missing(root, {i for a in record["artifacts"].values() for i in a["ids"]}, "", runs))
     sections["meetings"] = meeting_events(
@@ -1214,7 +1234,7 @@ def build(root, key, record, notes, state, run, since, git, runs):
     tickets = ticket_numbers(record)
     sections["tickets"] = ticket_events(tickets, state, run)
     sections["feedback"] += citing_events(record, tickets, state, run)
-    start = since or min((c["date"] for c in changes), default=None)
+    start, changes = _changes(changes, since, edges)
     return {
         "key": key, "run": record["ref"], "prd": record["prd"],
         "head": git(["-C", str(root), "rev-parse", "--short",
@@ -1225,8 +1245,7 @@ def build(root, key, record, notes, state, run, since, git, runs):
         "notes": notes + ([f"issue history not read ({state['skipped']})"]
                           if state["skipped"] else []) + state["notes"],
         **{name: _ordered(sections[name]) for name in SECTIONS},
-        "changes": _ordered([c for c in changes
-                             if start is None or c["date"] >= start]),
+        "changes": changes,
     }
 
 
