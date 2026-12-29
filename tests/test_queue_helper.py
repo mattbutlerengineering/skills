@@ -345,7 +345,7 @@ class TestQueueHelper(unittest.TestCase):
         "Failed to resolve action download info. Error: Service Unavailable", "Failed to resolve action download info. Error: Internal Server Error",
         "GitHub Actions has encountered an internal error when running your job.", "We couldn't respond to your request in time. Sorry about that.",
         "The self-hosted runner: box-1 lost communication with the server.",
-        "HTTP 502: Bad Gateway (https://api.github.com/repos/x/y/pulls)", "gh: Server Error (HTTP 502)", "urllib.error.HTTPError: HTTP Error 503: Service Unavailable",
+        "HTTP 502: Bad Gateway (https://api.github.com/repos/x/y/pulls)", "gh: Server Error (HTTP 502)",
         "gh: API rate limit exceeded for installation ID 1. (HTTP 403)", "fatal: early EOF\nfatal: fetch-pack: invalid index-pack output",
         "Error response from daemon: Get \"https://registry-1.docker.io/v2/\": net/http: request canceled while waiting for connection (Client.Timeout exceeded while awaiting headers)",
         "Error response from daemon: Head \"https://registry-1.docker.io/v2/x\": received unexpected HTTP status: 500 Internal Server Error",
@@ -388,11 +388,26 @@ class TestQueueHelper(unittest.TestCase):
                      "E: Failed to fetch http://archive.ubuntu.com/x.deb  404  Not Found\nE: Unable to fetch some archives, maybe run apt-get update",
                      "Could not GET 'https://repo.maven.apache.org/x.pom'. Received status code 401 from server: Unauthorized\nBUILD FAILED in 9s",
                      "gh: Not Found (HTTP 404)", "ERR_PNPM_FETCH_404  GET https://registry.npmjs.org/x: Not Found - 404",
-                     "BUILD FAILED in 9s", "npm error code E404", "getaddrinfo ENOTFOUND db"):
+                     "BUILD FAILED in 9s", "npm error code E404", "getaddrinfo ENOTFOUND db",
+                     "Failed to CreateArtifact: Failed request: (403) Forbidden", "Error: Download failed: server returned code 404",
+                     "error An unexpected error occurred: \"https://registry.yarnpkg.com/x.tgz: Request failed \\\"404 Not Found\\\"\".",
+                     "Could not transfer artifact x: status code: 401, reason phrase: Unauthorized (401)",
+                     "> Task :compileJava FAILED\nCould not GET 'https://x.example/a'. Received status code 503 from server: Service Unavailable\nBUILD FAILED in 9s"):
             for end in ("", self.END):
                 with self.subTest(text=text, end=end):
                     self.assertNotEqual(qh.classify_ci(text + end)["classification"], "environment")
         self.assertEqual(qh.classify_ci("BUILD FAILED in 9s")["classification"], "patch")
+
+    def test_classify_ci_blames_no_outage_for_an_app_that_does_not_answer(self):
+        # The app under test may be the server that is down.
+        for text in ("ERROR at setup of test_home\nE  urllib.error.HTTPError: HTTP Error 503: Service Unavailable\n=== 3 passed, 1 error in 0.51s ===",
+                     "got HTTP 503\nError: app was not healthy after 30 tries", "RuntimeException: GET /home: HTTP 503\nERRORS!\nTests: 5, Assertions: 4, Errors: 1.",
+                     "Unhandled exception. System.Net.Http.HttpRequestException: Response status code does not indicate success: 500 (Internal Server Error).",
+                     "Error: HTTP 502: from http://localhost:3000", "Error: API rate limit exceeded", "Error: server returned code 503",
+                     "Get \"http://localhost:8080/\": net/http: request canceled while waiting for connection", "GET /home: Request failed 500",
+                     "[WARNING] Could not transfer metadata x: status code: 503, reason phrase: Service Unavailable (503)\n[ERROR] You have 1 Checkstyle violation."):
+            with self.subTest(text=text):
+                self.assertNotEqual(qh.classify_ci(text + self.END)["classification"], "environment")
 
     def test_classify_ci_never_reruns_a_code_failure_beside_an_outage(self):
         for failure in self.CODE_FAILURES:

@@ -109,6 +109,7 @@ _ENV_PATTERNS = re.compile(
     re.IGNORECASE,
 )
 # An outage by name, which outweighs the words below that end any failed step.
+# A status code counts only as the tool that met it words it: the app under test may answer 503 too.
 _OUTAGE = re.compile(
     r"(?<![\w/.-])(?:ECONNRESET|ETIMEDOUT|EAI_AGAIN|npm (?:ERR!|error) code ECONNREFUSED|could not resolve host|"
     r"temporary failure in name resolution|connection reset by peer|RPC failed|GnuTLS recv error|TLS handshake timeout|"
@@ -116,12 +117,14 @@ _OUTAGE = re.compile(
     r"50[234]\s+(?:Bad Gateway|Service|Gateway)|returned error: (?:429|50[234])|"
     r"\[remote rejected\].{0,200}\(Internal Server Error\)|runner has received a shutdown signal|"
     r"runner(?:: [\w.-]{1,100})? lost communication|not acquired by Runner|"
-    r"GitHub Actions has encountered an internal error|couldn't respond to your request in time|API rate limit exceeded|"
-    r"does not indicate success: (?:429|5\d\d)|Failed request: \((?:429|5\d\d)\)|"
+    r"GitHub Actions has encountered an internal error|couldn't respond to your request in time|API rate limit exceeded for|"
+    r"Failed to download action .{0,300}does not indicate success: (?:429|5\d\d)|Failed request: \((?:429|5\d\d)\)|"
     r"resolve action download info\. Error: (?:Service Unavailable|Internal Server Error)|"
-    r"HTTP(?: Error)? (?:429|50[234])|unexpected HTTP status: 5\d\d|Request failed \W{0,3}5\d\d|ERR_PNPM_FETCH_(?:429|5\d\d)|"
-    r"status code:? (?:429|50[234])(?=,? (?:from server|reason phrase))|server returned code 5\d\d|Connection failed \[IP|"
-    r"request canceled while waiting for connection|fatal: early EOF|\[\d+\] Timeout was reached|"
+    r"gh: .{0,200}\(HTTP (?:429|50[234])\)|HTTP (?:429|50[234])(?=: .{0,60}\(https://api\.github\.com/)|"
+    r"unexpected HTTP status: 5\d\d|unexpected error occurred: .{0,300}Request failed \W{0,3}5\d\d|ERR_PNPM_FETCH_(?:429|5\d\d)|"
+    r"Received status code (?:429|50[234]) from server|transfer artifact .{0,300}status code: (?:429|50[234]), reason|"
+    r"Download failed: server returned code 5\d\d|Connection failed \[IP|"
+    r"from daemon: .{0,300}request canceled while waiting for connection|fatal: early EOF|\[\d+\] Timeout was reached|"
     r"npm (?:ERR!|error) (?:code ENOTFOUND|network socket hang up))(?![\w/-]|\.\w)", re.IGNORECASE)
 # A failure in the code under test, as its tool reports it.
 _PATCH_PATTERNS = re.compile(
