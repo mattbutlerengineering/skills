@@ -219,9 +219,10 @@ Run the shipped trace tool, from the same directory as `kb.py`:
 
 A key is a run ref (`feature:<slug>`, `maintenance:<slug>`), a typed
 id, an issue or pull request number (`#N`), a `docs/kb/<slug>.md` page or the path of
-any file, a deleted one included. Pass a key as the user wrote it: the
-tool also reads `adr-2`, `src/a.py:40`, a run's folder or slug, and a
-GitHub link to this repo. It resolves it to one run, to the file
+any file, a deleted one included; a file that moved is traced where it
+is now, and a note says so. Pass a key as the user wrote it: the tool
+also reads `adr-2`, `src/a.py:40`, a bare `a.py` when only one file has
+that name, a run's folder or slug, and a GitHub link to this repo. It resolves it to one run, to the file
 itself, or to the change that landed the pull request or closed the
 issue, and prints TICKETS, REQUIREMENTS, MEETINGS, DECISIONS
 and FEEDBACK as dated lists, then CHANGES SINCE.

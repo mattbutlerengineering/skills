@@ -687,13 +687,37 @@ def _named_file(root, folder, key, git):
     is or was here. The name as typed comes first."""
     bare = key.strip().strip("`")
     path = AT_LINE.sub("", bare)
-    for name in dict.fromkeys((key, bare, path, path.replace("\\", "/"), f"{path}.md")):
+    within = path if REPO_ISSUE.fullmatch(path) else path.partition("#")[0]
+    for name in dict.fromkeys((key, bare, path, path.replace("\\", "/"), f"{path}.md", within)):
         for base in dict.fromkeys((folder, root)):
             rel = file_key(root, base / name) if name else None
             if (rel and not os.path.isdir(root / rel) and (name != f"{path}.md" or rel.startswith("docs/kb/"))
                     and _knows(root, rel, git)):
                 return rel
     return None
+
+
+def _only_file(root, key, git):
+    """The path of the one file git tracks whose path ends in KEY, a name
+    with an extension or the last parts of a path; None for none or more."""
+    name = "/" + AT_LINE.sub("", key).partition("#")[0].replace("\\", "/")
+    if "." not in name.rpartition("/")[2].strip("."):
+        return None
+    found = {path for path in git(["-C", str(root), "ls-files", "-z"]).split("\0") if path.endswith(name)}
+    return found.pop() if len(found) == 1 else None
+
+
+def _moves(root, rel, git):
+    """([(each path git says the file REL had, the commit that moved it on)],
+    the path it has now): REL itself when it is here or was deleted."""
+    seen = {}
+    while rel not in seen and not os.path.lexists(root / rel):
+        seen[rel] = sha = git(["-C", str(root), "--literal-pathspecs", "log", "-1", "--format=%H", "--", rel]).strip()
+        if sha:
+            parts = git(["-C", str(root), "show", "-M", "--diff-filter=R", "--name-status", "--relative", "-z",
+                         "--format=", sha]).split("\0")
+            rel = dict(zip(parts[1::3], parts[2::3])).get(rel, rel)  # a score, the old path, the new one
+    return [(path, sha) for path, sha in seen.items() if path != rel], rel
 
 
 def _linked_file(root, rest, git):
@@ -744,6 +768,9 @@ def read_key(root, folder, typed, runs, git):
     issue, written = WRITTEN_ISSUE.fullmatch(key), WRITTEN_ID.fullmatch(key)
     if issue or written:
         return f"#{issue[1]}" if issue else f"{written[1].upper()}-{int(written[2]):04}", None
+    only = _only_file(root, key, git)
+    if only:
+        return only, None
     rel = file_key(root, folder / typed)
     return rel if folder != root and rel and os.path.isdir(root / rel) else typed, None
 
@@ -953,9 +980,17 @@ def _shallow(root, git):
             " (git fetch --unshallow)"]
 
 
-def build_file(root, key, rel, runs, notes, since, git):
-    """(view, problems) for one file, from files and git alone."""
-    commits = file_commits(root, rel, git)
+def build_file(root, key, rel, runs, notes, since, git, was=()):
+    """(view, problems) for one file, from files and git alone. WAS is each
+    path it had since the one asked for, with the commit that moved it on.
+    Records still name it by those. A later path is read from its move on:
+    another file may have had that name before, and of files that were alike
+    `--follow` may take another one's past."""
+    paths = [path for path, _ in was] + [rel]
+    commits = file_commits(root, paths[0], git)
+    for (_, sha), path in zip(was, paths[1:]):
+        known = {c["sha"] for c in commits}
+        commits += [c for c in read_commits(root, [f"{sha}..HEAD", "--", path], git) if c["sha"] not in known]
     path = root / rel
     if os.path.isdir(path):
         return None, [f"{LABEL}: {key} is a directory; name one file"]
@@ -987,7 +1022,11 @@ def build_file(root, key, rel, runs, notes, since, git):
     notes.extend(problems)
     records = {f"ADR-{r['number']}": r for r in found}
     own = next((k for k, r in records.items() if r["path"] == path), None)
-    names = names_file(root, rel, git)
+    named = [names_file(root, path, git) for path in paths]
+
+    def names(doc, text):
+        return any(one(doc, text) for one in named)
+
     decisions = file_decisions(records, own, cited, names, commits)
     wanted, feedback, mentions = file_runs(root, runs, cited, text, names,
                                            commits)
@@ -1340,9 +1379,14 @@ def main(argv, run=None, environ=os.environ, git=_git):
         if problem:
             return report(LABEL, [problem])
         rel = file_for(root, args.key, runs)
+        path = args.key if rel is None and args.key.startswith("docs/kb/") else rel
+        was, now = _moves(root, path, git) if path else ([], path)
+        if was:
+            state["notes"].append(f"{path} is now {now}")
+            args.key, rel = now, now if rel else file_for(root, now, runs)  # a file stays one in docs/kb/
         if rel:
             view, problems = build_file(root, args.key, rel, runs,
-                                        state["notes"], args.since, git)
+                                        state["notes"], args.since, git, was)
             words = [] if view or os.path.isdir(root / rel) else topic_words(args.key)
             topic = words and build_topic(root, sanitize(args.key), words, runs, state["notes"], args.since, git)
             if topic:

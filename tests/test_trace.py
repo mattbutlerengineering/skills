@@ -11,6 +11,7 @@ import importlib.util
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -402,6 +403,101 @@ class TestKeyResolution(Repo):
                                  ("tools", "x.py", "x.py")):
             with self.subTest(where=where, key=key):
                 self.assertEqual(self.trace_from(where, key), self.trace(want))
+
+    def test_a_file_that_moved_is_traced_where_it_is_now(self):
+        body = "".join(f"line {n}\n" for n in range(9))
+        write(self.root / "one.py", body)
+        write(self.root / "gone.py", body.replace("line", "word"))
+        commit(self.root, "2026-01-08T10:00:00+00:00", "first")
+        for n, (old, new) in enumerate((("one.py", "lib/two.py"), ("lib/two.py", "tools/a b\u00e9.py"), ("gone.py", "lib/last.py"))):
+            write(self.root / new, (self.root / old).read_text(encoding="utf-8"))
+            (self.root / old).unlink()
+            commit(self.root, f"2026-01-09T1{n}:00:00+00:00", "move")
+        (self.root / "lib/last.py").unlink()
+        commit(self.root, "2026-01-10T10:00:00+00:00", "drop")
+        head, *rest = self.trace("tools/a b\u00e9.py")[1].splitlines()
+        for key in ("one.py", "lib/two.py", "one.py:3", "`one.py`"):
+            with self.subTest(key):
+                old = key.strip("`").removesuffix(":3")
+                self.assertEqual(self.trace(key)[1].splitlines(), [head, f"note: {old} is now tools/a b\u00e9.py", *rest])
+        out = self.trace("gone.py")[1]
+        self.assertRegex(out, "^lib/last.py as of ")
+        self.assertIn("\nnote: gone.py is now lib/last.py\n", out)
+        self.assertIn("\nnote: lib/last.py is no longer in the tree\n", out)
+        write(self.root / "one.py", "another\n")
+        self.assertRegex(self.trace("one.py")[1], "^one.py as of ")
+
+    def test_a_moved_file_keeps_what_its_old_path_had(self):
+        body = "".join(f"line {n}\n" for n in range(9))
+        for n, name in enumerate("abc", 1):  # alike, so `--follow` may take another one's past
+            write(self.root / f"old/{name}/same.json", body)
+            commit(self.root, f"2026-01-0{n}T10:00:00+00:00", f"add {name}")
+        write(self.root / "docs/adr/0071-one.md", "# ADR-0071: One\n\n- Status: accepted\n- Date: 2026-01-04\n\n`old/c/same.json` stays.\n")
+        commit(self.root, "2026-01-04T10:00:00+00:00", "decide")
+        for name in "abc":
+            write(self.root / f"new/{name}/same.json", body)
+            (self.root / f"old/{name}/same.json").unlink()
+        commit(self.root, "2026-01-05T10:00:00+00:00", "move all")
+        write(self.root / "new/c/same.json", body + "more\n")
+        commit(self.root, "2026-01-06T10:00:00+00:00", "edit c")
+        out = self.trace("old/c/same.json")[1]
+        self.assertRegex(out, "^new/c/same.json as of ")
+        self.assertRegex(out, r"ADR-0071 .*\(it names the file\)")
+        self.assertEqual(re.findall(r"  (add [bc]|move all|edit c)  ", out), ["add c", "move all", "edit c"])
+
+    def test_a_moved_file_leaves_out_who_had_its_name_before(self):
+        write(self.root / "app.py", "old\n")
+        commit(self.root, "2026-01-08T10:00:00+00:00", "old app")
+        write(self.root / "v2/app.py", "".join(f"line {n}\n" for n in range(9)))
+        commit(self.root, "2026-01-09T10:00:00+00:00", "new app")
+        (self.root / "app.py").unlink()
+        commit(self.root, "2026-01-10T10:00:00+00:00", "drop the old app")
+        (self.root / "v2/app.py").rename(self.root / "app.py")
+        commit(self.root, "2026-01-11T10:00:00+00:00", "move")
+        self.assertEqual(re.findall(r"  (old app|new app|drop the old app|move)  ", self.trace("v2/app.py")[1]), ["new app", "move"])
+
+    def test_a_file_that_moved_into_docs_kb_is_still_a_file(self):
+        write(self.root / "notes.md", "".join(f"line {n}\n" for n in range(9)))
+        commit(self.root, "2026-01-08T10:00:00+00:00", "add notes")
+        (self.root / "notes.md").rename(self.root / "docs/kb/notes.md")
+        commit(self.root, "2026-01-09T10:00:00+00:00", "move")
+        code, out = self.trace("notes.md")
+        self.assertEqual(code, 0, out)
+        self.assertRegex(out, "^docs/kb/notes.md as of ")
+        self.assertIn("  add notes  ", out)
+
+    def test_a_page_that_moved_is_traced_where_it_is_now(self):
+        (self.root / "docs/kb/new.md").write_bytes((self.root / "docs/kb/page.md").read_bytes())
+        (self.root / "docs/kb/page.md").unlink()
+        commit(self.root, "2026-01-09T10:00:00+00:00", "rename the page")
+        want = self.trace("docs/kb/new.md")[1]
+        for key in ("docs/kb/page.md", "docs/kb/page"):
+            out, note = self.trace(key)[1], "note: docs/kb/page.md is now docs/kb/new.md\n"
+            self.assertIn(note, out)
+            self.assertEqual(out.replace(note, ""), want)
+
+    def test_a_name_that_only_one_file_has_is_that_file(self):
+        for name in ("lib/deep/only.py", "a/both.py", "b/both.py", "lib/demo.md", "x/Makefile"):
+            write(self.root / name, "x\n")
+        commit(self.root, "2026-01-08T10:00:00+00:00", "files")
+        want = self.trace("lib/deep/only.py")
+        for key in ("only.py", "deep/only.py", "only.py:4", "`only.py`", "deep\\only.py"):
+            with self.subTest(key):
+                self.assertEqual(self.trace(key), want)
+        for key in ("both.py", "eep/only.py", "nly.py", "Makefile", "*.py"):
+            with self.subTest(key):
+                self.assertEqual(self.trace(key)[0], 1)
+        self.assertEqual(self.trace("demo"), self.trace("feature:demo"))
+
+    def test_a_file_and_a_name_in_it_is_the_file(self):
+        write(self.root / "src/a.py", "x\n")
+        commit(self.root, "2026-01-08T10:00:00+00:00", "files")
+        want = self.trace("src/a.py")
+        for key in ("src/a.py#run", "src/a.py#Case.run", "`src/a.py#run`", "a.py#run"):
+            with self.subTest(key):
+                self.assertEqual(self.trace(key), want)
+        self.assertEqual(self.trace("docs/adr/0001-old.md#the-decision"), self.trace("docs/adr/0001-old.md"))
+        self.assertEqual(self.trace("nope.py#run")[0], 1)
 
     def test_what_nothing_knows_is_said_as_typed(self):
         for key in ("zz.py:12", "nope#L3", "docs/kb/none:3"):
