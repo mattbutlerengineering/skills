@@ -14,7 +14,9 @@ import json
 import os
 import re
 import sys
+from bisect import bisect_right
 from collections import Counter
+from itertools import accumulate
 from pathlib import Path
 
 import cli
@@ -26,6 +28,8 @@ import spec_lint
 LABEL = "review-preflight"
 # A file no diff shows is read whole; past this it is only named.
 HIDDEN_LIMIT = 20_000_000
+# The other lines with the same lead that are named in the text output.
+ALSO_SHOWN = 5
 _UTF16 = (codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)
 USAGE = (f"{LABEL}: usage: python3 tools/review_preflight.py <base> [head]"
          " [--root DIR] [--run-dir DIR] [--committed-only] [--json]")
@@ -646,20 +650,25 @@ def _header_path(field):
 
 
 def _scan_diff(diff_text, sign):
-    """Yield (current_file, line_text, hunk number) for each hunk line starting with sign ("+" or "-").
+    """Yield (current_file, line_text, hunk number, line number) for each hunk line starting with sign ("+" or "-").
 
     Headers are read only outside hunks, so a content line that looks like
     one (`++ b/x` added) stays content."""
-    cur, in_hunk, header, hunk = None, False, sign * 3 + " ", 0
+    cur, in_hunk, header, hunk, number = None, False, sign * 3 + " ", 0, 0
+    place = re.compile(rf" [{sign}](\d{{1,18}})")
     for line in diff_text.split("\n"):
         if line.startswith("diff --git "):
             cur, in_hunk = None, False
         elif line.startswith("@@ "):
             in_hunk = True
             hunk += 1
+            # What follows a lone carriage return in a file may look like one.
+            at = place.search(line)
+            number = int(at[1]) if at else number
         elif in_hunk:
             if line.startswith(sign):
-                yield cur, line[1:], hunk
+                yield cur, line[1:], hunk, number
+                number += 1
         elif line.startswith(header):
             cur = _header_path(line[4:])
 
@@ -787,9 +796,9 @@ def _own_copy(path):
 
 
 def _iter_added_lines(root, diff_text, untracked, unread):
-    """Yield (file_path, line_text, hunk number) across tracked diff
-    additions and untracked text files, whose number is 0: the lines of one
-    number in a file follow each other. Why one was not read is added to
+    """Yield (file_path, line_text, hunk number, line number) across tracked
+    diff additions and untracked text files, whose hunk is 0: the lines of one
+    hunk in a file follow each other. Why one was not read is added to
     UNREAD."""
     yield from _scan_diff(diff_text, "+")
     for rel in untracked:
@@ -803,8 +812,8 @@ def _iter_added_lines(root, diff_text, untracked, unread):
             continue
         if text is None:
             continue
-        for line in text.split("\n"):  # as _scan_diff splits a diff
-            yield rel, line, 0
+        for number, line in enumerate(text.split("\n"), 1):  # as _scan_diff splits a diff
+            yield rel, line, 0, number
 
 
 def _bare(line):
@@ -1259,18 +1268,17 @@ def run(base, head="HEAD", root=".", run_dir=None, committed_only=False, git=Non
     seen_secrets = set()
     security_hazards = []
     migration_blocks = {}
-    seen_sec_leads = set()
     silent_failures = []
-    seen_silent_leads = set()
+    leads = {}
     pending_bare_except = None
     lead_blocks = {}
     lean_lines = {}
 
-    def _add_lead(target, seen, fpath, kind, snippet):
-        key = (fpath, kind)
-        if key not in seen:
-            seen.add(key)
-            target.append({"file": fpath, "kind": kind, "snippet": shown(_without_values(snippet))})
+    def _add_lead(target, fpath, number, kind, snippet):
+        """One lead for each kind in a file, that says where the others are."""
+        if (fpath, kind) not in leads:
+            target.append({"file": fpath, "kind": kind, "snippet": shown(_without_values(snippet)), "line": number})
+        leads.setdefault((fpath, kind), set()).add(number)
 
     def _scan_secrets(fpath, text):
         for pat, kind in _SECRET_PATTERNS:
@@ -1283,7 +1291,7 @@ def run(base, head="HEAD", root=".", run_dir=None, committed_only=False, git=Non
     for fpath, text in hidden:
         _scan_secrets(fpath, text)
 
-    for fpath, text, hunk in _iter_added_lines(root, full_diff, untracked, unread):
+    for fpath, text, hunk, number in _iter_added_lines(root, full_diff, untracked, unread):
         if not text or text.isspace():
             continue
         if fpath and _own_copy(fpath):
@@ -1302,47 +1310,50 @@ def run(base, head="HEAD", root=".", run_dir=None, committed_only=False, git=Non
             )
             if is_lead_source:
                 stripped = text.strip()
-                lead_blocks.setdefault((fpath, hunk), []).append(text)
+                lead_blocks.setdefault((fpath, hunk), []).append((number, text))
                 if pending_bare_except is not None and pending_bare_except[0] == (fpath, hunk):
                     if _PASS_ONLY_RE.match(text):
-                        _add_lead(silent_failures, seen_silent_leads, fpath, "bare except: pass", pending_bare_except[1])
+                        _add_lead(silent_failures, fpath, pending_bare_except[2], "bare except: pass", pending_bare_except[1])
                     else:
-                        _add_lead(silent_failures, seen_silent_leads, fpath, "bare except:", pending_bare_except[1])
+                        _add_lead(silent_failures, fpath, pending_bare_except[2], "bare except:", pending_bare_except[1])
                     pending_bare_except = None
                 elif pending_bare_except is not None:
-                    _add_lead(silent_failures, seen_silent_leads, pending_bare_except[0][0], "bare except:", pending_bare_except[1])
+                    _add_lead(silent_failures, pending_bare_except[0][0], pending_bare_except[2], "bare except:", pending_bare_except[1])
                     pending_bare_except = None
                 comment = bool(_COMMENT_LINE.match(text))
                 for pat, kind in _SECURITY_HAZARDS if not comment else ():
                     # The yaml.load of JavaScript is safe.
                     if pat.search(text) and not (kind == _PY_YAML and low_path.endswith(_JS_EXTS)):
-                        _add_lead(security_hazards, seen_sec_leads, fpath, kind, stripped)
+                        _add_lead(security_hazards, fpath, number, kind, stripped)
                 if not comment and _without_values(stripped) != stripped:
-                    _add_lead(security_hazards, seen_sec_leads, fpath, "password or key in the code", stripped)
+                    _add_lead(security_hazards, fpath, number, "password or key in the code", stripped)
                 if not comment and low_path.endswith(_CODE_EXEC_EXTS) and _EVAL_EXEC_RE.search(text):
-                    _add_lead(security_hazards, seen_sec_leads, fpath, "dynamic eval/exec call", stripped)
+                    _add_lead(security_hazards, fpath, number, "dynamic eval/exec call", stripped)
                 if _SILENT_EXCEPT_PASS_RE.match(text):
-                    _add_lead(silent_failures, seen_silent_leads, fpath, "except: pass", stripped)
+                    _add_lead(silent_failures, fpath, number, "except: pass", stripped)
                 elif _BARE_EXCEPT_RE.match(text):
-                    pending_bare_except = ((fpath, hunk), stripped)
+                    pending_bare_except = ((fpath, hunk), stripped, number)
         if fpath in ui_set and _INTERFACE_ADDED_BAD.search(text):
             problems.append(f"{LABEL}: interface anti-pattern added in {fpath}: {shown(text)}")
         if fpath in mig_set:
             migration_blocks.setdefault(fpath, {}).setdefault(hunk, []).append(text)
     if pending_bare_except is not None:
-        _add_lead(silent_failures, seen_silent_leads, pending_bare_except[0][0], "bare except:", pending_bare_except[1])
+        _add_lead(silent_failures, pending_bare_except[0][0], pending_bare_except[2], "bare except:", pending_bare_except[1])
     for fpath, hunks in migration_blocks.items():
         blocks = ["\n".join(lines) for lines in hunks.values()]
         problems += [f"{LABEL}: migration hazard in {fpath}: {label}"
                      for label in _migration_hazards(blocks, sql=fpath.lower().endswith(".sql"))]
     for (fpath, _), lines in lead_blocks.items():
-        block = "\n".join([*lines, ""])
+        block = "\n".join([*(text for _, text in lines), ""])
+        starts = list(accumulate((len(text) + 1 for _, text in lines), initial=0))
         for pat, kind in _SILENT_BLOCKS:
-            for found in pat.finditer(block) if (fpath, kind) not in seen_silent_leads else ():
-                line = block[block.rfind("\n", 0, found.start()) + 1:block.find("\n", found.end())]
-                if not _COMMENT_LINE.match(line):
-                    _add_lead(silent_failures, seen_silent_leads, fpath, kind, line.split("\n", 1)[0])
-                    break
+            for at in sorted({bisect_right(starts, found.start()) - 1 for found in pat.finditer(block)}):
+                number, text = lines[at]
+                if not _COMMENT_LINE.match(text):
+                    _add_lead(silent_failures, fpath, number, kind, text)
+
+    for lead in security_hazards + silent_failures:
+        lead["also"] = sorted(leads[lead["file"], lead["kind"]] - {lead["line"]})
 
     problems.extend(_check_lean_markers(
         root, head, include_worktree, untracked, lean_lines, git))
@@ -1399,6 +1410,15 @@ def _parse_args(argv):
     return (base, head, root or cli.project_root("docs"), run_dir, committed_only, as_json)
 
 
+def _print_leads(name, leads):
+    if leads:
+        print(f"{LABEL}: {name} leads ({len(leads)}):")
+    for lead in leads:
+        also, more = lead["also"], len(lead["also"]) - ALSO_SHOWN
+        others = f" (also line {', '.join(map(str, also[:ALSO_SHOWN]))}{f' and {more} more' if more > 0 else ''})" if also else ""
+        print(f"  {lead['file']}:{lead['line']}: {lead['kind']} — {lead['snippet']}{others}")
+
+
 def main(argv):
     """`python3 tools/review_preflight.py <base> [head] [--root DIR] [--run-dir DIR] [--committed-only] [--json]`."""
     if argv and argv[0] in ("-h", "--help"):
@@ -1429,14 +1449,8 @@ def main(argv):
     if model["other_standards"]:
         counts = Counter(s["domain"] for s in model["other_standards"])
         print(f"{LABEL}: standards of other domains, for you to judge: {', '.join(f'{d} ({n})' for d, n in sorted(counts.items()))}")
-    if model["security_hazards"]:
-        print(f"{LABEL}: security leads ({len(model['security_hazards'])}):")
-        for item in model["security_hazards"]:
-            print(f"  {item['file']}: {item['kind']} — {item['snippet']}")
-    if model["silent_failures"]:
-        print(f"{LABEL}: silent-failure leads ({len(model['silent_failures'])}):")
-        for item in model["silent_failures"]:
-            print(f"  {item['file']}: {item['kind']} — {item['snippet']}")
+    _print_leads("security", model["security_hazards"])
+    _print_leads("silent-failure", model["silent_failures"])
     for line in model["not_checked"]:
         print(f"{LABEL}: {line}")
     return cli.report(LABEL, problems)
