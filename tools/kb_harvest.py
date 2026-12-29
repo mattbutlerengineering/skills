@@ -435,7 +435,7 @@ def shell_edits(command, cwd):
             to = words[1] if len(words) > 1 else "-"
             known = folder is not None and len(folder) < 1000 and not re.match(r"[-~]|.*[$`]", to)
             folder = os.path.join(folder, to) if known else None
-        for path in _written(words, redirects, bodies):
+        for path in dict.fromkeys(_written(words, redirects, bodies)):
             if not path or re.search(r"[$`*?{\n]|^~", path) or folder is None and not path.startswith("/"):
                 continue
             path = _relative(os.path.normpath(os.path.join(folder or "", path)), cwd)
