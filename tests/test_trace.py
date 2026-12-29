@@ -11,6 +11,7 @@ import importlib.util
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -425,6 +426,34 @@ class TestKeyResolution(Repo):
         self.assertIn("\nnote: lib/last.py is no longer in the tree\n", out)
         write(self.root / "one.py", "another\n")
         self.assertRegex(self.trace("one.py")[1], "^one.py as of ")
+
+    def test_a_moved_file_keeps_what_its_old_path_had(self):
+        body = "".join(f"line {n}\n" for n in range(9))
+        for n, name in enumerate("abc", 1):  # alike, so `--follow` may take another one's past
+            write(self.root / f"old/{name}/same.json", body)
+            commit(self.root, f"2026-01-0{n}T10:00:00+00:00", f"add {name}")
+        write(self.root / "docs/adr/0071-one.md", "# ADR-0071: One\n\n- Status: accepted\n- Date: 2026-01-04\n\n`old/c/same.json` stays.\n")
+        commit(self.root, "2026-01-04T10:00:00+00:00", "decide")
+        for name in "abc":
+            write(self.root / f"new/{name}/same.json", body)
+            (self.root / f"old/{name}/same.json").unlink()
+        commit(self.root, "2026-01-05T10:00:00+00:00", "move all")
+        write(self.root / "new/c/same.json", body + "more\n")
+        commit(self.root, "2026-01-06T10:00:00+00:00", "edit c")
+        out = self.trace("old/c/same.json")[1]
+        self.assertRegex(out, "^new/c/same.json as of ")
+        self.assertRegex(out, r"ADR-0071 .*\(it names the file\)")
+        self.assertEqual(re.findall(r"  (add [bc]|move all|edit c)  ", out), ["add c", "move all", "edit c"])
+
+    def test_a_page_that_moved_is_traced_where_it_is_now(self):
+        (self.root / "docs/kb/new.md").write_bytes((self.root / "docs/kb/page.md").read_bytes())
+        (self.root / "docs/kb/page.md").unlink()
+        commit(self.root, "2026-01-09T10:00:00+00:00", "rename the page")
+        want = self.trace("docs/kb/new.md")[1]
+        for key in ("docs/kb/page.md", "docs/kb/page"):
+            out, note = self.trace(key)[1], "note: docs/kb/page.md is now docs/kb/new.md\n"
+            self.assertIn(note, out)
+            self.assertEqual(out.replace(note, ""), want)
 
     def test_a_name_that_only_one_file_has_is_that_file(self):
         for name in ("lib/deep/only.py", "a/both.py", "b/both.py", "lib/demo.md", "x/Makefile"):
