@@ -4,10 +4,13 @@ Pure over an injected git runner (same shape as cli.runner("git")), so
 nothing here touches a real repository. Tests assert the exact strings
 the workflow prints and the version it computes.
 """
+import contextlib
+import io
 import json
 import subprocess
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -157,6 +160,27 @@ class TestReleaseWorkflow(unittest.TestCase):
                 self.assertTrue(goal_metrics.is_shipped(path))
                 self.assertTrue(fast_path.is_gate_path(path))
                 self.assertTrue(path.startswith(release_due.SHIPPED_PREFIXES))
+
+
+class TestArguments(unittest.TestCase):
+    def run_main(self, *argv):
+        out = io.StringIO()
+        plan = {"current": "0.1.0", "new": "0.2.0", "commits": 3}
+        with (mock.patch.object(release_due, "plan", return_value=(plan, [])) as asked, mock.patch.object(release_due, "apply") as wrote,
+              contextlib.redirect_stdout(out)):
+            code = release_due.main(list(argv))
+        return code, out.getvalue(), asked.called, wrote.called
+
+    def test_only_apply_alone_writes(self):
+        due = "due: 0.1.0 -> 0.2.0 (3 commit(s))\n"
+        self.assertEqual(self.run_main(), (0, due, True, False))
+        self.assertEqual(self.run_main("--apply"), (0, due, True, True))
+
+    def test_help_and_a_wrong_argument_print_usage_and_do_nothing(self):
+        usage = "release: usage: python3 tools/release_due.py [--apply]\n"
+        for code, argv in ((0, ["-h"]), (0, ["--help"]), (2, ["--aply"]), (2, ["--apply", "--dry-run"]), (2, ["--apply", "--help"]), (2, ["x"])):
+            with self.subTest(argv=argv):
+                self.assertEqual(self.run_main(*argv), (code, usage, False, False))
 
 
 class TestApplyVersion(unittest.TestCase):
