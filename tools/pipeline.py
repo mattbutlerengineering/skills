@@ -414,7 +414,8 @@ def _backlog_check(root):
 
 
 def _read_backlog(path):
-    """(text, problem), line endings kept, so a write changes no other line."""
+    """(text, problem), line endings and a byte order mark kept, so a write
+    changes no other line."""
     _text, problem = cli.read_file(path, "docs/backlog.md", str)
     return (None, problem) if problem else (path.read_bytes().decode("utf-8"), None)
 
@@ -444,7 +445,7 @@ def _backlog_append(root, origin, text, dedupe=False):
         existing = _BACKLOG_HEADER
     # Every line counts here: a commented-out seed was dropped on purpose.
     if dedupe and any(line == entry or line.startswith(f"{entry} (claimed: ")
-                      for line in existing.splitlines()):
+                      for line in existing.removeprefix("\ufeff").splitlines()):
         return []
     eol = (re.findall(r"\r?\n", existing) or ["\n"])[-1]
     sep = "" if (not existing or existing.endswith("\n")) else eol
@@ -466,7 +467,7 @@ def _backlog_claim(root, line_no, by_ref):
     text, problem = _read_backlog(path)
     if problem:
         return [f"{LABEL}: {problem}"]
-    entries = {e["line"]: e for e in protocol.parse_backlog(text)}
+    entries = {e["line"]: e for e in protocol.parse_backlog(text.removeprefix("\ufeff"))}
     entry = entries.get(line_no)
     if entry is None:
         return [f"{LABEL}: line {line_no} is not a valid backlog entry"]

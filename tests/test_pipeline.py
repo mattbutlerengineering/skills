@@ -609,6 +609,16 @@ class TestBacklogWrites(unittest.TestCase):
         code, out, _after = self.run_backlog(before[:20], "append", "--from", "product", "Support --> arrows")
         self.assertEqual(code, 0, out)
 
+    def test_a_byte_order_mark_hides_no_seed_and_stays_in_the_file(self):
+        mark, seed = b"\xef\xbb\xbf", b"- A (from: product)\n"
+        self.assertIn("A", self.run_backlog(mark + seed, "list")[1])
+        for argv, want in ((("claim", "--line", "1", "--by", "feature:a"), b"- A (from: product) (claimed: feature:a)\n"),
+                           (("append", "--from", "product", "--dedupe", "A"), seed),
+                           (("append", "--from", "product", "B"), seed + b"- B (from: product)\n")):
+            with self.subTest(argv=argv):
+                code, out, after = self.run_backlog(mark + seed, *argv)
+                self.assertEqual((code, after), (0, mark + want), out)
+
     def test_dedupe_brings_back_no_dropped_or_claimed_seed(self):
         for before in (b"<!--\n- A (from: product)\n-->\n", b"- A (from: product) (claimed: feature:a)\r\n",
                        b"- A (from: product)\n"):

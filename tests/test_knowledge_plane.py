@@ -991,6 +991,14 @@ class TestAdrRecord(unittest.TestCase):
                          ("0062", "active", "X",
                           ["# X", "", "- Status: accepted"]))
 
+    def test_an_adr_keeps_its_title_behind_a_byte_order_mark(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            adr_dir = Path(tmp) / "docs" / "adr"
+            adr_dir.mkdir(parents=True)
+            (adr_dir / "0062.md").write_text("# X\n\n- Status: accepted\n", encoding="utf-8-sig")
+            [record], _problems = knowledge_plane.adr_records(Path(tmp))
+        self.assertEqual((record["title"], record["standing"]), ("X", "active"))
+
 
 class TestDeclaredStatusFallback(unittest.TestCase):
     """With no `- Status:` line, an ADR's status comes from the block
