@@ -655,14 +655,16 @@ def _scan_diff(diff_text, sign):
     Headers are read only outside hunks, so a content line that looks like
     one (`++ b/x` added) stays content."""
     cur, in_hunk, header, hunk, number = None, False, sign * 3 + " ", 0, 0
-    place = re.compile(rf" [{sign}](\d+)")
+    place = re.compile(rf" [{sign}](\d{{1,18}})")
     for line in diff_text.split("\n"):
         if line.startswith("diff --git "):
             cur, in_hunk = None, False
         elif line.startswith("@@ "):
             in_hunk = True
             hunk += 1
-            number = int(place.search(line)[1])
+            # What follows a lone carriage return in a file may look like one.
+            at = place.search(line)
+            number = int(at[1]) if at else number
         elif in_hunk:
             if line.startswith(sign):
                 yield cur, line[1:], hunk, number

@@ -176,6 +176,22 @@ class TestLeads(Repo, unittest.TestCase):
         self.assertIn(f"  new.js:3: {html} — node.innerHTML = a; node.outerHTML = b; (also line 4, 5, 6, 7, 8 and 3 more)\n", out)
         self.assertIn("  old.py:18: bare except: pass — except:\n", out)
 
+    def test_the_line_of_a_lead_holds_where_a_diff_is_odd(self):
+        root = self._repo()
+        write(root / "cr.py", "x = 1\n")
+        write(root / "head.py", "def f(a=1 +7):\n" + "    x = 1\n" * 9)
+        git(root, "add", ".")
+        git(root, "commit", "-m", "old")
+        # What follows a lone carriage return is a line of its own in the diff.
+        (root / "cr.py").write_bytes(b"x = 1\nprog = '\r@@ 50%'\nos.system(a)\n")
+        write(root / "head.py", "def f(a=1 +7):\n" + "    x = 1\n" * 8 + "    os.system(a)\n")
+        write(root / "bare.py", "try: f()\nexcept:\n    g()\n\n" + "eval(a)\n" * 6)
+        write(root / "last.py", "try: f()\nexcept:\n")
+        model = rp.run("HEAD", root=root)[0]
+        self.assertCountEqual([(lead["file"], lead["line"], len(lead["also"])) for lead in model["security_hazards"] + model["silent_failures"]],
+                              [("cr.py", 3, 0), ("head.py", 10, 0), ("bare.py", 2, 0), ("bare.py", 5, 5), ("last.py", 2, 0)])
+        self.assertIn(" (also line 6, 7, 8, 9, 10)\n", cli_contract.capture(rp.main, ["HEAD", "--root", str(root)])[1])
+
     def test_a_silent_failure_needs_lines_that_are_next_to_each_other(self):
         rest = "".join(f"    x{n}()\n" for n in range(5))
         cases = (  # name, before, after, leads
