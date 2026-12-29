@@ -1104,6 +1104,8 @@ class TestReviewPreflight(cli_contract.ReportContract,
             ('<a class="focus-visible:outline-2 p-1">', '<a class="p-2 focus-visible:outline-2">'),
             ('<a aria-label="Go">x</a>', '<a\n  class="b"\n  aria-label="Go">x</a>'),
             ('<img alt="">', '<img class="a" alt="">'),
+            ('<input alt="a">', '<input accept="image/*" alt="a">'),
+            ('a:focus-visible { top: 0 }', 'a:hover, a:focus-visible { top: 0 }'),
             ('<a aria-label=\n"Go">', '<b aria-label=\n"Go">'),
             ('<a aria-label="Go">', '<a aria-label=\n"Go">'),
             ('<i tabindex="-1" />', '<b tabindex="-1" />'),
@@ -1124,6 +1126,16 @@ class TestReviewPreflight(cli_contract.ReportContract,
             ('a { outline: 2px solid }', 'a { outline-offset: 2px }', "outline"),
             ('a { outline: 2px solid }', '/* a { outline: 2px solid } */', "outline"),
             ('<a aria-label="Go">', '{/* <a aria-label="Go"> */}', "aria-label"),
+            ('a:focus-visible {\n  top: 0;\n}', '/* a:focus-visible {\n  top: 0;\n} */', ":focus-visible"),
+            ('<a aria-label="Go">\n<X/>\n</a>', '{/* <a aria-label="Go">\n<X/>\n</a> */}', "aria-label"),
+            ('<img alt="Go">\n<hr>\n', '<!-- <img alt="Go">\n<hr>\n-->', "alt="),
+            ('a:focus-visible { box-shadow: 0 0 2px }', 'a:focus-visible { box-shadow: none }', ":focus-visible"),
+            ('a:focus-visible { box-shadow: 0 0 2px }', 'a:focus-visible { }', ":focus-visible"),
+            ('@media (prefers-reduced-motion: reduce) { a { animation: none } }', '@media (prefers-reduced-motion: reduce) { }', "prefers-reduced-motion"),
+            ('@media (prefers-reduced-motion: reduce) {', '@media (prefers-reduced-motion: no-preference) {', "prefers-reduced-motion"),
+            ('<a lang="en">', '<a lang="">', "lang="),
+            ("<a dir='rtl'>", "<a dir=''>", "dir="),
+            ('<a [attr.aria-label]="go">', '<a [attr.aria-label]="">', "aria-label"),
             ('<a aria-label="Go">', '  // <a aria-label="Go">', "aria-label"),
             ('<a aria-label=\n"Go">', '<a>', "aria-label"),
             ('<a aria-label="Go">', '<!-- <a aria-label="Go"> -->', "aria-label"),
@@ -1166,7 +1178,7 @@ class TestReviewPreflight(cli_contract.ReportContract,
 
     def test_signals_are_compared_in_linear_time(self):
         for line in ("tabindex=" + " " * 200_000, "outline" * 30_000, "a" * 200_000 + ":focus-visible", "/*" * 100_000, "<!--" * 60_000,
-                     "a{color:var(--a)}" * 20_000, "aria-label={" * 20_000, 'alt="' * 40_000):
+                     "a{color:var(--a)}" * 20_000, "aria-label={" * 20_000, "a:focus-visible " * 20_000, "prefers-reduced-motion) " * 20_000, 'alt="' * 40_000):
             with self.subTest(line[:20]), linear_time.quick(2):
                 rp._signals([line])
 

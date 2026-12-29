@@ -119,7 +119,10 @@ _INTERFACE_DROPPED = (
 # What belongs to a signal after its name: a value, a declaration, a feature.
 _VALUE = r"""(?:"[^"]*"|'[^']*'|\{[^{}\n]*\}|[^\s>"'{]*)"""
 _SIGNAL_REST = {
-    ":focus-visible": "", "var(--": r"[\w-]*", "prefers-reduced-motion": r"[^)\n]*",
+    # With its rules, if they are on the same line.
+    ":focus-visible": r"(?:[^{},\n]{0,200}\{[^{}\n]*\})?",
+    "prefers-reduced-motion": r"[^)\n]*(?:\)[^{\n]{0,200}\{[^\S\n]*\S.*)?",
+    "var(--": r"[\w-]*",
     "outline": r"""[\w-]*(?:["']?\s*:[^;}\n]*)?""",
     "alt=": _VALUE, "lang=": _VALUE, "dir=": _VALUE,
     "aria-label": rf"""[\w-]*[\]"']?(?:\s*[=:]\s*{_VALUE})?""", "tabindex": rf"""[\w-]*[\]"']?(?:\s*[=:]\s*{_VALUE})?""",
@@ -607,11 +610,21 @@ def _bare(line):
 
 
 def _uncommented(text):
-    """TEXT without `//` lines and without `/*` and `<!--` comments that end in it."""
+    """TEXT without `//` lines and without `/*` and `<!--` comments. One with
+    no end runs on into lines that did not change, unless a word comes right
+    before it, as in `image/*`."""
     text = re.sub(r"(?m)^[ \t]*//.*", "", text)
     for start, end in (("/*", "*/"), ("<!--", "-->")):
         first, *rest = text.split(start)
-        text = first + " ".join(part.split(end, 1)[1] if end in part else start + part for part in rest)
+        kept = [first]
+        for part in rest:
+            if end in part:
+                kept.append(part.split(end, 1)[1])
+            elif kept[-1][-1:] in ("", "{") or kept[-1][-1:].isspace():
+                break
+            else:
+                kept.append(start + part)
+        text = "".join(kept)
     return text
 
 
