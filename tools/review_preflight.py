@@ -1087,6 +1087,18 @@ def _check_stale_verification(root, run_dir, head, include_worktree, untracked, 
     return [], None
 
 
+def _nothing_changed(root, base, head, include_worktree, git):
+    """The problem that a range without a change is: an empty list cannot be
+    told from a wrong base, and a review of nothing is no pass."""
+    text = f"{LABEL}: nothing was checked: {base}...{head} changes no file"
+    try:
+        if not git(["-C", str(root), "rev-list", "-n", "1", f"{base}..{head}"]).stdout.strip():
+            text += f"; is {base} the commit that the work started from?"
+    except cli.CLI_FAILURES:
+        pass
+    return text + ("" if include_worktree else "; uncommitted changes were not looked at")
+
+
 def run(base, head="HEAD", root=".", run_dir=None, committed_only=False, git=None):
     """(model, problems, exit_code)."""
     root = Path(root).resolve()
@@ -1117,6 +1129,8 @@ def run(base, head="HEAD", root=".", run_dir=None, committed_only=False, git=Non
         unread.append(f"standards not checked: {len(left_out)} without the status enforced or advisory: "
                       f"{', '.join(left_out[:10])}{f' and {len(left_out) - 10} more' if len(left_out) > 10 else ''}")
     problems = [f"{LABEL}: standards not checked: {no_standards}"] if no_standards else []
+    if not paths:
+        problems.append(_nothing_changed(root, base, head, include_worktree, git))
     problems.extend(map(_printable, _check_adr_rewrites(root, base, head, include_worktree, untracked, raw)))
     stale, not_checked = _check_stale_verification(root, run_dir, head, include_worktree, untracked, git, place)
     problems.extend(stale)

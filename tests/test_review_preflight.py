@@ -222,6 +222,9 @@ class TestReviewPreflight(Repo, cli_contract.ReportContract,
             self.assertIn("stale-verification gap", "\n".join(json.loads(out)["problems"]))
 
             # --committed-only ignores uncommitted edit
+            git(root, "checkout", "-qb", "feat")
+            git(root, "add", "docs/notes.md")
+            git(root, "commit", "-m", "notes")
             code, out = cli_contract.capture(
                 rp.main,
                 ["main", "HEAD", "--root", str(root), "--run-dir", str(run_dir), "--committed-only", "--json"],
@@ -687,9 +690,9 @@ class TestReviewPreflight(Repo, cli_contract.ReportContract,
         write(root / "src/app.py", "def run(): return 2\n")
         return root
 
-    def preflight(self, where, *argv):
+    def preflight(self, where, *argv, base="main"):
         with contextlib.chdir(where), contextlib.redirect_stderr(io.StringIO()):
-            return cli_contract.capture(rp.main, ["main", *argv])
+            return cli_contract.capture(rp.main, [base, *argv])
 
     def test_a_run_is_found_from_a_subfolder_too(self):
         root = self.verified()
@@ -815,6 +818,7 @@ class TestReviewPreflight(Repo, cli_contract.ReportContract,
         git(root, "commit", "-qam", "code")
         shallow = root.parent / "shallow"
         git_repo.clone(root.as_uri(), shallow, "--depth", "1")
+        write(shallow / "docs/notes.md", "x\n")
         code, out = self.preflight(shallow, "HEAD", "--run-dir", "docs/features/demo")
         said = ("not checked: this shallow clone may not reach the commit of"
                 " docs/features/demo/verification.md")
@@ -828,12 +832,14 @@ class TestReviewPreflight(Repo, cli_contract.ReportContract,
         git(root, "commit", "-qam", "verify again")
         deeper = root.parent / "deeper"
         git_repo.clone(root.as_uri(), deeper, "--depth", "2")
+        write(deeper / "docs/notes.md", "x\n")
         code, out = self.preflight(deeper, "HEAD", "--run-dir", "docs/features/demo")
         self.assertEqual((code, "not checked" in out), (0, False), out)
 
     def test_the_users_log_settings_do_not_matter(self):
         root = self.verified()
         git(root, "checkout", "-q", "--", ".")
+        write(root / "docs/notes.md", "x\n")
         seen = []
         real = rp.cli.runner("git")
 
@@ -846,11 +852,11 @@ class TestReviewPreflight(Repo, cli_contract.ReportContract,
     def test_a_deleted_verification_does_not_exist(self):
         root = self.verified()
         git(root, "rm", "-q", "docs/features/demo/verification.md")
-        write(root / "docs/features/demo/idea.md", "x\n")
         for flags in ((), ("--committed-only",)):
+            write(root / "docs/features/demo/idea.md", f"{flags}\n")
             git(root, "add", ".")
-            git(root, "commit", "-qm", "gone", "--allow-empty")
-            code, out = self.preflight(root, "HEAD", "--run-dir", "docs/features/demo", *flags)
+            git(root, "commit", "-qm", "gone")
+            code, out = self.preflight(root, "HEAD", "--run-dir", "docs/features/demo", *flags, base="HEAD~1")
             self.assertEqual((code, "verification.md does not exist" in out), (0, True), out)
 
     def test_a_git_failure_is_never_a_clean_check(self):
@@ -1529,6 +1535,32 @@ class TestAProjectBelowTheTopOfItsRepo(Repo, unittest.TestCase):
         git(self.root, "branch", "-f", "main")
         self.check("docs/docs/notes.md", [], ["S1"], root=site)
         self.check("docs/docs/spec/auth.md", ["spec-lint: docs/spec/auth.md: expected docs/spec/<product>/<capability>.md"], ["S1"], root=site)
+
+
+class TestNothingToReview(Repo, unittest.TestCase):
+    def test_a_range_that_changes_no_file_is_a_problem(self):
+        root = self._repo()
+        git(root, "branch", "old")
+        nothing, start, left = ("review-preflight: nothing was checked: {} changes no file", "; is {} the commit that the work started from?",
+                                "; uncommitted changes were not looked at")
+        def check(expected, *args, **options):
+            with self.subTest(args=args, options=options):
+                model, problems, code = rp.run(*args, root=root, **options)
+                self.assertEqual((problems, code, model["problems"]), (expected, 1 if expected else 0, expected))
+        check([nothing.format("main...HEAD") + start.format("main")], "main")
+        check([nothing.format("main...main") + start.format("main") + left], "main", "main")
+        write(root / "notes.txt", "x")
+        check([], "main")
+        check([nothing.format("main...HEAD") + start.format("main") + left], "main", committed_only=True)
+        git(root, "add", ".")
+        git(root, "commit", "-m", "notes")
+        check([], "old")
+        check([], "old", "main")
+        check([nothing.format("main...old") + start.format("main") + left], "main", "old")
+        git(root, "revert", "--no-edit", "HEAD")
+        check([nothing.format("old...HEAD")], "old")
+        code, out = cli_contract.capture(rp.main, ["main", "--root", str(root)])
+        self.assertEqual((code, out.splitlines()[-1]), (1, "review-preflight: 1 problem(s)"))
 
 
 if __name__ == "__main__":
