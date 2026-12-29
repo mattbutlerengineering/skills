@@ -28,8 +28,8 @@ import spec_lint
 LABEL = "review-preflight"
 # A file no diff shows is read whole; past this it is only named.
 HIDDEN_LIMIT = 20_000_000
-# The other lines with the same lead that are named in the text output.
-ALSO_SHOWN = 5
+# The lines with the same secret or lead that are named in one line of output.
+LINES_SHOWN = 5
 _UTF16 = (codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)
 USAGE = (f"{LABEL}: usage: python3 tools/review_preflight.py <base> [head]"
          " [--root DIR] [--run-dir DIR] [--committed-only] [--json]")
@@ -699,7 +699,7 @@ def _printable(text):
 
 
 def _hidden_lines(root, base, head, include_worktree, untracked, raw):
-    """([(file path, added line)], [why a file was not read]) of the text
+    """([(file path, added line, line number)], [why a file was not read]) of the text
     files a diff says nothing of: UTF-16, which git takes for binary, and
     files marked `-diff`; and of those whose name is not UTF-8. RAW runs git
     and returns its bytes."""
@@ -724,11 +724,12 @@ def _hidden_lines(root, base, head, include_worktree, untracked, raw):
         return path.stat().st_size, path.read_bytes
 
     def lines(file):
-        """The lines of FILE that say something, None when it is too large."""
+        """{number: line} of the lines of FILE that say something, None when
+        it is too large."""
         size, read = file or (0, bytes)
         if size > HIDDEN_LIMIT:
             return None
-        return [line for line in (_text(read()) or "").split("\n") if line.strip()]
+        return {number: line for number, line in enumerate((_text(read()) or "").split("\n"), 1) if line.strip()}
 
     def scan(name, now, before=lambda: None):
         added = lines(now)
@@ -739,8 +740,8 @@ def _hidden_lines(root, base, head, include_worktree, untracked, raw):
             if known is None:
                 unread.append(f"secrets not scanned: {_printable(name)} was over {HIDDEN_LIMIT} bytes before")
             else:
-                known = set(known)
-                found.extend((_printable(name), line) for line in added if line not in known)
+                known = set(known.values())
+                found.extend((_printable(name), line, number) for number, line in added.items() if line not in known)
 
     fork = raw([*in_repo, "merge-base", base, head]).decode().strip()
     # Without the filter, a file only taken out of git is listed and is on disk.
@@ -1270,7 +1271,7 @@ def run(base, head="HEAD", root=".", run_dir=None, committed_only=False, git=Non
         where = "".join(c if c.isprintable() else " " for c in ", ".join(sorted(set(own_copies))))
         unread.append(f"searched for secrets only: {len(own_copies)} changed file(s) in {where}, "
                       "as an installed copy of this plugin")
-    seen_secrets = set()
+    secrets = {}  # {(file, kind): [its problem, the lines]}
     security_hazards = []
     migration_blocks = {}
     silent_failures = []
@@ -1285,29 +1286,31 @@ def run(base, head="HEAD", root=".", run_dir=None, committed_only=False, git=Non
             target.append({"file": fpath, "kind": kind, "snippet": shown(_without_values(snippet)), "line": number})
         leads.setdefault((fpath, kind), set()).add(number)
 
-    def _scan_secrets(fpath, text):
+    def _scan_secrets(fpath, text, number):
         for pat, kind in _SECRET_PATTERNS:
-            if (fpath, kind) not in seen_secrets and any(
-                    not _PLACEHOLDER.search(found[0]) for found in pat.finditer(text)):
-                seen_secrets.add((fpath, kind))
-                problems.append(f"{LABEL}: potential secret added in {fpath}: {kind} (remove and rotate)")
+            if any(not _PLACEHOLDER.search(found[0]) for found in pat.finditer(text)):
+                if (fpath, kind) not in secrets:
+                    secrets[fpath, kind] = [len(problems), []]
+                    problems.append(f"{LABEL}: potential secret added in {fpath}: {kind} (remove and rotate)")
+                if number not in secrets[fpath, kind][1][-1:]:
+                    secrets[fpath, kind][1].append(number)
 
     # Often generated, so only a secret is worth reporting there.
-    for fpath, text in hidden:
-        _scan_secrets(fpath, text)
+    for fpath, text, number in hidden:
+        _scan_secrets(fpath, text, number)
 
     for fpath, text, hunk, number in _iter_added_lines(root, full_diff, untracked, unread):
         if not text or text.isspace():
             continue
         if fpath and _own_copy(fpath):
-            _scan_secrets(fpath, text)
+            _scan_secrets(fpath, text, number)
             continue
         if fpath and _skips_a_test(fpath, text):
-            problems.append(f"{LABEL}: broken-verification gap in {fpath}: {shown(text)}")
+            problems.append(f"{LABEL}: broken-verification gap in {fpath}:{number}: {shown(text)}")
         if fpath and not fpath.endswith(".md") and "lean:" in text.lower():
             lean_lines.setdefault(fpath, []).append(text)
         if fpath:
-            _scan_secrets(fpath, text)
+            _scan_secrets(fpath, text, number)
             low_path = fpath.lower()
             is_lead_source = (
                 not _TEST_FILE.search(fpath)
@@ -1339,7 +1342,7 @@ def run(base, head="HEAD", root=".", run_dir=None, committed_only=False, git=Non
                 elif _BARE_EXCEPT_RE.match(text):
                     pending_bare_except = ((fpath, hunk), stripped, number)
         if fpath in ui_set and _INTERFACE_ADDED_BAD.search(text):
-            problems.append(f"{LABEL}: interface anti-pattern added in {fpath}: {shown(text)}")
+            problems.append(f"{LABEL}: interface anti-pattern added in {fpath}:{number}: {shown(text)}")
         if fpath in mig_set:
             migration_blocks.setdefault(fpath, {}).setdefault(hunk, []).append(text)
     if pending_bare_except is not None:
@@ -1357,6 +1360,8 @@ def run(base, head="HEAD", root=".", run_dir=None, committed_only=False, git=Non
                 if not _COMMENT_LINE.match(text):
                     _add_lead(silent_failures, fpath, number, kind, text)
 
+    for at, numbers in secrets.values():
+        problems[at] += f", {_lines(numbers)}"
     for lead in security_hazards + silent_failures:
         lead["also"] = sorted(leads[lead["file"], lead["kind"]] - {lead["line"]})
 
@@ -1415,12 +1420,16 @@ def _parse_args(argv):
     return (base, head, root or cli.project_root("docs"), run_dir, committed_only, as_json)
 
 
+def _lines(numbers):
+    more = len(numbers) - LINES_SHOWN
+    return f"line {', '.join(map(str, numbers[:LINES_SHOWN]))}{f' and {more} more' if more > 0 else ''}"
+
+
 def _print_leads(name, leads):
     if leads:
         print(f"{LABEL}: {name} leads ({len(leads)}):")
     for lead in leads:
-        also, more = lead["also"], len(lead["also"]) - ALSO_SHOWN
-        others = f" (also line {', '.join(map(str, also[:ALSO_SHOWN]))}{f' and {more} more' if more > 0 else ''})" if also else ""
+        others = f" (also {_lines(lead['also'])})" if lead["also"] else ""
         print(f"  {lead['file']}:{lead['line']}: {lead['kind']} — {lead['snippet']}{others}")
 
 
