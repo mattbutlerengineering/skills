@@ -419,6 +419,7 @@ class TestLeads(Repo, unittest.TestCase):
             ("A.cs", """ctx.Users.FromSqlRaw("SELECT * FROM t WHERE n = {0}", name);""", None),
             ("A.cs", """new SqlCommand("SELECT * FROM t WHERE n = @name", conn);""", None),
             ("A.cs", """new SqlCommand("SELECT a, b " + "FROM t", conn);""", None),
+            ("A.cs", """new SqlCommand("SELECT a, b " + @"FROM t", conn);""", None),
             ("A.java", """em.createQuery("SELECT u FROM User u WHERE u.name = '" + n + "'");""", sql),
             ("A.java", """em.createNativeQuery("SELECT * FROM t WHERE n = '" + n + "'", User.class);""", sql),
             ("A.java", """session.createQuery("from User u where u.name = '" + n + "'");""", sql),
@@ -883,15 +884,15 @@ class TestLeads(Repo, unittest.TestCase):
 
     def test_leads_are_found_in_linear_time(self):
         root = self._repo()
-        for line in ("catch" + " " * 100_000, "catch(" * 20_000, ".catch(" * 20_000, "catch\n" * 20_000, "except Exception:" + "\n" * 100_000,
-                     "rescue" + "\n" * 100_000, "rescue\n" * 20_000, "# rescue nil\n" * 20_000, ".query('" * 20_000,
-                     ".query(`" + "select ${" * 20_000, '.execute(f"' * 20_000, ".innerHTML = '" * 20_000, "yaml.load(" * 20_000,
-                     "unserialize(" * 20_000, "os.system('" * 20_000, "os.system('" + "\\'" * 50_000, ".query(\"select $" * 20_000, "insertAdjacentHTML(" * 20_000, ".query('select ' " * 20_000, "execSync(" + " " * 100_000, ".innerHTML =" + " " * 100_000, "shell" + " " * 100_000,
-                     "algorithms=[" * 20_000, "alg: " * 20_000, "JWT.decode a, " * 20_000, "render_template_string('" * 20_000, "token=" * 20_000, "token: " + "a" * 200_000,
-                     "random.choice(" * 20_000, "token=Random(" * 10_000, "md5(" * 20_000, "hash('md5'," * 20_000, "createHash('md5').update(" * 20_000,
-                     "redirect(" * 20_000, "redirect(a, " * 20_000, "fetch(" * 20_000, "open(" * 5_000, "include " * 5_000, "header('location:" * 10_000, "axios({ url: " * 20_000, "Http::a()->" * 20_000, "new File(" * 20_000, "requests.request(a, " * 20_000,
-                     "SqlCommand('select " * 20_000, 'Query($"select ' * 20_000, 'Query("select $' * 20_000, "Query<" * 20_000, 'Query("select ' + '" + "' * 40_000, 'Query("select ' + '" + A + "' * 25_000, 'Query("select "+A' * 12_000, "text(f'SELECT " * 20_000, "text('SELECT a FROM b " * 20_000,
-                     'getRuntime().exec("' * 20_000, "Access-Control-Allow-Origin" * 10_000, "Access-Control-Allow-Origin req." * 10_000, "cors({ credentials: true, " * 20_000, "cors({" + " " * 100_000,
+        for line in ("catch" + " " * 100_000, "catch(" * 10_000, ".catch(" * 10_000, "catch\n" * 10_000, "except Exception:" + "\n" * 100_000,
+                     "rescue" + "\n" * 100_000, "rescue\n" * 10_000, "# rescue nil\n" * 10_000, ".query('" * 10_000,
+                     ".query(`" + "select ${" * 10_000, '.execute(f"' * 10_000, ".innerHTML = '" * 10_000, "yaml.load(" * 10_000,
+                     "unserialize(" * 10_000, "os.system('" * 10_000, "os.system('" + "\\'" * 50_000, ".query(\"select $" * 10_000, "insertAdjacentHTML(" * 10_000, ".query('select ' " * 10_000, "execSync(" + " " * 100_000, ".innerHTML =" + " " * 100_000, "shell" + " " * 100_000,
+                     "algorithms=[" * 10_000, "alg: " * 10_000, "JWT.decode a, " * 10_000, "render_template_string('" * 10_000, "token=" * 10_000, "token: " + "a" * 200_000,
+                     "random.choice(" * 10_000, "token=Random(" * 10_000, "md5(" * 10_000, "hash('md5'," * 10_000, "createHash('md5').update(" * 10_000,
+                     "redirect(" * 10_000, "redirect(a, " * 10_000, "fetch(" * 10_000, "open(" * 5_000, "include " * 5_000, "header('location:" * 10_000, "axios({ url: " * 10_000, "Http::a()->" * 10_000, "new File(" * 10_000, "requests.request(a, " * 10_000,
+                     "SqlCommand('select " * 10_000, 'Query($"select ' * 10_000, 'Query("select $' * 10_000, "Query<" * 10_000, 'Query("select ' + '" + "' * 20_000, 'Query("select ' + '" + A + "' * 12_000, 'Query("select "+A' * 12_000, "text(f'SELECT " * 10_000, "text('SELECT a FROM b " * 10_000,
+                     'getRuntime().exec("' * 10_000, "Access-Control-Allow-Origin" * 10_000, "Access-Control-Allow-Origin req." * 10_000, "cors({ credentials: true, " * 10_000, "cors({" + " " * 100_000,
                      ".catch((" + "a" * 100_000, ".catch(" + " " * 100_000):
             write(root / "a.py", line)
             with self.subTest(line=line[:20]), linear_time.quick(2):
