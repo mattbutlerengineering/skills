@@ -25,6 +25,7 @@ FILES = {
     "README.md": "# Shop\n",
     "CLAUDE.md": "# Notes\n\nAgents: `rev`, `deep`.\n",
     "docs/guide.md": "# Guide\n",
+    "docs/ux-patterns.md": "# Patterns\n",
     "web/a.html": '<!doctype html><html lang="en"><title>Shop</title><p>Hi</p></html>\n',
     ".claude/agents/rev.md": AGENT.format("rev"),
     ".claude/agents/team/deep.md": AGENT.format("deep"),
@@ -40,6 +41,7 @@ COMMANDS = {
     "md_claims": (md_claims, ["check", "{root}"]),
     "prisma_inspect": (prisma_inspect, ["{root}"]),
     "spec_lint": (spec_lint, ["{root}"]),
+    "ui_audit patterns": (ui_audit, ["--mode", "patterns", "{root}"]),
     "ui_audit polish": (ui_audit, ["--mode", "polish", "{root}"]),
     "ui_audit writing": (ui_audit, ["--mode", "writing", "{root}"]),
 }
@@ -71,13 +73,20 @@ class TestTwins(unittest.TestCase):
 
     def test_another_hidden_file_is_read(self):
         with tempfile.TemporaryDirectory() as tmp:
-            for name in (".github/workflows/.a.yml", "docs/.a.md", "web/.a.html", ".claude/rules/.a.md"):
+            files = {"prisma_inspect": (".github/workflows/.a.yml", "prisma/schema/.a.prisma"),
+                     "md_claims": (".a.md", "docs/.a.md"), "ui_audit polish": ("web/.a.html",),
+                     "kb drift": (".claude/rules/.a.md", ".claude/agents/.a.md"),
+                     "automate_scan": (".claude/agents/.a.md",)}
+            for name in {name for names in files.values() for name in names}:
                 (Path(tmp) / name).parent.mkdir(parents=True, exist_ok=True)
                 (Path(tmp) / name).write_bytes(TWIN)
-            for name in ("prisma_inspect", "md_claims", "ui_audit polish", "kb drift"):
-                with self.subTest(command=name):
-                    tool, args = COMMANDS[name]
-                    self.assertIn("/.a.", cli_contract.capture(tool.main, [arg.format(root=tmp) for arg in args])[1])
+            (Path(tmp) / "package.json").write_text(FILES["package.json"], encoding="utf-8")
+            for command, names in files.items():
+                tool, args = COMMANDS[command]
+                out = cli_contract.capture(tool.main, [arg.format(root=tmp) for arg in args])[1]
+                for name in names:
+                    with self.subTest(command=command, name=name):
+                        self.assertIn(f" {name}", out)
 
 
 if __name__ == "__main__":
