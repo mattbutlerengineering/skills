@@ -390,6 +390,12 @@ def shallow_edges(root, git):
         return []
 
 
+def _command(binary):
+    """How BINARY is started. With the user's diff.relative git lists only
+    the changes below the working directory, and says nothing of the rest."""
+    return [binary, "-c", "diff.relative=false"] if binary == "git" else [binary]
+
+
 def runner(binary, timeout=None, errors=None):
     """A run(args, input=None, cwd=None) callable shelling out to
     `binary`, returning the CompletedProcess. A failed or missing binary
@@ -399,7 +405,7 @@ def runner(binary, timeout=None, errors=None):
     `input` is the child's stdin text and `cwd` its working directory;
     the defaults leave every earlier caller byte-for-byte unchanged."""
     def run(args, input=None, cwd=None):
-        return subprocess.run([binary, *args], check=True,
+        return subprocess.run([*_command(binary), *args], check=True,
                               capture_output=True, text=True,
                               encoding="utf-8", errors=errors,
                               timeout=timeout, input=input, cwd=cwd)
@@ -410,7 +416,7 @@ def bytes_runner(binary):
     """A run(args) returning the bytes `binary` wrote, for output that holds
     files: runner's text mode rewrites every carriage return byte. It fails
     as runner's does."""
-    return lambda args: subprocess.run([binary, *args], check=True, capture_output=True).stdout
+    return lambda args: subprocess.run([*_command(binary), *args], check=True, capture_output=True).stdout
 
 
 _gh = runner("gh")
