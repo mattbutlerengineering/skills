@@ -537,22 +537,30 @@ class TestUiAudit(unittest.TestCase):
                      "border:1px solid red;border-bottom-color:red", "-webkit-filter:none;-moz-box-shadow:none", "/* display:block */color:red", "", "&::after{color:red}", "@media print{color:red}"):
             with self.subTest(body):
                 self.assertEqual(self.css(f".b:hover{{{body}}}", "a.scss"), [])
-        for body in ("display:block", "color:red;visibility:visible", "opacity:1", "opacity:0", "opacity: 100%", "transform:none", "transform:translateX(0)", "transform:translate(0, 0px)", "transform:translateY(-2px) translateX(0)", "transform:scale(1)",
+        for body in ("display:block", "color:red;visibility:visible", "opacity:1", "opacity:0", "opacity: 100%", "transform:none", "transform:translateX(0)", "transform:translate(0, 0px)", "transform:translateY(-2px) translateX(0)", "transform:scale(1)", "transform:scale(1.5)", "transform:scale(.5)",
+                     "opacity:.05", "background:image-set('a.png' 1x)", "background-image:cross-fade(a, b)",
                      "transform:translateX(-100%)", "transform:translateY(-40px)", "max-height:20em", "left:0", "content:'x'", "width:auto", "background:url(x.png)", "--open:1",
                      "@include show", ".show();", "@apply block", "color:red;.tip{display:block}", ".tip{.i{display:block}color:red}", "animation:show 1s", "clip-path:none"):
             with self.subTest(body):
                 self.assertEqual(self.css(f".b:hover{{{body}}}", "a.scss"), [(1, "hover-without-focus")])
         # What the file hides, a hover style may bring back.
-        for hidden, body in (("opacity:0", "opacity:.9"), ("opacity: 0.0 !important", "opacity:90%"), ("color:transparent", "color:red"), ("fill: transparent", "fill:red")):
+        for hidden, body in (("opacity:0", "opacity:.9"), ("opacity: 0.0 !important", "opacity:90%"), ("color:transparent", "color:red"), ("fill: transparent", "fill:red"),
+                             ("opacity:.01", "opacity:.9"), ("stroke:none", "stroke:red"), ("color:rgba(255, 255, 255, 0)", "color:#fff"), ("COLOR:#FFF0", "color:red"),
+                             ("color:rgb(0 0 0 / 0%)", "color:red"), ("color:#00000000", "color:red"), ("filter:blur(6px)", "filter:none"), ("filter: opacity(0)", "filter:none"),
+                             ("-webkit-filter:blur(6px)", "filter:none"), ("transform:scale(0)", "transform:scale(1.05)"), ("transform:translateX(-100%)", "transform:translateX(5px)"),
+                             ("transform:rotateY(90deg)", "transform:rotate(0deg)"), ("background:#222;color:#222", "color:#fff"), ("color:#222;x:y;background-color: #222", "color:#fff")):
             with self.subTest(hidden):
                 self.assertEqual(self.css(f".b i{{{hidden}}}\n.b:hover i{{{body}}}"), [(2, "hover-without-focus")])
-        self.assertEqual(self.css(".b{background-color:transparent}.b:hover{color:red;opacity:.9}"), [])
+        for hidden in ("background-color:transparent", "opacity:.5", "opacity:0.55", "color:#f00", "color:#ffee00", "color:rgba(0,0,0,.5)", "color:rgb(0,0,0)",
+                       "filter:grayscale(1)", "transform:translate(-50%, -50%)", "background:#222;color:#fff", "color:#222}i{background:#222"):
+            with self.subTest(hidden):
+                self.assertEqual(self.css(f".b{{{hidden}}}.b:hover{{color:red;opacity:.9;filter:none;transform:scale(1.02)}}"), [])
 
     def test_a_hover_style_is_matched_with_the_focus_style_of_the_same_file(self):
         hover = "hover-without-focus"
-        for text in (".b:hover{color:red}\n.b:focus-visible{color:red}", ".b:focus{color:red}.b:hover{color:red}",
-                     ".b:hover:not(:disabled){color:red}.b:focus-visible{color:red}", "a:hover, a:focus{color:red}",
-                     ".c:hover .t{color:red}\n.c:focus-within  .t{color:red}", "a:hover,b:hover{x:y}b:focus,a:focus{x:y}",
+        for text in (".b:hover{x:y}\n.b:focus-visible{x:y}", ".b:focus{x:y}.b:hover{x:y}",
+                     ".b:hover:not(:disabled){x:y}.b:focus-visible{x:y}", "a:hover, a:focus{x:y}",
+                     ".c:hover .t{x:y}\n.c:focus-within  .t{x:y}", "a:hover,b:hover{x:y}b:focus,a:focus{x:y}",
                      "@media (hover:hover){a:hover{x:y}}a:focus{x:y}", ".c{&:hover{x:y}&:focus-within{x:y}}",
                      ".c{.t{&:hover{x:y}}}.c .t:focus{x:y}", ".a,.b{&:hover{x:y}@media print{&:focus{x:y}}}",
                      ".a-#{$n}{&:hover{x:y}}.a-#{$n}:focus{x:y}", ":global(.b:hover){x:y}:global(.b:focus){x:y}",
@@ -644,7 +652,8 @@ class TestUiAudit(unittest.TestCase):
 
     def test_a_hostile_stylesheet_is_read_quickly(self):
         for text in ("a{overflow:hidden;height:" + "1" * 50000, "a{" * 20000, "&:hover{" * 20000 + "}" * 20000, "a /*" * 20000,
-                     "url(" * 20000, "a{opacity:" + "0" * 50000 + "x}", "a:hover{opacity:" + "0" * 50000 + "x}", "a:hover{transform:" + "translate(1px) " * 20000 + "x}", "&&{" * 20000 + "}" * 20000, "a:hover," * 20000 + "{}", "a:hover" + "[disabled=" * 20000 + "{}", "<style " * 20000, "<style <%" * 20000, "<style `" * 20001, "<script " * 20000, "<script>" * 20000, "<style>" * 20000,
+                     "url(" * 20000, "a{opacity:" + "0" * 50000 + "x}", "a:hover{opacity:" + "0" * 50000 + "x}", "a{" + "transform:" * 20000, "a{" + "filter:blur" * 20000, "a{color:" + "rgb(0,0,0," * 20000,
+                     "a{scale(" + "0" * 50000, "a{transform:scale(" + " " * 50000, "a{" + "color:red;" * 20000, "a:hover{transform:" + "translate(1px) " * 20000 + "x}", "&&{" * 20000 + "}" * 20000, "a:hover," * 20000 + "{}", "a:hover" + "[disabled=" * 20000 + "{}", "<style " * 20000, "<style <%" * 20000, "<style `" * 20001, "<script " * 20000, "<script>" * 20000, "<style>" * 20000,
                      "<style =>" * 20000, "<style {" + "{}" * 20000, "<style " + "{" * 20000, "<style" + " {% %}" * 20000, "<style>{'" * 20000, "<style>{" + "`${" * 20000, "<style>{" + "`${`" * 20000, "<style>{" + "`" * 20001, "<style a=" * 20000):
             for name in ("a.scss", "a.html"):
                 with self.subTest(text=text[:20], name=name), linear_time.quick(5):

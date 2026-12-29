@@ -254,18 +254,37 @@ _FEW = r"\s*-?(?:1?\d(?:\.\d+)?|\.\d+)(?:px)?\s*"
 # partial opacity, and a move of a few pixels or a little scaling, too.
 _REPAINTS = re.compile(
     r"(?:-(?:webkit|moz|ms|o)-)?(?:(?:(?:background|border|outline|text-decoration|transition)(?:-[a-z-]+)?|color|fill|stroke|cursor|box-shadow|text-shadow"
-    r"|(?:backdrop-)?filter)\s*:(?!.*\burl\()|opacity\s*:\s*(?:0?\.0*[1-9]\d*|0*[1-9]\d?(?:\.\d+)?%)\s*(?:!|\Z)"
+    r"|(?:backdrop-)?filter)\s*:(?!.*\b(?:url|image-set|cross-fade)\()|opacity\s*:\s*(?:0?\.[1-9]\d*|[1-9]\d(?:\.\d+)?%)\s*(?:!|\Z)"
     r"|transform\s*:(?:\s*(?:translate(?:[XY]|3d)?\((?=[^()]*[1-9])" + _FEW + "(?:," + _FEW + r"){0,2}\)"
     r"|rotate\([^()]*\)|scale\((?:0?\.9\d*|1\.[01]\d*)\)))+\s*(?:!|\Z))",
     re.IGNORECASE | re.DOTALL)
-_HIDDEN = re.compile(r"(?<![\w-])(opacity|color|fill|stroke)\s*:\s*(?:transparent|0+(?:\.0*)?%?|\.0+%?)\s*(?=[;}!]|\Z)", re.IGNORECASE)
+# What hides a thing until such a declaration brings it back.
+_CLEAR = (r"(?:transparent|none)\b|#(?:[\da-f]{3}0|[\da-f]{6}00)\b"
+          r"|(?:rgb|hsl)a?\((?:[^(),;{}]*,[^(),;{}]*,[^(),;{}]*,|[^()/;{}]*/)\s*(?:0?\.)?0+%?\s*\)")
+_HIDES = tuple((name, re.compile(rf"(?<![\w-])(?:-webkit-)?{name}\s*:\s*(?:{value})", re.IGNORECASE)) for name, value in (
+    ("opacity", r"0?\.0|0+(?:\.0*)?%?\s*(?:[;}!]|\Z)"),
+    ("color", _CLEAR), ("fill", _CLEAR), ("stroke", _CLEAR),
+    ("filter", r"[^;{}]{0,200}\b(?:blur|opacity)\("),
+    ("transform", r"[^;{}]{0,200}(?:scale[XY]?\(\s*(?:0[.0]*|\.0+)\s*[,)]|\b1\d\d%|rotate[XY]\()")))
+_PAINT = re.compile(r"(?<![\w-])(color|background(?:-color)?)\s*:\s*([^;{}!]+)", re.IGNORECASE)
+
+
+def _hidden(css):
+    """The properties by which CSS hides something: `color` too when it is
+    the colour of the background it stands on."""
+    hidden = {name for name, hides in _HIDES if hides.search(css)}
+    for block in re.split(r"[{}]", css):
+        paints = {name.lower()[:5]: value.strip().lower() for name, value in _PAINT.findall(block)}
+        if "color" in paints and paints["color"] == paints.get("backg"):
+            hidden.add("color")
+    return hidden
 
 
 def _repaints(declaration, hidden):
     """True for no declaration, or one that shows nothing new. HIDDEN has the
     properties by which the file hides something."""
     declaration = declaration.strip()
-    return not declaration or (declaration.split(":")[0].strip().lower() not in hidden
+    return not declaration or (declaration.split(":")[0].strip().lower().removeprefix("-webkit-") not in hidden
                                and bool(_REPAINTS.match(declaration)))
 
 
@@ -279,7 +298,7 @@ def _css_rules(css):
     hide = str.maketrans("{};", "\1\2\3")
     css = _CSS_ASIDE.sub(lambda m: m[0].translate(hide), shown)
     css = re.sub(r"[#@$]\{[^{}]*\}", lambda m: m[0].translate(hide), css)
-    hidden = {name.lower() for name in _HIDDEN.findall(css)}
+    hidden = _hidden(css)
     rules, stack, at = [], [], 0
     for m in re.finditer(r"[{};]", css):
         piece, start, at = css[at:m.start()], at, m.end()
