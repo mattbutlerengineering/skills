@@ -350,6 +350,9 @@ class TestReviewPreflight(cli_contract.ReportContract,
                 ("db/migrate/1.rb", rails % "add_column :t, :a, :string,\n               null: false\n    change_column_default :t, :a, from: 1, to: 2", [null]),
                 ("db/migrate/1.rb", rails % "create_table :t do |t|\n      t.string :a, null: false\n    end\n    add_reference :t, :user, null: false", []),
                 ("db/migrate/1.rb", rails % "change_column_null :t, :a, false\n    change_column_null :t, :b, false, 0\n    change_column_null :t, :c, true", [fails]),
+                ("db/migrate/1.rb", rails % "safety_assured { change_column_null :t, :a, false }\n    #drop_table :t", [fails]),
+                ("db/migrate/1.rb", rails % "add_column :t, :a, :string, null: false, # new\n               default: ''", []),
+                ("migrations/1.py", "def drop_column(table, name):\n    pass\n", []),
                 ("db/migrate/1.rb", rails % "reversible do |dir|\n      dir.up { remove_column :t, :a }\n      dir.down { add_column :t, :a, :string }\n    end\n    remove_column :t, :b", [column] * 2),
                 ("db/migrate/1.rb", rails % "reversible do |dir|\n      dir.down do\n        drop_table :u\n      end\n    end\n    change_table :t do |t|\n      t.remove :a\n    end", [column]),
                 ("database/migrations/1.php", "public function up(): void\n{\n    Schema::table('t', function (Blueprint $table) {\n        $table->dropColumn('a');\n        $table->bigInteger('b')->change();\n    });\n"
@@ -360,6 +363,22 @@ class TestReviewPreflight(cli_contract.ReportContract,
                 ("Data/Migrations/1.cs", "    protected override void Up(MigrationBuilder b)\n    {\n        b.DropColumn(name: \"A\", table: \"T\");\n    }\n\n    protected override void Down(MigrationBuilder b)\n    {\n        b.DropTable(name: \"T\");\n    }\n", [column])):
             with self.subTest(code=code):
                 self.assertEqual(sorted(self._hazards({path: code})), sorted(hazards))
+
+    def test_the_part_that_takes_a_migration_back_gives_no_lead(self):
+        for path, up, down in (
+                ("migrations/1.php", "    public function safeUp()\n    {\n        $this->dropColumn('t', 'a');\n    }\n", "    public function safeDown()\n    {\n        $this->dropTable('{{%t}}');\n    }\n"),
+                ("db/migrations/1.rb", "  up do\n    drop_column :t, :a\n  end\n", "  down do\n    drop_table(:t)\n  end\n"),
+                ("db/migrate/1.rb", "  def self.up\n    remove_column :t, :a\n  end\n", "  def self.down\n    execute <<-SQL\nSELECT 1;\nSQL\n    drop_table :t\n  end\n"),
+                ("alembic/versions/1.py", "def upgrade_engine1() -> None:\n    op.drop_column('t', 'a')\n", "def downgrade_engine1() -> None:\n    op.drop_table('t')\n"),
+                ("alembic/versions/1.py", "def upgrade():\n\top.drop_column('t', 'a')\n", "def downgrade():\n\top.execute(\"\"\"\nSELECT 1;\n\"\"\")\n\n\top.drop_table('t')\n"),
+                ("migrations/1.py", "def migrate(migrator, database):\n    migrator.drop_column('t', 'a')\n", "def rollback(migrator, database):\n    migrator.drop_table('t')\n"),
+                ("migrations/1.ts", "export const up = ({ context: q }) =>\n  q.removeColumn('t', 'a');\n", "export const down = ({ context: q }) =>\n  q.dropTable('t');\n"),
+                ("migrations/1.ts", "export const up = async ({\n  context: q,\n}) => {\n  await q.removeColumn('t', 'a');\n};\n", "export const down = async ({\n  context: q,\n}: Args): Promise<void> => {\n  await q.dropTable('t');\n};\n"),
+                ("migrations/1.js", "var up = function (k) {\n  return k.dropColumn('a');\n};\n", "var down = function (k) {\n  k.raw(`\nSELECT 1\n`);\n  return k.dropTable('t');\n};\n"),
+                ("migrations/1.js", "  static async up(q) {\n    q.removeColumn('t', 'a');\n  }\n", "  static async down(q) { q.dropTable('t'); }\n")):
+            for code in (up + "\n" + down, down + "\n" + up):
+                with self.subTest(code=code):
+                    self.assertEqual(self._hazards({path: code}), ["destructive DROP COLUMN"])
 
     def test_two_edited_places_of_a_migration_are_no_one_statement(self):
         base = "SELECT 1\n;\n" + "SELECT 2;\n" * 5

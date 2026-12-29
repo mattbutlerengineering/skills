@@ -196,17 +196,25 @@ _CODE_CHANGES = (
 )
 _CODE_CALL = re.compile(r"\b(?:(?P<add>add_(?:column|reference|belongs_to)|addColumn)|(?P<alter>alter_column)|(?P<null>change_column_null))(?=[ (])")
 # The arguments of a call without brackets, which may go on after a comma.
-_CODE_ARGS = re.compile(r"[^\n]{0,600}(?:(?<=,)\n[^\n]{0,600}){0,9}")
+_CODE_ARGS = re.compile(r"(?:[^\n]{0,600},[ \t]{0,40}(?:#[^\n]{0,200})?\n){0,9}[^\n]{0,600}")
 _CODE_NAME = re.compile(r"""[ (]\s{0,99}[:'"]{1,2}([\w.]+)""")
 _CODE_NEW_TABLE = re.compile(r"""\b(?:create_table|createTable)[ (]\s{0,99}[:'"]{1,2}([\w.]+)""")
 _CODE_NOT_NULL = re.compile(r"\bnull:\s*false\b|\bnullable\s*=\s*False\b|\ballowNull:\s*false\b")
 # The `default=` of SQLAlchemy is not one of the database.
 _CODE_FILLED = re.compile(r"\b(?:default:|defaultValue:|server_default\s*=|(?:Identity|Computed)\()")
-_CODE_NULL_REFUSED = re.compile(r",\s*false\s*\)?\s*(?:#[^\n]*)?\Z")
+_CODE_NULL_REFUSED = re.compile(r",\s*false\s*\)?\s*\}?\s*(?:#[^\n]*)?\Z")
 _CODE_ROWS_CHANGED = re.compile(r"\bUPDATE\s+[\w\"`\[]|\bupdate_all\b|(?:\.|->)update\(", re.IGNORECASE)
 # The part that takes the migration back.
-_CODE_DOWN = re.compile(r"[ \t]*(?:(?:(?:export|public|protected|override|async|const|function|def|void)[ \t]+)*down(?:grade)?\b[ \t]*(?:[(=:]|$)"
-                        r"|(?:module\.)?exports\.down\b|\w+\.down\b[ \t]*(?:do\b|\{))", re.IGNORECASE)
+_CODE_DOWN = re.compile(r"[ \t]*(?:(?:(?:export|public|protected|private|static|override|async|const|let|var|function|fn|def|void)[ \t]+)*"
+                        r"(?:(?:self\.|safe)?down|(?:\w{1,60}_)?downgrades?(?:_\w*)?|rollback)\b[ \t]*(?:[(=:;]|$)"
+                        r"|(?:module\.)?exports\.down\b|(?:\w+\.)?down\b[ \t]*(?:do\b|\{))", re.IGNORECASE)
+# A string of more than one line, whose own lines may begin at column 0.
+_CODE_QUOTES = ('"""', "\'\'\'", "`")
+_CODE_HEREDOC = re.compile(r"""<<[-~<]["']?([A-Z_]\w*)""")
+# The last line of a signature: `}) => {`.
+_CODE_SIGNATURE_END = re.compile(r"\}\s*[):].*\{\s*\Z")
+# No change: a comment, or the head of a helper that is named like one.
+_CODE_SKIPPED = re.compile(r"[ \t]*(?:#|def[ \t]+(?:add|alter|change|drop|remove|rename)_)")
 # SQL Server ends a batch with a line that says GO.
 _STATEMENT_END = re.compile(r";|^[ \t]*GO[ \t]*$", re.IGNORECASE | re.MULTILINE)
 _SQL_QUOTE_OR_COMMENT = re.compile(r"""'[^']*'|"[^"]*"|--[^\n]*|/\*.*?(?:\*/|\Z)""", re.DOTALL)
@@ -793,19 +801,23 @@ def _forward(block):
     """The lines of BLOCK, of a migration in code, without comments and
     without the part that takes the migration back, which ends at a line that
     is indented no more than its first one."""
-    kept, down = [], None
+    kept, down, until = [], None, None
     for line in block.split("\n"):
         text = line.strip()
-        if not text or _COMMENT_LINE.match(line):
+        if until:
+            if text.startswith(until) or until in _CODE_QUOTES and until in text:
+                until = None
+            continue
+        if not text or _COMMENT_LINE.match(line) or _CODE_SKIPPED.match(line):
             continue
         indent = len(line) - len(line.lstrip())
-        if down is not None and (indent > down or text[0] in "{)"):
-            continue
-        down = None
-        if not _CODE_DOWN.match(line):
+        if down is None or not (indent > down or text[0] in "{)" or _CODE_SIGNATURE_END.match(text)):
+            down = indent if _CODE_DOWN.match(line) else None
+        if down is None:
             kept.append(line)
-        elif "{" not in text or text.count("{") > text.count("}"):
-            down = indent
+            continue
+        heredoc = _CODE_HEREDOC.search(line)
+        until = heredoc[1] if heredoc else next((quote for quote in _CODE_QUOTES if line.count(quote) % 2), None)
     return "\n".join(kept)
 
 
