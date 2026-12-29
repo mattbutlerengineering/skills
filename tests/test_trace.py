@@ -403,6 +403,52 @@ class TestKeyResolution(Repo):
             with self.subTest(where=where, key=key):
                 self.assertEqual(self.trace_from(where, key), self.trace(want))
 
+    def test_a_file_that_moved_is_traced_where_it_is_now(self):
+        body = "".join(f"line {n}\n" for n in range(9))
+        write(self.root / "one.py", body)
+        write(self.root / "gone.py", body.replace("line", "word"))
+        commit(self.root, "2026-01-08T10:00:00+00:00", "first")
+        for n, (old, new) in enumerate((("one.py", "lib/two.py"), ("lib/two.py", "tools/a b\u00e9.py"), ("gone.py", "lib/last.py"))):
+            write(self.root / new, (self.root / old).read_text(encoding="utf-8"))
+            (self.root / old).unlink()
+            commit(self.root, f"2026-01-09T1{n}:00:00+00:00", "move")
+        (self.root / "lib/last.py").unlink()
+        commit(self.root, "2026-01-10T10:00:00+00:00", "drop")
+        head, *rest = self.trace("tools/a b\u00e9.py")[1].splitlines()
+        for key in ("one.py", "lib/two.py", "one.py:3", "`one.py`"):
+            with self.subTest(key):
+                old = key.strip("`").removesuffix(":3")
+                self.assertEqual(self.trace(key)[1].splitlines(), [head, f"note: {old} is now tools/a b\u00e9.py", *rest])
+        out = self.trace("gone.py")[1]
+        self.assertRegex(out, "^lib/last.py as of ")
+        self.assertIn("\nnote: gone.py is now lib/last.py\n", out)
+        self.assertIn("\nnote: lib/last.py is no longer in the tree\n", out)
+        write(self.root / "one.py", "another\n")
+        self.assertRegex(self.trace("one.py")[1], "^one.py as of ")
+
+    def test_a_name_that_only_one_file_has_is_that_file(self):
+        for name in ("lib/deep/only.py", "a/both.py", "b/both.py", "lib/demo.md", "x/Makefile"):
+            write(self.root / name, "x\n")
+        commit(self.root, "2026-01-08T10:00:00+00:00", "files")
+        want = self.trace("lib/deep/only.py")
+        for key in ("only.py", "deep/only.py", "only.py:4", "`only.py`", "deep\\only.py"):
+            with self.subTest(key):
+                self.assertEqual(self.trace(key), want)
+        for key in ("both.py", "eep/only.py", "nly.py", "Makefile", "*.py"):
+            with self.subTest(key):
+                self.assertEqual(self.trace(key)[0], 1)
+        self.assertEqual(self.trace("demo"), self.trace("feature:demo"))
+
+    def test_a_file_and_a_name_in_it_is_the_file(self):
+        write(self.root / "src/a.py", "x\n")
+        commit(self.root, "2026-01-08T10:00:00+00:00", "files")
+        want = self.trace("src/a.py")
+        for key in ("src/a.py#run", "src/a.py#Case.run", "`src/a.py#run`", "a.py#run"):
+            with self.subTest(key):
+                self.assertEqual(self.trace(key), want)
+        self.assertEqual(self.trace("docs/adr/0001-old.md#the-decision"), self.trace("docs/adr/0001-old.md"))
+        self.assertEqual(self.trace("nope.py#run")[0], 1)
+
     def test_what_nothing_knows_is_said_as_typed(self):
         for key in ("zz.py:12", "nope#L3", "docs/kb/none:3"):
             with self.subTest(key):

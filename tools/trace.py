@@ -687,13 +687,38 @@ def _named_file(root, folder, key, git):
     is or was here. The name as typed comes first."""
     bare = key.strip().strip("`")
     path = AT_LINE.sub("", bare)
-    for name in dict.fromkeys((key, bare, path, path.replace("\\", "/"), f"{path}.md")):
+    within = path if REPO_ISSUE.fullmatch(path) else path.partition("#")[0]
+    for name in dict.fromkeys((key, bare, path, path.replace("\\", "/"), f"{path}.md", within)):
         for base in dict.fromkeys((folder, root)):
             rel = file_key(root, base / name) if name else None
             if (rel and not os.path.isdir(root / rel) and (name != f"{path}.md" or rel.startswith("docs/kb/"))
                     and _knows(root, rel, git)):
                 return rel
     return None
+
+
+def _only_file(root, key, git):
+    """The path of the one file git tracks whose path ends in KEY, a name
+    with an extension or the last parts of a path; None for none or more."""
+    name = "/" + AT_LINE.sub("", key).partition("#")[0].replace("\\", "/")
+    if "." not in name.rpartition("/")[2].strip("."):
+        return None
+    found = [path for path in git(["-C", str(root), "ls-files", "-z"]).split("\0") if path.endswith(name)]
+    return found[0] if len(found) == 1 else None
+
+
+def _moved_to(root, rel, git):
+    """Where git says the file REL went, however often it moved; REL itself
+    when it is here or was deleted."""
+    seen = set()
+    while rel not in seen and not os.path.lexists(root / rel):
+        seen.add(rel)
+        sha = git(["-C", str(root), "--literal-pathspecs", "log", "-1", "--format=%H", "--", rel]).strip()
+        if sha:
+            parts = git(["-C", str(root), "show", "-M", "--diff-filter=R", "--name-status", "--relative", "-z",
+                         "--format=", sha]).split("\0")
+            rel = dict(zip(parts[1::3], parts[2::3])).get(rel, rel)  # a score, the old path, the new one
+    return rel
 
 
 def _linked_file(root, rest, git):
@@ -744,6 +769,9 @@ def read_key(root, folder, typed, runs, git):
     issue, written = WRITTEN_ISSUE.fullmatch(key), WRITTEN_ID.fullmatch(key)
     if issue or written:
         return f"#{issue[1]}" if issue else f"{written[1].upper()}-{int(written[2]):04}", None
+    only = _only_file(root, key, git)
+    if only:
+        return only, None
     rel = file_key(root, folder / typed)
     return rel if folder != root and rel and os.path.isdir(root / rel) else typed, None
 
@@ -1340,6 +1368,10 @@ def main(argv, run=None, environ=os.environ, git=_git):
         if problem:
             return report(LABEL, [problem])
         rel = file_for(root, args.key, runs)
+        now = rel and _moved_to(root, rel, git)
+        if now != rel:
+            state["notes"].append(f"{rel} is now {now}")
+            args.key = rel = now
         if rel:
             view, problems = build_file(root, args.key, rel, runs,
                                         state["notes"], args.since, git)
