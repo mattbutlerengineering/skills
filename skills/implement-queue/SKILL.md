@@ -103,7 +103,8 @@ issues endpoint lists pull requests too.
 Sort by the profile's `priority`, oldest first within a tier; a security
 issue always gets a slot. Drop any issue that:
 
-- names an open dependency (`Depends on: #N` with `#N` open);
+- names an open dependency (`Depends on: #N` with `#N` open), or has one
+  in [GitHub's own links](references/claim.md#what-github-says-blocks-it);
 - carries `in-progress`, `stealable`, or a `hold_labels` label;
 - carries a `wo:*` label: a factory work order belongs to
   `source: work-orders`, so the two sources never race for one issue;
