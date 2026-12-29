@@ -58,7 +58,8 @@ directory is read, and a path is taken from that directory first.
 
 A report over `--budget` keeps at least three of each list, the best or
 the newest, and gives the rest of the room to the lists in order. `... 40
-more` or `... 7 earlier` says what each left out.
+more` or `... 7 earlier` says what each left out. In a cut list by date, what has no date comes
+last and is kept like the newest.
 
 A derived view, never a store: it is regenerated on every call, never
 committed, and draws only edges the existing grammar expresses — the
@@ -119,7 +120,7 @@ TOPIC_SHOWN = 10
 # How many of each list a cut report keeps, whatever comes before it.
 SHOWN_AT_LEAST = 3
 SECTIONS = ("tickets", "requirements", "meetings", "decisions", "feedback")
-# A file view answers "why" first: the byte cap cuts from the bottom.
+# A file view answers "why" first: the first lists get the spare room.
 FILE_SECTIONS = ("decisions", "pages", "requirements", "meetings", "tickets",
                  "feedback")
 MEETINGS_DIR = Path("docs") / "meetings"
@@ -1498,7 +1499,10 @@ def fit(view, budget):
     lines = render(view)
     if _size(lines) <= budget:
         return cap(lines, budget)
-    parts = blocks(view)
+    # What has no date (an artifact not committed yet, a run the file cites)
+    # is not known to be old: a cut list keeps it, after the newest.
+    parts = [(head, items if best_first else sorted(items, key=lambda line: line.startswith(f"  {NO_DATE}  ")), best_first)
+             for head, items, best_first in blocks(view)]
 
     def left_out(items, best_first, count):
         left = len(items) - count

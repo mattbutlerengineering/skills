@@ -238,6 +238,23 @@ class TestRunReport(Repo):
         self.assertIn("MESSAGE\n  m0\n  m1\n", out)
         self.assertIn("FILES\n  f0\n  f1\n  f2\n  ... 87 more\n... cut", out)
 
+    def test_a_cut_list_by_date_keeps_what_has_no_date(self):
+        view = {**self.view(feedback=20, changes=30), "run": "feature:x", "meetings": []}
+        view["feedback"].insert(0, trace_view.event("", None, "retro.md not committed"))
+        out = trace_view.fit(view, 700)
+        self.assertRegex(out, "FEEDBACK\n  ... [0-9]+ earlier\n(  2026.*\n)*  2026-01-01  feedback 019\n  -{10}  retro.md not committed\nCHANGES")
+
+    def test_a_cut_report_counts_bytes_and_the_item_that_comes_next(self):
+        view = self.view(pages=9, changes=40)
+        for n, item in enumerate(view["changes"]):
+            item["text"] = f"changes {'é' * (n * 7 % 60)} {n:03}"
+        for budget in range(700, 1500, 7):
+            out = trace_view.fit(view, budget)
+            self.assertLessEqual(len(out.encode()), budget)
+            self.assertIn("PAGES\n  2026-01-01  pages 000\n", out)
+            self.assertIn("  2026-01-01  changes ", out)
+            self.assertIn(" 039\n... cut", out)
+
     def test_a_topic_keeps_its_best_matches_and_newest_commits(self):
         view = self.view(decisions=10, requirements=10, meetings=10, changes=10)
         del view["tickets"], view["feedback"]
