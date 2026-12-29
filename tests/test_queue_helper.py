@@ -496,9 +496,9 @@ class TestQueueHelper(unittest.TestCase):
         "warning: spurious network error (1 try remaining): [35] SSL connect error",
         *("curl: (56) Recv failure: Connection reset by peer\n" + again for again in (
             "Retry 2/3", "Attempt 2 of 3", "  Attempt 3/3...", "Retry #1", "--- Attempt 2 ---", "Retry attempt 2", "Try 2 of 3:", "(attempt 2 of 5)",
-            "Command failed. Attempt 2/5:", "Attempt 1/3 failed", "Retry in 5 seconds", "Will try again", "clone failed, retry 1 of 5")))
+            "Command failed. Attempt 2/5:", "attempt 1 of 10: x", "Retry in 5 seconds", "Will try again", "clone failed, retry 1 of 5")))
     # The last try is what ended the step, and advice is no second try.
-    LAST_TRY = ("Attempt 3/3 failed", "Giving up after attempt 3 of 3", "ERROR: failed after 3 attempts", "clone failed (try 5 of 5)",
+    LAST_TRY = ("Attempt 3/3 failed", "Attempt 3 of 3 failed", "Giving up after attempt 3 of 3", "ERROR: failed after 3 attempts", "clone failed (try 5 of 5)",
                 "Please try again in 5 minutes", "Rate limited, retry in 60 seconds", "retries: 0", "will not try again", "see https://x.example/attempt/2/3")
 
     def test_classify_ci_blames_no_outage_of_an_earlier_step(self):
@@ -546,6 +546,16 @@ class TestQueueHelper(unittest.TestCase):
                     old = qh.classify_ci(f"{outage}{self.END}")["classification"]
                     self.assertEqual(old, "environment")
                     self.assertEqual(qh.classify_ci(f"{outage}\n{last}{self.END}")["classification"], old)
+
+    def test_classify_ci_never_reruns_what_failed_after_a_try_that_did(self):
+        # Git says more than two lines after an outage, before the script says it tries again.
+        git = ("error: RPC failed; curl 56 Recv failure: Connection reset by peer\nerror: 5453 bytes of body are still expected\n"
+               "fetch-pack: unexpected disconnect while reading sideband packet\nfatal: early EOF\nfatal: fetch-pack: invalid index-pack output\n")
+        for again in ("Attempt 1/3 failed", "Attempt 1 of 3 failed", "attempt 1/3 failed with exit code 128"):
+            for text in (f"{git}{again}\n", f"{again}\n{git}", f"curl: (56) Recv failure: Connection reset by peer\n{again}\n"):
+                with self.subTest(text=text):
+                    text += "Cloning into 'dep'...\nmake: *** [Makefile:4: all] Error 2"
+                    self.assertNotEqual(qh.classify_ci(text + self.END)["classification"], "environment")
 
     def test_classify_ci_blames_no_outage_that_was_only_a_warning(self):
         # A tool that warns goes on, so something else ended the step.

@@ -152,10 +152,11 @@ _OUTAGE = re.compile(
     r"pip\._vendor\.urllib3\.exceptions\.(?:(?:ReadTimeout|Protocol)Error|IncompleteRead)|unexpected error occurred: .{0,300}ESOCKETTIMEDOUT|RemoteFetcher::FetchError: Net::(?:Open|Read)Timeout|"
     r"Could not reach host \S{1,200}\. Check your network|"
     r"npm (?:ERR!|error) (?:code ENOTFOUND|network socket hang up))(?![\w/-]|\.\w)", re.IGNORECASE)
-# A failure in the code under test, as its tool reports it.
+# A failure in the code under test, as its tool reports it. `Attempt 3/3 failed`
+# counts no failures; `Attempt 1/3 failed` counts none either, but more came after it.
 _PATCH_PATTERNS = re.compile(
     r"\b(?:AssertionError|FAIL(?=:)|(?:Type|Syntax|Name|Import|ModuleNotFound|Key|Value|Attribute|Index|Reference|Range)Error|"
-    r"FAIL(?=[ \t]+\S*[/.])|test timed out|tests? failed|could not compile|(?<!attempt )(?<!attempt \d/)(?<!attempt \d of )[1-9]\d* (?:tests? )?(?:failing|failed|failures?)|"
+    r"FAIL(?=[ \t]+\S*[/.])|test timed out|tests? failed|could not compile|(?<!attempt )(?!(?<=attempt (\d)/)\1 )(?!(?<=attempt (\d) of )\2 )[1-9]\d* (?:tests? )?(?:failing|failed|failures?)|"
     r"Failures: *[1-9]\d*|[1-9]\d* problems? \([1-9]|Found [1-9]\d* errors?\b(?! \(\d+ fixed, 0 remaining)|panicked at|panic(?=:)|"
     r"waiting for expect|error\[E\d+|(?<!\d:)(?<!\d)\d+:\d+:? +error|"
     r"compile error|compilation error|type error|error (?:TS|CS)\d+|expected .{1,200} got|"
