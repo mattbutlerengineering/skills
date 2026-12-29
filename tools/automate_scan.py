@@ -180,7 +180,8 @@ def _glob_files(root, patterns):
         items.extend(
             p.relative_to(root).as_posix()
             for p in sorted(root.glob(pat))
-            if os.path.isfile(p)  # is_file() raises in a folder that cannot be opened
+            if not p.name.startswith("._")  # macOS metadata
+            and os.path.isfile(p)  # is_file() raises in a folder that cannot be opened
         )
     return sorted(set(items))
 

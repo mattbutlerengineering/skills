@@ -134,7 +134,8 @@ SEPARATOR = re.compile(r"^\|?[\s:|-]+\|?$")
 def instruction_files(root):
     """The instruction files present, a symlinked twin once."""
     rules = [path for rel in RULES_DIRS if (root / rel).is_dir()
-             for path in sorted((root / rel).rglob("*.md"))]
+             for path in sorted((root / rel).rglob("*.md"))
+             if not path.name.startswith("._")]  # macOS metadata
     seen, found = set(), []
     for path in [root / name for name in INSTRUCTION_FILES] + rules:
         if path.is_file() and path.resolve() not in seen:
@@ -294,6 +295,8 @@ class Disk:
         found = {}
         for base in [self.root / ".claude"] + self._plugin_roots():
             for path in sorted(base.glob("agents/**/*.md")):
+                if path.name.startswith("._"):  # macOS metadata
+                    continue
                 rel = path.relative_to(self.root).as_posix()
                 text, problem = cli.read_file(path, rel, str)
                 if problem:

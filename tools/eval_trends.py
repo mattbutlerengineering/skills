@@ -405,7 +405,7 @@ def _read_surface(root, pattern, row_of):
 READERS = (("evals/results/trigger*.json", _trigger_row),
            ("evals/results/charter-*.json", _charter_row),
            ("evals/results/output/*/grading.json", _output_row),
-           ("plugin-evals/records/*.json", _plugin_row),
+           ("plugin-evals/records/[!.]*.json", _plugin_row),
            ("evals/results/decompose-signals-*.json", _signals_row))
 
 
