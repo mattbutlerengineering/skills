@@ -369,6 +369,13 @@ def _collect_files(root, extra_paths, suffixes, unread):
     return sorted(files)
 
 
+def _nothing_read(mode, paths, suffixes, unread):
+    """Say that the scan found no file of its own kind, which is no clean one."""
+    if not unread:  # else a file or folder that cannot be read is why
+        unread.append(f"nothing was checked: no file in {', '.join(map(str, paths)) or 'the root'} is of a kind"
+                      f" that {mode} mode reads ({', '.join(sorted(suffixes))})")
+
+
 def _read(path, shown, unread):
     """The text of a file, "" when there is none. One that cannot be read is a
     problem in UNREAD, never a file with nothing to find."""
@@ -397,7 +404,10 @@ def scan_polish(root, paths, unread=None):
     root = Path(root).resolve()
     unread = [] if unread is None else unread
     findings = []
-    for path in _collect_files(root, paths, _UI_SUFFIXES, unread):
+    files = _collect_files(root, paths, _UI_SUFFIXES, unread)
+    if not files:
+        _nothing_read("polish", paths, _UI_SUFFIXES, unread)
+    for path in files:
         rel = _shown(root, path)
         text = _read(path, rel, unread)
         if not text:
@@ -478,7 +488,10 @@ def scan_patterns(root, paths, unread=None):
     root = Path(root).resolve()
     unread = [] if unread is None else unread
     counts = {cat: Counter() for cat in _PATTERN_PROBES}
-    for path in _collect_files(root, paths, _CODE_SUFFIXES, unread):
+    files = _collect_files(root, paths, _CODE_SUFFIXES, unread)
+    if not files:
+        _nothing_read("patterns", paths, _CODE_SUFFIXES, unread)
+    for path in files:
         rel = _shown(root, path)
         text = _read(path, rel, unread)
         for cat, probes in _PATTERN_PROBES.items():
@@ -719,6 +732,7 @@ def scan_writing(root, paths, glossary_path=None, unread=None):
     glossary = _parse_glossary(gpath, str(glossary_path or "docs/ux-patterns.md"), unread)
     inventory = []
     findings = []
+    found = False
     for path in _collect_files(root, paths, _CODE_SUFFIXES | _I18N_SUFFIXES, unread):
         rel = _shown(root, path)
         if path.name in ("package.json", "package-lock.json", "tsconfig.json"):
@@ -726,6 +740,7 @@ def scan_writing(root, paths, glossary_path=None, unread=None):
         suffix = path.suffix.lower()
         if suffix == ".json" and not any(seg in rel.lower() for seg in ("i18n", "locale", "locales", "lang", "messages", "strings")):
             continue
+        found = True
         text = _read(path, rel, unread)
         if not text:
             continue
@@ -750,6 +765,8 @@ def scan_writing(root, paths, glossary_path=None, unread=None):
                 findings.append({"file": rel, "line": _line_of(text, m.start()),
                                  "rule": "concat-count", "wcag": "-",
                                  "detail": "concatenated count string breaks word order in translation"})
+    if not found:
+        _nothing_read("writing", paths, _CODE_SUFFIXES | _I18N_SUFFIXES, unread)
     inventory = _one_language(inventory)
     for item in inventory:
         s = item["text"]
