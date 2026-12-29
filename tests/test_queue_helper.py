@@ -513,7 +513,7 @@ class TestQueueHelper(unittest.TestCase):
                         "[warn] could not resolve host: telemetry.example", "##[warning]Failed to CreateCacheEntry: Unable to make request: ENOTFOUND",
                         "::warning::curl: (6) Could not resolve host: x", "::warning file=a.sh,line=1::curl: (6) Could not resolve host: x",
                         "Warning: Failed to restore: getaddrinfo EAI_AGAIN x", "W: Failed to fetch http://x/InRelease  Temporary failure resolving 'x'",
-                        "WARNING: connection timed out", "WARN[0003] error reading from x: connection timed out", "warning: HTTP 503 from the cache"):
+                        "WARNING: connection timed out", "\u2009WARN\u2009 GET https://registry.npmjs.org/x error (ECONNRESET).", "WARN[0003] error reading from x: connection timed out", "warning: HTTP 503 from the cache"):
             for end in ("", self.END):
                 with self.subTest(warning=warning, end=end):
                     self.assertEqual(qh.classify_ci(f"{warning}\nsome tool: bad input{end}")["classification"], "ambiguous")
@@ -521,6 +521,16 @@ class TestQueueHelper(unittest.TestCase):
                     self.assertEqual(qh.classify_ci(f"{warning}\nread ECONNRESET{end}")["classification"], "environment")
         for text in ("warnings: 0\nsome tool: bad input", "warning: unused variable `x`\nsome tool: bad input"):
             self.assertEqual(qh.classify_ci(text + self.END)["classification"], "patch")
+        # What was not downloaded is missing later.
+        for missing in ("Error: Cannot find module '@rollup/rollup-linux-x64-gnu'", "Module not found: Error: Can't resolve 'x' in '/app/src'",
+                        "ModuleNotFoundError: No module named 'x'", "ImportError: cannot import name 'x'"):
+            for end in ("", self.END):
+                with self.subTest(missing=missing, end=end):
+                    text = f"npm warn optional SKIPPING OPTIONAL DEPENDENCY: reason: read ECONNRESET\n{missing}"
+                    self.assertEqual(qh.classify_ci(text + end)["classification"], "ambiguous")
+                    self.assertEqual(qh.classify_ci(f"{text}\n1 failed, 2 passed{end}")["classification"], "patch")
+                    self.assertEqual(qh.classify_ci(f"npm warn deprecated x\n{missing}{end}")["classification"], "patch")
+        self.assertEqual(qh.classify_ci("W:read ECONNRESET" + self.END)["classification"], "environment")
         text = "Warning: connection timed out, will retry\nok\nok\nError: the app timed out" + self.END
         self.assertEqual(qh.classify_ci(text)["classification"], "ambiguous")
         self.assertEqual(qh.classify_ci("Warned: read ECONNRESET" + self.END)["classification"], "environment")

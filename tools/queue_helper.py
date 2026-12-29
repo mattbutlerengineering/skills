@@ -147,8 +147,10 @@ _PATCH_PATTERNS = re.compile(
 # What says that the outage on this line, or one of the two above, was tried again.
 _RETRIED = re.compile(
     r"\b(?:will retry|retrying|retries left|before retry|trying again|(?:tries|1 try) remaining|have been ignored|attempt \d+ failed)\b", re.IGNORECASE)
-# A tool that warns goes on, so what it warns of did not end the step.
-_WARNING = re.compile(r"[ \t]{0,20}(?:##\[warning\]|::warning\b|(?:npm[ \t])?\[?warn(?:ing)?(?:\]?[:\s]|\[\d)|W:[ \t]).*", re.IGNORECASE)
+# A tool that warns goes on, so what it warns of mostly did not end the step.
+_WARNING = re.compile(r"\s{0,20}(?:##\[warning\]|::warning\b|(?:npm[ \t])?\[?warn(?:ing)?(?:\]?[:\s]|\[\d)|W:[ \t]).*", re.IGNORECASE)
+# This may be missing because it was not downloaded.
+_MISSING = re.compile(r"\b(?:cannot find module|module not found|ModuleNotFoundError|ImportError)\b", re.IGNORECASE)
 _STEP_END = re.compile(r"##\[error\]|Process completed with exit code \d")
 _STEP_START = re.compile(r"##\[group\]Run ")
 # The time, after the job and step in what `gh run view --log` prints.
@@ -638,7 +640,7 @@ def classify_ci(text):
     env_hit = outage or any(_ENV_PATTERNS.search(line) for line in text.splitlines() if not _WARNING.fullmatch(line))
     # The words that end any failed step do not say whether that is why.
     unknown = not env_hit and any(_OUTAGE.search(line) or _ENV_PATTERNS.search(line) for line in warned)
-    patch_hit = bool(_PATCH_PATTERNS.search(text) or _FAILED.search(text)
+    patch_hit = bool(_PATCH_PATTERNS.search(_MISSING.sub("", text) if unknown else text) or _FAILED.search(text)
                      or (not outage and not unknown and _ENDED.search(text)))
     if env_hit and not patch_hit:
         return {"classification": "environment", "reason": "matched transient/environment failure signals only"}
