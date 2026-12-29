@@ -69,13 +69,13 @@ _NO_ISSUES = ("none", "no issues", "no issues found", "n/a", "nothing")
 _DEPENDS_ON = re.compile(
     r"(?<!not )(?<!n['\u2019]t )(?<!longer )(?<![^\W_])(?:(?P<plain>(?:Depends|Dependent)[ -](?:up)?on|Blocked[ -](?:by|on|until))"
     r"|(?<!never )(?<!else )(?<!nothing )(?<!even )(?<!or )(?<!no )(?<!reverse )(?<!downstream )(?:Requires|Needs|Dependenc(?:y|ies)|Pre-?req(?:uisite)?s?"
-    r"|Wait(?:s|ing)?[ -](?:on|for)|(?P<when>After|Once)))(?![^\W_])[*_:| \t]*(?:-[ \t]*)?(?:both[ \t]+)?", re.IGNORECASE)
+    r"|(?<!without )(?<!instead of )Wait(?:s|ing)[ -](?:on|for)|(?P<when>After|Once)))(?![^\W_])[*_:| \t]*(?:-[ \t]*)?(?:both[ \t]+)?", re.IGNORECASE)
 # `the parser (`, in `Depends on the parser (#1)`, and what may stand before
 # it: inside a sentence, `when it is blocked by a bot (#1)`, it is a story.
 _OPENS = re.compile(r"(?:^|[.!?][ \t])[^\w\n]{0,20}(?:x\][ \t])?(?:(?:this|it)[ \t](?:issue[ \t])?(?:is[ \t])?)?\Z", re.IGNORECASE | re.MULTILINE)
 _BY_NAME = re.compile(r"([^.,;:()\n]{1,80})\(")
 # After an issue in a `Dependencies` list, that it is the one to wait.
-_WAITS_FOR_THIS = re.compile(r"[ \t]*\(?(?:is[ \t]+)?(?:depends on|blocked by|waiting on|waits for) this\b", re.IGNORECASE)
+_WAITS_FOR_THIS = re.compile(r"[^#\n]{0,80}\b(?:depends on|blocked by|waiting on|waits for|requires|needs) this(?: issue| one)?[ \t).,;]*(?:\n|\Z)", re.IGNORECASE)
 # What `After #1` and `Once #1` wait for; `after #1 merged` tells what was.
 _DONE = re.compile(r"[ \t]+(?:lands?|merges?|ships?|closes?|(?:is|are|has|have)[ \t]+(?:been[ \t]+)?(?:closed|landed|merged|shipped|done|finished|fixed|resolved|released|completed?))\b", re.IGNORECASE)
 _ISSUE_URL = r"https://github\.com/([\w.-]+/[\w.-]+)/(?:issues|pull)/([0-9]{1,18})"
@@ -743,6 +743,7 @@ def _listed_refs(body, at, indent, named, read, plain=True):
             if not found and indent is not None and len(item[1]) <= indent:
                 break
             if not found and not plain:
+                read.discard(start)  # `Depends on:` in the item above may read it
                 break
             if not plain and _WAITS_FOR_THIS.match(body, stop):
                 found = []
