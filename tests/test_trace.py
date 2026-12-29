@@ -445,6 +445,27 @@ class TestKeyResolution(Repo):
         self.assertRegex(out, r"ADR-0071 .*\(it names the file\)")
         self.assertEqual(re.findall(r"  (add [bc]|move all|edit c)  ", out), ["add c", "move all", "edit c"])
 
+    def test_a_moved_file_leaves_out_who_had_its_name_before(self):
+        write(self.root / "app.py", "old\n")
+        commit(self.root, "2026-01-08T10:00:00+00:00", "old app")
+        write(self.root / "v2/app.py", "".join(f"line {n}\n" for n in range(9)))
+        commit(self.root, "2026-01-09T10:00:00+00:00", "new app")
+        (self.root / "app.py").unlink()
+        commit(self.root, "2026-01-10T10:00:00+00:00", "drop the old app")
+        (self.root / "v2/app.py").rename(self.root / "app.py")
+        commit(self.root, "2026-01-11T10:00:00+00:00", "move")
+        self.assertEqual(re.findall(r"  (old app|new app|drop the old app|move)  ", self.trace("v2/app.py")[1]), ["new app", "move"])
+
+    def test_a_file_that_moved_into_docs_kb_is_still_a_file(self):
+        write(self.root / "notes.md", "".join(f"line {n}\n" for n in range(9)))
+        commit(self.root, "2026-01-08T10:00:00+00:00", "add notes")
+        (self.root / "notes.md").rename(self.root / "docs/kb/notes.md")
+        commit(self.root, "2026-01-09T10:00:00+00:00", "move")
+        code, out = self.trace("notes.md")
+        self.assertEqual(code, 0, out)
+        self.assertRegex(out, "^docs/kb/notes.md as of ")
+        self.assertIn("  add notes  ", out)
+
     def test_a_page_that_moved_is_traced_where_it_is_now(self):
         (self.root / "docs/kb/new.md").write_bytes((self.root / "docs/kb/page.md").read_bytes())
         (self.root / "docs/kb/page.md").unlink()
