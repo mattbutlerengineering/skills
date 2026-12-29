@@ -720,7 +720,18 @@ class TestSecrets(Tree):
                 ("https://a.b/?token=abcd1234&c=1", "https://a.b/?token=[secret]&c=1"),
                 ("curl -u me:hunter2 https://a.b", "curl -u me:[secret] https://a.b"),
                 ("curl -u 'me:hunter2' https://a.b", "curl -u 'me:[secret]' https://a.b"),
-                *((text, text) for text in ("API_TOKEN=$TOKEN make", "Unexpected token = at 12", "max_tokens=1000", "http://localhost:3000/a@b", "KEY=", "api_key=os.environ['KEY_1234']", "token = parse(text1234)", "curl -u me https://a.b", "docker run -u 1000:1000 x",
+                ("curl -sSu me:hunter2 https://a.b", "curl -sSu me:[secret] https://a.b"),
+                ("curl --user me:hunter2 https://a.b", "curl --user me:[secret] https://a.b"),
+                # What stands before one secret may hold another.
+                ("curl -d 'a=b&password=hunter2222' -u me:hunter2 x", "curl -d 'a=b&password=[secret]' -u me:[secret] x"),
+                ("curl -H 'X-Api-Key: abc123def456' -u me:hunter2 x", "curl -H 'X-Api-Key: [secret]' -u me:[secret] x"),
+                ("curl -H 'Authorization: Bearer abc.def-123' -u me:hunter2", "curl -H 'Authorization: Bearer [secret]' -u me:[secret]"),
+                ("curl -x http://a:pass99@proxy:80 -u me:hunter2", "curl -x http://a:[secret]@proxy:80 -u me:[secret]"),
+                ('Authorization: Token token="abc12345"', 'Authorization: Token token="[secret]"'),
+                ("a bearer abc123def", "a bearer [secret]"),
+                ("passwd=hunter2222", "passwd=[secret]"),
+                (r'curl -d "{\"password\": \"hunter2222\"}"', r'curl -d "{\"password\": \"[secret]"}"'),
+                *((text, text) for text in ("API_TOKEN=$TOKEN make", "Unexpected token = at 12", "max_tokens=1000", "http://localhost:3000/a@b", "KEY=", "error: authorization: access denied", "Authorization: user cannot read", "password=hunter", 'password="hunter"', "api_key=os.environ['KEY_1234']", "token = parse(text1234)", "curl -u me https://a.b", "docker run -u 1000:1000 x",
                                             "git push -u origin a:b", "token count: 12345678", "python3 -u a.py x:y", "TOKEN=$(cat a1234567)",
                                             "git clone git@github.com:a/b", "PASSWORD=${A_1} make", "the bearer of news"))):
             with self.subTest(text=text):

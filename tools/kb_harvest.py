@@ -74,15 +74,16 @@ SEARCHED = 5000
 # A secret without a form of its own, after what names it: the password of a
 # URL or of curl's `-u`, a header, a variable, an option or a field. It holds a
 # digit, or it may be a word; `$NAME` and `read(...)` are no secrets.
-_NAMED = (r"""(?:(?:password|passwd|secret|token|(?:api|access|secret)[_-]?key)["']?(?:=|:[ ]?)"""
+_NAMED = (r"""(?:(?:password|passwd|secret|token|(?:api|access|secret)[_-]?key)\\?["']?(?:=|:[ ]?)"""
           r"""|--(?:[a-z]{1,20}-){0,3}(?:password|secret|token|key)[ ]|\bBearer[ ])""")
 _NO_CODE = r"(?![\w.]{1,80}[(\[])"
-NAMED_SECRET = re.compile("|".join((
+# One pass each, the names first: what one pattern keeps, another may hide.
+NAMED_SECRETS = tuple(re.compile(pattern, re.IGNORECASE) for pattern in (
+    rf"""({_NAMED}\\?["'])(?=[^"'\n]{{0,60}}\d)[^"'$\n][^"'\n]{{5,}}""",
+    rf"""({_NAMED}){_NO_CODE}(?=[^\s&]{{0,60}}\d)[^\s"'`$&\\][^\s"'&]{{5,}}""",
     r"""(?<=://)([^\s:/@'"]{0,80}:)[^\s/@'"]{1,200}(?=@)""",
-    r"""(\bAuthorization["']?:[ ]?["']?[a-z]{1,20}[ ])[^\s"'$][^\s"']{5,}""",
-    r"""(\bcurl\b[^\n]{0,200}?[ ]-u[ ]?["']?[^\s:"']{1,80}:)[^\s"'$][^\s"']*""",
-    rf"""({_NAMED}["'])(?=[^"'\n]{{0,60}}\d)[^"'$\n][^"'\n]{{5,}}""",
-    rf"""({_NAMED}){_NO_CODE}(?=[^\s&]{{0,60}}\d)[^\s"'`$&][^\s"'&]{{5,}}""")), re.IGNORECASE)
+    r"""(\bAuthorization["']?:[ ]?["']?(?:Basic|Bearer|Token|ApiKey)[ ])(?!token=)[^\s"'$][^\s"']{5,}""",
+    r"""(\bcurl\b[^\n]{0,200}?[ ](?:-[a-z]{0,5}u[ ]?|--user[ =])["']?[^\s:"']{1,80}:)[^\s"'$][^\s"']*"""))
 EDIT_TOOLS = ("Edit", "Write", "MultiEdit", "NotebookEdit")
 EXIT_LINE = re.compile(r"^Exit code (\d+)$")
 FAIL_LINE = re.compile(r"error|fail|traceback|problem\(s\)|not found|"
@@ -218,7 +219,10 @@ def select(dirs, days, session, now):
 
 def cut(text, limit=EXCERPT):
     """The first LIMIT characters of a line, no secret among them."""
-    return review_preflight.shown(NAMED_SECRET.sub(lambda m: m[m.lastindex] + "[secret]", text[:SEARCHED]), limit)
+    text = text[:SEARCHED]
+    for pattern in NAMED_SECRETS:
+        text = pattern.sub(r"\1[secret]", text)
+    return review_preflight.shown(text, limit)
 
 
 def _command_words(command):
