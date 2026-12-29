@@ -1093,6 +1093,99 @@ class TestReviewPreflight(cli_contract.ReportContract,
         self.assertIn("removed interface signals not checked: app/web/a.tsx cannot be read: [Errno 13]",
                       [note.split("] ")[0] + "]" for note in model["not_checked"]])
 
+    def test_an_edited_line_that_keeps_its_signal_removed_none(self):
+        kept = [
+            ('#a:hover { color: var(--t) }', '#a:hover, #a:focus-visible { color: var(--t) }'),
+            ('a { color: var(--a) }', 'a { color: var(--a, #fff) }'),
+            ('a { margin-inline: 1px }', 'a { margin-inline: 2px }'),
+            ("<a :aria-label='t(\"a\")'>", "<a class='b' :aria-label='t(\"a\")'>"),
+            ('<a aria-label={t("go")}>', '<Link aria-label={t("go")}>'),
+            ('@media (prefers-reduced-motion: reduce) {', '@media (prefers-reduced-motion: reduce) and (width > 1px) {'),
+            ('<a class="focus-visible:outline-2 p-1">', '<a class="p-2 focus-visible:outline-2">'),
+            ('<a aria-label="Go">x</a>', '<a\n  class="b"\n  aria-label="Go">x</a>'),
+            ('<img alt="">', '<img class="a" alt="">'),
+            ('<input alt="a">', '<input accept="image/*" alt="a">'),
+            ('a:focus-visible { top: 0 }', 'a:hover, a:focus-visible { top: 0 }'),
+            ('<a aria-label=\n"Go">', '<b aria-label=\n"Go">'),
+            ('<a aria-label="Go">', '<a aria-label=\n"Go">'),
+            ('<i tabindex="-1" />', '<b tabindex="-1" />'),
+            ('a { outline: none }', 'b { outline: none }'),
+            ('<a aria-label="a">\n<a aria-label="b">', '<b aria-label="b">\n<b aria-label="a">'),
+        ]
+        lost = [
+            ('<a aria-label="Go">', '<a>', "aria-label"),
+            ('<a aria-label="Go">', '<a aria-label="">', "aria-label"),
+            ("<a aria-label='Go'>", "<a aria-label={''}>", "aria-label"),
+            ('<img alt="Logo">', '<img alt="">', "alt="),
+            ('<img alt="Logo">', '<img alt>', "alt="),
+            ('<i tabindex="0" />', '<i tabindex="-1" />', "tabindex"),
+            ('<i tabIndex={0} />', '<i tabIndex={-1} />', "tabindex"),
+            ('a { outline: 2px solid }', 'a { outline: 0 }', "outline"),
+            ('a { color: var(--a); fill: var(--b) }', 'a { color: var(--a); fill: red }', "var(--"),
+            ('a { outline: 2px solid }', 'a { outline-width: 0 }', "outline"),
+            ('a { outline: 2px solid }', 'a { outline-offset: 2px }', "outline"),
+            ('a { outline: 2px solid }', '/* a { outline: 2px solid } */', "outline"),
+            ('<a aria-label="Go">', '{/* <a aria-label="Go"> */}', "aria-label"),
+            ('a:focus-visible {\n  top: 0;\n}', '/* a:focus-visible {\n  top: 0;\n} */', ":focus-visible"),
+            ('<a aria-label="Go">\n<X/>\n</a>', '{/* <a aria-label="Go">\n<X/>\n</a> */}', "aria-label"),
+            ('<img alt="Go">\n<hr>\n', '<!-- <img alt="Go">\n<hr>\n-->', "alt="),
+            ('a:focus-visible { box-shadow: 0 0 2px }', 'a:focus-visible { box-shadow: none }', ":focus-visible"),
+            ('a:focus-visible { box-shadow: 0 0 2px }', 'a:focus-visible { }', ":focus-visible"),
+            ('a:focus-visible, a:hover { top: 1px }', 'a:focus-visible, a:hover { }', ":focus-visible"),
+            ('a:is(:focus-visible, :hover) { top: 1px }', 'a:is(:focus-visible, :hover) { top: 0 }', ":focus-visible"),
+            ('<li><a aria-label="Go">\n<X/>\n</a>', '<li><!-- <a aria-label="Go">\n<X/>\n</a> -->', "aria-label"),
+            ('b{}a:focus-visible {\n  top: 0;\n}', 'b{}/* a:focus-visible {\n  top: 0;\n} */', ":focus-visible"),
+            ('@media (prefers-reduced-motion: reduce) { a { animation: none } }', '@media (prefers-reduced-motion: reduce) { }', "prefers-reduced-motion"),
+            ('@media (prefers-reduced-motion: reduce) {', '@media (prefers-reduced-motion: no-preference) {', "prefers-reduced-motion"),
+            ('<a lang="en">', '<a lang="">', "lang="),
+            ("<a dir='rtl'>", "<a dir=''>", "dir="),
+            ('<a [attr.aria-label]="go">', '<a [attr.aria-label]="">', "aria-label"),
+            ('<a aria-label="Go">', '  // <a aria-label="Go">', "aria-label"),
+            ('<a aria-label=\n"Go">', '<a>', "aria-label"),
+            ('<a aria-label="Go">', '<!-- <a aria-label="Go"> -->', "aria-label"),
+            ('<a aria-label="Go">', '<a aria-label={undefined}>', "aria-label"),
+            ('<a aria-label="Go">', '<a data-aria-label="Go">', "aria-label"),
+            ('<html lang="en">', '<html><a hreflang="en">', "lang="),
+            ('<a class="focus-visible:outline-2">', '<a class="focus-visible:outline-none">', "outline"),
+            ("<a style={{ outline: '1px' }}>", "<a style={{ outline: 'none' }}>", "outline"),
+            ('.a:focus-visible { top: 0 }', '.b:focus-visible { top: 0 }', ":focus-visible"),
+            ('<img alt="A">', '<img>\n<img alt="B">', "alt="),
+            ('a { color: var(--a) }', 'a { color: var(--b) }', "var(--"),
+            # It keeps the first signal and loses the second.
+            ('<a aria-label="a" lang="de">', '<a aria-label="a">', "lang="),
+            # The line that has one now is another element, past a line that did not change.
+            ('<a aria-label="Go">\n<hr>\n<p>', '<a>\n<hr>\n<p aria-label="x">', "aria-label"),
+        ]
+        for before, after, signal in [(*pair, None) for pair in kept] + lost:
+            for ending in ("\n", ""):
+                with self.subTest(before=before, after=after, ending=ending), tempfile.TemporaryDirectory() as tmp:
+                    root = Path(tmp)
+                    init_repo(root)
+                    write(root / "a.tsx", before + ending)
+                    git(root, "add", ".")
+                    git(root, "commit", "-m", "base")
+                    write(root / "a.tsx", after + ending)
+                    problems = [p for p in rp.run("HEAD", root=root)[1] if "signal removed" in p]
+                    self.assertEqual(problems, [f"review-preflight: interface signal removed in a.tsx: '{signal}'"] if signal else [])
+
+    def test_a_signal_added_elsewhere_or_in_another_file_replaces_none(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            init_repo(root)
+            write(root / "a.tsx", '<p>\n<hr>\n<a lang="de">\n')
+            write(root / "a.py", 'lang="de"\n')
+            git(root, "add", ".")
+            git(root, "commit", "-m", "base")
+            write(root / "a.tsx", '<p lang="de">\n<hr>\n<a>\n')
+            write(root / "a.py", "\n")
+            self.assertEqual(rp.run("HEAD", root=root)[1], ["review-preflight: interface signal removed in a.tsx: 'lang='"])
+
+    def test_signals_are_compared_in_linear_time(self):
+        for line in ("tabindex=" + " " * 200_000, "outline" * 30_000, "a" * 200_000 + ":focus-visible", "/*" * 100_000, "<!--" * 60_000,
+                     "a{color:var(--a)}" * 20_000, "aria-label={" * 20_000, "a:focus-visible " * 20_000, "prefers-reduced-motion) " * 20_000, 'alt="' * 40_000):
+            with self.subTest(line[:20]), linear_time.quick(2):
+                rp._signals([line])
+
     def test_a_line_that_only_moved_in_a_tracked_ui_file_is_still_named(self):
         root = self._repo()
         rest = "".join(f"<p>{n}</p>\n" for n in range(9))

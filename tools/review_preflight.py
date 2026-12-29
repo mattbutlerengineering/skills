@@ -116,6 +116,19 @@ _INTERFACE_DROPPED = (
     "prefers-reduced-motion", "margin-inline", "padding-inline",
     "inset-inline", "border-inline", "lang=", "dir=", "var(--",
 )
+# What belongs to a signal after its name: a value, a declaration, a feature.
+_VALUE = r"""(?:"[^"]*"|'[^']*'|\{[^{}\n]*\}|[^\s>"'{]*)"""
+_SIGNAL_REST = {
+    # With its rules, if they are on the same line.
+    ":focus-visible": r"(?:[^{}\n]{0,200}\{[^{}\n]*\})?",
+    "prefers-reduced-motion": r"[^)\n]*(?:\)[^{\n]{0,200}\{[^\S\n]*\S.*)?",
+    "var(--": r"[\w-]*",
+    "outline": r"""[\w-]*(?:["']?\s*:[^;}\n]*)?""",
+    "alt=": _VALUE, "lang=": _VALUE, "dir=": _VALUE,
+    "aria-label": rf"""[\w-]*[\]"']?(?:\s*[=:]\s*{_VALUE})?""", "tabindex": rf"""[\w-]*[\]"']?(?:\s*[=:]\s*{_VALUE})?""",
+}
+_SIGNAL = {sig: re.compile(re.escape(sig) + _SIGNAL_REST.get(sig, r"[\w-]*")) for sig in _INTERFACE_DROPPED}
+_WORD_END = re.compile(r"""[\s;{}<>(),"'`]""")
 _INTERFACE_ADDED_BAD = re.compile(r"outline\s*:\s*(?:none|0)\b|tabindex\s*=\s*[\"'][1-9]", re.IGNORECASE)
 _MIGRATION_BAD = (
     (re.compile(r"\bDROP\s+TABLE\b", re.IGNORECASE), "destructive DROP TABLE"),
@@ -596,16 +609,76 @@ def _bare(line):
     return line.replace("\ufeff", "").strip()
 
 
+def _uncommented(text):
+    """TEXT without `//` lines and without `/*` and `<!--` comments. One with
+    no end runs on into lines that did not change; a `/*` right after a word,
+    a quote or the like is none, as in `image/*`."""
+    text = re.sub(r"(?m)^[ \t]*//.*", "", text)
+    for start, end in (("/*", "*/"), ("<!--", "-->")):
+        first, *rest = text.split(start)
+        kept = [first]
+        for part in rest:
+            if end in part:
+                kept.append(part.split(end, 1)[1])
+            elif start == "<!--" or kept[-1][-1:] in ("", "{", "}", ";", ">") or kept[-1][-1:].isspace():
+                break
+            else:
+                kept.append(start + part)
+        text = "".join(kept)
+    return text
+
+
+def _signals(texts):
+    """Counter of (signal, its text) in TEXTS, each read by itself. The text
+    is the word it stands in and its value, so that `alt="a"` is not
+    `alt=""`, nor `.a:focus-visible` that of `.b`."""
+    found = Counter()
+    for sig, pattern in _SIGNAL.items():
+        for text in map(str.lower, texts):
+            for match in pattern.finditer(text) if sig in text else ():
+                before = _WORD_END.split(text[max(0, match.start() - 80):match.start()])[-1]
+                found[sig, before + "".join(match[0].split())] += 1
+    return found
+
+
+def _changes(diff_text):
+    """Yield (current_file, removed lines, added lines) for each run of
+    changed lines, which ends at a line that did not change."""
+    cur, in_hunk, header, removed, added = None, False, "-" * 3 + " ", [], []
+    for line in diff_text.split("\n"):
+        if in_hunk and line[:1] in ("-", "+", "\\"):
+            if line[0] != "\\":
+                (removed if line[0] == "-" else added).append(line[1:])
+            continue
+        if removed:
+            yield cur, removed, added
+        removed, added = [], []
+        if line.startswith("diff --git "):
+            cur, in_hunk = None, False
+        elif line.startswith("@@ "):
+            in_hunk = True
+        elif not in_hunk and line.startswith(header):
+            cur = _header_path(line[4:])
+    if removed:
+        yield cur, removed, added
+
+
 def _dropped_signals(root, diff_text, ui_set, include_worktree, unread, raw):
-    """A problem for each removed line that held an accessibility signal. A
+    """A problem for each removed line that held an accessibility signal
+    which the lines in its place, comments aside, do not hold as it was. A
     file taken out of git may still be on disk, as it was: there, the line
     must be gone from the file. Why one was not compared is added to UNREAD."""
     found = []
-    for fpath, text, _ in _scan_diff(diff_text, "-") if ui_set else ():
-        low = text.lower()
-        dropped = next((sig for sig in _INTERFACE_DROPPED if sig in low), None)
-        if fpath in ui_set and dropped:
-            found.append((fpath, text, dropped))
+    for fpath, removed, added in _changes(diff_text) if ui_set else ():
+        if fpath not in ui_set:
+            continue
+        after = _uncommented("\n".join(added))
+        # A value may begin on the line below its name.
+        lost = _signals(removed) - (_signals([after]) | _signals(after.split("\n")))
+        for text in removed if lost else ():
+            dropped = next((sig for sig, whole in _signals([text]) if (sig, whole) in lost), None)
+            if dropped:
+                found.append((fpath, text, dropped))
     kept = {}
     if found and include_worktree:
         top = Path(os.fsdecode(raw(["-C", str(root), "rev-parse", "--show-toplevel"]).rstrip(b"\n")))
