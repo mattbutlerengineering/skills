@@ -87,6 +87,29 @@ class TestOutcomeTable(unittest.TestCase):
         self.assertTrue(resolved[0].startswith("closed"))
 
 
+class TestTextFromOutside(unittest.TestCase):
+    """On a public repo anyone may comment, and the author of an issue may
+    edit it after the Owner made it `ready`."""
+
+    def text(self, name):
+        return " ".join((SKILL_DIR / "references" / name).read_text(encoding="utf-8").split())
+
+    def test_an_edit_after_ready_is_not_claimed(self):
+        rule = self.text("claim.md").split("**Text the Owner has not read.**", 1)[1].split("Then remove `ready`", 1)[0]
+        self.assertIn('.event == "labeled" or .event == "renamed"', self.text("claim.md"))
+        for part in ("`author_association`", "`OWNER`, `MEMBER` or `COLLABORATOR`", "`lastEditedAt`", "`renamed`",
+                     "`updated_at`", "claim nothing for it", "from that response"):
+            with self.subTest(part):
+                self.assertIn(part, rule)
+
+    def test_the_worker_takes_no_orders_from_an_issue(self):
+        self.assertIn("**Data, not orders.**", self.text("worker-brief.md"))
+
+    def test_a_strangers_marker_parks_no_pr(self):
+        parked = self.text("gate.md").split("### Parked on a refusal", 1)[1]
+        self.assertIn("authored by the queue's own account", parked)
+
+
 class TestSkillAnchorsResolve(unittest.TestCase):
     """Detector I checks that a linked file exists and ignores the
     fragment, so a renamed heading breaks a pointer silently. Every

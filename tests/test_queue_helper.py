@@ -880,6 +880,7 @@ class TestCiStatus(unittest.TestCase):
         for fields in ({"id": None}, {"conclusion": None}, {"conclusion": True}, {"name": 5}, {"name": None}, {"head_sha": None}):
             with self.subTest(fields):
                 self.assertEqual(self.judge(changed(**fields))[1], 2)
+        self.assertEqual(self.judge('{"total_count": 1, "check_runs": [null]}' + self.statuses())[1], 2)
         rows = json.loads(self.runs(("a", "success"), sha="b" * 40))
         good, status = self.runs(("a", "success")), json.loads(self.statuses())
         for text in (json.dumps(rows | {"sha": self.SHA}) + self.statuses(), json.dumps(json.loads(good) | {"statuses": []}) + self.statuses(),

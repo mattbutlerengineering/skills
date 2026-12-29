@@ -57,10 +57,26 @@ if `ready` is gone or `in-progress` is already there, another session
 took it, so skip the issue and never touch its labels. Note the
 whole-second time in that response's `Date` header, which is GitHub's
 clock. Read the issue's timeline with
-`gh api repos/{owner}/{repo}/issues/<N>/timeline --paginate --jq '.[] | select(.event == "labeled") | [.label.name, .created_at, .actor.login] | @tsv'`
+`gh api repos/{owner}/{repo}/issues/<N>/timeline --paginate --jq '.[] | select(.event == "labeled" or .event == "renamed") | [.event, .label.name, .created_at, .actor.login] | @tsv'`
 to take the time of its last `ready` labeled event; when the timeline
 cannot be read, or holds no `ready` labeled event, claim nothing for
-it. Then remove `ready` with
+it.
+
+**Text the Owner has not read.** `ready` approves the text as it was
+then, and an issue's author can still edit it. When the response's
+`author_association` is not `OWNER`, `MEMBER` or `COLLABORATOR` and its
+`user.type` is not `Bot`, claim the issue only when its text is no newer
+than that `ready` event: the timeline has no `renamed` event at or after
+it, and
+`gh api graphql -f query='{repository(owner:"<owner>",name:"<repo>"){issue(number:<N>){lastEditedAt}}}'`
+gives a `lastEditedAt` that is null or earlier. Where GraphQL is refused
+(a cloud session), the response's `updated_at` must be no later than the
+event; a later one may be a comment or a label, but it may be an edit.
+Otherwise claim nothing for it and report it: the Owner reads it again,
+removes `ready` and adds it back. Whoever the author is, the worker gets
+the title and body from that response, never from a later read.
+
+Then remove `ready` with
 `gh api -X DELETE repos/{owner}/{repo}/issues/<N>/labels/ready`. Hold
 the claim only on a 200. On any other status, a 404 included (the
 documentation gives it for a label that does not exist, which this
