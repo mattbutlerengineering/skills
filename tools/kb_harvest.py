@@ -329,7 +329,7 @@ def events(records):
             if not isinstance(item, dict):
                 continue
             if item.get("type") == "tool_use":
-                uses[item.get("id")] = (item.get("name"),
+                uses[item.get("id")] = (item.get("name", ""),
                                         item.get("input") or {}, record)
                 if item.get("name") in EDIT_TOOLS:
                     inputs = item.get("input") or {}
@@ -521,6 +521,29 @@ def human_turns(records):
     return found
 
 
+def _typed(record):
+    """record without the fields read here that have another type than
+    they should, so that one odd record does not end the harvest."""
+    def keep(holder, kind, *fields):
+        for field in fields:
+            if not isinstance(holder.get(field, kind()), kind):
+                del holder[field]
+
+    def items(holder):
+        content = holder.get("content")
+        return [item for item in content if isinstance(item, dict)] if isinstance(content, list) else []
+
+    keep(record, str, "sessionId", "cwd", "timestamp")
+    keep(record, dict, "message")
+    for item in items(record.get("message", {})):
+        keep(item, str, "id", "tool_use_id", "name", "text")
+        keep(item, dict, "input")
+        keep(item.get("input", {}), str, "command", "file_path", "notebook_path")
+        for part in items(item):
+            keep(part, str, "text")
+    return record
+
+
 def _records(text):
     records, skipped = [], 0
     for _, record, err in cli.json_lines(text):
@@ -528,7 +551,7 @@ def _records(text):
             skipped += 1
             continue
         if isinstance(record, dict):
-            records.append(record)
+            records.append(_typed(record))
         else:
             skipped += 1
     return records, skipped
