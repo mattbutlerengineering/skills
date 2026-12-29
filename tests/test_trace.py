@@ -1365,6 +1365,36 @@ class TestTopicView(Repo):
         self.assertIn("ADR-0003", self.trace("use a")[1])
         self.assertEqual(self.trace("why zebra")[0], 1)
 
+    def test_words_need_no_quotes(self):
+        want = self.trace("why the merge queue")
+        self.assertEqual(want[0], 0)
+        self.assertEqual(self.trace("why", "the", "merge", "queue"), want)
+        self.assertEqual(self.trace("--json", "merge", "queue"), self.trace("merge queue", "--json"))
+        self.assertEqual(self.trace("adr", "2"), self.trace("ADR-0002"))
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            self.trace("merge", "--nosuch")
+
+    def test_words_nothing_holds_together_say_which_are_here(self):
+        for key, said in (("why use zebra for the merge queue", "nothing here holds all of zebra, merge, queue; it has merge and queue, but not zebra"),
+                          ("zebra lion merge", "nothing here holds all of zebra, lion, merge; it has merge, but not zebra or lion"),
+                          ("zebra lion", "nothing here holds zebra or lion"),
+                          ("zebra \x1blion tiger", "nothing here holds zebra, lion or tiger"),
+                          ("accepted turn", "nothing here holds all of accepted, turn; each is here, but not together")):
+            with self.subTest(key):
+                self.assertEqual(self.trace(key), (1, f"trace: {said}\ntrace: 1 problem(s)\n"))
+        self.change("lion tamer")
+        self.assertEqual(self.trace("lion tamer")[0], 0)
+        self.assertIn("each is here, but not together since 2027-01-01\n", self.trace("lion tamer", "--since", "2027-01-01")[1])
+        self.assertIn("zebra is not a run ref", self.trace("why zebra")[1])
+
+    def test_what_could_not_be_read_is_named_when_nothing_is_found(self):
+        (self.root / "docs/kb/zebra.md").write_bytes(b"# Zebra caf\xe9 lion\n")
+        write(self.root / "docs/meetings/notes.md", "# Zebra lion\n")
+        out = self.trace("zebra lion")[1]
+        self.assertIn("trace: nothing here holds zebra or lion\ntrace: ", out)
+        self.assertIn("\ntrace: cannot read docs/kb/zebra.md: ", out)
+        self.assertIn("\ntrace: docs/meetings/notes.md is not read: its name does not start with a YYYY-MM-DD- date\n", out)
+
     def test_a_word_is_found_in_its_other_forms(self):
         for asked, there in (("evals", "Eval records"), ("retired", "Retire it"), ("retiring", "Retired"), ("dependency", "Dependencies"), ("dependencies", "Dependency"),
                              ("branches", "Branch"), ("shipping", "Ship it"), ("shipped", "Ships"), ("bumps", "Bump"), ("releases", "Releasing"), ("append-only-records", "Append-only record"),

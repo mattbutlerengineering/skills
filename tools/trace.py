@@ -34,8 +34,8 @@ meetings and commit subjects that hold every one of them, so that a key
 can be picked. A word matches the start of a word in any case and in its
 other forms (`retired` finds `retire`), and `merge-queue` only the two
 together. The words of the question itself (`why do we use a`) are left
-out. A key that has a `/`, ends in a file
-extension or starts with a run's prefix is never read as words.
+out. When nothing holds them all, the error says which are here at all.
+A key that has a `/`, ends in a file extension or starts with a run's prefix is never read as words.
 
 A note names the ADRs and PRDs that the traced file or run cites, and the
 run refs in a traced Markdown file, that are not here: a wrong number
@@ -1231,9 +1231,13 @@ def born(root, git):
 
 
 def build_topic(root, key, words, runs, notes, since, git):
-    """The view of what holds every one of WORDS, from files and git alone;
-    None when nothing does."""
+    """(view, problems): the view of what holds every one of WORDS, from
+    files and git alone. When nothing does the view is None, and for two
+    words or more a problem says which of them are here at all."""
+    here = set()
+
     def hold(text):
+        here.update(word for word, pattern in asked.items() if word not in here and pattern.search(text))
         times = 0
         for word in words:
             found = len(word.findall(text))
@@ -1274,8 +1278,9 @@ def build_topic(root, key, words, runs, notes, since, git):
             said += ", from this commit or an earlier one"
         return event(when, when[:10] or None, said, sha, run["ref"])
     held = "its words" if len(words) == len(key.split()) else sanitize(", ".join(words))
-    words = words.values()
+    asked, words = words, words.values()
     notes.append(f"{key} is no key, so these are what holds {held}; open or trace one")
+    told = len(notes)
     found, problems = adr_records(root)
     records = {f"ADR-{r['number']}": r for r in found}
     made = None
@@ -1320,7 +1325,13 @@ def build_topic(root, key, words, runs, notes, since, git):
         notes.append(f"older commits that hold it: {len(changes) - TOPIC_SHOWN}")
     changes = changes[:TOPIC_SHOWN]
     if not (decisions or pages or wanted or meetings or changes):
-        return None
+        if len(asked) < 2:
+            return None, []
+        there, gone = ([sanitize(word) for word in asked if (word in here) == is_here] for is_here in (True, False))
+        return None, [f"{LABEL}: nothing here holds " + (
+            _listed(gone, "or") if not there else f"all of {', '.join(map(sanitize, asked))}; " + (
+                f"it has {_listed(there, 'and')}, but not {_listed(gone, 'or')}" if gone else "each is here, but not together" + (f" since {since}" if since else ""))),
+            *(f"{LABEL}: {note}" for note in notes[told:] + _shallow(root, git))]  # a word may be in what was not read
     return {
         "key": key, "run": None, "prd": None,
         "head": git(["-C", str(root), "rev-parse", "--short", "HEAD"]).strip(),
@@ -1329,7 +1340,11 @@ def build_topic(root, key, words, runs, notes, since, git):
         "notes": notes + problems + _shallow(root, git),
         "requirements": _plain(wanted), "meetings": _plain(meetings), "decisions": _plain(decisions),
         "pages": _plain(pages), "changes": _ordered(changes),
-    }
+    }, []
+
+
+def _listed(words, last):
+    return f" {last} ".join(filter(None, (", ".join(words[:-1]), words[-1])))
 
 
 def file_for(root, key, runs):
@@ -1429,11 +1444,11 @@ def parse_args(argv):
         prog="python3 tools/trace.py",
         description="One dated view of ticket ->"
         " requirement -> decision -> feedback for a key (ADR-0092).")
-    parser.add_argument("key")
-    parser.add_argument("--json", action="store_true")
-    parser.add_argument("--budget", type=int, default=DEFAULT_BUDGET)
-    parser.add_argument("--since")
-    parser.add_argument("--root")
+    parser.add_argument("key", nargs="+", help="a run ref, an id, an issue number (#N), a file or page, or the words to look for")
+    parser.add_argument("--json", action="store_true", help="print the whole view as JSON, never cut")
+    parser.add_argument("--budget", type=int, default=DEFAULT_BUDGET, metavar="BYTES", help="where to cut the text (default: %(default)s)")
+    parser.add_argument("--since", metavar="YYYY-MM-DD", help="leave out the changes before this day")
+    parser.add_argument("--root", metavar="DIR", help="the repo to read (default: the checkout around this folder)")
     return parser.parse_args(argv)
 
 
@@ -1446,6 +1461,7 @@ def root_gh(root):
 
 def main(argv, run=None, environ=os.environ, git=_git):
     args = parse_args(argv)
+    args.key = " ".join(args.key)
     # An argument that is not UTF-8 arrives with surrogates, which no
     # report can print.
     args.key = re.sub("[\ud800-\udfff]", "\ufffd", args.key)
@@ -1478,9 +1494,9 @@ def main(argv, run=None, environ=os.environ, git=_git):
             view, problems = build_file(root, args.key, rel, runs,
                                         state["notes"], args.since, git, was)
             words = {} if view or os.path.isdir(root / rel) else topic_words(args.key)
-            topic = words and build_topic(root, sanitize(args.key), words, runs, state["notes"], args.since, git)
-            if topic:
-                view, problems = topic, []
+            if words:
+                view, said = build_topic(root, sanitize(args.key), words, runs, state["notes"], args.since, git)
+                problems = said if view else said or problems
         elif ISSUE_KEY.fullmatch(args.key) and not tracked_by(root, int(args.key[1:]), runs)[0] and (
                 change := change_commits(root, args.key, git))[0]:
             view, problems = build_change(root, args.key, *change, runs, state["notes"], args.since, git), []
