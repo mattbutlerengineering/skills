@@ -251,6 +251,25 @@ class TestAShallowClone(Repo):
         self.assertIn(f"feature:demo (PRD-0001): Zebra one (in its title), from this commit or an earlier one  {edge}\n", out)
         self.assertIn(f"  2026-01-07  feature:new: Zebra two (in its title)  {last}\n", out)
 
+    def test_a_run_with_one_file_from_the_edge_is_older(self):
+        git = ["git", "-C", str(self.root), "-c", "user.email=t@example.com", "-c", "user.name=T", "-c", "commit.gpgsign=false"]
+        run = self.root / "docs" / "features" / "z"
+        write(run / "prd.md", "# P\n")
+        commit(self.root, "2026-01-06T10:00:00+00:00", "prd")
+        subprocess.run([*git, "checkout", "-qb", "side"], check=True)
+        for day, path in ((7, self.root / "x.md"), (8, run / "idea.md")):
+            write(path, "# Zebra\n")
+            commit(self.root, f"2026-01-0{day}T10:00:00+00:00", "side")
+        subprocess.run([*git, "checkout", "-q", "-"], check=True)
+        for day in (9, 10):
+            write(self.root / "docs" / "notes.md", str(day))  # else git reads only the side
+            commit(self.root, f"2026-01-{day:02}T10:00:00+00:00", "main")
+        env = {**os.environ, "GIT_AUTHOR_DATE": "2026-01-11T10:00:00+00:00", "GIT_COMMITTER_DATE": "2026-01-11T10:00:00+00:00"}
+        subprocess.run([*git, "merge", "-q", "--no-ff", "-m", "both", "side"], check=True, env=env)
+        self.assertNotIn("earlier one", self.trace("zebra")[1])
+        self.clone(3)
+        self.assertRegex(self.trace("zebra")[1], "  2026-01-08  feature:z: Zebra .*, from this commit or an earlier one  ")
+
     def test_a_merge_leaves_two_edges(self):
         git = ["git", "-C", str(self.root), "-c", "user.email=t@example.com", "-c", "user.name=T", "-c", "commit.gpgsign=false"]
         idea = self.run_dir / "idea.md"

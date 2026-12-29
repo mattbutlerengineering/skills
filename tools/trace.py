@@ -1151,15 +1151,16 @@ def build_topic(root, key, words, runs, notes, since, git):
         nonlocal made
         made = born(root, git) if made is None else made
         paths = [(run["path"] / name).relative_to(root).as_posix() for name in run["artifacts"]]
-        return min((made[path] for path in paths if path in made),
-                   key=lambda each: _utc(each[1]), default=(None, ""))
+        found = [made[path] for path in paths if path in made]
+        return (*min(found, key=lambda each: _utc(each[1]), default=(None, "")),
+                any(_is_edge(sha, edges) for sha, _ in found))
 
     def run_event(run, why):
         title = _run_title(run)
-        sha, when = started(run)
+        sha, when, cut = started(run)
         label = run["ref"] + (f" ({run['prd']})" if run["prd"] else "")
         said = f"{label}{f': {title}' if title else ''} ({why})"
-        if sha and _is_edge(sha, edges):
+        if cut:
             said += ", from this commit or an earlier one"
         return event(when, when[:10] or None, said, sha, run["ref"])
     notes.append(f"{key} is no key, so these are what holds its words; trace one for its history")
