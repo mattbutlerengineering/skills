@@ -742,20 +742,33 @@ class TestQueueHelper(unittest.TestCase):
                      "Waits until #2 is merged", "Wait until #2 lands", "This has to wait until #2 is closed", "Do not start until #2 is merged.", "Don't start this before #2 lands", "Don\u2019t merge until #2 is in.",
                      "Cannot start until #2", "Must land after #2.", "This can only start after #2", "When #2 lands, do this.", "When #2 is merged, rename it.", "As soon as #2 lands, drop it",
                      "Do #2 first.", "Merge #2 first", "#2 must land first.", "#2 has to be merged before this", "This is small, but #2 needs to ship first", "#2 blocks this", "#2 is blocking this issue.", "- [#2](https://github.com/o/r/issues/2) must merge first",
-                     "Must land after #2 lands"):
+                     "Not done yet - on hold until #2", "If possible do #2 first", "This is not started. Pending #2", "No code yet: wait until #2 lands", "This cannot work as #2 must land first", "This will not work until we land #2 first",
+                     "Must land after #2 lands", "Must be merged after #2", "Should start after #2", "This needs to ship after #2"):
             with self.subTest(body=body):
                 self.assertEqual(self.deps(body), [2])
-        for body in ("Need #2 and #3 first", "On hold until #2 and #3 land", "#2 and #3 must land first", "Do #2 first. #3 blocks this."):
+        for body in ("Need #2 and #3 first", "On hold until #2 and #3 land", "#2 and #3 must land first", "Do #2 first. #3 blocks this.", "Not ready: on hold until #2. No rush, #3 must land first.", "This is not ready and on hold until #2 and #3 land", "It does not work yet, but #2 and #3 should land first"):
             with self.subTest(body=body):
                 self.assertEqual(self.deps(body), [2, 3])
         for body in ("We need #2 to see why", "Need to look at #2 first", "Not required: #2", "Required by: #2", "The build was pending #2", "Pending:\n- #2", "No need to wait until #2 lands", "Does not have to wait until #2 lands",
                      "Don't wait until #2 lands", "When #2 was merged this broke", "It fails when #2 is merged", "What happens when #2 lands?", "Blocks #2", "This blocks #2", "This must land before #2", "This must land first, then #2",
-                     "#2 does not block this", "#2 blocks this approach", "#2 need not land first", "#2 landed first", "Seen in #2 first", "Do not close #2 first", "Follow-up to #2", "Builds on #2", "I read #2 first", "Don't do #2 first"):
+                     "#2 does not block this", "#2 blocks this approach", "#2 need not land first", "#2 landed first", "Seen in #2 first", "Do not close #2 first", "Follow-up to #2", "Builds on #2", "I read #2 first", "Don't do #2 first",
+                     "This no longer has to wait until #2 lands.", "No longer need to wait until #2 is merged.", "This can start now; it is no longer on hold until #2.", "We no longer need #2 first.", "Do this now instead of waiting until #2 lands.",
+                     "Rather than wait until #2 lands, do it here.", "There is no reason to wait until #2 lands.", "There is no point waiting until #2 lands.", "It isn't necessary to merge #2 first.", "We don\u2019t actually need #2 first.",
+                     "I don't think #2 blocks this.", "Nothing in #2 blocks this.", "Neither #2 nor #3 blocks this.", "None of #2, #3 blocks this.", "I don't believe #2 has to land first.", "Unclear whether #2 must land first", "Never wait until #2 lands", "It works without waiting until #2 lands"):
             with self.subTest(body=body):
                 self.assertEqual(self.deps(body), [])
-        for body in ("Need " * 20000, "#2 " * 20000, "#2, " * 20000, "Do #2 " * 20000, "Do not start " * 10000, "Need #" + "2" * 5000, "Pending" + " " * 40000, "a" * 40000, ("a" * 200 + " must land first ") * 1000):
+        for body in ("Need " * 20000, "#2 " * 20000, "#2, " * 20000, "Do #2 " * 20000, "Do not start " * 10000, "Need #" + "2" * 5000, "Pending" + " " * 40000, "a" * 40000, ("a" * 200 + " must land first ") * 1000, "#2 must land first " * 3000, "not wait until #2 " * 3000):
             with self.subTest(body=body[:20]), linear_time.quick(2):
                 self.deps(body)
+
+    def test_an_issue_never_waits_for_itself(self):
+        # The same merge order, put into each of the issues.
+        for body in ("Merge order: #10 must land first, then #11.", "Part of 2. Do #10 first, then #11.", "#11 is on hold until #10 lands.", "#11 depends on #10"):
+            with self.subTest(body=body):
+                plan = qh.batch_plan([{"number": number, "body": body, "labels": []} for number in (10, 11)])
+                self.assertEqual([one["number"] for one in plan["selected"]], [10])
+                self.assertEqual(plan["skipped"], [{"number": 11, "reason": "blocked by open dep(s): [10]"}])
+        self.assertEqual(qh.batch_plan([{"number": 10, "body": "#10 must land first. Needs #9, #10."}])["selected"][0]["unverified_deps"], [9])
 
     def test_batch_plan_reports_dependencies_it_cannot_see(self):
         plan = qh.batch_plan([{"number": 1, "body": "Depends on: #9, #8"}, {"number": 2}])

@@ -26,7 +26,8 @@ to sort by priority, filter open `Depends on: #N` blockers, and prevent
 file-path overlap deterministically.
 It also reads `Blocked by`, `Requires`, `Needs`, `Prerequisites`,
 `Waiting on`, `Blocked until`, `After #N lands`, `Once #N is merged`,
-`Depends on the parser (#N)`, and a `Dependencies` heading, whose list it
+`On hold until #N`, `Do not start until #N`, `Need #N first`,
+`#N must land first`, `Depends on the parser (#N)`, and a `Dependencies` heading, whose list it
 reads up to the first item that does not open with an issue.
 It knows only the issues in its input; when each has its web address, in `url` or
 `html_url`, a dependency link to another repo is left out. For each selected issue, confirm
