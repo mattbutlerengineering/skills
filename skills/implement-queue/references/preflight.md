@@ -10,11 +10,15 @@ that needs it. A phrase such as "this file", "above", "below" or
    then:
    - With a `required_check` (one name or a list of names): read
      `gh api repos/{owner}/{repo}/commits/<sha>/check-runs --paginate`
-     for every named check, and
+     for every named check, for one it lacks
+     `gh api repos/{owner}/{repo}/commits/<sha>/status --paginate` (a CI
+     service may report a commit status instead: its `context` is the name
+     and its `state` `success`, `pending`, or red as `failure` or `error`), and
      `gh api 'repos/{owner}/{repo}/actions/runs?head_sha=<sha>&event=push'`
      for the head's push-triggered runs (issue-triggered workflows also
      run against the head and never decide it). The head is green only when
-     every named check is present and `completed` with `success`; a
+     every named check is present and `completed` with `success`, or a
+     commit status at `success`; a
      missing one is never green. Queued or in progress is
      pending. Any one check red or pending sets that state. Red is every completed conclusion other than `success`
      (`failure`, `cancelled`, `timed_out`, `skipped`, `neutral`,
