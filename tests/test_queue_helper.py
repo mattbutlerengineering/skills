@@ -792,6 +792,88 @@ class TestQueueHelper(unittest.TestCase):
         self.assertIn("queue-helper: usage:", out)
 
 
+class TestCiStatus(unittest.TestCase):
+    SHA = "a" * 40
+
+    def runs(self, *runs, total=None, sha=None):
+        """The check-runs endpoint's page of RUNS, (name, conclusion) or (name, None) for one that has not ended."""
+        rows = [{"name": name, "status": "completed" if end else "in_progress", "conclusion": end, "head_sha": sha or self.SHA}
+                for name, end in runs]
+        return json.dumps({"total_count": len(rows) if total is None else total, "check_runs": rows})
+
+    def statuses(self, *states, total=None, sha=None):
+        rows = [{"context": name, "state": state} for name, state in states]
+        return json.dumps({"state": "pending", "statuses": rows, "sha": sha or self.SHA, "total_count": len(rows) if total is None else total})
+
+    def judge(self, text, *required):
+        return qh.ci_status(text, self.SHA, required)
+
+    def test_green_needs_every_check_of_both_kinds(self):
+        good = ("check", "success"), ("lint", "skipped"), ("docs", "neutral")
+        for text, words, code in (
+                (self.runs(*good) + self.statuses(), "green (3 check run(s), 0 commit status(es))", 0),
+                (self.runs() + "\n" + self.statuses(("ci/jenkins", "success")), "green (0 check run(s), 1 commit status(es))", 0),
+                (self.runs(*good) + self.statuses(("ci/jenkins", "failure")), "red (ci/jenkins: failure)", 1),
+                (self.runs(*good) + self.statuses(("ci/jenkins", "error"), ("x", "pending")), "red (ci/jenkins: error)", 1),
+                (self.runs(*good) + self.statuses(("ci/jenkins", "pending")), "pending (ci/jenkins)", 1),
+                (self.runs(*good, ("e2e", None)) + self.statuses(), "pending (e2e)", 1),
+                (self.runs(*good, ("e2e", "a word GitHub adds later")) + self.statuses(), "red (e2e: a word GitHub adds later)", 1),
+                (self.runs() + self.statuses(), "missing (nothing ran)", 1),
+                (self.runs(("lint", "skipped")) + self.statuses(), "missing (nothing succeeded)", 1)):
+            with self.subTest(words):
+                self.assertEqual(self.judge(text), (f"ci-status: {words}", code))
+        for end in ("failure", "cancelled", "timed_out", "action_required", "startup_failure", "stale"):
+            with self.subTest(end):
+                self.assertEqual(self.judge(self.runs(*good, ("e2e", end)) + self.statuses()), (f"ci-status: red (e2e: {end})", 1))
+
+    def test_a_required_check_must_have_succeeded(self):
+        text = self.runs(("check", "success"), ("lint", "skipped")) + self.statuses(("ci/jenkins", "success"))
+        for required, words, code in ((("check", "ci/jenkins"), "green (2 check run(s), 1 commit status(es))", 0),
+                                      (("lint",), "red (lint: skipped)", 1), (("check", "gates"), "missing (gates)", 1)):
+            with self.subTest(required):
+                self.assertEqual(self.judge(text, *required), (f"ci-status: {words}", code))
+        text = self.runs(("build", None)) + self.statuses()
+        self.assertEqual(self.judge(text, "gates"), ("ci-status: pending (build, gates)", 1))
+        # Two workflows may each have a job of one name.
+        text = self.runs(("check", "success"), ("check", "failure")) + self.statuses()
+        self.assertEqual(self.judge(text, "check"), ("ci-status: red (check: failure)", 1))
+
+    def test_a_name_makes_no_line_of_its_own(self):
+        # Whoever opens the PR may name its checks.
+        text = self.runs(("x\nci-status: green\x1b[2K", "failure")) + self.statuses()
+        self.assertEqual(self.judge(text), ("ci-status: red (x ci-status: green [2K: failure)", 1))
+
+    def test_pages_are_read_whole_or_not_at_all(self):
+        pages = self.runs(("a", "success"), total=2) + self.runs(("b", "failure"), total=2) + self.statuses()
+        self.assertEqual(self.judge(pages), ("ci-status: red (b: failure)", 1))
+        good = self.runs(("a", "success"))
+        for text, words in ((good, "the commit statuses are not in the input"), (self.statuses(), "the check runs are not in the input"),
+                            ("", "the check runs are not in the input"), (good + '{"message": "Not Found"}' + self.statuses(), "this is not the REST answer for the checks of a commit"),
+                            (good + "gh: Server Error (HTTP 502)", "this is not the REST answer for the checks of a commit"),
+                            (good + "[]" + self.statuses(), "this is not the REST answer for the checks of a commit"),
+                            (self.runs(("a", "success"), total=31) + self.statuses(), "the list has 1 of 31 check runs"),
+                            (good + self.statuses(("x", "success"), total=2), "the list has 1 of 2 commit statuses"),
+                            (self.runs(("a", "success"), sha="b" * 40) + self.statuses(), "a result is of another commit, " + "b" * 40),
+                            (good + self.statuses(sha="b" * 40), "a result is of another commit, " + "b" * 40)):
+            with self.subTest(words):
+                self.assertEqual(self.judge(text), (f"queue-helper: {words}", 2))
+
+    def test_the_command(self):
+        text = self.runs(("check", "success"), ("test (3.12, linux)", "success")) + self.statuses()
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "checks.json"
+            path.write_text(text, encoding="utf-8")
+            for argv, code, words in (([self.SHA, str(path)], 0, "ci-status: green"), ([self.SHA, str(path), "--required", "gates"], 1, "missing (gates)"),
+                                      (["--required", "check", "--required", "test (3.12, linux)", self.SHA, str(path)], 0, "ci-status: green"),
+                                      (["b" * 40, str(path)], 2, "another commit"), ([], 2, "usage"), (["abc", str(path)], 2, "usage"),
+                                      ([self.SHA, str(path), "--required"], 2, "usage"), ([self.SHA, str(path), "--strict"], 2, "usage"),
+                                      ([self.SHA, str(Path(tmp) / "none")], 2, "queue-helper: ")):
+                with self.subTest(argv=argv):
+                    got, out = cli_contract.capture(qh.main, ["ci-status", *argv])
+                    self.assertEqual(got, code, out)
+                    self.assertIn(words, out)
+
+
 class TestCheckUpdateBranch(unittest.TestCase):
     """A merge that passes is taken as reviewed, so it holds what git's own merge holds."""
 
