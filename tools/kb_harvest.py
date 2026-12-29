@@ -10,7 +10,8 @@ Three shapes are mined:
   same check later passes in the same session. A failure followed by a
   pass with no edit between is a flake or a retry, never an arc. Another
   Bash command that writes a file (`sed -i`, `cat > file`, a script) is
-  an edit too, as far as `shell_edits` can tell.
+  an edit too, as far as `shell_edits` can tell, and one command may
+  hold both: `sed -i ... && make check` is a run of `make check`.
 - **recurring errors**: the same tool error, digits and shas
   normalized, seen two or more times across the scanned transcripts.
 - **human turns**: in a top-level transcript, a human turn that
@@ -57,6 +58,7 @@ parent of git's common dir) first, so the same transcripts are found.
 No flag scans the newest top-level session; --days N scans every
 transcript, subagents included, modified in the last N days.
 """
+import functools
 import itertools
 import json
 import os
@@ -146,6 +148,7 @@ DIGITS = re.compile(r"\d+")
 # A Claude Code worktree's name, the part of a path that differs per run.
 WORKTREE = re.compile(r"\bagent-[0-9a-f]{7,40}\b")
 SUMMARY_TOP = 10
+HEREDOC_NUMBER = re.compile(r"<<\x00(\d{1,9})")
 HEREDOC = re.compile(r"(?<!<)<<(-?)[ \t]{0,9}(?:\\|(['\"]))?([A-Za-z_][\w.-]{0,40})(?(2)\2)")
 # A redirection, an end of a simple command, or a word with its quotes.
 SHELL_TOKEN = re.compile(r"""[ \t\r]+|(?P<redirect>\d?(?:<<<|<<|<[&>]?|>>|>[&|]?)|&>>?)|(?P<end>[;&|()\n])
@@ -153,6 +156,8 @@ SHELL_TOKEN = re.compile(r"""[ \t\r]+|(?P<redirect>\d?(?:<<<|<<|<[&>]?|>>|>[&|]?
 QUOTED = re.compile(r"""'([^']*)'|"((?:[^"\\]|\\.)*)"|\\(.)""", re.DOTALL)
 # What may stand before the program of a simple command.
 BEFORE_PROGRAM = frozenset(("do", "then", "else", "{", "!", "sudo", "time", "command"))
+# What says nothing of a command when it also edits a file.
+NO_CHECK = frozenset(("cd", "echo", "printf", "set", "export", "true", "}"))
 # Not `perl -Mstrict`.
 IN_PLACE = re.compile(r"-(?![MI])[A-Za-z0-9]{0,9}i|--in-place\b")
 SCRIPT_OPTION = re.compile(r"(-[A-Za-z0-9]{0,9}e|--expression|-f|--file)(?:$|=)|-[ef]")
@@ -250,8 +255,9 @@ def _command_words(command):
     """(words, code) of command's first segment that is not a `cd`: its
     words without env assignments, and, when the segment opens code of
     its own, all of command from there on, else ""; (None, "") when every
-    segment is one."""
-    command = command.replace("\\\n", " ")
+    segment is one. A segment that only writes a file is passed over, unless
+    nothing comes after it."""
+    command = _edits(command, "")[2]
     at = 0
     while at < len(command):
         lead = LEAD.match(command, at)
@@ -279,8 +285,8 @@ def unworktree(text):
 
 def check_key(command):
     """A command's identity across retries: its first segment that is
-    not a `cd`, without env assignments, cut to three words, its
-    worktree name normalized."""
+    not a `cd` or an edit before it, without env assignments, cut to
+    three words, its worktree name normalized."""
     words, _ = _command_words(command)
     if words is None:
         return cut(unworktree(command.strip()))
@@ -337,25 +343,33 @@ def _relative(path, cwd):
 
 
 def _without_heredocs(command):
-    """(command with the number of its body in place of each heredoc's
-    name, those bodies)."""
+    """(command with the number of its body in place of each heredoc's name,
+    [(the heredoc's name as it was, the lines of its body)])."""
     kept, bodies, open_ = [], [], []
 
     def number(found):
-        bodies.append([])
-        open_.append((len(bodies) - 1, found[1], found[3]))
-        return f"<<{len(bodies) - 1}"
+        open_.append((len(bodies), found[1], found[3]))
+        bodies.append((found[0], []))
+        return f"<<\x00{len(bodies) - 1}"
     at = 0
     for line in command.split("\n"):
         if at < len(open_):
             body, tabs, end = open_[at]
-            if (line.lstrip("\t") if tabs else line) == end:
-                at += 1
-            else:
-                bodies[body].append(line)
+            bodies[body][1].append(line)
+            at += (line.lstrip("\t") if tabs else line) == end
             continue
         kept.append(HEREDOC.sub(number, line))
-    return "\n".join(kept), ["\n".join(body) for body in bodies]
+    return "\n".join(kept), bodies
+
+
+def _with_heredocs(command, bodies):
+    """What _without_heredocs took from COMMAND put back."""
+    out = []
+    for line in command.split("\n"):
+        numbers = dict.fromkeys(int(n) for n in HEREDOC_NUMBER.findall(line) if int(n) < len(bodies))
+        out.append(HEREDOC_NUMBER.sub(lambda m: bodies[int(m[1])][0] if int(m[1]) in numbers else m[0], line))
+        out += [one for n in numbers for one in bodies[n][1]]
+    return "\n".join(out)
 
 
 def _unquoted(word):
@@ -363,8 +377,9 @@ def _unquoted(word):
 
 
 def _commands(command):
-    """(words, [(redirection, target)], ends) for each simple command: ends is
-    the character after it. None when a quote is left open."""
+    """(words, [(redirection, target)], ends, at) for each simple command: ends
+    is the character after it, at where that ends. None when a quote is left
+    open."""
     found, words, redirects, redirect, at = [], [], [], None, 0
     while at < len(command):
         token = SHELL_TOKEN.match(command, at)
@@ -385,9 +400,9 @@ def _commands(command):
                 words.append(word)
             redirect = None
         elif token["end"]:
-            found.append((words, redirects, token["end"]))
+            found.append((words, redirects, token["end"], at))
             words, redirects, redirect = [], [], None
-    return [*found, (words, redirects, "")]
+    return [*found, (words, redirects, "", at)]
 
 
 def _in_place_files(args):
@@ -418,35 +433,54 @@ def _written(words, redirects, bodies):
     if program in ("cat", "echo", "printf"):
         return [target for redirect, target in redirects if redirect.lstrip("1&") in (">", ">>", ">|")]
     if SCRIPT_RUNNER.match(program):
-        codes = [bodies[int(target)] for redirect, target in redirects if redirect == "<<" and target.isdigit() and int(target) < len(bodies)]
+        numbers = [int(target[1:]) for redirect, target in redirects if redirect == "<<" and re.fullmatch(r"\x00\d{1,9}", target)]
+        codes = ["\n".join(bodies[n][1]) for n in numbers if n < len(bodies)]
         return [path for code in (*codes, *args) if SCRIPT_WRITES.search(code) for path in SCRIPT_PATH.findall(code)]
     return []
 
 
-def shell_edits(command, cwd):
-    """The files that a Bash command writes, as far as its text shows them:
-    not through a variable, `cp`, `patch` or a tool it calls, and none in a
-    scratch folder, unless the repository is there."""
-    command, bodies = _without_heredocs(command.replace("\\\n", " "))
-    found, folder, outer, seen = {}, cwd, [], set()
-    for words, redirects, end in _commands(command) or ():
+@functools.lru_cache(maxsize=4)  # one command is asked about several times
+def _edits(command, cwd):
+    """(files, before, rest): the files that a Bash command writes, those it
+    writes before it goes on to something else, and that rest of it, which is
+    all of COMMAND when it does nothing else, or nothing before."""
+    command = command.replace("\\\n", " ")
+    kept, bodies = _without_heredocs(command)
+    found, folder, outer, seen, before, rest = {}, cwd, [], set(), [], 0
+    leading, start = True, 0
+    for words, redirects, end, at in _commands(kept) or ():
         words = list(itertools.dropwhile(lambda word: word in BEFORE_PROGRAM or ENV_ASSIGN.match(word), words))
         if words[:1] == ["cd"]:
             to = words[1] if len(words) > 1 else "-"
             known = folder is not None and len(folder) < 400 and not re.match(r"[-~]|.*[$`*?{]", to)
             folder = os.path.join(folder, to) if known else None
-        for path in dict.fromkeys(_written(words, redirects, bodies)):
+        written = dict.fromkeys(_written(words, redirects, bodies))
+        if leading and words and words[0] not in NO_CHECK and not written:
+            leading, before, rest = False, list(found), start if rest else 0
+        for path in written:
             if not path or (folder, path) in seen or re.search(r"[$`*?{\n]|^~", path) or folder is None and not path.startswith("/"):
                 continue
             seen.add((folder, path))
             path = _relative(os.path.normpath(os.path.join(folder or "", path)), cwd)
             if not path.startswith(NOT_KEPT) and cut(path, SEARCHED) == path:
                 found[path] = True
+        if leading and written:
+            rest = at
+        start = at
         if end == "(":  # a `cd` in a subshell ends with it
             outer.append(folder)
         elif end == ")" and outer:
             folder = outer.pop()
-    return list(found)
+    if leading or not rest:
+        return list(found), [], command
+    return list(found), before, _with_heredocs(kept[rest:], bodies)
+
+
+def shell_edits(command, cwd):
+    """The files that a Bash command writes, as far as its text shows them:
+    not through a variable, `cp`, `patch` or a tool it calls, and none in a
+    scratch folder, unless the repository is there."""
+    return list(_edits(command, cwd)[0])
 
 
 def events(records):
@@ -499,8 +533,15 @@ def _result(use, item, record):
 
 def arcs(stream):
     """Failed -> edited -> passed arcs, one per check that recovered."""
-    found, open_ = [], {}
+    found, open_, failed = [], {}, {}
     for kind, detail in stream:
+        # What the command writes before the check; a command that failed and
+        # is run again is a retry.
+        if kind == "bash" and detail["same"] in open_ and detail["command"] not in failed[detail["same"]]:
+            pending = open_[detail["same"]]
+            for path in _edits(detail["command"], detail["cwd"])[1]:
+                if path not in pending["fixed_by"]:
+                    pending["fixed_by"].append(path)
         if kind == "edit":
             for pending in open_.values():
                 if detail not in pending["fixed_by"]:
@@ -511,8 +552,10 @@ def arcs(stream):
                 "fixed_by": [], "attempts": 0,
                 "session": detail["session"], "failed_at": detail["at"]})
             pending["attempts"] += 1
+            failed.setdefault(detail["same"], set()).add(detail["command"])
         elif kind == "bash" and detail["same"] in open_:
             pending = open_.pop(detail["same"])
+            del failed[detail["same"]]
             if pending["fixed_by"]:
                 found.append({**pending, "fixed_by": sorted(
                     pending["fixed_by"]), "passed_at": detail["at"]})
