@@ -354,7 +354,29 @@ class TestQueueHelper(unittest.TestCase):
         "ERR_PNPM_FETCH_502  GET https://registry.npmjs.org/x: Bad Gateway - 502", "Caused by:\n  [28] Timeout was reached",
         "> Could not GET 'https://repo.maven.apache.org/x.pom'. Received status code 503 from server: Service Unavailable\nBUILD FAILED in 9s",
         "[ERROR] Could not transfer artifact x: status code: 502, reason phrase: Bad Gateway (502)", "Error: Download failed: server returned code 503",
-        "E: Failed to fetch https://x.example/InRelease  Connection failed [IP: 192.0.2.4 80]")
+        "E: Failed to fetch https://x.example/InRelease  Connection failed [IP: 192.0.2.4 80]",
+        "The hosted runner: GitHub Actions 14 lost communication with the server. Anything in your workflow that terminates the runner process can cause this error.",
+        "E: Failed to fetch http://archive.ubuntu.com/x.deb  Temporary failure resolving 'archive.ubuntu.com'",
+        "Error: Failed to CreateArtifact: Unable to make request: ENOTFOUND\nIf you are using self-hosted runners, please make sure your runner has access to all GitHub endpoints",
+        "Error: Failed to CreateArtifact: Failed to make request after 5 attempts: Request timeout: /twirp/github.actions.results.api.v1.ArtifactService/CreateArtifact",
+        "<h2>Our services aren't available right now</h2>",
+        "fatal: unable to access 'https://github.com/x/y/': Failed to connect to github.com port 443 after 130 ms: Couldn't connect to server",
+        "fatal: unable to access 'https://github.com/x/y/': OpenSSL SSL_connect: SSL_ERROR_SYSCALL in connection to github.com:443",
+        "curl: (7) Failed to connect to github.com port 443 after 134 ms: Couldn't connect to server",
+        "fatal: unable to access 'https://gitlab.com/x/y/': Failed to connect to gitlab.com port 443 after 130 ms: Couldn't connect to server",
+        "  [35] SSL connect error (Recv failure)",
+        "  [56] Failure when receiving data from the peer",
+        "[ERROR] Failed to execute goal: Could not transfer artifact a:b:pom:1 from/to central (https://repo.maven.apache.org/maven2): Connection reset -> [Help 1]",
+        "[ERROR] Could not transfer artifact a:b:pom:1 from/to central (https://repo.maven.apache.org/maven2): Read timed out",
+        "[ERROR] Could not transfer artifact a:b:pom:1 from/to central (https://repo.maven.apache.org/maven2): Connect to repo.maven.apache.org:443 [x/1.2.3.4] failed: Connection timed out",
+        "pip._vendor.urllib3.exceptions.ReadTimeoutError: HTTPSConnectionPool(host='files.pythonhosted.org', port=443): Read timed out.",
+        "pip._vendor.urllib3.exceptions.ProtocolError: ('Connection broken: IncompleteRead(1 bytes read)')",
+        "error An unexpected error occurred: \"https://registry.yarnpkg.com/x/-/x-1.tgz: ESOCKETTIMEDOUT\".",
+        "Gem::RemoteFetcher::FetchError: Net::ReadTimeout: Net::ReadTimeout (https://rubygems.org/gems/x.gem)",
+        "fatal: unable to access 'https://x-access-token:***@github.com/x/y/': Failed to connect to github.com port 443 after 130 ms: Couldn't connect to server",
+        "fatal: unable to access 'https://github.com/x/y/': LibreSSL SSL_connect: SSL_ERROR_SYSCALL in connection to github.com:443",
+        "Could not reach host rubygems.org. Check your network connection and try again.",
+        "Gem::RemoteFetcher::FetchError: Net::OpenTimeout: Failed to open TCP connection to rubygems.org:443")
     CODE_FAILURES = (
         "B: PR body has no Closes #N link\ngates: 1 problem(s)\nmake: *** [Makefile:44: check] Error 1",
         "tests: 2850 tests across 126 modules in 11.0s on 6 workers, 2 problem(s)",
@@ -388,6 +410,17 @@ class TestQueueHelper(unittest.TestCase):
                      "E: Failed to fetch http://archive.ubuntu.com/x.deb  404  Not Found\nE: Unable to fetch some archives, maybe run apt-get update",
                      "Could not GET 'https://repo.maven.apache.org/x.pom'. Received status code 401 from server: Unauthorized\nBUILD FAILED in 9s",
                      "gh: Not Found (HTTP 404)", "ERR_PNPM_FETCH_404  GET https://registry.npmjs.org/x: Not Found - 404",
+                     "Could not transfer artifact a:b:pom:1 from/to x (https://x.example/m2): authentication failed for https://x.example/m2/a.pom, status: 401 Unauthorized",
+                     "fatal: unable to access 'https://github.com/x/y/': The requested URL returned error: 403",
+                     "fatal: unable to access 'https://github.com/x/y/': Failed to connect to 127.0.0.1 port 3128 after 0 ms: Couldn't connect to server",
+                     "fatal: unable to access 'https://github.com/x/y/': Failed to connect to proxy.corp port 8080 after 9 ms: Couldn't connect to server",
+                     "fatal: unable to access 'https://x.example/y/': OpenSSL SSL_read: error:0A00045C:SSL routines::tlsv13 alert certificate required, errno 0",
+                     "  [56] Failure when receiving data from the peer (CONNECT tunnel failed, response 403)",
+                     "  [56] Failure when receiving data from the peer (Received HTTP code 407 from proxy after CONNECT)",
+                     "  [35] SSL connect error (error:0A00010B:SSL routines::wrong version number)", "  [35] SSL connect error (sslv3 alert handshake failure)",
+                     "Error: Unable to make request: Error: API key is missing", "unable to make request: expired token", "Failed to load: Unable to make request: EACCES",
+                     "sync: failed to connect to GitHub.com: GITHUB_TOKEN is not set",
+                     "Failed to CreateArtifact: Failed to make request after 5 attempts: Failed request: (409) Conflict",
                      "BUILD FAILED in 9s", "npm error code E404", "getaddrinfo ENOTFOUND db",
                      "Failed to CreateArtifact: Failed request: (403) Forbidden", "Error: Download failed: server returned code 404",
                      "error An unexpected error occurred: \"https://registry.yarnpkg.com/x.tgz: Request failed \\\"404 Not Found\\\"\".",
@@ -403,6 +436,12 @@ class TestQueueHelper(unittest.TestCase):
         for text in ("ERROR at setup of test_home\nE  urllib.error.HTTPError: HTTP Error 503: Service Unavailable\n=== 3 passed, 1 error in 0.51s ===",
                      "got HTTP 503\nError: app was not healthy after 30 tries", "RuntimeException: GET /home: HTTP 503\nERRORS!\nTests: 5, Assertions: 4, Errors: 1.",
                      "Unhandled exception. System.Net.Http.HttpRequestException: Response status code does not indicate success: 500 (Internal Server Error).",
+                     "curl: (7) Failed to connect to localhost port 8080 after 0 ms: Couldn't connect to server", "Error: connect ECONNREFUSED 127.0.0.1:5432",
+                     "Error: Health check failed after 30 attempts: Request timeout", "GET http://localhost:3000/health gave up after 3 attempts: Request timeout",
+                     "Error: ESOCKETTIMEDOUT", "1.  Error  ESOCKETTIMEDOUT  at request  inside \"GET /home\"", "Net::OpenTimeout: Failed to open TCP connection to localhost:3000",
+                     "fatal: unable to access 'https://localhost:8443/repo.git/': Failed to connect to localhost port 8443 after 0 ms: Couldn't connect to server",
+                     "fatal: unable to access 'https://127.0.0.1:8443/repo.git/': OpenSSL SSL_connect: SSL_ERROR_SYSCALL in connection to 127.0.0.1:8443",
+                     "requests.exceptions.ReadTimeout: HTTPSConnectionPool(host='api.example.com', port=443): Read timed out.", "java.net.SocketException: Connection reset",
                      "Error: HTTP 502: from http://localhost:3000", "Error: API rate limit exceeded", "Error: server returned code 503",
                      "Get \"http://localhost:8080/\": net/http: request canceled while waiting for connection", "GET /home: Request failed 500",
                      "[WARNING] Could not transfer metadata x: status code: 503, reason phrase: Service Unavailable (503)\n[ERROR] You have 1 Checkstyle violation."):
@@ -426,7 +465,8 @@ class TestQueueHelper(unittest.TestCase):
         "The process '/usr/bin/git' failed with exit code 128\nWaiting 17 seconds before trying again",
         "Err:1 http://x Error reading from server - read (104: Connection reset by peer)\n"
         "W: Some index files failed to download. They have been ignored, or old ones used instead.",
-        "warning: spurious network error (3 tries remaining): [56] Recv failure: Connection reset by peer")
+        "warning: spurious network error (3 tries remaining): [56] Recv failure: Connection reset by peer",
+        "warning: spurious network error (1 try remaining): [35] SSL connect error")
 
     def test_classify_ci_blames_no_outage_of_an_earlier_step(self):
         step = "##[group]Run make\nmake\nshell: /usr/bin/bash -e {0}\n##[endgroup]\n"

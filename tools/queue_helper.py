@@ -113,11 +113,11 @@ _ENV_PATTERNS = re.compile(
 # A status code counts only as the tool that met it words it: the app under test may answer 503 too.
 _OUTAGE = re.compile(
     r"(?<![\w/.-])(?:ECONNRESET|ETIMEDOUT|EAI_AGAIN|npm (?:ERR!|error) code ECONNREFUSED|could not resolve host|"
-    r"temporary failure in name resolution|connection reset by peer|RPC failed|GnuTLS recv error|TLS handshake timeout|"
+    r"temporary failure (?:in name resolution|resolving)|connection reset by peer|RPC failed|GnuTLS recv error|TLS handshake timeout|"
     r"dial tcp\b.{0,200}i/o timeout|no space left on device|toomanyrequests|pull rate limit|"
     r"50[234]\s+(?:Bad Gateway|Service|Gateway)|returned error: (?:429|50[234])|"
     r"\[remote rejected\].{0,200}\(Internal Server Error\)|runner has received a shutdown signal|"
-    r"runner(?:: [\w.-]{1,100})? lost communication|not acquired by Runner|"
+    r"runner(?:: [\w. -]{1,100})? lost communication|not acquired by Runner|"
     r"GitHub Actions has encountered an internal error|couldn't respond to your request in time|API rate limit exceeded for|"
     r"Failed to download action .{0,300}does not indicate success: (?:429|5\d\d)|Failed request: \((?:429|5\d\d)\)|"
     r"resolve action download info\. Error: (?:Service Unavailable|Internal Server Error)|"
@@ -125,7 +125,14 @@ _OUTAGE = re.compile(
     r"unexpected HTTP status: 5\d\d|unexpected error occurred: .{0,300}Request failed \W{0,3}5\d\d|ERR_PNPM_FETCH_(?:429|5\d\d)|"
     r"Received status code (?:429|50[234]) from server|transfer artifact .{0,300}status code: (?:429|50[234]), reason|"
     r"Download failed: server returned code 5\d\d|Connection failed \[IP|"
-    r"from daemon: .{0,300}request canceled while waiting for connection|fatal: early EOF|\[\d+\] Timeout was reached|"
+    r"from daemon: .{0,300}request canceled while waiting for connection|fatal: early EOF|\[\d+\] (?:Timeout was reached|SSL connect error(?!.{0,200}(?:wrong version|alert))|"
+    r"Failure when receiving data from the peer(?! \((?:CONNECT tunnel|Received HTTP code)))|"
+    r"unable to access 'https://(?:[^'/@]{1,300}@)?(?!localhost|127\.)([\w.-]{1,253})[^'\n]{0,300}': (?:Failed to connect to \1 port|"
+    r"(?:Open|Libre)SSL SSL_\w{1,20}(?!.{0,200}\balert\b))|failed to connect to github\.com port|"
+    r"transfer artifact .{0,300}: (?:Connection reset|Read timed out|Connect to .{1,200} failed: Connection timed out)|"
+    r"Failed to \w{1,40}: Unable to make request: (?:ENOTFOUND|ECONNREFUSED)|Failed to make request after \d+ attempts: Request timeout|Our services aren't available right now|"
+    r"pip\._vendor\.urllib3\.exceptions\.(?:ReadTimeout|Protocol)Error|unexpected error occurred: .{0,300}ESOCKETTIMEDOUT|RemoteFetcher::FetchError: Net::(?:Open|Read)Timeout|"
+    r"Could not reach host \S{1,200}\. Check your network|"
     r"npm (?:ERR!|error) (?:code ENOTFOUND|network socket hang up))(?![\w/-]|\.\w)", re.IGNORECASE)
 # A failure in the code under test, as its tool reports it.
 _PATCH_PATTERNS = re.compile(
@@ -139,7 +146,7 @@ _PATCH_PATTERNS = re.compile(
     re.IGNORECASE | re.MULTILINE)
 # What says that the outage on this line, or one of the two above, was tried again.
 _RETRIED = re.compile(
-    r"\b(?:will retry|retrying|retries left|before retry|trying again|tries remaining|have been ignored|attempt \d+ failed)\b", re.IGNORECASE)
+    r"\b(?:will retry|retrying|retries left|before retry|trying again|(?:tries|1 try) remaining|have been ignored|attempt \d+ failed)\b", re.IGNORECASE)
 _STEP_END = re.compile(r"##\[error\]|Process completed with exit code \d")
 _STEP_START = re.compile(r"##\[group\]Run ")
 # The time, after the job and step in what `gh run view --log` prints.
