@@ -218,7 +218,7 @@ class Passing(Case):
         fake = Fake(self.listing())
         self.go(fake)
         self.assertEqual(fake.ran("list"), [
-            ["git", "-C", self.repo, "worktree", "list", "--porcelain", "-z"]])
+            ["git", "-C", self.repo, "worktree", "list", "--porcelain", "-z"]] * 2)
 
     def test_branch_delete_failure_is_a_problem(self):
         fake = Fake(self.listing(), over={"branch-D": proc(rc=1, err="boom")})
@@ -463,6 +463,23 @@ class FailsClosed(Case):
         self.assertEqual(code, 1)
         self.assertFalse(fake.ran("branch-D"))
         self.assertIn("remove failed", out)
+
+    def test_a_second_listing_that_fails_removes_nothing(self):
+        for second in (proc(rc=1, err="gone"), OSError("no git")):
+            with self.subTest(second=second):
+                fake = Fake(self.listing())
+                first = fake.over
+
+                def size(path):
+                    first["list"] = second
+                    return 100
+                buf = io.StringIO()
+                with redirect_stdout(buf):
+                    code = reap_worktrees.main(["--apply"], runner=fake, cwd=self.repo, size=size, which=lambda b: "x")
+                self.assertEqual(code, 1)
+                self.assertFalse(self.removed(fake))
+                self.assertIn("removed 0, kept 1, freed 0 B", buf.getvalue())
+                self.assertIn(f"reap: {self.wt}: cannot list worktrees: ", buf.getvalue())
 
     def test_one_failure_does_not_block_the_others(self):
         second = os.path.join(self.repo, ".claude", "worktrees", "agent-2")
@@ -1029,6 +1046,40 @@ class RealGit(unittest.TestCase):
             self.assertEqual(code, 0, buf.getvalue())
             self.assertFalse(os.path.exists(wt))
 
+    def test_what_changed_since_the_listing_is_kept(self):
+        # Judging takes seconds a worktree, and an agent goes on meanwhile.
+        for change, at in ((["commit", "-q", "--allow-empty", "-m", "new"], "lsof"), (["commit", "-q", "--allow-empty", "-m", "new"], "size"),
+                           (["switch", "-q", "-c", "next"], "lsof"), (["worktree", "lock", "."], "size"),
+                           (["worktree", "add", "-q", "-b", "in", "in"], "size")):
+            with self.subTest(change=change, at=at), tempfile.TemporaryDirectory() as t:
+                repo = os.path.join(os.path.realpath(t), "r")
+                git_repo.init(repo, "-b", "main")
+                self.git("commit", "-q", "--allow-empty", "-m", "base", cwd=repo)
+                self.git("remote", "add", "origin", repo, cwd=repo)
+                wt, other = (os.path.join(repo, ".claude", "worktrees", name) for name in ("w", "x"))
+                for path in (wt, other):
+                    self.git("worktree", "add", "-q", "-b", os.path.basename(path), path, cwd=repo)
+                with open(os.path.join(repo, ".git", "info", "exclude"), "a") as f:
+                    f.write("in\n")
+
+                def runner(args, cwd=None):
+                    if args[0] == "lsof" and args[-1] == wt and at == "lsof":
+                        self.git(*change, cwd=wt)
+                    return self.runner(args, cwd)
+
+                def size(path):
+                    if path == wt and at == "size":
+                        self.git(*change, cwd=wt)
+                    return 1
+                buf = io.StringIO()
+                with redirect_stdout(buf):
+                    code = reap_worktrees.main(["--apply"], runner=runner, cwd=repo, size=size, which=lambda b: "x")
+                self.assertEqual(code, 0, buf.getvalue())
+                self.assertTrue(os.path.isdir(wt))
+                self.git("rev-parse", "--verify", "refs/heads/w", cwd=repo)
+                self.assertIn(f"reap: keep {wt} (changed since it was listed)\n", buf.getvalue())
+                self.assertFalse(os.path.exists(other))
+                self.assertIn("removed 1, kept 1, freed 1 B", buf.getvalue())
 
 class Helpers(unittest.TestCase):
     def test_parse_worktrees_splits_on_nul_and_keeps_newlines(self):
