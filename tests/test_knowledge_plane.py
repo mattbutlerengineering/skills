@@ -390,7 +390,7 @@ class TestActiveRuns(unittest.TestCase):
             for rel in ("docs/idea.md", "docs/features/a/idea.md",
                         "docs/fixes/z/idea.md"):
                 (root / rel).parent.mkdir(parents=True, exist_ok=True)
-                (root / rel).write_text("x", encoding="utf-8")
+                (root / rel).write_text("---\nstage: idea\n---\n", encoding="utf-8")
             features = root / "docs/features"
             features.chmod(0)
             try:

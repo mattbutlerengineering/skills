@@ -696,15 +696,15 @@ def own_documents(run_dir):
     """The names of the files in RUN_DIR that are named like artifacts but
     are the project's own documents: those in docs/ itself, when none of
     them says that it is of a run. Every artifact starts with frontmatter;
-    a block without an end, or a file that cannot be decoded, may be one."""
+    a block without an end, or a file that cannot be read, may be one."""
     run_dir = Path(run_dir)
     if run_dir.name != "docs" or run_dir.parent.name in ("features", "fixes") and run_dir.parent.parent.name == "docs":
         return []
     names = [name for name in RUN_ARTIFACTS if (run_dir / name).is_file()]
     for name in names:
         try:
-            text = (run_dir / name).read_text(encoding="utf-8")
-        except UnicodeDecodeError:
+            text = (run_dir / name).read_text(encoding="utf-8-sig")
+        except (OSError, UnicodeDecodeError):
             return []
         fields = parse_frontmatter(text)
         if fields is None and _FENCE.match(text.partition("\n")[0]) or {"stage", "run"} & set(fields or ()):
@@ -712,7 +712,7 @@ def own_documents(run_dir):
     return names
 
 
-OWN_DOCUMENT = "has no stage: or run: line — taken for the project's own document, not for a run"
+OWN_DOCUMENT = "has no frontmatter at its top with a stage: or a run: — taken for the project's own document, not for a run"
 
 
 def holds_run(run_dir):
