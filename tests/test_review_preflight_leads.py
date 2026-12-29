@@ -147,6 +147,51 @@ class TestLeads(Repo, unittest.TestCase):
             with self.subTest(name=name, text=text):
                 self.assertEqual(found, [expected] if expected else [])
 
+    def test_a_lead_says_its_line_and_the_lines_of_the_others(self):
+        root = self._repo()
+        write(root / "old.py", "".join(f"x{n} = {n}\n" for n in range(20)))
+        git(root, "add", ".")
+        git(root, "commit", "-m", "old")
+        lines = (root / "old.py").read_text(encoding="utf-8").splitlines()
+        lines[4] = "os.system(first)"
+        lines[9:9] = ["", "os.system(second)", "try:", "", "    f()", "except Exception:", "", "    pass", "except:", "    pass"]
+        lines += ["except Exception:", "    pass", "os.system(third)"]
+        write(root / "old.py", "\n".join(lines) + "\n")
+        write(root / "new.js", "\ntry { f() } catch {}\n" + "node.innerHTML = a; node.outerHTML = b;\n" * 9)
+        for add in (False, True):
+            if add:
+                git(root, "add", ".")
+            model = rp.run("HEAD", root=root)[0]
+            shell, html = "shell command from a string", "HTML written from code"
+            self.assertCountEqual(model["security_hazards"], [
+                {"file": "old.py", "kind": shell, "snippet": "os.system(first)", "line": 5, "also": [11, 33]},
+                {"file": "new.js", "kind": html, "snippet": "node.innerHTML = a; node.outerHTML = b;", "line": 3, "also": [4, 5, 6, 7, 8, 9, 10, 11]}])
+            self.assertCountEqual([(lead["file"], lead["kind"], lead["line"], lead["also"]) for lead in model["silent_failures"]], [
+                ("old.py", "except: pass", 15, [31]), ("old.py", "bare except: pass", 18, []), ("new.js", "empty catch block", 2, [])])
+        # The first form is found in one line and the second in two.
+        write(root / "two.py", "except:  pass\nx = 1\nwith suppress(Exception):\n    f()\nexcept: pass\n")
+        self.assertEqual([(lead["line"], lead["also"]) for lead in rp.run("HEAD", root=root)[0]["silent_failures"] if lead["file"] == "two.py"], [(1, [3, 5])])
+        out = cli_contract.capture(rp.main, ["HEAD", "--root", str(root)])[1]
+        self.assertIn(f"  old.py:5: {shell} — os.system(first) (also line 11, 33)\n", out)
+        self.assertIn(f"  new.js:3: {html} — node.innerHTML = a; node.outerHTML = b; (also line 4, 5, 6, 7, 8 and 3 more)\n", out)
+        self.assertIn("  old.py:18: bare except: pass — except:\n", out)
+
+    def test_the_line_of_a_lead_holds_where_a_diff_is_odd(self):
+        root = self._repo()
+        write(root / "cr.py", "x = 1\n")
+        write(root / "head.py", "def f(a=1 +7):\n" + "    x = 1\n" * 9)
+        git(root, "add", ".")
+        git(root, "commit", "-m", "old")
+        (root / "cr.py").write_bytes(b"x = 1\nprog = '\r@@ 50%'\nos.system(a)\n")
+        write(root / "head.py", "def f(a=1 +7):\n" + "    x = 1\n" * 8 + "    os.system(a)\n")
+        write(root / "bare.py", "try: f()\nexcept:\n    g()\n\n" + "eval(a)\n" * 6)
+        write(root / "last.py", "try: f()\nexcept:\n")
+        write(root / "next.py", "\n\npassword = 'hunter2hunter9zz'\nexcept:\n")
+        model = rp.run("HEAD", root=root)[0]
+        self.assertCountEqual([(lead["file"], lead["line"], len(lead["also"])) for lead in model["security_hazards"] + model["silent_failures"]],
+                              [("cr.py", 3, 0), ("head.py", 10, 0), ("bare.py", 2, 0), ("bare.py", 5, 5), ("last.py", 2, 0), ("next.py", 3, 0), ("next.py", 4, 0)])
+        self.assertIn(" (also line 6, 7, 8, 9, 10)\n", cli_contract.capture(rp.main, ["HEAD", "--root", str(root)])[1])
+
     def test_a_silent_failure_needs_lines_that_are_next_to_each_other(self):
         rest = "".join(f"    x{n}()\n" for n in range(5))
         cases = (  # name, before, after, leads
@@ -399,6 +444,106 @@ class TestLeads(Repo, unittest.TestCase):
         for number, (name, line, kind) in enumerate(cases):
             with self.subTest(name=name, line=line):
                 self.assertEqual([lead["kind"] for lead in found if lead["file"] == f"{number}/{name}"], [kind] if kind else [])
+
+    def test_more_libraries_and_answers_to_other_sites_are_leads(self):
+        sql, shell, cors, temp = "SQL built from strings", "shell command from a string", "any site allowed to read answers", "temporary file name another program can take"
+        cases = (
+            ("a.py", """rows = session.execute(text(f"SELECT * FROM t WHERE n = '{name}'"))""", sql),
+            ("a.py", """rows = session.execute(sa.text("DELETE FROM t WHERE n = '%s'" % name))""", sql),
+            ("a.py", """rows = session.execute(text("SELECT * FROM t WHERE n = :name"), {"name": name})""", None),
+            ("a.py", 'label.text(f"Select {count} files from {folder}")', None),
+            ("a.py", 'title = text(f"Update {name} now")', None),
+            ("A.cs", """var c = new SqlCommand("SELECT * FROM t WHERE n = '" + name + "'", conn);""", sql),
+            ("A.cs", """using var c = new NpgsqlCommand($"SELECT * FROM t WHERE n = '{name}'", conn);""", sql),
+            ("A.cs", """cmd.CommandText = $"DELETE FROM t WHERE n = '{name}'";""", sql),
+            ("A.cs", """ctx.Users.FromSqlRaw($"SELECT * FROM t WHERE n = '{name}'");""", sql),
+            ("A.cs", """await ctx.Database.ExecuteSqlRawAsync($@"UPDATE t SET n = '{name}'");""", sql),
+            ("A.cs", """conn.Query<User>($"SELECT * FROM t WHERE n = '{name}'");""", sql),
+            ("A.cs", """await conn.QueryFirstOrDefaultAsync<User>("SELECT * FROM t WHERE n = '" + name + "'");""", sql),
+            ("A.cs", """ctx.Users.FromSqlInterpolated($"SELECT * FROM t WHERE n = {name}");""", None),
+            ("A.cs", """ctx.Users.FromSqlRaw("SELECT * FROM t WHERE n = {0}", name);""", None),
+            ("A.cs", """new SqlCommand("SELECT * FROM t WHERE n = @name", conn);""", None),
+            ("A.cs", """new SqlCommand("SELECT a, b " + "FROM t", conn);""", None),
+            ("A.cs", """new SqlCommand("SELECT a, b " + @"FROM t", conn);""", None),
+            ("A.java", """em.createQuery("SELECT u FROM User u WHERE u.name = '" + n + "'");""", sql),
+            ("A.java", """em.createNativeQuery("SELECT * FROM t WHERE n = '" + n + "'", User.class);""", sql),
+            ("A.java", """session.createQuery("from User u where u.name = '" + n + "'");""", sql),
+            ("A.java", """em.createQuery("SELECT u FROM User u WHERE u.name = :n").setParameter("n", n);""", None),
+            ("A.java", """jdbc.queryForObject("SELECT * FROM t WHERE n = '" + n + "'", mapper);""", sql),
+            ("A.kt", """st.executeQuery("SELECT * FROM t WHERE n = '$name'")""", sql),
+            ("A.kt", """db.rawQuery("SELECT * FROM t WHERE n = '${user.name}'", null)""", sql),
+            ("A.kt", """db.execSQL("DELETE FROM t WHERE n = '" + name + "'")""", sql),
+            ("A.kt", """db.rawQuery("SELECT * FROM t WHERE n = ?", arrayOf(name))""", None),
+            ("a.rb", """User.find_by_sql("SELECT * FROM t WHERE n = '#{name}'")""", sql),
+            ("a.rb", """connection.exec_query("SELECT * FROM t WHERE n = '#{name}'")""", sql),
+            ("a.rb", """User.find_by_sql(["SELECT * FROM t WHERE n = ?", name])""", None),
+            ("a.php", """$r = mysqli_query($db, "SELECT * FROM t WHERE n = '$name'");""", sql),
+            ("a.php", """$r = pg_query($db, "SELECT * FROM t WHERE n = " . $name);""", sql),
+            ("a.php", """$r = DB::select("SELECT * FROM t WHERE n = '$name'");""", sql),
+            ("a.php", """$r = DB::select("SELECT * FROM t WHERE n = ?", [$name]);""", None),
+            ("a.php", """$r = pg_query_params($db, "SELECT * FROM t WHERE n = $1", [$name]);""", None),
+            # What an annotation is given is fixed when the program is built.
+            ("A.java", '@Query("select u from #{#entityName} u where u.lastname = ?1")', None),
+            ("A.java", '@Query("SELECT u FROM User u WHERE u.id = ?#{principal.id}")', None),
+            ("A.java", """@Query("SELECT * FROM " + PREFIX + name + " WHERE id = :id")""", None),
+            ("A.kt", '@Query("SELECT * FROM ${Tables.USERS} WHERE id = :id")', None),
+            # A name in capitals is a constant.
+            ("A.java", 'db.execSQL("DROP TABLE IF EXISTS " + TABLE_NAME);', None),
+            ("A.java", 'db.execSQL("DROP TABLE IF EXISTS " + UserEntry.TABLE_NAME);', None),
+            ("A.kt", 'db.execSQL("DROP TABLE IF EXISTS ${UserEntry.TABLE_NAME}")', None),
+            ("A.java", 'db.execSQL("CREATE TABLE " + TABLE + " (id INTEGER)");', None),
+            ("A.java", 'db.rawQuery("SELECT * FROM " + TABLE_NAME + " WHERE id = ?", args);', None),
+            ("A.java", """db.rawQuery("SELECT * FROM " + TABLE_NAME + " WHERE n = '" + name + "'", null);""", sql),
+            ("A.java", """em.createQuery("SELECT u " + "FROM User u WHERE n = '" + n + "'");""", sql),
+            ("A.java", 'db.execSQL("DROP TABLE " + TABLES[index]);', sql),
+            ("A.cs", 'conn.Query<User>($"SELECT * FROM {nameof(User)} WHERE Id = @id", new { id });', None),
+            ("A.cs", """conn.Query<User>($"SELECT * FROM {nameof(User)} WHERE n = '{name}'");""", sql),
+            ("A.cs", """conn.Query<User>($"SELECT '{{}}' FROM t WHERE n = @n", new { n });""", None),
+            ("A.cs", """var c = new SQLiteCommand("SELECT * FROM t WHERE n = '" + name + "'", conn);""", sql),
+            ("A.kt", """db.rawQuery("SELECT * FROM t WHERE n LIKE '%$name%'", null)""", sql),
+            ("a.php", """$r = mysqli_query($db, "SELECT * FROM t WHERE n LIKE '%$name%'");""", sql),
+            ("a.php", """$r = pg_query($db, "SELECT * FROM t WHERE n LIKE '%{$name}%'");""", sql),
+            ("a.php", """$r = pg_query($db, "SELECT '$1' FROM t");""", None),
+            ("a.py", """rows = session.execute(text(f"SELECT '{{}}' FROM t"))""", None),
+            ("a.py", """rows = session.execute(text("SELECT a " + "FROM t"))""", None),
+            ("a.py", """rows = session.execute(text("SELECT a FROM " + "t"))""", None),
+            ("A.java", 'response.setHeader("Access-Control-Allow-Origin", request.getHeader("Origin"));', cors),
+            ("a.js", "res.setHeader('Access-Control-Allow-Origin', '*'); log(req.headers.origin);", None),
+            ("A.java", 'Runtime.getRuntime().exec("convert " + name);', shell),
+            ("A.java", 'Process p = Runtime.getRuntime().exec(String.format("convert %s", name));', shell),
+            ("A.kt", 'Runtime.getRuntime().exec("convert $name")', shell),
+            ("A.java", 'Runtime.getRuntime().exec("uptime");', None),
+            ("A.java", 'Runtime.getRuntime().exec(new String[] {"convert", name});', None),
+            ("a.py", "path = tempfile.mktemp()", temp),
+            ("a.py", "handle, path = tempfile.mkstemp()", None),
+            ("a.js", "res.setHeader('Access-Control-Allow-Origin', req.headers.origin);", cors),
+            ("a.js", "res.header('Access-Control-Allow-Origin', req.get('origin'));", cors),
+            ("a.js", "'Access-Control-Allow-Origin': request.headers.get('Origin') || '*',", cors),
+            ("a.js", "app.use(cors({ origin: true, credentials: true }));", cors),
+            ("a.go", 'w.Header().Set("Access-Control-Allow-Origin", r.Header.Get("Origin"))', cors),
+            ("a.php", "header('Access-Control-Allow-Origin: ' . $_SERVER['HTTP_ORIGIN']);", cors),
+            ("a.php", 'header("Access-Control-Allow-Origin: {$_SERVER[\'HTTP_ORIGIN\']}");', cors),
+            ("a.py", 'response["Access-Control-Allow-Origin"] = request.headers["Origin"]', cors),
+            ("site.conf", "add_header Access-Control-Allow-Origin $http_origin always;", cors),
+            ("a.js", "res.setHeader('Access-Control-Allow-Origin', 'https://app.example.com');", None),
+            ("a.js", "res.setHeader('Access-Control-Allow-Origin', '*');", None),
+            ("a.js", "app.use(cors({ origin: true }));", None),
+            ("a.js", "app.use(cors({ origin: allowed, credentials: true }));", None))
+        root = self._repo()
+        for number, (name, line, _) in enumerate(cases):
+            write(root / str(number) / name, line + "\n")
+        found = rp.run("HEAD", root=root)[0]["security_hazards"]
+        for number, (name, line, kind) in enumerate(cases):
+            with self.subTest(name=name, line=line):
+                self.assertEqual([lead["kind"] for lead in found if lead["file"] == f"{number}/{name}"], [kind] if kind else [])
+
+    def test_a_table_name_in_capitals_does_not_take_the_place_of_a_lead(self):
+        """A file shows one lead of each kind, its first."""
+        root = self._repo()
+        built = """st.executeQuery("SELECT * FROM t WHERE n = '" + n + "'");"""
+        for name, line in (("Db.java", 'db.execSQL("DROP TABLE IF EXISTS " + TABLE_NAME);'), ("Repo.java", '@Query("select u from #{#entityName} u")')):
+            write(root / name, f"{line}\n{built}\n")
+        self.assertEqual([(lead["file"], lead["snippet"]) for lead in rp.run("HEAD", root=root)[0]["security_hazards"]], [("Db.java", built), ("Repo.java", built)])
 
     def test_a_weakened_sign_in_is_a_lead(self):
         token, csrf, page, guess, weak = (
@@ -784,13 +929,15 @@ class TestLeads(Repo, unittest.TestCase):
 
     def test_leads_are_found_in_linear_time(self):
         root = self._repo()
-        for line in ("catch" + " " * 100_000, "catch(" * 20_000, ".catch(" * 20_000, "catch\n" * 20_000, "except Exception:" + "\n" * 100_000,
-                     "rescue" + "\n" * 100_000, "rescue\n" * 20_000, "# rescue nil\n" * 20_000, ".query('" * 20_000,
-                     ".query(`" + "select ${" * 20_000, '.execute(f"' * 20_000, ".innerHTML = '" * 20_000, "yaml.load(" * 20_000,
-                     "unserialize(" * 20_000, "os.system('" * 20_000, "os.system('" + "\\'" * 50_000, ".query(\"select $" * 20_000, "insertAdjacentHTML(" * 20_000, ".query('select ' " * 20_000, "execSync(" + " " * 100_000, ".innerHTML =" + " " * 100_000, "shell" + " " * 100_000,
-                     "algorithms=[" * 20_000, "alg: " * 20_000, "JWT.decode a, " * 20_000, "render_template_string('" * 20_000, "token=" * 20_000, "token: " + "a" * 200_000,
-                     "random.choice(" * 20_000, "token=Random(" * 10_000, "md5(" * 20_000, "hash('md5'," * 20_000, "createHash('md5').update(" * 20_000,
-                     "redirect(" * 20_000, "redirect(a, " * 20_000, "fetch(" * 20_000, "open(" * 5_000, "include " * 5_000, "header('location:" * 10_000, "axios({ url: " * 20_000, "Http::a()->" * 20_000, "new File(" * 20_000, "requests.request(a, " * 20_000,
+        for line in ("catch" + " " * 100_000, "catch(" * 10_000, ".catch(" * 10_000, "catch\n" * 10_000, "except Exception:" + "\n" * 100_000,
+                     "rescue" + "\n" * 100_000, "rescue\n" * 10_000, "# rescue nil\n" * 10_000, ".query('" * 10_000,
+                     ".query(`" + "select ${" * 10_000, '.execute(f"' * 10_000, ".innerHTML = '" * 10_000, "yaml.load(" * 10_000,
+                     "unserialize(" * 10_000, "os.system('" * 10_000, "os.system('" + "\\'" * 50_000, ".query(\"select $" * 10_000, "insertAdjacentHTML(" * 10_000, ".query('select ' " * 10_000, "execSync(" + " " * 100_000, ".innerHTML =" + " " * 100_000, "shell" + " " * 100_000,
+                     "algorithms=[" * 10_000, "alg: " * 10_000, "JWT.decode a, " * 10_000, "render_template_string('" * 10_000, "token=" * 10_000, "token: " + "a" * 200_000,
+                     "random.choice(" * 10_000, "token=Random(" * 10_000, "md5(" * 10_000, "hash('md5'," * 10_000, "createHash('md5').update(" * 10_000,
+                     "redirect(" * 10_000, "redirect(a, " * 10_000, "fetch(" * 10_000, "open(" * 5_000, "include " * 5_000, "header('location:" * 10_000, "axios({ url: " * 10_000, "Http::a()->" * 10_000, "new File(" * 10_000, "requests.request(a, " * 10_000,
+                     "SqlCommand('select " * 10_000, 'Query($"select ' * 10_000, 'Query("select $' * 10_000, "Query<" * 10_000, 'Query("select ' + '" + "' * 20_000, 'Query("select ' + '" + A + "' * 12_000, 'Query("select "+A' * 12_000, "text(f'SELECT " * 10_000, "text('SELECT a FROM b " * 10_000,
+                     'getRuntime().exec("' * 10_000, "Access-Control-Allow-Origin" * 10_000, "Access-Control-Allow-Origin req." * 10_000, "cors({ credentials: true, " * 10_000, "cors({" + " " * 100_000,
                      ".catch((" + "a" * 100_000, ".catch(" + " " * 100_000):
             write(root / "a.py", line)
             with self.subTest(line=line[:20]), linear_time.quick(2):

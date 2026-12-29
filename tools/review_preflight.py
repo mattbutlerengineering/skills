@@ -14,7 +14,9 @@ import json
 import os
 import re
 import sys
+from bisect import bisect_right
 from collections import Counter
+from itertools import accumulate
 from pathlib import Path
 
 import cli
@@ -26,6 +28,8 @@ import spec_lint
 LABEL = "review-preflight"
 # A file no diff shows is read whole; past this it is only named.
 HIDDEN_LIMIT = 20_000_000
+# The other lines with the same lead that are named in the text output.
+ALSO_SHOWN = 5
 _UTF16 = (codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)
 USAGE = (f"{LABEL}: usage: python3 tools/review_preflight.py <base> [head]"
          " [--root DIR] [--run-dir DIR] [--committed-only] [--json]")
@@ -209,6 +213,14 @@ _CODE_INDEXED_BY_NAME = re.compile(r"""\b(?:table|model)_name\s?=\s?['"]?([\w.]+
 _CODE_INDEXED_SECOND = re.compile(r"""\([^,]{1,300},\s{0,99}['"]?([\w.]+)""")
 # The arguments of an index without brackets: a list goes on over lines.
 _CODE_INDEX_ARGS = re.compile(r"(?:\[[^\]]{0,600}\]|\\\n|,[ \t]{0,40}(?:#[^\n]{0,200})?\n|[^\n])*")
+# The block that changes a table: `change_table` of Rails, `alterTable` of Knex.
+_CODE_BLOCK = re.compile(rf"""\bchange_table{_CODE_TABLE}(?:[^\n|]|,\n){{0,200}}(?:\bdo|\{{)[ \t]?\|[ \t]?(\w+)[ \t]?\|"""
+                         r"""|\.(?:alterTable|table)\(\s{0,99}['"`]?([\w.]+)['"`]?,\s{0,99}(?:async\s{1,9})?(?:function\s{0,9}\w{0,40}\s{0,9})?\(?\s{0,9}(\w+)(?:\s?:[^\n()=]{1,80})?\s{0,9}(?:\)(?:\s?:\s?[\w.<>]{1,60})?)?\s{0,9}(?:=>|\{)""")
+_CODE_BLOCK_KEPT = re.compile(r"\s*\.\s?(?:change|remove|column_exists)")
+_CODE_BLOCK_NOT_NULL = re.compile(r"\bnull:\s*false\b|\.notNull(?:able)?\(")
+_CODE_BLOCK_FILLED = re.compile(r"\bdefault:|\.defaultTo\(")
+_CODE_BLOCK_ALTERED = re.compile(r"\.alter\(")
+_CODE_BLOCK_INDEX = re.compile(r"\.(?:index|unique)\b")
 # What Django only notes, as another operation does it in the database.
 _CODE_STATE = re.compile(r"\bstate_operations\s?=\s?(?=\[)")
 _SQUARE = re.compile(r"[\[\]]")
@@ -228,7 +240,7 @@ _CODE_HEREDOC = re.compile(r"""<<[-~<]["']?([A-Z_]\w*)""")
 # The last line of a signature: `}) => {`.
 _CODE_SIGNATURE_END = re.compile(r"\}\s*[):].*\{\s*\Z")
 # A helper that is named like a change is none.
-_CODE_HELPER = re.compile(r"([ \t]*def[ \t]+)(?:add|alter|change|drop|remove|rename)_\w*")
+_CODE_HELPER = re.compile(r"(?<![ \t])([ \t]*def[ \t]+)(?:add|alter|change|drop|remove|rename)_\w*")
 # SQL Server ends a batch with a line that says GO.
 _STATEMENT_END = re.compile(r";|^[ \t]*GO[ \t]*$", re.IGNORECASE | re.MULTILINE)
 _SQL_QUOTE_OR_COMMENT = re.compile(r"""'[^']*'|"[^"]*"|--[^\n]*|/\*.*?(?:\*/|\Z)""", re.DOTALL)
@@ -266,6 +278,8 @@ _FROM_REQUEST = (r"(?:\b(?:req|request|ctx|ctx\.request|c\.req)\.(?:query|params
                  r"|\bRequest\.(?:Query|Form)\[|\bc\.(?:Query|Param|PostForm)\()")
 # It is the start of the address, so it picks the host too.
 _AS_ADDRESS = rf"(?:url=)?(?:[`\"'](?:[$#]\{{|\{{?(?=\$(?:_|request->)))|(?:new URL|URI(?:\.parse)?|decodeURIComponent|unquote|String|str)\(){{0,2}}(?:\w{{1,20}}\.){{0,2}}{_FROM_REQUEST}"
+# A name in capitals is a constant.
+_CONSTANT = r"(?:\w{1,40}\.)?[A-Z][A-Z0-9_]{0,60}\b(?![.(\[])"
 _SECURITY_HAZARDS = (
     (re.compile(r"\bsubprocess\.[^(]+\([^)]*shell\s*=\s*True\b"), "subprocess shell=True"),
     (re.compile(r"\bpickle\.loads\s*\("), "pickle.loads deserialization"),
@@ -299,6 +313,24 @@ _SECURITY_HAZARDS = (
                 rf"|->(?:query|exec|prepare)\([ \t]?\"{_STATEMENT}[^\"\n]{{0,1000}}\$[a-z_]",
                 re.I), "SQL built from strings"),
     (re.compile(rf"\b(?:(?:sql|Prisma)\.(?:raw|unsafe)|[sS]equelize\.literal)\((?!{_FIXED}|{_FIXED_COMMAND}|\s*$)"), "SQL built from strings"),
+    # The calls of more libraries. `$1` in a statement is no value put into it,
+    # and FromSqlInterpolated makes a parameter of each.
+    (re.compile(r"(?:\b(?:(?:Sql|Npgsql|MySql|S(?:qlite|QLite)|Oracle|OleDb|Odbc)Command|(?:FromSql|ExecuteSql|SqlQuery)Raw(?:Async)?|(?<!@)(?:Query|Execute)(?:Single|First|Multiple|Scalar|Reader)?(?:OrDefault)?(?:Async)?"
+                r"|create(?:Native|SQL)?Query|queryFor(?:Object|List|Map|RowSet)|executeQuery|executeUpdate|rawQuery|execSQL|find_by_sql|exec_query|select_all|(?:mysqli|pg)_query|DB::(?:select|statement|insert|update|delete|unprepared))"
+                r"(?:<[^()\n]{0,80}>)?[ \t]?\([ \t]?(?:\$[\w>-]{1,40},[ \t]?)?|\bCommandText[ \t]?=[ \t]?)"
+                rf"(?:(?:\$@?|@\$)\"(?i:{_STATEMENT})(?:[^\"\n]|\"\"){{0,1000}}(?<!\{{)\{{(?!\{{|nameof\()"
+                rf"|@?(?P<quote>\"\"\"|[\"'])(?i:{_STATEMENT}|[ \t]?from[ \t])(?:(?!(?P=quote))[^\n]|(?P=quote)[ \t]?\+[ \t]?(?:{_CONSTANT}[ \t]?\+[ \t]?)?(?P=quote)){{0,1000}}"
+                rf"(?:\$\{{(?!{_CONSTANT}\}})|#\{{|'[%_]{{0,2}}\{{?\$[A-Za-z_][^\n]|(?P=quote)[ \t]?(?:\+(?![ \t]*(?:$|@?[\"'`]|{_CONSTANT}))|\.[ \t]?\$)))"
+                # Not the text() of a page or a picture: the statement is in capitals.
+                r"|(?:(?<![.\w])|\bsa\.|\bsqlalchemy\.)text\([ \t]?(?:(?P<python>r?fr?))?(?P<mark>\"\"\"|\'\'\'|[\"'])"
+                r"(?=[ \t]?(?:SELECT[ \t][^\n]{0,1000}[ \t]FROM|INSERT[ \t]INTO|UPDATE[ \t][^\n]{0,1000}[ \t]SET|DELETE[ \t]FROM)[ \t])(?:(?!(?P=mark))[^\n]){0,1000}"
+                r"(?:(?(python)(?<!\{)\{(?!\{)|(?!))|(?P=mark)[ \t]?(?:\+(?![ \t]*(?:$|[\"']))|%[ \t(]|\.format\())"), "SQL built from strings"),
+    (re.compile(r"\bgetRuntime\(\)\.exec\([ \t]?(?:String\.format\(|\"[^\"\n]{0,1000}(?:\"[ \t]?\+|\$[a-z_{]))"), "shell command from a string"),
+    (re.compile(r"\btempfile\.mktemp\("), "temporary file name another program can take"),
+    # The answer names whoever asks as allowed, which `*` does not do for a
+    # request with cookies.
+    (re.compile(r"\bAccess-Control-Allow-Origin\b[^\n;]{0,60}?(?:\b(?:req|request|r|ctx|c\.req|ctx\.request)\.(?:headers?|get|getHeader|Header\.Get|headers\.get)[.(\[]{1,2}[ \t]?['\"]?origin\b|\$_SERVER\[\\?['\"]HTTP_ORIGIN|\$http_origin)"
+                r"|\bcors\([ \t]?\{(?=[^{}\n]{0,200}\bcredentials:[ \t]?true\b)[^{}\n]{0,200}\borigin:[ \t]?true\b", re.I), "any site allowed to read answers"),
     # One that is kept to be run later. In capitals, or it may be a sentence.
     (re.compile(r"(?:=|\breturn\b)[ \t]?\(?(?:(?P<python>r?fr?)|(?P<go>fmt\.Sprintf\())?(?P<quote>\"\"\"|\'\'\'|[\"'`])"
                 r"(?=[ \t]?(?:SELECT[ \t][^\n]{0,1000}[ \t]FROM|INSERT[ \t]INTO|UPDATE[ \t][^\n]{0,1000}[ \t]SET|DELETE[ \t]FROM)[ \t])"
@@ -420,14 +452,19 @@ def classify_domains(paths):
     return {k: v for k, v in found.items() if v}
 
 
-def _collect_changes(root, base, head, include_worktree, git):
+def _collect_changes(root, base, head, include_worktree, git, raw):
     """Return (paths, untracked, full_diff, error_problem)."""
+    def patch(*revisions):
+        # Read as bytes, since a lone carriage return would come as the end of
+        # a line there, and what follows it as a line that git wrote.
+        return raw(["-C", str(root), *_PATCH_DIFF, "-M", *revisions]).decode("utf-8", "replace").replace("\r\n", "\n")
+
     if not include_worktree:
         paths, prob = fast_path.changed_paths(lambda args: git(["-C", str(root), *args]), base, head)
         if prob:
             return None, None, None, prob.replace("fast-path:", f"{LABEL}:", 1)
         try:
-            full_diff = git(["-C", str(root), *_PATCH_DIFF, "-M", f"{base}...{head}"]).stdout
+            full_diff = patch(f"{base}...{head}")
         except cli.CLI_FAILURES as err:
             return None, None, None, f"{LABEL}: git diff failed: {cli.detail(err)}"
         return paths, [], full_diff, None
@@ -440,7 +477,7 @@ def _collect_changes(root, base, head, include_worktree, git):
     try:
         tracked_out = git(["-C", str(root), "diff", "--name-only", "--no-renames", "-z", merge_base]).stdout
         untracked_out = git(["-C", str(root), "ls-files", "--others", "--exclude-standard", "-z"]).stdout
-        full_diff = git(["-C", str(root), *_PATCH_DIFF, "-M", merge_base]).stdout
+        full_diff = patch(merge_base)
     except cli.CLI_FAILURES as err:
         return None, None, None, f"{LABEL}: git diff failed: {cli.detail(err)}"
 
@@ -618,20 +655,25 @@ def _header_path(field):
 
 
 def _scan_diff(diff_text, sign):
-    """Yield (current_file, line_text, hunk number) for each hunk line starting with sign ("+" or "-").
+    """Yield (current_file, line_text, hunk number, line number) for each hunk line starting with sign ("+" or "-").
 
     Headers are read only outside hunks, so a content line that looks like
-    one (`++ b/x` added) stays content."""
-    cur, in_hunk, header, hunk = None, False, sign * 3 + " ", 0
+    one (`++ b/x` added) stays content. A line with carriage returns in it is
+    yielded in the parts between them."""
+    cur, in_hunk, header, hunk, number = None, False, sign * 3 + " ", 0, 0
+    place = re.compile(rf" [{sign}](\d+)")
     for line in diff_text.split("\n"):
         if line.startswith("diff --git "):
             cur, in_hunk = None, False
         elif line.startswith("@@ "):
             in_hunk = True
             hunk += 1
+            number = int(place.search(line)[1])
         elif in_hunk:
             if line.startswith(sign):
-                yield cur, line[1:], hunk
+                for text in line[1:].split("\r"):
+                    yield cur, text, hunk, number
+                number += 1
         elif line.startswith(header):
             cur = _header_path(line[4:])
 
@@ -759,9 +801,9 @@ def _own_copy(path):
 
 
 def _iter_added_lines(root, diff_text, untracked, unread):
-    """Yield (file_path, line_text, hunk number) across tracked diff
-    additions and untracked text files, whose number is 0: the lines of one
-    number in a file follow each other. Why one was not read is added to
+    """Yield (file_path, line_text, hunk number, line number) across tracked
+    diff additions and untracked text files, whose hunk is 0: the lines of one
+    hunk in a file follow each other. Why one was not read is added to
     UNREAD."""
     yield from _scan_diff(diff_text, "+")
     for rel in untracked:
@@ -775,8 +817,8 @@ def _iter_added_lines(root, diff_text, untracked, unread):
             continue
         if text is None:
             continue
-        for line in text.split("\n"):  # as _scan_diff splits a diff
-            yield rel, line, 0
+        for number, line in enumerate(text.split("\n"), 1):  # as _scan_diff splits a diff
+            yield rel, line, 0, number
 
 
 def _bare(line):
@@ -900,12 +942,43 @@ def _state_spans(text):
     return spans
 
 
+def _block_hazards(text, new, changed):
+    """The hazards in TEXT that stand inside the block of a table. NEW are the
+    tables that the migration makes, CHANGED where rows are first changed."""
+    found, at = [], 0
+    while block := _CODE_BLOCK.search(text, at):
+        at = block.end()
+        table, name = (block[1], block[2]) if block[1] else (block[3], block[4])
+        # It ends at the line that is indented no more than its first one, or
+        # where the chain or the migration goes on to another table.
+        first = text[text.rfind("\n", 0, block.start()) + 1:block.start() + 1]
+        end = re.compile(rf"\n[ \t]{{0,{len(first) - len(first.lstrip())}}}(?![ \t])|\.(?:createTable|alterTable|table)\(|\b(?:create|change)_table\b").search(text, at)
+        inside = text[at:end.start() if end else len(text)]
+        at += len(inside)
+        if table.lower() in new:
+            continue
+        for call in re.split(rf"\b{name}(?=\s{{0,99}}\.\s?\w)", inside)[1:]:
+            required, altered = _CODE_BLOCK_NOT_NULL.search(call), _CODE_BLOCK_ALTERED.search(call)
+            if _CODE_BLOCK_INDEX.search(call) and not _CODE_CONCURRENT.search(call):
+                found.append("CREATE INDEX without CONCURRENTLY")
+            if altered:
+                found.append("a column type change can rewrite the table")
+            refused = (re.match(r"\s*\.(?:dropNullable\(|change_null\b)", call)
+                       and not re.search(r",\s*(?:true\b|false\s*,)", call)) or required and altered
+            if refused:
+                found += [] if changed and changed.start() < block.start() else ["SET NOT NULL fails on rows that hold NULL"]
+            elif required and not _CODE_BLOCK_FILLED.search(call) and not _CODE_BLOCK_KEPT.match(call):
+                found.append("ADD COLUMN NOT NULL without DEFAULT")
+    return found
+
+
 def _code_hazards(text, new):
     """The hazards in TEXT, the forward part of a migration in code, that it
     writes as calls. NEW are the tables that the migration makes."""
     found = [label for pattern, label in _CODE_CHANGES for _ in pattern.findall(text)]
     states = _state_spans(text)
     changed = _CODE_ROWS_CHANGED.search(text)
+    found += _block_hazards(text, new, changed)
     for call in _CODE_CALL.finditer(text):
         args = _call_text(text, call.end())
         table = _CODE_NAME.match(args)
@@ -1008,7 +1081,7 @@ def _changes(diff_text):
     for line in diff_text.split("\n"):
         if in_hunk and line[:1] in ("-", "+", "\\"):
             if line[0] != "\\":
-                (removed if line[0] == "-" else added).append(line[1:])
+                (removed if line[0] == "-" else added).extend(line[1:].split("\r"))
             continue
         if removed:
             yield cur, removed, added
@@ -1159,7 +1232,7 @@ def run(base, head="HEAD", root=".", run_dir=None, committed_only=False, git=Non
     git = git or cli.runner("git", errors="replace")
     include_worktree = (head == "HEAD" and not committed_only)
     paths, untracked, full_diff, err_prob = _collect_changes(
-        root, base, head, include_worktree, git
+        root, base, head, include_worktree, git, raw
     )
     if err_prob:
         return None, [err_prob], 2
@@ -1200,18 +1273,17 @@ def run(base, head="HEAD", root=".", run_dir=None, committed_only=False, git=Non
     seen_secrets = set()
     security_hazards = []
     migration_blocks = {}
-    seen_sec_leads = set()
     silent_failures = []
-    seen_silent_leads = set()
+    leads = {}
     pending_bare_except = None
     lead_blocks = {}
     lean_lines = {}
 
-    def _add_lead(target, seen, fpath, kind, snippet):
-        key = (fpath, kind)
-        if key not in seen:
-            seen.add(key)
-            target.append({"file": fpath, "kind": kind, "snippet": shown(_without_values(snippet))})
+    def _add_lead(target, fpath, number, kind, snippet):
+        """One lead for each kind in a file, that says where the others are."""
+        if (fpath, kind) not in leads:
+            target.append({"file": fpath, "kind": kind, "snippet": shown(_without_values(snippet)), "line": number})
+        leads.setdefault((fpath, kind), set()).add(number)
 
     def _scan_secrets(fpath, text):
         for pat, kind in _SECRET_PATTERNS:
@@ -1224,7 +1296,7 @@ def run(base, head="HEAD", root=".", run_dir=None, committed_only=False, git=Non
     for fpath, text in hidden:
         _scan_secrets(fpath, text)
 
-    for fpath, text, hunk in _iter_added_lines(root, full_diff, untracked, unread):
+    for fpath, text, hunk, number in _iter_added_lines(root, full_diff, untracked, unread):
         if not text or text.isspace():
             continue
         if fpath and _own_copy(fpath):
@@ -1243,47 +1315,50 @@ def run(base, head="HEAD", root=".", run_dir=None, committed_only=False, git=Non
             )
             if is_lead_source:
                 stripped = text.strip()
-                lead_blocks.setdefault((fpath, hunk), []).append(text)
+                lead_blocks.setdefault((fpath, hunk), []).append((number, text))
                 if pending_bare_except is not None and pending_bare_except[0] == (fpath, hunk):
                     if _PASS_ONLY_RE.match(text):
-                        _add_lead(silent_failures, seen_silent_leads, fpath, "bare except: pass", pending_bare_except[1])
+                        _add_lead(silent_failures, fpath, pending_bare_except[2], "bare except: pass", pending_bare_except[1])
                     else:
-                        _add_lead(silent_failures, seen_silent_leads, fpath, "bare except:", pending_bare_except[1])
+                        _add_lead(silent_failures, fpath, pending_bare_except[2], "bare except:", pending_bare_except[1])
                     pending_bare_except = None
                 elif pending_bare_except is not None:
-                    _add_lead(silent_failures, seen_silent_leads, pending_bare_except[0][0], "bare except:", pending_bare_except[1])
+                    _add_lead(silent_failures, pending_bare_except[0][0], pending_bare_except[2], "bare except:", pending_bare_except[1])
                     pending_bare_except = None
                 comment = bool(_COMMENT_LINE.match(text))
                 for pat, kind in _SECURITY_HAZARDS if not comment else ():
                     # The yaml.load of JavaScript is safe.
                     if pat.search(text) and not (kind == _PY_YAML and low_path.endswith(_JS_EXTS)):
-                        _add_lead(security_hazards, seen_sec_leads, fpath, kind, stripped)
+                        _add_lead(security_hazards, fpath, number, kind, stripped)
                 if not comment and _without_values(stripped) != stripped:
-                    _add_lead(security_hazards, seen_sec_leads, fpath, "password or key in the code", stripped)
+                    _add_lead(security_hazards, fpath, number, "password or key in the code", stripped)
                 if not comment and low_path.endswith(_CODE_EXEC_EXTS) and _EVAL_EXEC_RE.search(text):
-                    _add_lead(security_hazards, seen_sec_leads, fpath, "dynamic eval/exec call", stripped)
+                    _add_lead(security_hazards, fpath, number, "dynamic eval/exec call", stripped)
                 if _SILENT_EXCEPT_PASS_RE.match(text):
-                    _add_lead(silent_failures, seen_silent_leads, fpath, "except: pass", stripped)
+                    _add_lead(silent_failures, fpath, number, "except: pass", stripped)
                 elif _BARE_EXCEPT_RE.match(text):
-                    pending_bare_except = ((fpath, hunk), stripped)
+                    pending_bare_except = ((fpath, hunk), stripped, number)
         if fpath in ui_set and _INTERFACE_ADDED_BAD.search(text):
             problems.append(f"{LABEL}: interface anti-pattern added in {fpath}: {shown(text)}")
         if fpath in mig_set:
             migration_blocks.setdefault(fpath, {}).setdefault(hunk, []).append(text)
     if pending_bare_except is not None:
-        _add_lead(silent_failures, seen_silent_leads, pending_bare_except[0][0], "bare except:", pending_bare_except[1])
+        _add_lead(silent_failures, pending_bare_except[0][0], pending_bare_except[2], "bare except:", pending_bare_except[1])
     for fpath, hunks in migration_blocks.items():
         blocks = ["\n".join(lines) for lines in hunks.values()]
         problems += [f"{LABEL}: migration hazard in {fpath}: {label}"
                      for label in _migration_hazards(blocks, sql=fpath.lower().endswith(".sql"))]
     for (fpath, _), lines in lead_blocks.items():
-        block = "\n".join([*lines, ""])
+        block = "\n".join([*(text for _, text in lines), ""])
+        starts = list(accumulate((len(text) + 1 for _, text in lines), initial=0))
         for pat, kind in _SILENT_BLOCKS:
-            for found in pat.finditer(block) if (fpath, kind) not in seen_silent_leads else ():
-                line = block[block.rfind("\n", 0, found.start()) + 1:block.find("\n", found.end())]
-                if not _COMMENT_LINE.match(line):
-                    _add_lead(silent_failures, seen_silent_leads, fpath, kind, line.split("\n", 1)[0])
-                    break
+            for at in sorted({bisect_right(starts, found.start()) - 1 for found in pat.finditer(block)}):
+                number, text = lines[at]
+                if not _COMMENT_LINE.match(text):
+                    _add_lead(silent_failures, fpath, number, kind, text)
+
+    for lead in security_hazards + silent_failures:
+        lead["also"] = sorted(leads[lead["file"], lead["kind"]] - {lead["line"]})
 
     problems.extend(_check_lean_markers(
         root, head, include_worktree, untracked, lean_lines, git))
@@ -1340,6 +1415,15 @@ def _parse_args(argv):
     return (base, head, root or cli.project_root("docs"), run_dir, committed_only, as_json)
 
 
+def _print_leads(name, leads):
+    if leads:
+        print(f"{LABEL}: {name} leads ({len(leads)}):")
+    for lead in leads:
+        also, more = lead["also"], len(lead["also"]) - ALSO_SHOWN
+        others = f" (also line {', '.join(map(str, also[:ALSO_SHOWN]))}{f' and {more} more' if more > 0 else ''})" if also else ""
+        print(f"  {lead['file']}:{lead['line']}: {lead['kind']} — {lead['snippet']}{others}")
+
+
 def main(argv):
     """`python3 tools/review_preflight.py <base> [head] [--root DIR] [--run-dir DIR] [--committed-only] [--json]`."""
     if argv and argv[0] in ("-h", "--help"):
@@ -1370,14 +1454,8 @@ def main(argv):
     if model["other_standards"]:
         counts = Counter(s["domain"] for s in model["other_standards"])
         print(f"{LABEL}: standards of other domains, for you to judge: {', '.join(f'{d} ({n})' for d, n in sorted(counts.items()))}")
-    if model["security_hazards"]:
-        print(f"{LABEL}: security leads ({len(model['security_hazards'])}):")
-        for item in model["security_hazards"]:
-            print(f"  {item['file']}: {item['kind']} — {item['snippet']}")
-    if model["silent_failures"]:
-        print(f"{LABEL}: silent-failure leads ({len(model['silent_failures'])}):")
-        for item in model["silent_failures"]:
-            print(f"  {item['file']}: {item['kind']} — {item['snippet']}")
+    _print_leads("security", model["security_hazards"])
+    _print_leads("silent-failure", model["silent_failures"])
     for line in model["not_checked"]:
         print(f"{LABEL}: {line}")
     return cli.report(LABEL, problems)

@@ -160,6 +160,8 @@ Run `kb.py lint`. For each problem:
   `30d`. `references/page-rubric.md` says when a page declares them.
 - **missing frontmatter, broken related or link** — fix the page, or
   delete it if nothing on it survives.
+- **a file the index does not read** (in a subdirectory, or not ending
+  in `.md`) — move or rename it as the line says, then `kb.py index`.
 - **over budget** — shorten summaries, merge pages, fold three or more
   pages that share a cause into one class page
   (`references/page-rubric.md`), or delete the page that pays least. `kb.py stats` shows page sizes. Past the budget, the
@@ -256,7 +258,8 @@ Report only what the tool printed. When it says issue history was not
 read (offline, gh unauthenticated, or CI set), say so; do not fill the
 gap from memory or by guessing. When it prints a problem string, the
 key did not resolve: pass the string on and ask for another key. When
-the report ends with a cut marker, rerun with a larger `--budget` or a
+the report ends with a cut marker, each list shows only its best or
+newest and how many it left out: rerun with a larger `--budget` or a
 later `--since` rather than summarising past the cut.
 
 The citation rule (ADR-0092): feedback about a requirement or decision
