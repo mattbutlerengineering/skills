@@ -11,6 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import linear_time  # noqa: E402
 import cli_contract  # noqa: E402
 import git_repo  # noqa: E402
+import locked  # noqa: E402
 import prisma_inspect  # noqa: E402
 
 
@@ -517,6 +518,54 @@ class TestPrismaInspect(unittest.TestCase):
                 root = self._plain(*files, (f"{expected}/{sql}", "a\n"))
                 self.assertEqual(prisma_inspect.inspect(
                     root)[0]["prisma"]["migrations_dir"], expected)
+
+    def test_a_project_below_a_root_without_one_is_named_not_passed(self):
+        def problems(files, git=True, at="."):
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                if git:
+                    git_repo.init(root)
+                for name in files:
+                    (root / name).parent.mkdir(parents=True, exist_ok=True)
+                    (root / name).write_text("generated/\n" if name == ".gitignore" else "{}\n" if name.endswith(".json") else "")
+                return [p.removeprefix("prisma-inspect: ") for p in prisma_inspect.inspect(root / at)[1]]
+        def named(folder):
+            return f"no Prisma schema here, and the one in {folder} was not checked: run this on {folder} too"
+        web, db = "apps/web/prisma/schema.prisma", "packages/db/prisma/schema.prisma"
+        for git in (True, False):
+            for files, found in (
+                    (["package.json", "packages/db/package.json", db], [named("packages/db")]),
+                    (["package.json", db], [named("packages/db")]),
+                    (["package.json", "db/schema.prisma"], [named("db")]),
+                    (["packages/db/prisma.config.ts", "packages/db/src/a.prisma", "packages/db/src/b.prisma"], [named("packages/db")]),
+                    ([db, web], [named("apps/web"), named("packages/db")]),
+                    (["package.json", "prisma/models.prisma"], ["prisma/models.prisma was not checked: no config or package.json names it as the schema"]),
+                    (["package.json"], []), ([], []), (["node_modules/x/prisma/schema.prisma", "a/node_modules/x/schema.prisma"], []),
+                    (["packages/db/prisma/._schema.prisma"], []), (["prisma/schema.prisma", db], []), (["prisma/migrations/0_init/migration.sql", db], [named("packages/db")]),
+                    (["package.json", "prisma/schema/schema.prisma", "prisma/migrations/0_init/migration.sql"],
+                     [named("prisma/schema")])):
+                with self.subTest(files=files, git=git):
+                    self.assertEqual([p for p in problems(files, git) if "untracked" not in p], found)
+            self.assertEqual(problems(["packages/db/package.json", db], git, "packages/db"), [])
+        self.assertEqual(problems([".gitignore", "a/generated/client/schema.prisma"]), [])
+        for schema, at in (("packages/db/prisma/schema.prisma", "packages/db"), ("prisma/schema/schema.prisma", "prisma/schema")):
+            root = self._plain((schema, 'url = "postgresql://admin:made-up@db.example.com/x"\n'), ("prisma/migrations/0_init/migration.sql", "a\n"))
+            self.assertIn(named(at), prisma_inspect.inspect(root)[1][0])
+            self.assertIn("hardcoded database URL", prisma_inspect.inspect(root / at)[1][0])
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            git_repo.init(root)
+            write(root / "a/schema.prisma", "")
+            write(root / "b/schema.prisma", "")
+            self._git(root, "add", ".")
+            (root / "a/schema.prisma").unlink()
+            self.assertEqual(len(prisma_inspect.inspect(root)[1]), 1)
+            for silent, lock in locked.both(root / "b"):
+                with self.subTest(silent=silent), lock:
+                    prisma_inspect.inspect(root)
+        self.assertEqual(problems([f"p{n:02}/schema.prisma" for n in range(11)])[-1], "and 1 more Prisma project was not checked")
+        many = problems([f"p{n:02}/schema.prisma" for n in range(12)])
+        self.assertEqual((len(many), many[-1]), (11, "and 2 more Prisma projects were not checked"))
 
     def test_unresolvable_diff_base_is_a_problem_not_a_clean_pass(self):
         root = self._repo()
