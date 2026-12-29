@@ -67,7 +67,12 @@ _NO_ISSUES = ("none", "no issues", "no issues found", "n/a", "nothing")
 # `owner/name#1`; what stands between two issues; the end of a line that names
 # no more; and the start of a list item.
 _DEPENDS_ON = re.compile(
-    r"(?<!not )(?<!n['\u2019]t )(?<!longer )(?<![^\W_])(?:(?:Depends|Dependent)[ -](?:up)?on|Blocked[ -](?:by|on))(?![^\W_])[*_:| \t]*(?:-[ \t]*)?", re.IGNORECASE)
+    r"(?<!not )(?<!n['\u2019]t )(?<!longer )(?<![^\W_])(?:(?P<plain>(?:Depends|Dependent)[ -](?:up)?on|Blocked[ -](?:by|on|until))"
+    r"|Requires|Needs|Dependenc(?:y|ies)|Pre-?requisites?|Wait(?:s|ing)[ -](?:on|for)|(?P<when>After|Once))(?![^\W_])[*_:| \t]*(?:-[ \t]*)?(?:both[ \t]+)?", re.IGNORECASE)
+# `the parser (`, in `Depends on the parser (#1) and the lexer (#2)`.
+_BY_NAME = re.compile(r"(,|[ \t]+and\b)?([^.,;:()\n]{1,80})\(")
+# What `After #1` and `Once #1` wait for.
+_DONE = re.compile(r"[ \t]+(?:(?:is|are|has|have|been)[ \t]+){0,2}(?:lands?|merges?|ships?|clos(?:es?|ed)|landed|merged|shipped|done|finished|completed?)\b", re.IGNORECASE)
 _ISSUE_URL = r"https://github\.com/([\w.-]+/[\w.-]+)/(?:issues|pull)/([0-9]{1,18})"
 _ISSUE_REF = re.compile(
     rf"(?:(?:issues?|PRs?|pull requests?|tickets?)[ \t]+)?{_MARKS}(?:\[[^\[\]\n]{{0,300}}\]\({_ISSUE_URL}[^)\s]*\)|<?{_ISSUE_URL}[^\s,;)>\]]*>?"
@@ -751,6 +756,17 @@ def _dependencies(body, own_repo):
     read = set()
     for words in _DEPENDS_ON.finditer(body):
         found, at = _refs_at(body, words.end())
+        if words["when"]:
+            refs += found if _DONE.match(body, at) else []
+            continue
+        name = not found and words["plain"] and _BY_NAME.match(body, at)
+        while name and not _NO_ITEM.match(name[2].lstrip()):
+            more, end = _refs_at(body, name.end())
+            if not more or body[end:end + 1] != ")":
+                break
+            found, at = found + more, end + 1
+            name = _BY_NAME.match(body, at)
+            name = name if name and name[1] else None
         refs += found
         line_end = _REFS_END.match(body, at)
         if line_end:
