@@ -35,6 +35,10 @@ _KEY = r"""(?:\bschema|["']schema["'])"""
 _CONFIG_SCHEMA_RE = re.compile(rf"{_KEY}{_PATH}")
 # The key, alone or with a value, whether or not its value can be read.
 _CONFIG_NAMES_SCHEMA_RE = re.compile(_KEY + r"\s*:|[{,]\s*schema\s*[,}]")
+# A comment, or a string or an escape that may hold what looks like one. Each
+# may lack its end, so that no part of the text is read twice.
+_COMMENT_RE = re.compile(
+    r"""(?P<kept>"(?:\\.|[^"\\\n])*"?|'(?:\\.|[^'\\\n])*'?|`(?:\\.|[^`\\])*`?|\\.)|/\*.*?(?:\*/|\Z)|//[^\n]*""", re.S)
 _CONFIG_MIGRATIONS_RE = re.compile(r"\bmigrations\s*:\s*\{[^{}]*?\bpath" + _PATH)
 _UNSAFE_CI_RE = re.compile(
     r"""(?<![\w-])prisma(?:@(?:\$\{\{[^{}]*\}\}|(?!\$\{\{)[^\s"']){1,80}["']?)?\s+(?:migrate\s+(?:dev|reset)|db\s+push)\b""")
@@ -42,11 +46,11 @@ _UNSAFE_CI_RE = re.compile(
 # where the next URL starts; SQL Server takes a value in braces.
 _HOSTS = r"""(?P<hosts>(?:(?!,[\w+]+://)[^/\s"'?])*)"""
 _SECRET_URL_RES = (
-    re.compile(r"""\b(?:postgres(?:ql)?|mysql|mongodb(?:\+srv)?)://(?P<user>[^/\s"'$]+):(?P<secret>[^@\s"'$]+)@""" + _HOSTS),
-    re.compile(r"""\bsqlserver://(?P<user>)(?P<hosts>[^;\n"']*);(?:[^\n"']*?;)?\s*(?:password|pwd)\s*=\s*"""
+    re.compile(r"""\b(?:postgres(?:ql)?|mysql|mongodb(?:\+srv)?)://(?P<user>[^/\s"'$]{1,500}):(?P<secret>[^@\s"'$]{1,1000})@""" + _HOSTS),
+    re.compile(r"""\bsqlserver://(?P<user>)(?P<hosts>[^;\n"']{0,1000});(?:[^\n"']{0,1000}?;)?\s*(?:password|pwd)\s*=\s*"""
                r"""(?:\{(?!\$\{)(?P<braced>[^}\n]+)|(?P<secret>[^;\s"'${][^;\s"'$]*))""", re.IGNORECASE),
     re.compile(r"""\bprisma(?:\+postgres)?://(?!localhost\b|127\.)(?P<user>)""" + _HOSTS
-               + r"""(?=[/?])[^\s"']*?[?&]api_key=(?P<secret><[^>]*>|[\w.~%+/=-]+)"""),
+               + r"""(?=[/?])[^\s"']{0,1000}?[?&]api_key=(?P<secret><[^>]*>|[\w.~%+/=-]+)"""),
 )
 _PLACEHOLDER_RE = re.compile(r"<[^>]*>|[\[{]?(?:(?:YOUR|MY)?[-_]*(?:PASSWORD|API_KEY)|(?:your|my)[-_](?:password|api_key))[-_]*[\]}]?|")
 # A host of the CI job itself: this machine, or a name without a dot, which is
@@ -90,7 +94,7 @@ def _config(root):
     if not name:
         return None, None, None, False
     text, _problem = cli.read_file(root / name, name, str)
-    text = re.sub(r"/\*.*?\*/|(?:^|(?<=\s))//[^\n]*", "", text or "", flags=re.S | re.M)
+    text = _COMMENT_RE.sub(lambda m: m["kept"] or "", text or "")
     folder = Path(name).parent
 
     def path(found):
