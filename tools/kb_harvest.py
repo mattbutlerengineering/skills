@@ -77,13 +77,14 @@ NOT_ERRORS = ("The user doesn't want to proceed", "[Request interrupted",
 QUESTION_TOOL = "AskUserQuestion"
 # A human turn whose opening words push back on what the agent just did.
 CORRECTION = re.compile(
-    r"^(no|nope|don'?t|do not|stop|wait|actually|wrong|that'?s (not|wrong)"
+    r"^(?:please\W+)?(no(?! (problem|worries)\b)|nope|don'?t|do not|stop|wait|actually|wrong|that'?s (not|wrong)"
     r"|not that|instead|undo|revert|why did you"
     r"|you (should|shouldn'?t|didn'?t|forgot)|never|double[- ]check)\b")
 # Replies that only say "carry on": an answer to nothing worth keeping.
 APPROVALS = frozenset((
     "yes", "y", "ok", "okay", "go ahead", "sure", "do it", "continue",
-    "proceed", "lgtm", "sounds good", "yep", "please do"))
+    "proceed", "lgtm", "sounds good", "yep", "please do", "no problem",
+    "no worries"))
 # A reply made only of these words is an approval too ("yes, go ahead").
 APPROVAL_WORDS = frozenset(word for phrase in APPROVALS
                            for word in phrase.split()) | frozenset((
@@ -406,7 +407,8 @@ def _action(item, cwd):
 def _human_kind(text, agent):
     """(kind, signal) for a human text turn after the agent turn, or
     None when it is neither a correction nor an answer."""
-    lowered = text.strip().lower()
+    # Phones and macOS type a curly apostrophe.
+    lowered = re.sub("[\u2019\u02bc]", "'", text.strip().lower())
     if CORRECTION.match(lowered):
         return "correction", "correction-wording"
     reply = " ".join(PUNCT.sub("", lowered).split())
