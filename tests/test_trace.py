@@ -1316,6 +1316,31 @@ class TestTopicView(Repo):
         self.assertIn("ADR-0003", out)
         self.assertEqual(self.trace("merge zebra")[0], 1)
 
+    def test_a_question_is_read_as_the_words_it_asks_about(self):
+        for key, kept in (("why the merge\u2019s queue", "merge, queue"),
+                          ("why do we use a merge queue?", "merge, queue"), ("What did we decide about the merge queue", "merge, queue"), ("why isn't the merge queue on?", "merge, queue"),
+                          ("how was the merge-queue chosen", "merge-queue")):
+            with self.subTest(key):
+                want, out = (self.trace(each)[1].splitlines() for each in (kept.replace(",", ""), key))
+                self.assertEqual(out[1], f"note: {key} is no key, so these are what holds {kept}; trace one for its history")
+                self.assertEqual(out[2:], want[2:])
+        self.assertNotIn("\x1b", self.trace("why merge \x1bqueue")[1])
+        # Words that say nothing are all there is to look for here.
+        self.assertIn("ADR-0003", self.trace("use a")[1])
+        self.assertEqual(self.trace("why zebra")[0], 1)
+
+    def test_a_word_is_found_in_its_other_forms(self):
+        for asked, there in (("evals", "Eval records"), ("retired", "Retire it"), ("retiring", "Retired"), ("dependency", "Dependencies"), ("dependencies", "Dependency"),
+                             ("branches", "Branch"), ("shipping", "Ship it"), ("shipped", "Ships"), ("bumps", "Bump"), ("releases", "Releasing"), ("append-only-records", "Append-only record"),
+                             ("processes", "A process"), ("caching", "Cached"), ("naming", "Named"), ("meetings", "We meet"), ("typed", "Types"), ("boxes", "Box"), ("copies", "Copy"), ("merged-queues", "Merge queue"), ("release", "Releasing"), ("Policies", "policy")):
+            with self.subTest(asked):
+                write(self.root / "docs/adr/0070-z.md", adr("accepted", "2026-01-07", there))
+                self.assertRegex(self.trace(asked)[1], r"ADR-0070 .*\(in its title\)")
+        for asked, there in (("string", "Strict"), ("string", "Street"), ("state", "Static"), ("state", "Status"), ("typed", "Typical"), ("speed", "Special"), ("x-ray", "Xylo ray"), ("axes", "Axiom"), ("policy", "Police"), ("process", "Proceed"), ("bring", "Brag"), ("speed", "Spectrum"), ("this", "Thin")):
+            with self.subTest(asked):
+                write(self.root / "docs/adr/0070-z.md", adr("accepted", "2026-01-07", there))
+                self.assertNotIn("ADR-0070", self.trace(asked)[1])
+
     def test_what_is_written_as_a_key_is_not_read_as_words(self):
         self.change("Merge queue: src/queue.py and queue.py:12, docs, _ x_y, feature:queue, ADR-0099", "src/x.py")
         for key in ("src/queue.py", "queue.py", "`queue.py`", "queue.py:12", "`queue.py:12`", '"queue.py"', "queue.py,", "src\\queue", "feature:queue",

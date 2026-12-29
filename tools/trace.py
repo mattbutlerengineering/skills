@@ -30,8 +30,10 @@ with the commits' MESSAGE and FILES.
 
 Words that are no key at all (`merge queue`) list the ADRs, runs,
 meetings and commit subjects that hold every one of them, so that a key
-can be picked. A word matches the start of a word in any case, and
-`merge-queue` only the two together. A key that has a `/`, ends in a file
+can be picked. A word matches the start of a word in any case and in its
+other forms (`retired` finds `retire`), and `merge-queue` only the two
+together. The words of the question itself (`why do we use a`) are left
+out. A key that has a `/`, ends in a file
 extension or starts with a run's prefix is never read as words.
 
 A note names the ADRs and PRDs that the traced file or run cites, and the
@@ -1126,14 +1128,48 @@ def build_change(root, key, commits, others, runs, notes, since, git):
     }
 
 
+# What a question about a decision is made of, whatever it is about.
+ASKING = frozenset(
+    "a about an and are as at be because been being between by can chose choose chosen could decide decided did do does"
+    " doing don for from had has have how i in instead into is isn it its made make me my not of on or our ours pick picked"
+    " reason should so than that the their them then there these they this those to us use used uses using was we were what"
+    " when where which who whom whose why will with would you your aren couldn didn doesn hadn hasn haven shouldn wasn weren won wouldn".split())
+
+
 def topic_words(key):
-    """A pattern for each word of KEY, [] when it is written as a path or a
-    run."""
+    """{word: its pattern} for the words of KEY, {} when it is written as a
+    path or a run. The words a question is made of are left out, unless there
+    is no other."""
     bare = AT_LINE.sub("", key.strip("`\"' ,;")).lower()
     if "/" in bare or "\\" in bare or re.search(r"\w\.\w+$", bare) or bare.startswith(SCALES):
-        return []
-    parts = dict.fromkeys(tuple(re.findall(r"[^\W_]+", word)) for word in key.lower().split())
-    return [re.compile(r"(?<![^\W_])" + r"[\W_]+".join(part), re.IGNORECASE) for part in parts if part]
+        return {}
+    said = re.sub(r"['\u2019](?:s|t|re|ve|ll|d|m)(?![^\W_])", "", key.lower()).split()
+    parts = {word.strip("`\"'.,;:?!()[]"): re.findall(r"[^\W_]+", word) for word in said}
+    parts = {word: part for word, part in parts.items() if part}
+    asked = {word: part for word, part in parts.items() if word not in ASKING} or parts
+    return {word: re.compile(r"(?<![^\W_])" + r"[\W_]+".join([*(
+        _forms(each) + (r"[^\W_]*" if len(each) > 3 and each.isalpha() else "") for each in part[:-1]), _forms(part[-1])]), re.IGNORECASE)
+            for word, part in asked.items()}
+
+
+def _forms(word):
+    """A pattern for the start of WORD in any of its forms: `retired` finds
+    `retire` and `retiring`, and `state` does not find `status`."""
+    if not word.isascii() or not word.isalpha():
+        return re.escape(word)
+    if re.search(r"..(?:[cs]h|x|ss|zz)es\Z", word):
+        word = word[:-2]
+    elif re.search(r"[a-z]{2}[^siu]s\Z", word) and not word.endswith("ies"):
+        word = word[:-1]
+    stem = re.sub(r"(?:ies|(?<!^.)(?<!^..)y)\Z", "", word)
+    if stem != word and len(stem) > 2:
+        return stem + "(?:y|ie)"
+    stem = re.sub(r"(?:ing|(?<!e)ed|e)\Z", "", word)
+    if stem == word or len(stem) < 3 or not re.search("[aeiouy]", stem):
+        return word
+    if stem[-1] == stem[-2] and stem[-1] not in "aeioulsz":
+        stem = stem[:-1]
+    return rf"{stem}{stem[-1]}?(?:e|ing|ion|al|or|s?(?![^\W_]))"
 
 
 def born(root, git):
@@ -1202,7 +1238,9 @@ def build_topic(root, key, words, runs, notes, since, git):
         if cut:
             said += ", from this commit or an earlier one"
         return event(when, when[:10] or None, said, sha, run["ref"])
-    notes.append(f"{key} is no key, so these are what holds its words; trace one for its history")
+    held = "its words" if len(words) == len(key.split()) else sanitize(", ".join(words))
+    words = words.values()
+    notes.append(f"{key} is no key, so these are what holds {held}; trace one for its history")
     found, problems = adr_records(root)
     records = {f"ADR-{r['number']}": r for r in found}
     made = None
@@ -1387,7 +1425,7 @@ def main(argv, run=None, environ=os.environ, git=_git):
         if rel:
             view, problems = build_file(root, args.key, rel, runs,
                                         state["notes"], args.since, git, was)
-            words = [] if view or os.path.isdir(root / rel) else topic_words(args.key)
+            words = {} if view or os.path.isdir(root / rel) else topic_words(args.key)
             topic = words and build_topic(root, sanitize(args.key), words, runs, state["notes"], args.since, git)
             if topic:
                 view, problems = topic, []
