@@ -34,8 +34,8 @@ meetings and commit subjects that hold every one of them, so that a key
 can be picked. A word matches the start of a word in any case and in its
 other forms (`retired` finds `retire`), and `merge-queue` only the two
 together. The words of the question itself (`why do we use a`) are left
-out. When nothing holds them all, the error says which are here at all. A key that has a `/`, ends in a file
-extension or starts with a run's prefix is never read as words.
+out. When nothing holds them all, the error says which are here at all.
+A key that has a `/`, ends in a file extension or starts with a run's prefix is never read as words.
 
 A note names the ADRs and PRDs that the traced file or run cites, and the
 run refs in a traced Markdown file, that are not here: a wrong number
@@ -1280,6 +1280,7 @@ def build_topic(root, key, words, runs, notes, since, git):
     held = "its words" if len(words) == len(key.split()) else sanitize(", ".join(words))
     asked, words = words, words.values()
     notes.append(f"{key} is no key, so these are what holds {held}; open or trace one")
+    told = len(notes)
     found, problems = adr_records(root)
     records = {f"ADR-{r['number']}": r for r in found}
     made = None
@@ -1329,7 +1330,8 @@ def build_topic(root, key, words, runs, notes, since, git):
         there, gone = ([sanitize(word) for word in asked if (word in here) == is_here] for is_here in (True, False))
         return None, [f"{LABEL}: nothing here holds " + (
             _listed(gone, "or") if not there else f"all of {', '.join(map(sanitize, asked))}; " + (
-                f"it has {_listed(there, 'and')}, but not {_listed(gone, 'or')}" if gone else "each is here, but not together" + (f" since {since}" if since else "")))]
+                f"it has {_listed(there, 'and')}, but not {_listed(gone, 'or')}" if gone else "each is here, but not together" + (f" since {since}" if since else ""))),
+            *(f"{LABEL}: {note}" for note in notes[told:] + _shallow(root, git))]  # a word may be in what was not read
     return {
         "key": key, "run": None, "prd": None,
         "head": git(["-C", str(root), "rev-parse", "--short", "HEAD"]).strip(),
