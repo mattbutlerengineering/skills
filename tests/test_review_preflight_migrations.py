@@ -155,7 +155,7 @@ class TestMigrations(unittest.TestCase):
                 ("TRUNCATE t;\nALTER TABLE t ALTER COLUMN a SET NOT NULL;", ["destructive TRUNCATE"]),
                 ("TRUNCATE TABLE u, ONLY x.t RESTART IDENTITY;\nALTER TABLE t ALTER COLUMN a SET NOT NULL;\nALTER TABLE u ALTER COLUMN a SET NOT NULL;", ["destructive TRUNCATE"]),
                 ("TRUNCATE u, v;\nALTER TABLE t ALTER COLUMN a SET NOT NULL;", ["destructive TRUNCATE", fails]),
-                ("UPDATE u SET a = 1, t = 2;\nALTER TABLE t ALTER COLUMN a SET NOT NULL;", [fails]),
+                ("UPDATE u, t SET a = 1;\nALTER TABLE t ALTER COLUMN a SET NOT NULL;", [fails]),
                 ("DO $$ BEGIN EXECUTE 'UPDATE t SET a = 1; ALTER TABLE t ALTER COLUMN a SET NOT NULL'; END $$;", []),
                 ("DO $$ BEGIN EXECUTE 'ALTER TABLE t ALTER COLUMN a SET NOT NULL; UPDATE t SET a = 1'; END $$;", [fails]),
                 ("ALTER TABLE t ADD (a INT DEFAULT 1);\nALTER TABLE t ALTER COLUMN a SET NOT NULL;", []),
@@ -242,16 +242,33 @@ class TestMigrations(unittest.TestCase):
                 ("db/migrate/1.rb", rails % "remove_index :t, :a\n    # add_index :t, :a", []),
                 ("alembic/versions/1.py", alembic % "op.create_index(op.f('ix_t_a'), 't', ['a'], unique=False)", [index]),
                 ("alembic/versions/1.py", alembic % "op.create_index('i', 't', ['a'], postgresql_concurrently=True)", []),
+                ("alembic/versions/1.py", alembic % "op.create_index('i', 't', ['a'], postgresql_concurrently=False)", [index]),
                 ("alembic/versions/1.py", alembic % "op.create_table('t', sa.Column('a', sa.Integer()))\n    op.create_index(op.f('ix_t_a'), 't', ['a'])\n    op.create_index(\n        'i',\n        't', ['b'])", []),
                 ("alembic/versions/1.py", alembic % "op.create_table('t', sa.Column('a', sa.Integer()))\n    op.create_index('t', 'u', ['a'])", [index]),
                 ("app/migrations/2.py", django % "migrations.AddIndex(\n        model_name='t',\n        index=models.Index(fields=['a'], name='i'),\n    ),", [index]),
                 ("app/migrations/2.py", django % "AddIndexConcurrently(model_name='t', index=models.Index(fields=['a'], name='i')),", []),
                 ("app/migrations/1.py", django % "migrations.CreateModel(\n        name='Order',\n        fields=[],\n    ),\n    migrations.AddIndex(model_name='order', index=models.Index(fields=['a'], name='i')),", []),
+                ("app/migrations/2.py", django % "migrations.SeparateDatabaseAndState(\n        state_operations=[migrations.AddIndex(model_name='t', index=models.Index(fields=['a'], name='i'))],\n"
+                 "        database_operations=[migrations.RunSQL('CREATE INDEX CONCURRENTLY i ON t (a)')],\n    ),\n    migrations.AddIndex(model_name='u', index=models.Index(fields=['a'], name='j')),", [index]),
+                ("app/migrations/2.py", django % "migrations.RunSQL(sql='CREATE INDEX CONCURRENTLY i ON t (a)', state_operations=[migrations.AddIndex('t', models.Index(fields=['a'], name='i'))]),", []),
+                ("db/migrate/1.rb", rails % "add_index :t, [\n      :a,\n      :b\n    ], algorithm: :concurrently\n    add_index :u, %i[\n      a\n      b\n    ], unique: true, algorithm: :concurrently", []),
+                ("db/migrate/1.rb", rails % "add_index :t, [\n      :a,\n      :b\n    ], unique: true\n    add_index :u, :a, algorithm: :concurrently", [index]),
+                ("db/migrate/1.rb", rails % "create_table TABLE do |t|\n    end\n    add_index TABLE, :a\n    add_index OTHER, :a", [index]),
+                ("alembic/versions/1.py", alembic % "op.create_table('T', sa.Column('a', sa.Integer()))\n    op.create_index('i', table_name='t', columns=['a'])\n    op.create_index(None, 't', ['a'])", []),
+                ("alembic/versions/1.py", alembic % "op.create_table(TABLE, sa.Column('a', sa.Integer()))\n    op.create_index('i', TABLE, ['a'])\n    op.create_index('j', table_name='u', columns=['a'])", [index]),
+                ("migrations/1.js", sequelize % "await q.createTable(TABLE_NAME, {});\n    await q.addIndex(TABLE_NAME, ['a']);\n    await q.addIndex(`u`, ['a']);", [index]),
+                ("migrations/1.js", sequelize % "await q.createTable({ tableName: 't', schema: 's' }, {});\n    await q.addIndex({ tableName: 't', schema: 's' }, ['a']);", []),
+                ("migrations/1.js", sequelize % "await q.createTable('t', {}, { schema: 's' });\n    await q.addIndex({ schema: 's', tableName: 't' }, ['a']);", []),
+                ("migrations/1.js", "async function addIndex(q, t) {\n  await q.query('SELECT 1');\n}\n", []),
+                # The table is the one before the arrow, which may be new.
+                ("db/migrations/1.php", "$table = $this->table('t');\n$table->addColumn('a', 'string')->addIndex(['a'], ['unique' => true])->create();\n", []),
                 ("migrations/1.js", sequelize % "await q.addIndex('t', ['a']);", [index]),
                 ("migrations/1.js", sequelize % "await q.addIndex('t', ['a'], { concurrently: true });", []),
                 ("migrations/1.js", sequelize % "await q.createTable('t', {});\n    await q.addIndex('t', ['a']);", [])):
             with self.subTest(code=code):
                 self.assertEqual(self._hazards({path: code}), hazards)
+        # The two may be in two edited places of one file.
+        self.assertEqual(rp._migration_hazards(["    create_table :t do |t|\n", "    add_index :t, :a\n    add_index :u, :a\n"], sql=False), [index])
 
     def test_the_part_that_takes_a_migration_back_gives_no_lead(self):
         for path, up, down in (
@@ -302,11 +319,11 @@ class TestMigrations(unittest.TestCase):
                      "CREATE TABLE \" " * 20_000, "DELETE FROM a " * 20_000,
                      "ALTER TABLE a" + ", ADD a INT NOT NULL" * 20_000, "ALTER TABLE a" + ", DROP a" * 40_000, "ALTER TABLE a CHANGE " * 20_000, "ALTER TABLE a" + "," * 200_000,
                      "ALTER TABLE a ADD" + " " * 200_000, "ALTER TABLE a ALTER COLUMN " * 20_000, "RENAME TABLE a TO " * 20_000, "sp_rename '" * 40_000, "sp_rename a" * 20_000,
-                     "sp_rename 'a', 'b', " * 20_000, "RENAME TABLE a TO b" + ", a TO b" * 20_000, "ALTER TABLE a" + " ALTER a SET NOT NULL" * 20_000, "UPDATE a " * 20_000, "TRUNCATE a, " * 20_000, "TRUNCATE a" + ", a" * 60_000):
+                     "sp_rename 'a', 'b', " * 20_000, "RENAME TABLE a TO b" + ", a TO b" * 20_000, "ALTER TABLE a" + " ALTER a SET NOT NULL" * 20_000, "UPDATE a " * 20_000, "TRUNCATE a, " * 20_000, "TRUNCATE a" + ", a" * 60_000, "TRUNCATE a" + ", [TRUNCATE b,[x]" * 10_000):
             with self.subTest(text[:20]), linear_time.quick(2):
                 rp._migration_hazards([text], sql=True)
         for text in ("add_column(" * 5_000, "add_column a,\n" * 10_000, "add_column " * 10_000, "add_column(')" * 20_000, "alter_column((" * 5_000, "add_column :a," + "\n" * 50_000, "def down\n" * 20_000,
-                     "change_column_null a" * 20_000, "create_table " * 20_000, " " * 200_000 + "down", "create_table a\n" * 20_000 + "add_reference :b, null: false\n" * 5_000, "async " * 40_000, "op.create_index(op.f(" * 10_000):
+                     "change_column_null a" * 20_000, "create_table " * 20_000, " " * 200_000 + "down", "create_table a\n" * 20_000 + "add_reference :b, null: false\n" * 5_000, "async " * 40_000, "op.create_index(op.f(" * 10_000, "addIndex((" * 10_000, "add_index :a, [" * 10_000, "state_operations=[" * 10_000, "state_operations=[]" * 10_000):
             with self.subTest(text[:20]), linear_time.quick(2):
                 rp._migration_hazards([text], sql=False)
 
