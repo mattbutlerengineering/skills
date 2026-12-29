@@ -37,7 +37,7 @@ the head of every enqueued PR, then unsticks the ones that fell behind
    the head after the hook as the gated head only when the hook exited 0
    having made a new commit with exactly two parents: the head read just
    before the hook first, and a commit already on
-   `refs/remotes/origin/main` second, and holding only what a plain merge
+   `refs/remotes/origin/main` second, and holding exactly what a plain merge
    of the two holds (after `git fetch origin`, verify locally with
    `python3 <this skill's directory>/../../tools/queue_helper.py check-update-branch <old-head> <new-head> origin/main`,
    which exits 0; the parents alone do not show an edit made inside the

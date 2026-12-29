@@ -814,6 +814,12 @@ class TestCheckUpdateBranch(unittest.TestCase):
 
     def test_the_wrong_parents_are_refused(self):
         self.assertIn("has 1 parent(s), expected 2", self.check()[1])
+        self.git("branch", "third", "main~1")
+        self.git("checkout", "-q", "third")
+        third = self.commit("a third side")
+        self.git("checkout", "-q", "pr")
+        octopus = self.git("commit-tree", "-p", self.old, "-p", self.main, "-p", third, "-m", "three", "HEAD^{tree}")
+        self.assertIn("has 3 parent(s), expected 2", self.check(octopus)[1])
         self.git("merge", "-q", "--no-edit", "main")
         self.assertIn("does not match old-head", self.check(old=self.main)[1])
         self.assertIn("is not an ancestor of", self.check(main=self.main + "~1")[1])
@@ -829,7 +835,7 @@ class TestCheckUpdateBranch(unittest.TestCase):
             return real(args, **kwargs)
         problems, code = qh.check_update_branch(self.old, "HEAD", "main", root=self.root, git=old_git)
         self.assertEqual(code, 2)
-        self.assertIn("git merge-tree failed (it needs git 2.38 or later): ", problems[0])
+        self.assertIn("git merge-tree failed (it needs git 2.38 or later and the history of both parents): ", problems[0])
 
 
 class TestPipedInput(unittest.TestCase):
