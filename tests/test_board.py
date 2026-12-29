@@ -295,21 +295,25 @@ class TestLongNames(unittest.TestCase):
 
     def test_a_slug_fits_its_column(self):
         for slug, shown in (("a" * 24, "a" * 24), ("a" * 25, "a" * 23 + "\u2026"),
-                            ("\u65e5" * 12, "\u65e5" * 12), ("\u65e5" * 13, "\u65e5" * 11 + "\u2026"),
-                            ("ab" + "\ud55c" * 12, "ab" + "\ud55c" * 10 + "\u2026"), ("\uff21" * 13, "\uff21" * 11 + "\u2026")):
+                            ("\u65e5" * 14, "\u65e5" * 14), ("\u65e5" * 15, "\u65e5" * 13 + "\u2026"),
+                            ("ab" + "\ud55c" * 13, "ab" + "\ud55c" * 12 + "\u2026"), ("\uff21" * 15, "\uff21" * 13 + "\u2026"),
+                            # Marks that sit on the letter before them, half-width kana, Cyrillic.
+                            ("\u304b\u3099" * 14, "\u304b\u3099" * 14), ("e\u0301" * 24, "e\u0301" * 24),
+                            ("\u304b\u3099" * 15, "\u304b\u3099" * 13 + "\u2026"),
+                            ("\uff76" * 24, "\uff76" * 24), ("\u0416" * 24, "\u0416" * 24), ("", None)):
             with self.subTest(slug=slug):
                 run = {"ref": "feature:" + slug, "kind": "feature", "slug": slug, "dir": "d", "progress": None, "ladder": []}
                 self.assertEqual(self.drawn(runs=[run])[0]["slug"], shown)
 
     def test_the_repo_name_fits_the_page_and_the_title_has_all_of_it(self):
-        for repo, shown in (("r" * 80, "r" * 80), ("r" * 81, "r" * 79 + "\u2026"), ("\u65e5" * 41, "\u65e5" * 39 + "\u2026")):
+        for repo, shown in (("r" * 80, "r" * 80), ("r" * 81, "r" * 79 + "\u2026"), ("\u65e5" * 41, "\u65e5" * 41), ("\u65e5" * 42, "\u65e5" * 40 + "\u2026"), ("", None)):
             with self.subTest(repo=repo):
                 drawn, title = self.drawn(repo=repo)
                 self.assertEqual((drawn["title"], repo in title), (shown, True))
 
     def test_an_attention_row_fits_the_page(self):
         row = self.drawn(attention=[{"dir": "\u65e5" * 100, "reason": "bad"}])[0]["warnrow"]
-        self.assertEqual(row, "\u65e5" * 64 + "\u2026")
+        self.assertEqual(row, "\u65e5" * 75 + "\u2026")
 
 
 class TestALockedDocsFolder(unittest.TestCase):

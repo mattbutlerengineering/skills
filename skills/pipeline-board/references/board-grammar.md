@@ -63,7 +63,7 @@ unparseable.
   carries one centered `.subtitle` line — `No active runs`.
 - **Attention entries**: one mono row each — `dir — reason` — under the
   `NEEDS ATTENTION` heading in `--assumed`. Runs in the strip never get
-  a lane. A row longer than about 130 mono-10 characters is cut with a
+  a lane. A row wider than about 130 mono-10 characters is cut with a
   trailing `…` (board.py already bounds `reason`); the full text belongs
   in the `<desc>`.
 - **Long slugs**: truncate to fit the label column with a trailing `…`;

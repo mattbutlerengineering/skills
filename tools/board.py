@@ -29,12 +29,15 @@ from protocol import breakdown_path, checkbox_progress, run_ref, stage_states
 
 
 REASON_MAX = 120
-# The widths that fit, in columns: a Latin letter is one, a Chinese, Japanese
-# or Korean character two. An attention row is one mono-10 line inside the
-# 832px content width.
+# The widths that fit, in columns of one Latin letter. An attention row is one
+# mono-10 line inside the 832px content width.
 TITLE_MAX = 80
 SLUG_MAX = 24
 ATTENTION_MAX = 130
+# The hundredths of a column that a Chinese, Japanese or Korean character
+# takes: it is as wide as the type is high, a Latin letter less than that.
+_WIDE = 170
+_WIDE_TITLE = 195
 _COL_HEADS = ("Idea", "PRD", "UX", "Arch", "Dcmp",
               "Impl", "Vrfy", "Rvw", "Ship", "Oper")
 _NOT_XML = re.compile("[^\t\n\r\x20-\ud7ff\ue000-\ufffd\U00010000-\U0010ffff]")
@@ -182,10 +185,15 @@ def _xml(text):
     return escape(_NOT_XML.sub("\ufffd", text))
 
 
-def _truncate(text, limit):
+def _truncate(text, limit, wide=_WIDE):
     """TEXT cut to LIMIT columns, the last of them for the `…`."""
-    ends = list(accumulate(2 if unicodedata.east_asian_width(char) in "WF" else 1 for char in text))
-    return text if not ends or ends[-1] <= limit else text[:bisect_right(ends, limit - 1)] + "…"
+    def width(char):
+        if unicodedata.category(char) in ("Mn", "Me", "Cf"):
+            return 0  # it sits on the character before it, or is not seen
+        return wide if unicodedata.east_asian_width(char) in "WF" else 100
+
+    ends = list(accumulate(map(width, text)))
+    return text if not ends or ends[-1] <= limit * 100 else text[:bisect_right(ends, limit * 100 - 100)] + "…"
 
 
 def _glyph_svg(state, stage, cx, cy, progress):
@@ -233,7 +241,7 @@ def render_svg(model):
         "</style>",
         f'<rect x="0" y="0" width="880" height="{height}" fill="var(--paper)"/>',
         '<text class="eyebrow" x="24" y="34">Pipeline board</text>',
-        f'<text class="title" x="24" y="58">{_xml(_truncate(str(model["repo"]), TITLE_MAX))}</text>',
+        f'<text class="title" x="24" y="58">{_xml(_truncate(str(model["repo"]), TITLE_MAX, _WIDE_TITLE))}</text>',
         f'<text class="subtitle" x="24" y="76">{n_runs} active {run_word} · snapshot {generated}</text>',
         '<g class="colhead">',
     ]
