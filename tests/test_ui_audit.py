@@ -18,6 +18,32 @@ def write(path, text):
     path.write_text(text, encoding="utf-8")
 
 
+class TestThisPluginInAUsersRepo(unittest.TestCase):
+    """`npx skills add` puts the tools and the skills into the user's repo."""
+
+    def test_the_installed_tools_are_not_the_users_interface(self):
+        page = '<style>a:hover { color: red }</style><p>{n === 1 ? "item" : "items"}</p>\n'
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            ours = root / ".claude/skills/idea-to-prod-runtime/tools"
+            for path in (ours / "a.html", root / "idea-to-prod-runtime-notes/b.html", root / "src/c.html"):
+                path.parent.mkdir(parents=True)
+                path.write_text(page, encoding="utf-8")
+            for mode in ("polish", "writing"):
+                with self.subTest(mode):
+                    out = cli_contract.capture(ui_audit.main, ["--mode", mode, str(root)])[1]
+                    self.assertNotIn("tools/a.html", out)
+                    self.assertIn("notes/b.html", out)
+                    self.assertIn("src/c.html", out)
+            # One named on the command line is still read.
+            self.assertIn("a.html", cli_contract.capture(ui_audit.main, ["--mode", "polish", str(root), str(ours)])[1])
+
+    def test_the_diagram_a_user_copies_passes_the_audit(self):
+        assets = Path(__file__).resolve().parent.parent / "skills/animated-diagram/assets"
+        code, out = cli_contract.capture(ui_audit.main, ["--mode", "polish", str(assets)])
+        self.assertEqual(code, 0, out)
+
+
 class TestUiAudit(unittest.TestCase):
     def test_polish_mode_detects_wcag_patterns(self):
         with tempfile.TemporaryDirectory() as tmp:

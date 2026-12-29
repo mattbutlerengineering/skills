@@ -17,12 +17,14 @@ from collections import Counter
 from pathlib import Path, PurePosixPath
 
 import cli
+import lean_markers
 
 LABEL = "ui-audit"
 USAGE = (f"{LABEL}: usage: python3 tools/ui_audit.py --mode <polish|patterns|writing>"
          " [root] [paths...] [--glossary <path>] [--json]")
 
-_IGNORE_DIRS = {".git", "node_modules", "dist", "build", "vendor", "__pycache__", ".venv", ".next", "out"}
+_IGNORE_DIRS = {".git", "node_modules", "dist", "build", "vendor", "__pycache__", ".venv", ".next", "out",
+                lean_markers.OWN_COPY}
 _UI_SUFFIXES = {
     ".html", ".htm", ".tsx", ".jsx", ".vue", ".svelte", ".astro",
     ".css", ".scss", ".sass", ".less", ".erb", ".hbs", ".ejs",
