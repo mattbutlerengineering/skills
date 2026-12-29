@@ -332,9 +332,20 @@ class TestPrismaInspect(unittest.TestCase):
                 ("schema.prisma", "schema=schema.prisma config=prisma.config.ts", ((config, "x({})"), ("schema.prisma", ""))),
                 (None, "schema=unknown config=prisma.config.ts", ((config, "x({ schema: env('A') })"), default)),
                 (None, "schema=none config=prisma.config.ts", ((config, "x({})"),)),
-                # Prisma reads no package.json where there is a config.
+                (None, "schema=unknown config=prisma.config.ts", ((config, "const schema = f(); x({ schema, a: 1 })"), default)),
+                (None, "schema=unknown config=prisma.config.ts", ((config, "x({ a: 1, schema })"), default)),
+                (None, "schema=unknown config=prisma.config.ts", ((config, """x({ "schema" : f() })"""), default)),
+                ("db/a.prisma", "schema=db/a.prisma config=prisma.config.ts", ((config, """x({ "schema": 'db/a.prisma' })"""), default)),
+                ("prisma/schema.prisma", "schema=prisma/schema.prisma config=prisma.config.ts", ((config, "x({ schemas: f(), myschema: 1 })"), default)),
+                # Prisma 7 reads no package.json; an older one does if the config names none.
                 ("prisma/schema.prisma", "schema=prisma/schema.prisma config=prisma.config.ts",
-                 ((config, "x({})"), default, ("package.json", '{"prisma": {"schema": "b.prisma"}}'))),
+                 ((config, "x({})"), default, ("package.json", '{"dependencies": {"prisma": "^7.0.0"}, "prisma": {"schema": "b.prisma"}}'))),
+                ("b.prisma", "schema=b.prisma config=prisma.config.ts",
+                 ((config, "x({})"), default, ("package.json", '{"dependencies": {"prisma": "^6.12.0"}, "prisma": {"schema": "b.prisma"}}'))),
+                ("b.prisma", "schema=b.prisma config=prisma.config.ts",
+                 ((config, "x({})"), default, ("package.json", '{"dependencies": {"prisma": "latest"}, "prisma": {"schema": "b.prisma"}}'))),
+                ("db/a.prisma", "schema=db/a.prisma config=prisma.config.ts",
+                 ((config, "x({ schema: 'db/a.prisma' })"), ("package.json", '{"dependencies": {"prisma": "^6.12.0"}, "prisma": {"schema": "b.prisma"}}'))),
                 ("b.prisma", "schema=b.prisma migrations", (default, ("package.json", '{"prisma": {"schema": "b.prisma"}}')))):
             with self.subTest(files=files):
                 root = self._plain(*files)

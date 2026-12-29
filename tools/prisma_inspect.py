@@ -31,7 +31,9 @@ _CONFIGS = [f"{name}.{ext}" for name in (
 # A path in the config: a string, or strings put together by path.join, which
 # may start from the folder of the config.
 _PATH = r"""\s*:\s*(["'][^"']{1,200}["']|(?:path\.)?(?:join|resolve)\([^()]{1,200}\))"""
-_CONFIG_SCHEMA_RE = re.compile(r"\bschema" + _PATH)
+_CONFIG_SCHEMA_RE = re.compile(r"""\bschema["']?""" + _PATH)
+# The key, alone or with a value, whether or not its value can be read.
+_CONFIG_NAMES_SCHEMA_RE = re.compile(r"""\bschema["']?\s*:|[{,]\s*schema\s*[,}]""")
 _CONFIG_MIGRATIONS_RE = re.compile(r"\bmigrations\s*:\s*\{[^{}]*?\bpath" + _PATH)
 _UNSAFE_CI_RE = re.compile(
     r"""(?<![\w-])prisma(?:@(?:\$\{\{[^{}]*\}\}|(?!\$\{\{)[^\s"']){1,80}["']?)?\s+(?:migrate\s+(?:dev|reset)|db\s+push)\b""")
@@ -78,30 +80,26 @@ def _node_path(source, folder):
     return Path(os.path.normpath(path)).as_posix()
 
 
-def _config_text(root, name):
-    """The text of the config file NAME, without its comments."""
-    text, _problem = cli.read_file(root / name, name, str)
-    return re.sub(r"/\*.*?\*/|(?:^|(?<=\s))//[^\n]*", "", text or "", flags=re.S | re.M)
-
-
 def _config(root):
-    """(file, schema, migrations path) of the project's Prisma config, None for
+    """(file, schema, migrations path, whether it names a schema) of the project's Prisma config, None for
     what it does not say. A path in it starts from the folder it is in."""
     name = next((name for name in _CONFIGS if (root / name).is_file()), None)
     if not name:
-        return None, None, None
-    text = _config_text(root, name)
+        return None, None, None, False
+    text, _problem = cli.read_file(root / name, name, str)
+    text = re.sub(r"/\*.*?\*/|(?:^|(?<=\s))//[^\n]*", "", text or "", flags=re.S | re.M)
     folder = Path(name).parent
 
     def path(found):
         return _node_path(found[1], folder) if found else None
-    return name, path(_CONFIG_SCHEMA_RE.search(text)), path(_CONFIG_MIGRATIONS_RE.search(text))
+    return (name, path(_CONFIG_SCHEMA_RE.search(text)), path(_CONFIG_MIGRATIONS_RE.search(text)),
+            bool(_CONFIG_NAMES_SCHEMA_RE.search(text)))
 
 
 def _migrations_dir(root, schema):
     """The migrations directory: where the config puts it, else beside
     the schema (a file, or the directory a split schema is in)."""
-    _file, named, placed = _config(root)
+    _file, named, placed, _says = _config(root)
     schema = named or schema
     candidates = [placed or "prisma/migrations"]
     if schema and not placed:
@@ -113,7 +111,7 @@ def _migrations_dir(root, schema):
 def _schema_files(root, schema):
     """What says which database to use: the config, and the schema it
     or package.json names (a file, or the directory a split schema is in)."""
-    config, named, _placed = _config(root)
+    config, named, _placed, _says = _config(root)
     named = named or schema
     found = [config] if config else []
     for place in [named] if named else ["prisma/schema.prisma", "schema.prisma"]:
@@ -235,11 +233,11 @@ def _detect_prisma(root, problems):
     version_raw, major = _version(root, package)
     dialect = "unknown" if major is None else "prisma-7" if major >= 7 else "prisma-5-6"
     schema_path = None
-    config, named, _placed = _config(root)
-    unread = bool(config and not named and re.search(r"\bschema\s*:", _config_text(root, config)))
-    if named or unread:
+    config, named, _placed, says = _config(root)
+    if says:
         schema_path = named
-    elif not config and isinstance(package.get("prisma"), dict) and package["prisma"].get("schema"):
+    # Prisma 7 reads the schema from no package.json; 6 does if its config names none.
+    elif not (config and dialect == "prisma-7") and isinstance(package.get("prisma"), dict) and package["prisma"].get("schema"):
         schema_path = str(package["prisma"]["schema"])
     elif (root / "prisma" / "schema.prisma").is_file():
         schema_path = "prisma/schema.prisma"
@@ -253,7 +251,7 @@ def _detect_prisma(root, problems):
         "package_manager": _package_manager(root),
         "config_path": config,
         "schema_path": schema_path,
-        "schema_unread": unread,
+        "schema_unread": says and not named,
         "migrations_dir": _migrations_dir(root, schema_path),
     }
 
