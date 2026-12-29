@@ -299,6 +299,23 @@ _SECURITY_HAZARDS = (
                 rf"|->(?:query|exec|prepare)\([ \t]?\"{_STATEMENT}[^\"\n]{{0,1000}}\$[a-z_]",
                 re.I), "SQL built from strings"),
     (re.compile(rf"\b(?:(?:sql|Prisma)\.(?:raw|unsafe)|[sS]equelize\.literal)\((?!{_FIXED}|{_FIXED_COMMAND}|\s*$)"), "SQL built from strings"),
+    # The calls of more libraries. `$1` in a statement is no value put into it,
+    # and FromSqlInterpolated makes a parameter of each.
+    (re.compile(r"(?:\b(?:(?:Sql|Npgsql|MySql|Sqlite|Oracle|OleDb|Odbc)Command|(?:FromSql|ExecuteSql|SqlQuery)Raw(?:Async)?|(?:Query|Execute)(?:Single|First|Multiple|Scalar|Reader)?(?:OrDefault)?(?:Async)?"
+                r"|create(?:Native|SQL)?Query|queryFor(?:Object|List|Map|RowSet)|executeQuery|executeUpdate|rawQuery|execSQL|find_by_sql|exec_query|select_all|(?:mysqli|pg)_query|DB::(?:select|statement|insert|update|delete|unprepared))"
+                r"(?:<[^()\n]{0,80}>)?[ \t]?\([ \t]?(?:\$[\w>-]{1,40},[ \t]?)?|\bCommandText[ \t]?=[ \t]?)"
+                rf"(?:(?:\$@?|@\$)\"(?i:{_STATEMENT})(?:[^\"\n]|\"\"){{0,1000}}(?<!\{{)\{{(?!\{{)"
+                rf"|@?(?P<quote>\"\"\"|[\"'])(?i:{_STATEMENT}|[ \t]?from[ \t])(?:(?!(?P=quote))[^\n]){{0,1000}}(?:\$\{{|#\{{|'\{{?\$[A-Za-z_][^\n]|(?P=quote)[ \t]?(?:\+(?![ \t]*(?:$|[\"'`]))|\.[ \t]?\$)))"
+                # Not the text() of a page or a picture: the statement is in capitals.
+                r"|(?:(?<![.\w])|\bsa\.|\bsqlalchemy\.)text\([ \t]?(?:(?P<python>r?fr?))?(?P<mark>\"\"\"|\'\'\'|[\"'])"
+                r"(?=[ \t]?(?:SELECT[ \t][^\n]{0,1000}[ \t]FROM|INSERT[ \t]INTO|UPDATE[ \t][^\n]{0,1000}[ \t]SET|DELETE[ \t]FROM)[ \t])(?:(?!(?P=mark))[^\n]){0,1000}"
+                r"(?:(?(python)(?<!\{)\{(?!\{)|(?!))|(?P=mark)[ \t]?(?:\+(?![ \t]*(?:$|[\"']))|%[ \t(]|\.format\())"), "SQL built from strings"),
+    (re.compile(r"\bgetRuntime\(\)\.exec\([ \t]?(?:String\.format\(|\"[^\"\n]{0,1000}(?:\"[ \t]?\+|\$[a-z_{]))"), "shell command from a string"),
+    (re.compile(r"\btempfile\.mktemp\("), "temporary file name another program can take"),
+    # The answer names whoever asks as allowed, which `*` does not do for a
+    # request with cookies.
+    (re.compile(r"\bAccess-Control-Allow-Origin\b[^\n;]{0,60}?(?:\b(?:req|request|r|ctx|c\.req|ctx\.request)\.(?:headers?|get|Header\.Get|headers\.get)[.(\[]{1,2}[ \t]?['\"]?origin\b|\$_SERVER\[\\?['\"]HTTP_ORIGIN|\$http_origin)"
+                r"|\bcors\([ \t]?\{(?=[^{}\n]{0,200}\bcredentials:[ \t]?true\b)[^{}\n]{0,200}\borigin:[ \t]?true\b", re.I), "any site allowed to read answers"),
     # One that is kept to be run later. In capitals, or it may be a sentence.
     (re.compile(r"(?:=|\breturn\b)[ \t]?\(?(?:(?P<python>r?fr?)|(?P<go>fmt\.Sprintf\())?(?P<quote>\"\"\"|\'\'\'|[\"'`])"
                 r"(?=[ \t]?(?:SELECT[ \t][^\n]{0,1000}[ \t]FROM|INSERT[ \t]INTO|UPDATE[ \t][^\n]{0,1000}[ \t]SET|DELETE[ \t]FROM)[ \t])"
