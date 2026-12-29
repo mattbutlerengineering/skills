@@ -223,8 +223,8 @@ any file, a deleted one included; a file that moved is traced where it
 is now, and a note says so. Pass a key as the user wrote it: the tool
 also reads `adr-2`, `src/a.py:40`, a bare `a.py` when only one file has
 that name, a run's folder or slug, and a GitHub link to this repo. It resolves it to one run, to the file
-itself, or to the change that landed the pull request or closed the
-issue, and prints TICKETS, REQUIREMENTS, MEETINGS, DECISIONS
+itself, to the change that landed the pull request or closed the
+issue, or else to the records that cite the issue, and prints TICKETS, REQUIREMENTS, MEETINGS, DECISIONS
 and FEEDBACK as dated lists, then CHANGES SINCE.
 
 For "why is this built this way", trace the file. Its DECISIONS come

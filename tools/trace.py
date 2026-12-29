@@ -27,7 +27,8 @@ An issue number no run tracks is read from git first: the commits that
 landed pull request `#N` (`… (#N)` or `Merge pull request #N`), else
 those whose message closes issue `#N`. The report links them as it does a
 file's commits, lists the other commits that cite `#N` as FEEDBACK, and ends
-with the commits' MESSAGE and FILES.
+with the commits' MESSAGE and FILES. An issue with neither a run nor such a
+commit shows what cites `#N`, as words do.
 
 Words that are no key at all (`merge queue`) list the ADRs, `docs/kb/` pages, runs,
 meetings and commit subjects that hold every one of them, so that a key
@@ -42,8 +43,8 @@ run refs in a traced Markdown file, that are not here: a wrong number
 would else just be missing.
 
 MEETINGS lists the `docs/meetings/YYYY-MM-DD-<slug>.md` records that
-cite the run, its PRD or an ADR in the view; it is left out when there
-are none.
+cite the run, its PRD, its issue or an ADR in the view; it is left out
+when there are none.
 
 A key is read as people write it (read_key): `12`, `adr-2`, `src/a.py:40`,
 a run's folder or slug, a github.com link to this repo. A file of that
@@ -1120,8 +1121,13 @@ def change_commits(root, key, git):
 
 def _cites_number(key):
     """names(doc, text): whether TEXT cites the issue KEY of this repo."""
-    cited = re.compile(rf"(?<![\w/&-]){key}(?!\w)")
+    cited = _issue(key)
     return lambda doc, text: bool(cited.search(text))
+
+
+def _issue(*keys):
+    """A pattern for a citation of one of KEYS, issues of this repo."""
+    return re.compile(rf"(?<![\w/&-])(?:{'|'.join(keys)})(?!\w)")
 
 
 def build_change(root, key, commits, others, runs, notes, since, git):
@@ -1230,10 +1236,11 @@ def born(root, git):
     return found
 
 
-def build_topic(root, key, words, runs, notes, since, git):
+def build_topic(root, key, words, runs, notes, since, git, said=None):
     """(view, problems): the view of what holds every one of WORDS, from
     files and git alone. When nothing does the view is None, and for two
-    words or more a problem says which of them are here at all."""
+    words or more a problem says which of them are here at all. SAID takes
+    the place of the note on how KEY was read."""
     here = set()
 
     def hold(text):
@@ -1279,7 +1286,7 @@ def build_topic(root, key, words, runs, notes, since, git):
         return event(when, when[:10] or None, said, sha, run["ref"])
     held = "its words" if len(words) == len(key.split()) else sanitize(", ".join(words))
     asked, words = words, words.values()
-    notes.append(f"{key} is no key, so these are what holds {held}; open or trace one")
+    notes.append(said or f"{key} is no key, so these are what holds {held}; open or trace one")
     told = len(notes)
     found, problems = adr_records(root)
     records = {f"ADR-{r['number']}": r for r in found}
@@ -1371,11 +1378,12 @@ def build(root, key, record, notes, state, run, since, git, runs):
     sections, changes = artifact_events(root, record, git, edges)
     sections["decisions"] += adr_events(root, record, state["notes"])
     state["notes"].extend(_missing(root, {i for a in record["artifacts"].values() for i in a["ids"]}, "", runs))
+    tickets = ticket_numbers(record)
     sections["meetings"] = meeting_events(
         read_meetings(root, state["notes"]),
         {i for a in record["artifacts"].values() for i in a["ids"]
-         if i.startswith("ADR-")} | {record["prd"]}, [record["ref"]])
-    tickets = ticket_numbers(record)
+         if i.startswith("ADR-")} | {record["prd"]}, [record["ref"]],
+        tickets and (lambda doc, text: bool(_issue(*(f"#{n}" for n in tickets)).search(text))), "cites its issue")
     sections["tickets"] = ticket_events(tickets, state, run)
     sections["feedback"] += citing_events(record, tickets, state, run)
     start, changes = _changes(changes, since, edges)
@@ -1505,6 +1513,15 @@ def main(argv, run=None, environ=os.environ, git=_git):
                                               run)
             view = None if problems else build(
                 root, args.key, record, notes, state, run, args.since, git, runs)
+            if problems and ISSUE_KEY.fullmatch(args.key):
+                view, _ = build_topic(root, args.key, {args.key: _issue(args.key)}, runs, state["notes"], args.since, git,
+                                      f"no run tracks {args.key}, so this is what cites it; open or trace one")
+                if view:
+                    problems = []
+                    view["issue_history"] = "read"
+                    if state["skipped"]:
+                        view["issue_history"] = f"not read ({state['skipped']})"
+                        view["notes"].append(f"issue history {view['issue_history']}")
     except CLI_FAILURES as err:
         denied = isinstance(err, PermissionError) and err.filename != "git"
         return report(LABEL, [f"{LABEL}: {'cannot read' if denied else 'git is unavailable'}:"
