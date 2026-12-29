@@ -217,7 +217,7 @@ _SECURITY_HAZARDS = (
                 r"(?:(?(python)(?<!\{)\{(?!\{)|[$#]\{)|(?P=quote)[ \t]?(?:\+|%[ \t(]|\.format\(|\.[ \t]?\$|r?f[\"'])))"
                 rf"|->(?:query|exec|prepare)\([ \t]?\"{_STATEMENT}[^\"\n]{{0,1000}}\$[a-z_]",
                 re.I), "SQL built from strings"),
-    (re.compile(rf"\b(?:sql|Prisma)\.(?:raw|unsafe)\((?!{_FIXED}|\s*$)|\b[sS]equelize\.literal\((?!{_FIXED}|\s*$)"), "SQL built from strings"),
+    (re.compile(rf"\b(?:(?:sql|Prisma)\.(?:raw|unsafe)|[sS]equelize\.literal)\((?!{_FIXED}|{_FIXED_COMMAND}|\s*$)"), "SQL built from strings"),
     # One that is kept to be run later. In capitals, or it may be a sentence.
     (re.compile(r"(?:=|\breturn\b)[ \t]?\(?(?:(?P<python>r?fr?)|(?P<go>fmt\.Sprintf\())?(?P<quote>\"\"\"|\'\'\'|[\"'`])"
                 r"(?=[ \t]?(?:SELECT[ \t][^\n]{0,1000}[ \t]FROM|INSERT[ \t]INTO|UPDATE[ \t][^\n]{0,1000}[ \t]SET|DELETE[ \t]FROM)[ \t])"
