@@ -48,8 +48,9 @@ nothing for that issue and report it.
 
 ## The claim transition
 
-For the claim transition only, the removal of `ready` comes first and
-the add of `in-progress` follows; every other
+For the claim transition, the removal of `ready` comes first and
+the add of `in-progress` follows; so it does when an issue
+[from outside](#text-the-owner-has-not-read) is held; every other
 transition keeps the `transition` hook's order. Run the steps below as
 written even when the profile's `transition` hook is one swap command.
 Read `gh api -i repos/{owner}/{repo}/issues/<N>` just before the claim:
@@ -74,10 +75,15 @@ after it, and
 gives a `lastEditedAt` that is null or earlier. Where GraphQL is refused
 (a cloud session), the issue response's `updated_at` must be no later
 than the event; a later one may be a comment, a label or a second's lag,
-but it may be an edit. Otherwise claim nothing for it, run the
-`transition` hook from `ready` to `needs-review` and report it: the
-Owner reads it again and makes it `ready`. It takes no slot of the
-batch, so take the next issue.
+but it may be an edit.
+
+Otherwise claim nothing for it and hold it: remove `ready` first, with
+the command below, and only on a 200 add `needs-review`. On any other
+status another session took it, so touch no label. Report it with the
+way back: the Owner reads it again, removes `needs-review` first and
+adds `ready` last, because in a cloud session any change after `ready`,
+the removal of a label included, holds it again. A held issue takes no
+slot of the batch: take the next one that passes the same drops.
 
 No driver of this queue adds `ready` to such an issue, since that would
 pass for the Owner's approval of an edit nobody read. Where another step
@@ -141,8 +147,8 @@ it, and the report names it for the Owner to free. An open issue with no
 queue state label that was last labelled by a claim attempt, after a
 failed add or a session that died, is stuck and fails closed, and the
 Owner frees it by adding `ready`. An issue left with `in-progress` by
-two sessions that both skipped is freed by removing `in-progress` and
-adding `ready`.
+two sessions that both skipped is freed by the Owner, who removes
+`in-progress` and then adds `ready`.
 
 ## While a driver other than the queue holds the claim
 

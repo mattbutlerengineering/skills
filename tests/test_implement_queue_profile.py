@@ -98,7 +98,9 @@ class TestTextFromOutside(unittest.TestCase):
         rule = self.text("claim.md").split("### Text the Owner has not read", 1)[1].split("### Taking the label", 1)[0]
         self.assertIn('.event == "labeled" or .event == "renamed"', self.text("claim.md"))
         for part in ("`author_association`", "`OWNER`, `MEMBER` or `COLLABORATOR`", "`lastEditedAt`", "`renamed`",
-                     "`updated_at`", "claim nothing for it", "from that issue response", "to `needs-review`", "takes no slot"):
+                     "`updated_at`", "claim nothing for it", "from that issue response", "takes no slot",
+                     # another session may be claiming it, and any change after `ready` holds it again
+                     "remove `ready` first", "only on a 200 add `needs-review`", "removes `needs-review` first and adds `ready` last"):
             with self.subTest(part):
                 self.assertIn(part, rule)
 
