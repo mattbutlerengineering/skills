@@ -24,6 +24,10 @@ When composing a batch from ready issues JSON, run
 `python3 <this skill's directory>/../../tools/queue_helper.py batch-plan [file|-] [--priorities p1,p2] [--max N]`
 to sort by priority, filter open `Depends on: #N` blockers, and prevent
 file-path overlap deterministically.
+It also reads `Blocked by`, `Requires`, `Needs`, `Prerequisites`,
+`Waiting on`, `Blocked until`, `After #N lands`, `Once #N is merged`,
+`Depends on the parser (#N)`, and a `Dependencies` heading, whose list it
+reads up to the first item that does not open with an issue.
 It knows only the issues in its input; when each has its web address, in `url` or
 `html_url`, a dependency link to another repo is left out. For each selected issue, confirm
 every number in `unverified_deps` is closed before claiming: an open

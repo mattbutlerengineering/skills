@@ -654,6 +654,38 @@ class TestQueueHelper(unittest.TestCase):
             with self.subTest(body[:30]), linear_time.quick(3):
                 self.deps(body)
 
+    def test_batch_plan_reads_the_other_words_for_a_dependency(self):
+        for body in ("Requires #2 and #3", "**Requires:** #2, #3", "This needs #2 and #3 first.", "Needs:\n- #2\n- #3", "## Dependencies\n\n- #2 the parser\n- #3",
+                     "Dependencies: #2, #3", "Dependency: #2, #3", "Prerequisites: #2, #3", "### Prerequisite\n#2, #3", "Pre-requisites:\n- #2\n- #3",
+                     "Waiting on #2 and #3", "Waits for #2, #3", "Waiting for: #2, #3", "Depends on both #2 and #3", "Blocked by both #2 and #3", "Depends on: PRs #2 and #3",
+                     "Blocked until #2 and #3 are merged", "After #2 and #3 land, drop it.", "Once #2, #3 are merged, drop it.", "Do this after #2 and #3 are done.",
+                     "Depends on the parser (#2, #3).", "Blocked by the lexer work (#2 and #3)", "Depends on the parser (#2 and #3) for tokens.", "After #2 lands and once #3 has been merged"):
+            with self.subTest(body=body):
+                self.assertEqual(self.deps(body), [2, 3])
+        for body in ("**Blocked by** the parser (#2)", "Text. This depends on the parser (#2).", "- [ ] This issue is blocked by the parser (#2)", "After PR #2 ships", "After #2 is fixed", "Once #2 has been released", "Prereqs: #2", "Depends on the parser (#2) and blocks the lexer (#3)",
+                     "Blocked by the parser (#2), split from the epic (#3)", "## Dependencies\n- Blocked by:\n  - #2\n- Blocks:\n  - #3", "## Dependencies\n\n- Depends on:\n  - #2\n- Required by:\n  - #3",
+                     "## Dependencies\n- #2\n- Blocks:\n  - #3", "## Dependencies\n- #3 is blocked by this\n- #2", "Dependencies:\n- #2 needs this doc\n- #3 (depends on this issue)",
+                     "Dependencies:\n- #3 the lexer (blocked by this)\n- #3 requires this.\n- #3: will be blocked by this issue\n- #2"):
+            with self.subTest(body=body):
+                self.assertEqual(self.deps(body), [2])
+        self.assertEqual(self.deps("Depends on the parser (#2) that replaced the old one (#3)"), [2])
+        for body, found in (("## Dependencies\n\n- #5 — blocked by\n  - `lib` work (#2)", [2, 5]), ("Needs:\n- #5 depends on\n  - the lexer (#2)", [2, 5]),
+                            ("Depends on:\n- #2 is blocked by this\n- #3", [2, 3])):
+            with self.subTest(body=body):
+                self.assertEqual(self.deps(body), found)
+        for body in ("No longer needs #2", "This no longer requires #2", "Dependencies: none\n\nSee #2", "It needs a rethink (#2)", "Requires Node 20 (see #2)",
+                     "Requirements: #2", "After #2 we saw this", "Once #2 was open", "Seen on Monday after PRs #2 and #3 merged:", "It broke after #2 landed", "Decide what to do when it is blocked by PRs it does not own (#2), so it goes on", "Look after #2", "Aftermath of #2", "Hereafter #2 lands", "Needs more. #2 is one.",
+                     "Depends on the parser. See (#2)", "Depends on the order (it was #2)", "Depends on the parser, see the old one (#2)", "Blocked by the parser (#2 and more)", "Blocked by " + "x" * 90 + " (#2)", "Depends on none of them (#2)", "Follow-up to #2", "Blocks #2", "Parent: #2",
+                     "Depends on:\n- `a.py` (see #2)", "Needs triage\n#2 is another", "The dependencies\n- lodash 4 (see #2)", "Dependencies:\n- lodash 4 (#2)", "## User needs\n- Faster load (#2)", "## Dependencies\n- Blocks the lexer (#2)",
+                     "## Dependencies\n- #2 depends on this", "## Dependencies\n- None\n- Blocks:\n  - #2", "## Dependencies\n- Parent epic (#2)", "Nothing else needs #2", "It never needs #2",
+                     "Even after #2 lands this stays broken", "Can land before or after #2 lands", "No dependencies: #2 landed", "Reverse dependencies: #2", "Downstream dependencies: #2",
+                     "No need to wait for #2", "Without waiting for #2", "Instead of waiting for #2", "Nothing needs #2"):
+            with self.subTest(body=body):
+                self.assertEqual(self.deps(body), [])
+        for body in ("Needs " * 20000, "Dependencies:\n" + "- x\n" * 20000, "After #2 " * 10000, "Depends on x (" * 10000, "After " + "#2, " * 20000, "Depends on x (#2), " * 5000, "Once #" + "2" * 5000):
+            with self.subTest(body=body[:20]), linear_time.quick(2):
+                self.deps(body)
+
     def test_batch_plan_reports_dependencies_it_cannot_see(self):
         plan = qh.batch_plan([{"number": 1, "body": "Depends on: #9, #8"}, {"number": 2}])
         self.assertEqual([i["unverified_deps"] for i in plan["selected"]], [[8, 9], []])
