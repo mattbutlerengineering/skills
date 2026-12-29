@@ -620,6 +620,8 @@ class TestKeyResolution(Repo):
         gh = FakeGh({("api", f"{ISSUES}/45"): json.dumps(rest_issue(45, "Evict", "2026-01-06T00:00:00Z", body="x"))})
         self.assertNotIn("issue history", self.trace("#45", run=gh, environ={})[1])
         self.assertIn("  Plan (in its text)\n", self.trace("#45", run=gh, environ={})[1])
+        view = json.loads(self.trace("#45", "--since", "2026-02-01", "--json", run=gh, environ={})[1])
+        self.assertEqual((view["issue_history"], view["changes"]), ("read", []))
         self.assertEqual(self.trace("#46")[0], 1)
 
     def test_a_meeting_that_cites_a_runs_issue_is_in_its_view(self):
@@ -630,6 +632,31 @@ class TestKeyResolution(Repo):
             out = self.trace(key)[1]
             self.assertIn("  2026-01-07  Plan (cites its issue)\n  2026-01-09  Both (cites ADR-0001; cites its issue)\n", out)
             self.assertNotIn("Other", out)
+        write(self.root / "docs/meetings/2026-01-10-second.md", "# Second\n\n- shipped (#13)\n")
+        self.assertIn("  Second (cites its issue)\n", self.trace("feature:demo")[1])
+        self.assertNotIn("MEETINGS", self.trace("maintenance:bug")[1])
+
+    def test_the_pages_about_a_file_are_in_its_view(self):
+        page = "---\nsummary: {}\nsources: {}\nverified: abc\nrelated:\n---\n\n# T\n\n{}\n"
+        kb = self.root / "docs/kb"
+        write(self.root / "src/gate.py", "x = 1\n")
+        write(kb / "a.md", page.format("Named.", "docs/adr/0001-old.md", "See `src/gate.py`."))
+        write(kb / "b.md", page.format("Sourced.", "src/other.py, src/gate.py#check", "x"))
+        write(kb / "c.md", page.format("Listed.", "\n  - src/gate.py", "A [link](../../src/gate.py)."))
+        write(kb / "d.md", page.format("Another.", "src/gate.pyi, lib/src/gate.py, src/gate", "x"))
+        commit(self.root, "2026-01-07T10:00:00+00:00", "add the gate (#50)")
+        want = ("PAGES\n  2026-01-07  docs/kb/b.md: Sourced. (its sources name the file)\n"
+                "  2026-01-07  docs/kb/c.md: Listed. (its sources name the file; it names the file)\n"
+                "  2026-01-07  docs/kb/a.md: Named. (it names the file)\nREQUIREMENTS\n")
+        self.assertIn(want, self.trace("src/gate.py")[1])
+        self.assertNotIn("docs/kb/a.md: ", self.trace("docs/kb/a.md")[1])
+        (self.root / "src/gate.py").rename(self.root / "src/door.py")
+        commit(self.root, "2026-01-08T10:00:00+00:00", "rename")
+        self.assertIn(want, self.trace("src/door.py")[1] + self.trace("src/gate.py")[1])
+        write(kb / "e.md", page.format("Why the gate.", "src/x.py", "From #50, not #500."))
+        self.assertIn("PAGES\n  ----------  docs/kb/e.md: Why the gate. (cites #50)\nREQUIREMENTS\n", self.trace("#50")[1])
+        self.assertNotIn("PAGES", self.trace("docs/features/demo/idea.md")[1])
+        self.assertEqual(json.loads(self.trace("docs/features/demo/idea.md", "--json")[1])["pages"], [])
 
 
 class TestGhRoot(Repo):

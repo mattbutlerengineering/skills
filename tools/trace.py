@@ -42,6 +42,10 @@ A note names the ADRs and PRDs that the traced file or run cites, and the
 run refs in a traced Markdown file, that are not here: a wrong number
 would else just be missing.
 
+PAGES lists the `docs/kb/` pages whose `sources` or text name the traced
+file, or that cite `#N`. It is left out when there are none, and a run's
+report has none.
+
 MEETINGS lists the `docs/meetings/YYYY-MM-DD-<slug>.md` records that
 cite the run, its PRD, its issue or an ADR in the view; it is left out
 when there are none.
@@ -87,7 +91,7 @@ from knowledge_plane import (ADR_TOKEN, CLOSES_TOKEN, PRD_TOKEN, WO_TOKEN,
                              unfenced,
                              work_orders)
 from protocol import (MAINTENANCE_STAGE_ARTIFACTS, STAGE_ARTIFACTS,
-                      frontmatter_end, parse_frontmatter, run_ref)
+                      frontmatter_end, frontmatter_list, parse_frontmatter, run_ref)
 
 LABEL = "trace"
 # The ways people write a key; read_key turns them into the one the rest reads.
@@ -584,8 +588,8 @@ def read_meetings(root, notes):
 
 
 def read_pages(root, notes):
-    """[{rel, name, title, summary, text}] for each page of docs/kb/, its
-    text without the frontmatter: what a page is linked to is not what it
+    """[{rel, path, name, title, summary, sources, text}] for each page of
+    docs/kb/, `sources` the files that field names and its text without the frontmatter: what a page is linked to is not what it
     says."""
     found = []
     folder = root / "docs" / "kb"
@@ -603,9 +607,40 @@ def read_pages(root, notes):
             summary = (parse_frontmatter(text) or {}).get("summary")
             summary = summary if isinstance(summary, str) else ""
             title = _title(body) or path.stem
-            found.append({"rel": rel, "name": path.stem, "title": title, "summary": sanitize(summary) or title,
+            found.append({"rel": rel, "path": path, "name": path.stem, "title": title, "summary": sanitize(summary) or title,
+                          "sources": {source.split("#")[0].strip()
+                                      for item in frontmatter_list(text, "sources") for source in item.split(",")},
                           "text": "\n".join([summary, *body])})
     return found
+
+
+def page_dates(root, git, edges):
+    """(changed(rel), page_event(page, why)) for the pages of docs/kb/."""
+    @cache
+    def changed(rel):
+        """(when, what to add when a cut-off history cannot say when) of the
+        last commit to the page REL."""
+        sha, _, when = git(["-C", str(root), "--literal-pathspecs", "-c", "log.showSignature=false",
+                            "log", "-1", "--format=%h %aI", "--", rel]).strip().partition(" ")
+        return when, ", from this commit or an earlier one" if sha and _is_edge(sha, edges) else ""
+
+    def page_event(page, why):
+        when, unsure = changed(page["rel"])
+        return event(when, None, f"{sanitize(page['rel'])}: {page['summary']} ({why}){unsure}", ref=page["rel"])
+    return changed, page_event
+
+
+def page_events(root, pages, git, names, named="it names the file", paths=()):
+    """The pages whose sources name one of PATHS, then those whose text
+    `names` tests for, each saying which; newest first."""
+    changed, page_event = page_dates(root, git, shallow_edges(root, git))
+    found = []
+    for page in pages:
+        sourced = not page["sources"].isdisjoint(paths)
+        why = ["its sources name the file"] * sourced + [named] * names(page["path"], page["text"])
+        if why:
+            found.append((sourced, _utc(changed(page["rel"])[0]), page_event(page, "; ".join(why))))
+    return [e for *_, e in sorted(found, key=lambda each: each[:2], reverse=True)]
 
 
 def meeting_events(meetings, ids, refs=(), names=None, named="names it"):
@@ -1076,6 +1111,7 @@ def build_file(root, key, rel, runs, notes, since, git, was=()):
     meetings = meeting_events(
         [m for m in read_meetings(root, notes) if m["rel"] != rel],
         linked | prds, refs, names)
+    pages = page_events(root, [p for p in read_pages(root, notes) if p["rel"] != rel], git, names, paths=paths)
     changes = [event(c["when"], c["when"][:10], sanitize(c["subject"]),
                      c["sha"], rel) for c in commits]
     start, changes = _changes(changes, since, shallow_edges(root, git))
@@ -1090,6 +1126,7 @@ def build_file(root, key, rel, runs, notes, since, git, was=()):
         "requirements": _ordered(wanted),
         "meetings": _ordered(meetings),
         "decisions": _plain(decisions),
+        "pages": _plain(pages),
         "feedback": _ordered(feedback),
         "changes": changes,
     }, []
@@ -1157,6 +1194,7 @@ def build_change(root, key, commits, others, runs, notes, since, git):
         "requirements": _ordered(wanted),
         "meetings": _ordered(meeting_events(read_meetings(root, notes), ids, refs, names, said)),
         "decisions": _plain(decisions),
+        "pages": _plain(page_events(root, read_pages(root, notes), git, names, said)),
         "feedback": _ordered(feedback + [
             event(c["when"], c["when"][:10], f"{how}: {sanitize(c['subject'])}", c["sha"], key)
             for how, c in others]),
@@ -1305,17 +1343,7 @@ def build_topic(root, key, words, runs, notes, since, git, said=None):
          lambda why, m=m: event(m["date"], m["date"], f"{m['title']} ({why})", ref=m["rel"]))
         for m in read_meetings(root, notes)])
 
-    @cache
-    def changed(rel):
-        """(when, what to add when a cut-off history cannot say when) of the
-        last commit to the page REL."""
-        sha, _, when = git(["-C", str(root), "--literal-pathspecs", "-c", "log.showSignature=false",
-                            "log", "-1", "--format=%h %aI", "--", rel]).strip().partition(" ")
-        return when, ", from this commit or an earlier one" if sha and _is_edge(sha, edges) else ""
-
-    def page_event(page, why):
-        when, unsure = changed(page["rel"])
-        return event(when, None, f"{sanitize(page['rel'])}: {page['summary']} ({why}){unsure}", ref=page["rel"])
+    changed, page_event = page_dates(root, git, edges)
     pages = best("pages", [
         (p["title"], p["name"], p["text"], lambda p=p: _utc(changed(p["rel"])[0]), lambda why, p=p: page_event(p, why))
         for p in read_pages(root, notes)])
