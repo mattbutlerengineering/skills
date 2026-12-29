@@ -8,7 +8,9 @@ Three shapes are mined:
 
 - **arcs**: a check (a Bash command) fails, files are edited, and the
   same check later passes in the same session. A failure followed by a
-  pass with no edit between is a flake or a retry, never an arc.
+  pass with no edit between is a flake or a retry, never an arc. Another
+  Bash command that writes a file (`sed -i`, `cat > file`, a script) is
+  an edit too, as far as `shell_edits` can tell.
 - **recurring errors**: the same tool error, digits and shas
   normalized, seen two or more times across the scanned transcripts.
 - **human turns**: in a top-level transcript, a human turn that
@@ -58,6 +60,7 @@ transcript, subagents included, modified in the last N days.
 import json
 import os
 import re
+import shlex
 import time
 from pathlib import Path
 
@@ -143,6 +146,14 @@ DIGITS = re.compile(r"\d+")
 # A Claude Code worktree's name, the part of a path that differs per run.
 WORKTREE = re.compile(r"\bagent-[0-9a-f]{7,40}\b")
 SUMMARY_TOP = 10
+HEREDOC = re.compile(r"(?<!<)<<-?[ \t]{0,9}(['\"]?)([A-Za-z_]\w{0,40})\1")
+SEPARATORS = ";&|()\n"
+IN_PLACE = re.compile(r"-[A-Za-z0]{0,9}i|--in-place\b")
+SCRIPT_RUNNER = re.compile(r"(?:python[\d.]*|node|ruby)$")
+SCRIPT_WRITES = re.compile(r"\bwrite_text\(|\bwriteFileSync\(|\bFile\.write\(|\bopen\([^()\n]{0,200},[ ]?(?:mode=)?['\"][wax]")
+# A path that a script gives to a name or a call, not one it looks for.
+SCRIPT_PATH = re.compile(r"(?:=[ ]?|\b(?:open|Path|writeFileSync|File\.write)\()['\"]([\w./-]{1,200}\.\w{1,8})['\"]")
+NOT_KEPT = ("/dev/", "/tmp/", "/var/", "/private/")
 
 
 def slug(path):
@@ -315,9 +326,81 @@ def _relative(path, cwd):
         return str(path)
 
 
+def _without_heredocs(command):
+    """(command without the bodies of its heredocs, those bodies)."""
+    kept, bodies, ends = [], [], []
+    for line in command.split("\n"):
+        if ends:
+            if line.strip() == ends[0]:
+                ends.pop(0)
+            else:
+                bodies[-len(ends)].append(line)
+            continue
+        kept.append(line)
+        ends = [found[2] for found in HEREDOC.finditer(line)]
+        bodies += [[] for _ in ends]
+    return "\n".join(kept), ["\n".join(body) for body in bodies]
+
+
+def _script_files(code):
+    """The files that CODE names, when it writes any."""
+    return SCRIPT_PATH.findall(code) if SCRIPT_WRITES.search(code) else []
+
+
+def _segment_files(words, bodies):
+    """The files that one simple command, as its WORDS, writes."""
+    redirects = [n for n, word in enumerate(words) if word[:1] in "<>"]
+    names = [word for n, word in enumerate(words) if n not in redirects and n - 1 not in redirects]
+    while names and ENV_ASSIGN.match(names[0]):
+        names.pop(0)
+    if not names:
+        return []
+    program, args = names[0].rsplit("/", 1)[-1], names[1:]
+    plain = [arg for arg in args if not arg.startswith("-")]
+    if program in ("sed", "perl") and any(IN_PLACE.match(arg) for arg in args):
+        given = [n for n, arg in enumerate(args) if re.fullmatch(r"-\w{0,9}e|--expression|-f", arg)]
+        if not given:
+            return plain[1:]
+        return [arg for n, arg in enumerate(args) if not arg.startswith("-") and n - 1 not in given]
+    if program == "tee":
+        return plain
+    if program in ("cat", "echo", "printf"):
+        return [words[n + 1] for n in redirects if words[n] in (">", ">>", ">|") and n + 1 < len(words) and words[n - 1] != "2"]
+    if SCRIPT_RUNNER.match(program):
+        return [path for code in (*bodies, *args) for path in _script_files(code)]
+    return []
+
+
+def shell_edits(command, cwd):
+    """The files under a path of its own, not a scratch folder, that a Bash
+    command writes, as its text shows it: through a variable, `cp`, `patch`
+    or a tool it calls it can write others."""
+    command, bodies = _without_heredocs(command.replace("\\\n", " "))
+    lexer = shlex.shlex(command, posix=True, punctuation_chars=SEPARATORS + "<>")
+    lexer.whitespace, lexer.whitespace_split, lexer.commenters = " \t\r", True, ""
+    try:
+        words = list(lexer)
+    except ValueError:  # an open quote
+        return []
+    found, segment, at = [], [], cwd
+    for word in [*words, ";"]:
+        if not word or word[0] not in SEPARATORS:
+            segment.append(word)
+            continue
+        own = [bodies.pop(0) for one in segment if one.startswith("<<") and one[2:3] != "<" and bodies]
+        if segment[:1] == ["cd"] and len(segment) > 1:
+            at = os.path.join(at, segment[1])
+        for path in _segment_files([one for one in segment if one], own):
+            path = path and _relative(os.path.normpath(os.path.join(at, path)), cwd)
+            if path and not re.search(r"[$`*\n]", path) and not path.startswith(NOT_KEPT):
+                found.append(path)
+        segment = []
+    return found
+
+
 def events(records):
     """(kind, detail) per tool call in transcript order: ("bash", dict)
-    with check, same, failed, failure, at, session; ("edit", path);
+    with check, same, failed, command, cwd, failure, at, session; ("edit", path);
     ("error", dict) with tool, error, example, session."""
     uses = {}
     for record in records:
@@ -345,7 +428,7 @@ def events(records):
 def _result(use, item, record):
     if use is None:
         return
-    name, inputs, _ = use
+    name, inputs, call = use
     text = _text(item.get("content"))
     failed = _failed(item, text) and not text.startswith(NOT_ERRORS)
     session = record.get("sessionId", "")
@@ -357,6 +440,7 @@ def _result(use, item, record):
     if command:
         yield "bash", {"check": check_key(command),
                        "same": same_check(command), "failed": failed,
+                       "command": command, "cwd": call.get("cwd", ""),
                        "failure": excerpt(text) if failed else "",
                        "at": record.get("timestamp", ""),
                        "session": session}
@@ -381,6 +465,13 @@ def arcs(stream):
             if pending["fixed_by"]:
                 found.append({**pending, "fixed_by": sorted(
                     pending["fixed_by"]), "passed_at": detail["at"]})
+        # What a check writes itself did not fix it.
+        others = [pending for same, pending in open_.items()
+                  if kind == "bash" and same != detail["same"]]
+        for path in shell_edits(detail["command"], detail["cwd"]) if others else ():
+            for pending in others:
+                if path not in pending["fixed_by"]:
+                    pending["fixed_by"].append(path)
     return found
 
 
