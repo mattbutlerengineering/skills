@@ -1471,5 +1471,65 @@ class TestReviewPreflight(Repo, cli_contract.ReportContract,
                 self.assertIn("review-preflight: usage:", out)
 
 
+class TestAProjectBelowTheTopOfItsRepo(Repo, unittest.TestCase):
+    def setUp(self):
+        self.root = self._repo()
+        self.app = self.root / "packages/app"
+        write(self.app / "src/a.py", "a = 1\n")
+        write(self.app / "docs/features/f1/verification.md", "# Verified\n")
+        write(self.app / "docs/standards.json", json.dumps(
+            [{"id": i, "status": "enforced", "statement": "x", "domain": d} for i, d in (("S1", "pipeline"), ("S2", "eval"))]))
+        git(self.root, "add", ".")
+        git(self.root, "commit", "-m", "app")
+        git(self.root, "checkout", "-qb", "feat")
+
+    def check(self, name, problems, standards, root=None):
+        """The result for one new file NAME, before and after its commit."""
+        write(self.root / name, "x\n")
+        for committed in (False, True):
+            if committed:
+                git(self.root, "add", ".")
+                git(self.root, "commit", "-m", name)
+            for relative in ("false", "true"):
+                git(self.root, "config", "diff.relative", relative)
+                for flags in ({}, {"committed_only": True}) if committed else ({},):
+                    with self.subTest(name=name, committed=committed, relative=relative, **flags):
+                        model, found, _code = rp.run("main", root=root or self.app, run_dir=Path("docs/features/f1"), **flags)
+                        self.assertEqual([p.removeprefix("review-preflight: ") for p in found], problems)
+                        self.assertEqual([s["id"] for s in model["standards"]], standards)
+
+    def test_a_change_of_its_docs_is_no_change_of_code(self):
+        self.check("packages/app/docs/notes.md", [], ["S1"])
+
+    def test_its_specs_are_checked(self):
+        self.check("packages/app/docs/spec/auth.md", ["spec-lint: docs/spec/auth.md: expected docs/spec/<product>/<capability>.md"], ["S1"])
+
+    def test_its_evals_and_skills_go_by_their_folder(self):
+        gap = "stale-verification gap: {} non-doc file(s) changed since docs/features/f1/verification.md was last committed"
+        self.check("packages/app/evals/a.txt", [gap.format(1)], ["S2"])
+        self.check("packages/app/skills/a.txt", [gap.format(2)], ["S1", "S2"])
+
+    def test_a_folder_that_only_ends_like_docs_is_code(self):
+        gap = "stale-verification gap: 1 non-doc file(s) changed since docs/features/f1/verification.md was last committed"
+        self.check("packages/app/src/docs/spec/a.py", [gap], [])
+
+    def test_a_domain_may_name_the_folder_of_the_project(self):
+        write(self.app / "docs/standards.json", '[{"id": "S3", "status": "enforced", "statement": "x", "domain": "app"}]')
+        git(self.root, "commit", "-qam", "standards")
+        git(self.root, "branch", "-f", "main")
+        write(self.app / "docs/standards.json", '[{"id": "S3", "status": "enforced", "statement": "y", "domain": "app"}]')
+        self.assertEqual([s["id"] for s in rp.run("main", root=self.app)[0]["standards"]], ["S3"])
+
+    def test_a_new_file_in_a_project_named_docs_keeps_its_own_name(self):
+        site = self.root / "docs"
+        write(site / "docs/features/f1/verification.md", "# Verified\n")
+        write(site / "docs/standards.json", (self.app / "docs/standards.json").read_text(encoding="utf-8"))
+        git(self.root, "add", ".")
+        git(self.root, "commit", "-m", "site")
+        git(self.root, "branch", "-f", "main")
+        self.check("docs/docs/notes.md", [], ["S1"], root=site)
+        self.check("docs/docs/spec/auth.md", ["spec-lint: docs/spec/auth.md: expected docs/spec/<product>/<capability>.md"], ["S1"], root=site)
+
+
 if __name__ == "__main__":
     unittest.main()

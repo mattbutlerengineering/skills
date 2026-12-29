@@ -533,12 +533,21 @@ def _is_everything(domain):
 _NOT_IN_FORCE = {"deprecated", "retired", "superseded", "draft", "proposed", "disabled", "off"}
 
 
-def _load_standards(root, paths):
+def _place(root, git):
+    """Where ROOT stands in its repo, as `packages/app/`: git names a changed
+    file from the top, and an untracked one from ROOT."""
+    try:
+        return git(["-C", str(root), "rev-parse", "--show-prefix"]).stdout.removesuffix("\n")
+    except cli.CLI_FAILURES:
+        return ""
+
+
+def _load_standards(root, paths, own):
     """(standards that apply to PATHS, those of other domains, entries left
     out, why nothing could be read or None). A standard applies when it names
     no domain or all of them, or when a path holds every word of one of its
     domains, which are a list or a text with commas, `|`, `;` or ` / `. A repo
-    without docs/standards.json has none."""
+    without docs/standards.json has none. OWN holds the names of PATHS from ROOT."""
     rel = "docs/standards.json"
     text, problem = cli.read_file(Path(root) / rel, rel, str)
     if text is None:
@@ -554,9 +563,9 @@ def _load_standards(root, paths):
         return [], [], [], f'{rel} is not a list, and has no "standards" list'
     touched = [_words(path) for path in paths]
     # The domains of this pipeline go by folder.
-    if any(path.startswith(("skills/", "docs/")) for path in paths):
+    if any(path.startswith(("skills/", "docs/")) for path in own):
         touched.append({"pipeline", "docs"})
-    if any(path.startswith("evals/") for path in paths):
+    if any(path.startswith("evals/") for path in own):
         touched.append({"eval"})
     applies, others, left_out = [], [], []
     for number, item in enumerate(data, 1):
@@ -1025,9 +1034,9 @@ def _check_lean_markers(root, head, include_worktree, untracked, lean_lines, git
     return problems
 
 
-def _check_stale_verification(root, run_dir, head, include_worktree, untracked, git):
+def _check_stale_verification(root, run_dir, head, include_worktree, untracked, git, place=""):
     """(problems, why the check had nothing to read or None). RUN_DIR is
-    looked for from the working directory, then from ROOT."""
+    looked for from the working directory, then from ROOT, which stands at PLACE."""
     if run_dir is None:
         return [], None
     if not str(run_dir):
@@ -1066,10 +1075,9 @@ def _check_stale_verification(root, run_dir, head, include_worktree, untracked, 
         cut_off = end and git(["-C", str(root), "rev-parse", "--is-shallow-repository"]).stdout.strip() == "true"
     except cli.CLI_FAILURES as err:
         return [f"{LABEL}: stale-verification check failed: {cli.detail(err)}"], None
-    changed = [p for p in later.split("\0") if p]
-    if include_worktree:
-        changed.extend(untracked)
-    code_changes = sorted({p for p in changed if not p.startswith("docs/")})
+    code_changes = {p for p in later.split("\0") if p and not p.removeprefix(place).startswith("docs/")}
+    if include_worktree:  # git names these from ROOT
+        code_changes.update(p for p in untracked if not p.startswith("docs/"))
     if code_changes:
         return [
             f"{LABEL}: stale-verification gap: {len(code_changes)} non-doc file(s) changed since {rel_ver} was last committed"
@@ -1102,16 +1110,18 @@ def run(base, head="HEAD", root=".", run_dir=None, committed_only=False, git=Non
     except (OSError, *cli.CLI_FAILURES) as err:
         return None, [f"{LABEL}: git diff failed: {cli.detail(err)}"], 2
 
-    standards, other_standards, left_out, no_standards = _load_standards(root, paths)
+    place = _place(root, git)
+    own = {*untracked, *(p.removeprefix(place) for p in {*paths}.difference(untracked))}
+    standards, other_standards, left_out, no_standards = _load_standards(root, paths, own)
     if left_out:
         unread.append(f"standards not checked: {len(left_out)} without the status enforced or advisory: "
                       f"{', '.join(left_out[:10])}{f' and {len(left_out) - 10} more' if len(left_out) > 10 else ''}")
     problems = [f"{LABEL}: standards not checked: {no_standards}"] if no_standards else []
     problems.extend(map(_printable, _check_adr_rewrites(root, base, head, include_worktree, untracked, raw)))
-    stale, not_checked = _check_stale_verification(root, run_dir, head, include_worktree, untracked, git)
+    stale, not_checked = _check_stale_verification(root, run_dir, head, include_worktree, untracked, git, place)
     problems.extend(stale)
 
-    if any(p.startswith("docs/spec/") for p in paths):
+    if any(p.startswith("docs/spec/") for p in own):
         for p in spec_lint.check_specs(root):
             problems.append(f"{LABEL}: {p}")
 
