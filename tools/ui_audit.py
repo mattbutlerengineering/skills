@@ -357,10 +357,11 @@ def _states(selector, state):
 _NO_OUTLINE = re.compile(r"\s*outline\s*:\s*(?:none|0)(?![\w.])", re.IGNORECASE)
 # A property with a value that can be seen, or a mixin or utility named for it.
 _SHOWS_FOCUS = re.compile(
-    r"\s*(?:outline|box-shadow|border|background|stroke|text-decoration)(?:-(?!offset|collapse|spacing|size|clip|repeat|[a-z-]*radius)[a-z-]+)?\s*:"
+    r"\s*(?!(?:outline|border)\s*:\s*(?:none|0(?:px|r?em)?)(?:[\s!]|\Z))"
+    r"(?:outline|box-shadow|border|background|stroke|text-decoration)(?:-(?!offset|collapse|spacing|size|clip|repeat|[a-z-]*radius)[a-z-]+)?\s*:"
     r"\s*(?!(?:none|0(?:px)?|transparent|inherit|initial|unset|\d+(?:px)?\s+solid\s+transparent)"
     r"(?:\s+(?:none|0(?:px)?|transparent|solid|auto))*\s*(?:!|\Z))\S"
-    r"|\s*@(?:include|extend|apply)\b(?![^;]*outline-none)[^;]*(?:focus|ring|outline|shadow|border)", re.IGNORECASE)
+    r"|\s*@(?:include|extend|apply)\b(?![^;(]*outline-none)[^;(]*(?:focus|ring|outline|shadow|border)", re.IGNORECASE)
 _GROUP = re.compile(r"\s*\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)\s*")
 _NAME = re.compile(r"[.#]?(?:[\w-]|\\.|[\x01-\x03])+|\[[^\[\]]*\]")
 
@@ -424,10 +425,11 @@ def _unseen(selector, full, body, shown):
         return False
     for part in _selectors(full):
         plain = _NOT.sub("", part)
+        last = re.split(r"[\s>+~]+", plain.strip())[-1]
         focused = re.search(r"(?<!\\):focus", plain, re.I)
         if (re.search(r":not\(\s*:focus-visible\s*\)", part, re.I) or focused and shows
-                or re.search(r"\[tabindex=[\"']?-1[^\s>+~]*\s*\Z", plain, re.I)
-                or not focused and re.search(r"(?<!\\):(?:hover|active)\b[^\s>+~]*\s*\Z", plain, re.I) or _is_shown(part, shown)):
+                or re.search(r"\[tabindex=[\"']?-1", last, re.I)
+                or not focused and re.search(r"(?<!\\):(?:hover|active)\b", last, re.I) or _is_shown(part, shown)):
             continue
         return True
     return False

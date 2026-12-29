@@ -551,6 +551,9 @@ class TestUiAudit(unittest.TestCase):
         for text, name in ((".b{outline:none}", ".b"), (".b{ OUTLINE : 0 !important }", ".b"), (".b:focus{outline:none}", ".b:focus"), (".b:focus{outline:none;box-shadow:none}", ".b:focus"),
                            (".b:focus{outline:none;border:0;color:red}", ".b:focus"), (".b:focus{outline:none;border-color:transparent}", ".b:focus"),
                            (".b{outline:none;box-shadow:0 0 1px}", ".b"),
+                           (".b{outline:0 solid red}", ".b"), (".b{outline:0 none #000}", ".b"), (".b{outline:none medium}", ".b"), (".b{outline:none}.b:focus{outline:0 solid red}", ".b"),
+                           (".b:focus{outline:none;@include transition(border-color .2s)}", ".b:focus"), (".b:focus{outline:none;border:0 solid red}", ".b:focus"),
+                           (".md\\:b{outline:none}.md\\:c:focus{border:1px solid}", ".md\\:b"), (".b:focus{outline:none;border-collapse:collapse;background-size:1px}", ".b:focus"),
                            (".b{outline:0 none}", ".b"), (".b{outline:none 0 !important}", ".b"), (".b{outline:0 solid}", ".b"), (".b:focus{outline:0 none;color:#fff}", ".b:focus"),
                            (".b{outline:none}.b:focus{outline:0 none}", ".b"), (".b:focus{outline:none;border:0 none}", ".b:focus"), (".b:focus{outline:none;background:0 0}", ".b:focus"),
                            (".b:focus{outline:none;box-shadow:0 0 0 0 transparent}", ".b:focus"), (".b:focus{outline:none;outline-offset:2px;border-top-left-radius:4px}", ".b:focus"),
@@ -700,7 +703,8 @@ class TestUiAudit(unittest.TestCase):
     def test_a_hostile_stylesheet_is_read_quickly(self):
         for text in ("a{overflow:hidden;height:" + "1" * 50000, "a{" * 20000, "&:hover{" * 20000 + "}" * 20000, "a /*" * 20000,
                      "url(" * 20000, "a{opacity:" + "0" * 50000 + "x}", "a:hover{opacity:" + "0" * 50000 + "x}", ".a{outline:none}" * 9000 + "".join(f".b{n}:focus{{border:1px}}" for n in range(9000)), "a.b" * 20000 + "{outline:none}",
-                     "(" * 20000 + "a:focus{outline:none}", ".a " * 20000 + "{outline:none}", ".a," * 20000 + "a{outline:none}", "a{" + "outline:none;" * 20000, "a{" + "transform:" * 20000, "a{" + "filter:blur" * 20000, "a{color:" + "rgb(0,0,0," * 20000,
+                     "[tabindex=-1]" * 20000 + " b{outline:none}", "[tabindex=-1" * 20000 + " b{outline:none}",
+                     ":hover" * 20000 + " b{outline:none}", "(" * 20000 + "a:focus{outline:none}", ".a " * 20000 + "{outline:none}", ".a," * 20000 + "a{outline:none}", "a{" + "outline:none;" * 20000, "a{" + "transform:" * 20000, "a{" + "filter:blur" * 20000, "a{color:" + "rgb(0,0,0," * 20000,
                      "a{scale(" + "0" * 50000, "a{transform:scale(" + " " * 50000, "a{" + "color:red;" * 20000, "a:hover{transform:" + "translate(1px) " * 20000 + "x}", "&&{" * 20000 + "}" * 20000, "a:hover," * 20000 + "{}", "a:hover" + "[disabled=" * 20000 + "{}", "<style " * 20000, "<style <%" * 20000, "<style `" * 20001, "<script " * 20000, "<script>" * 20000, "<style>" * 20000,
                      "<style =>" * 20000, "<style {" + "{}" * 20000, "<style " + "{" * 20000, "<style" + " {% %}" * 20000, "<style>{'" * 20000, "<style>{" + "`${" * 20000, "<style>{" + "`${`" * 20000, "<style>{" + "`" * 20001, "<style a=" * 20000):
             for name in ("a.scss", "a.html"):
