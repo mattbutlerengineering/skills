@@ -14,8 +14,9 @@ the run's artifacts from `--since` (default: the run's first commit).
 
 A key may also be any file git knows, and an `ADR-####` no run cites, or
 a `docs/kb/` page whose `sources` lead to no run, is read as its own
-file. For an ADR that a run does cite, a note gives the file to trace. A file's report answers "why is this file the way it is":
-the runs, ADRs and meetings the file is linked to, each with the
+file. For an ADR that a run does cite, a note gives the file to trace.
+A file's report answers "why is this file the way it is":
+the runs, ADRs, pages and meetings the file is linked to, each with the
 evidence for the link. DECISIONS come first, strongest evidence first,
 so the byte cap never cuts the answer. A run that only mentions the file
 is counted in a note, not listed. It reads
@@ -608,7 +609,7 @@ def read_pages(root, notes):
             summary = summary if isinstance(summary, str) else ""
             title = _title(body) or path.stem
             found.append({"rel": rel, "path": path, "name": path.stem, "title": title, "summary": sanitize(summary) or title,
-                          "sources": {source.split("#")[0].strip()
+                          "sources": {source.split("#")[0].strip().removeprefix("./")
                                       for item in frontmatter_list(text, "sources") for source in item.split(",")},
                           "text": "\n".join([summary, *body])})
     return found

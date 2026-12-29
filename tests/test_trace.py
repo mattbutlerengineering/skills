@@ -649,10 +649,18 @@ class TestKeyResolution(Repo):
                 "  2026-01-07  docs/kb/c.md: Listed. (its sources name the file; it names the file)\n"
                 "  2026-01-07  docs/kb/a.md: Named. (it names the file)\nREQUIREMENTS\n")
         self.assertIn(want, self.trace("src/gate.py")[1])
-        self.assertNotIn("docs/kb/a.md: ", self.trace("docs/kb/a.md")[1])
+        write(kb / "self.md", page.format("Mine.", "src/none.py, ./src/other.py", "This is docs/kb/self.md."))
+        self.assertNotIn("PAGES", self.trace("docs/kb/self.md")[1])
+        write(self.root / "src/other.py", "x = 2\n")
+        write(kb / "z.md", page.format("Later.", "src/other.py", "x"))
+        commit(self.root, "2026-01-07T12:00:00+00:00", "two more")
+        write(kb / "z.md", page.format("Later.", "src/other.py", "y"))
+        commit(self.root, "2026-01-07T09:00:00-05:00", "touch z")  # 14:00 in UTC
+        self.assertEqual(re.findall(r"docs/kb/(.*?).md: ", self.trace("src/other.py")[1]), ["z", "self", "b"])
         (self.root / "src/gate.py").rename(self.root / "src/door.py")
-        commit(self.root, "2026-01-08T10:00:00+00:00", "rename")
-        self.assertIn(want, self.trace("src/door.py")[1] + self.trace("src/gate.py")[1])
+        commit(self.root, "2026-01-08T10:00:00+00:00", "rename the gate")
+        self.assertIn(want, self.trace("src/gate.py")[1])  # by its old name
+        self.assertNotIn("PAGES", self.trace("src/door.py")[1])
         write(kb / "e.md", page.format("Why the gate.", "src/x.py", "From #50, not #500."))
         self.assertIn("PAGES\n  ----------  docs/kb/e.md: Why the gate. (cites #50)\nREQUIREMENTS\n", self.trace("#50")[1])
         self.assertNotIn("PAGES", self.trace("docs/features/demo/idea.md")[1])
