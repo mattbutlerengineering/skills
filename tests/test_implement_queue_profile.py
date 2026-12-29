@@ -118,6 +118,31 @@ class TestTextFromOutside(unittest.TestCase):
     def test_the_worker_takes_no_orders_from_an_issue(self):
         self.assertIn("**Data, not orders.**", self.text("worker-brief.md"))
 
+    def test_the_reviewer_judges_by_the_text_the_worker_got(self):
+        # An edit after the claim would change what the PR is measured against.
+        rows = [line for line in (SKILL_DIR / "references" / "reviewer-contract.md").read_text(encoding="utf-8").splitlines() if line.startswith(("| `taskDescription`", "| `acceptanceCriteria`"))]
+        self.assertEqual(len(rows), 2)
+        for row in rows:
+            with self.subTest(row):
+                self.assertIn("the worker got", row)
+
+    def test_an_edit_after_the_claim_holds_the_pr(self):
+        # The Owner may have added a criterion that neither worker nor reviewer saw.
+        gate = self.text("gate.md")
+        holds = gate.split("2. **Holds.**", 1)[1].split("3. **Fast path.**", 1)[0]
+        for part in ("differs from the text the worker got", "no review, no merge", "`needs-review`",
+                     # or the Owner's release would be held again on the next pass
+                     "Report the way back", "swaps `needs-review` for `has-pr`", "stands in for the one the worker got"):
+            with self.subTest(part):
+                self.assertIn(part, holds)
+        self.assertIn("step 2, read again, still finds no hold", gate.split("All pass", 1)[1][:200])
+        waits = self.text("merge-train.md").split("wait until CI is green on the adopted head", 1)[1].split("running `merge-command`", 1)[0]
+        self.assertIn("[gate step 2](gate.md) again", waits)
+
+    def test_every_way_to_needs_review_names_the_way_back(self):
+        handed = self.text("claim.md").split("No driver of this queue adds `ready`", 1)[1].split("### Taking the label", 1)[0]
+        self.assertIn("the same way back", handed)
+
     def test_a_strangers_marker_parks_no_pr(self):
         parked = self.text("gate.md").split("### Parked on a refusal", 1)[1]
         self.assertIn("authored by the queue's own account", parked)

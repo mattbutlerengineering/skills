@@ -45,7 +45,8 @@ the head of every enqueued PR, then unsticks the ones that fell behind
    other head, an author's own merge of `main` included, is a mismatch:
    handle it as step 1 does. When the PR is not enqueued (e.g. on a repo
    without auto-merge), wait until CI is green on the adopted head
-   (including every `required_check` if set) before running
+   (including every `required_check` if set), and then read
+   [gate step 2](gate.md) again, whose hold ends the merge, before running
    `merge-command` (and, if `--auto` is rejected on that green, `CLEAN`
    PR or repo without auto-merge, its single direct-merge fallback
    without `--auto`, never on red, pending, or unproven CI).

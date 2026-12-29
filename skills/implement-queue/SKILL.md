@@ -245,7 +245,7 @@ An iteration in flight:
 | `ready` | Available to claim |
 | `in-progress` | A worker has it |
 | `has-pr` | PR open: in the gate or the train, or reviewed and awaiting the human merge |
-| `needs-review` | Partial work, a repeat flag, evidence that no repo change can fix it, or an outsider's issue to read again; a human looks next |
+| `needs-review` | Partial work, a repeat flag, evidence that no repo change can fix it, an issue edited after its claim, or an outsider's issue to read again; a human looks next |
 | `agent-failed` | No usable change this time |
 | `stealable` | Failed twice; needs a different approach |
 
