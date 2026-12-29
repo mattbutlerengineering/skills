@@ -69,6 +69,7 @@ class TestAutomateScan(cli_contract.ReportContract,
         readme = ("We make sure it works and make it fast.\n\n"
                   "Run `make lint`, `make -j 4 test V=2`, `make -C sub all` or `make <target>`.\n\n"
                   "```sh\n# make nothing\ncd x && make deps  # make sure\n$ make gone\n```\n")
+        self.assertEqual(self._problems({"Makefile": "\ufeffcheck:\n\techo\n", "README.md": "`make check`\n"}), [])
         self.assertEqual(self._problems({"Makefile": makefile, "README.md": readme}), [
             "automate-scan: README.md names 'make gone' which is not a target in Makefile"])
         for extra in ("include more.mk\n", "%.o: %.c\n\ttrue\n"):

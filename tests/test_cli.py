@@ -762,6 +762,13 @@ class TestReadFile(unittest.TestCase):
                 self.assertEqual(got, pair)
                 self.assertIs(type(got[0]), type(pair[0]))
 
+    def test_a_byte_order_mark_is_no_part_of_a_text(self):
+        mark = b"\xef\xbb\xbf"
+        for data, text in ((mark + b"# A\n", "# A\n"), (mark, ""), (b"# A" + mark, "# A\ufeff"), (mark * 2, "\ufeff")):
+            with self.subTest(data=data):
+                self.assertEqual(self.read(data, str), (text, None))
+        self.assertIn("not valid JSON", self.read(mark + b"{}", dict)[1])
+
     def test_an_unknown_kind_is_a_value_error_at_the_call(self):
         """A kind that is not str, dict or list is a slip in the caller,
         never a failure of the file: it raises whether the file is

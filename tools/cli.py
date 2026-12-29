@@ -313,6 +313,9 @@ def read_file(path, shown, kind):
       <shown> is not a JSON object      kind dict, any other top level
       <shown> is not a JSON array       kind list, any other top level
 
+    A byte order mark, which some Windows editors write first, is no
+    part of a text; a JSON file that starts with one is not valid.
+
     Never raises for a local-file failure: the existence check sits
     inside the guard because Path.is_file raises PermissionError under
     an unsearchable parent before Python 3.14, and the parse guard takes
@@ -336,7 +339,7 @@ def read_file(path, shown, kind):
             return None, f"cannot read {shown}: {err}"
         return None, f"{shown} is not valid JSON: {err}"
     if kind is str:
-        return text, None
+        return text.removeprefix("\ufeff"), None
     try:
         value = json.loads(text)
     except (ValueError, RecursionError) as err:
