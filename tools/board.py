@@ -13,6 +13,7 @@ import argparse
 import json
 import math
 import os
+import re
 import sys
 import tempfile
 from datetime import datetime
@@ -30,6 +31,7 @@ SLUG_MAX = 24
 ATTENTION_MAX = 130
 _COL_HEADS = ("Idea", "PRD", "UX", "Arch", "Dcmp",
               "Impl", "Vrfy", "Rvw", "Ship", "Oper")
+_NOT_XML = re.compile("[^\t\n\r\x20-\ud7ff\ue000-\ufffd\U00010000-\U0010ffff]")
 _MAINT_OFFSET = 3  # architect aligns with column index 3
 _BOARD_STYLE = """  :root {
     --paper: #f6f5f1;
@@ -168,6 +170,12 @@ def gather(root, clock=None):
     return model, []
 
 
+def _xml(text):
+    """TEXT as XML holds it. A folder name may have a character that XML or
+    UTF-8 has no place for, which would leave no board at all."""
+    return escape(_NOT_XML.sub("\ufffd", text))
+
+
 def _truncate(text, limit):
     return text if len(text) <= limit else text[:limit - 1] + "…"
 
@@ -201,13 +209,13 @@ def render_svg(model):
     att_h = (24 + 18 * len(attention) + 14) if attention else 0
     raw_h = 112 + 56 * lane_count + att_h + 56
     height = int(math.ceil(raw_h / 8.0) * 8)
-    repo = escape(str(model["repo"]))
-    generated = escape(str(model["generated"]))
+    repo = _xml(str(model["repo"]))
+    generated = _xml(str(model["generated"]))
     n_runs = len(runs)
     run_word = "run" if n_runs == 1 else "runs"
     desc_parts = [f"{r['ref']} at {next((s['stage'] for s in r['ladder'] if s['state'] == 'current'), 'complete')}" for r in runs]
     att_parts = [f"{a['dir']}: {a['reason']}" for a in attention]
-    desc_text = escape("; ".join(desc_parts + att_parts) or "No active runs.")
+    desc_text = _xml("; ".join(desc_parts + att_parts) or "No active runs.")
     lines = [
         f'<svg xmlns="http://www.w3.org/2000/svg" width="880" height="{height}" viewBox="0 0 880 {height}" role="img" aria-labelledby="pb-title pb-desc">',
         f'<title id="pb-title">Pipeline board — {repo}</title>',
@@ -231,8 +239,8 @@ def render_svg(model):
         y += 56
     for run in runs:
         cy = y + 24
-        slug = escape(_truncate(str(run["slug"]), SLUG_MAX))
-        kind = escape(str(run["kind"]))
+        slug = _xml(_truncate(str(run["slug"]), SLUG_MAX))
+        kind = _xml(str(run["kind"]))
         lines.append(f'<text class="slug" x="24" y="{y + 28}">{slug}</text>')
         lines.append(f'<text class="kind" x="24" y="{y + 42}">{kind}</text>')
         ladder = run["ladder"]
@@ -255,7 +263,7 @@ def render_svg(model):
         lines.append(f'<text class="warnhead" x="24" y="{y + 24}">Needs attention</text>')
         row_y = y + 42
         for entry in attention:
-            row_txt = escape(_truncate(f"{entry['dir']} — {entry['reason']}", ATTENTION_MAX))
+            row_txt = _xml(_truncate(f"{entry['dir']} — {entry['reason']}", ATTENTION_MAX))
             lines.append(f'<text class="warnrow" x="24" y="{row_y}">{row_txt}</text>')
             row_y += 18
         y = row_y - 4

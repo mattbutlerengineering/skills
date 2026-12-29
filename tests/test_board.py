@@ -14,6 +14,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
+from xml.etree import ElementTree
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tests"))
@@ -21,6 +22,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 
 import assembly_line  # noqa: E402
 import board  # noqa: E402
+import cli_contract  # noqa: E402
 import locked  # noqa: E402
 
 
@@ -255,6 +257,28 @@ class TestMain(unittest.TestCase):
             report = svg_check.check(svg.encode("utf-8"))
             self.assertIsNone(report.refusal)
             self.assertEqual(report.problems, [])
+
+
+class TestOddNames(unittest.TestCase):
+    def test_a_folder_name_that_xml_cannot_hold_is_drawn(self):
+        # A name that is not UTF-8 holds surrogates. No disk of a Mac takes one, so the model does.
+        for name, shown in (("caf\udce9", "caf\ufffd"), ("red\x1b[31m", "red\ufffd[31m"), ("\ufffez", "\ufffdz"),
+                            ("a&<b>", "a&<b>"), ("caf\u00e9 \U0001f600", "caf\u00e9 \U0001f600")):
+            with self.subTest(name), tempfile.TemporaryDirectory() as tmp:
+                write(Path(tmp) / "docs" / "features" / "x" / "idea.md", "# Idea\n")
+                model, _ = board.gather(tmp)
+                model["runs"][0].update(slug=name, ref=f"feature:{name}")
+                target = Path(tmp) / "board.svg"
+                target.write_text("the last board", encoding="utf-8")
+                with mock.patch.object(board, "gather", return_value=(model, [])):
+                    code, _ = cli_contract.capture(board.main, [tmp, "--out", str(target)])
+                self.assertEqual(code, 0)
+                texts = [e.text for e in ElementTree.parse(target).iter() if e.get("class") == "slug"]
+                self.assertEqual(texts, [shown])
+
+    def test_what_a_broken_run_says_is_drawn(self):
+        model = {"repo": "r\x00", "generated": "g", "runs": [], "attention": [{"dir": "d\udce9", "reason": "bad \x0c mark"}]}
+        self.assertIn("d\ufffd \u2014 bad \ufffd mark", "".join(ElementTree.fromstring(board.render_svg(model)).itertext()))
 
 
 class TestALockedDocsFolder(unittest.TestCase):

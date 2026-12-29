@@ -856,6 +856,11 @@ class TestFileView(Repo):
         self.assertEqual(code, 0, out)
         self.assertIn("2026-01-08  both", out)
 
+    def test_a_name_that_is_not_utf8_fits_the_budget(self):
+        lines = ["feature:caf\udce9", "x" * 60]
+        self.assertEqual(trace_view.cap(lines, 900), "\n".join(lines) + "\n")
+        self.assertEqual(trace_view.cap(lines, 70), "feature:caf\udce9\n... cut at 70 bytes; raise --budget\n")
+
     def test_a_kb_file_that_is_no_page_is_traced_as_a_file(self):
         write(self.root / "docs" / "kb" / "map.svg", "<svg/>\n")
         for key in ("docs/kb/map.svg", "./docs/kb/page.md"):
