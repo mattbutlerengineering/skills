@@ -127,7 +127,7 @@ _OUTAGE = re.compile(
     r"Download failed: server returned code 5\d\d|Connection failed \[IP|"
     r"from daemon: .{0,300}request canceled while waiting for connection|fatal: early EOF|\[\d+\] (?:Timeout was reached|SSL connect error(?!.{0,200}(?:wrong version|alert))|"
     r"Failure when receiving data from the peer(?! \((?:CONNECT tunnel|Received HTTP code)))|"
-    r"unable to access 'https://(?:[^'/@]{1,300}@)?(?!localhost|127\.)([\w.-]{1,253})[^'\n]{0,300}': (?:Failed to connect to \1 port|"
+    r"unable to access 'https://(?!localhost|127\.)([\w.-]{1,253})(?::\d{1,5})?/[^'\n]{0,300}': (?:Failed to connect to \1 port|"
     r"(?:Open|Libre)SSL SSL_\w{1,20}(?!.{0,200}\balert\b))|failed to connect to github\.com port|"
     r"transfer artifact .{0,300}: (?:Connection reset|Read timed out|Connect to .{1,200} failed: Connection timed out)|"
     r"Failed to \w{1,40}: Unable to make request: (?:ENOTFOUND|ECONNREFUSED)|Failed to make request after \d+ attempts: Request timeout|Our services aren't available right now|"
@@ -147,6 +147,8 @@ _PATCH_PATTERNS = re.compile(
 # What says that the outage on this line, or one of the two above, was tried again.
 _RETRIED = re.compile(
     r"\b(?:will retry|retrying|retries left|before retry|trying again|(?:tries|1 try) remaining|have been ignored|attempt \d+ failed)\b", re.IGNORECASE)
+# A tool that warns goes on, so what it warns of did not end the step.
+_WARNING = re.compile(r"[ \t]{0,20}(?:##\[warning\]|::warning\b|(?:npm[ \t])?\[?warn(?:ing)?(?:\]?[:\s]|\[\d)|W:[ \t]).*", re.IGNORECASE)
 _STEP_END = re.compile(r"##\[error\]|Process completed with exit code \d")
 _STEP_START = re.compile(r"##\[group\]Run ")
 # The time, after the job and step in what `gh run view --log` prints.
@@ -626,15 +628,18 @@ def check_update_branch(old_head, new_head, origin_main, root=".", git=None):
 
 def classify_ci(text):
     text = _STAMP.sub("", re.sub(r"\x1b\[[0-9;]*m", "", text))  # colours hide word boundaries
+    warned = [line for line in text.splitlines() if _WARNING.fullmatch(line)]
     lines = [line for line in text.splitlines() if line.strip()]
     end = max((at for at, line in enumerate(lines) if _STEP_END.search(line)), default=len(lines) - 1)
     lines = lines[max(end - _NEAR_END, 0):end + 1]
     lines = lines[max((at for at, line in enumerate(lines) if _STEP_START.search(line)), default=0):]
-    outage = any(_OUTAGE.search(line) and not _RETRIED.search("\n".join(lines[at:at + 3]))
+    outage = any(_OUTAGE.search(line) and not _WARNING.fullmatch(line) and not _RETRIED.search("\n".join(lines[at:at + 3]))
                  for at, line in enumerate(lines))
-    env_hit = outage or bool(_ENV_PATTERNS.search(text))
+    env_hit = outage or any(_ENV_PATTERNS.search(line) for line in text.splitlines() if not _WARNING.fullmatch(line))
+    # The words that end any failed step do not say whether that is why.
+    unknown = not env_hit and any(_OUTAGE.search(line) or _ENV_PATTERNS.search(line) for line in warned)
     patch_hit = bool(_PATCH_PATTERNS.search(text) or _FAILED.search(text)
-                     or (not outage and _ENDED.search(text)))
+                     or (not outage and not unknown and _ENDED.search(text)))
     if env_hit and not patch_hit:
         return {"classification": "environment", "reason": "matched transient/environment failure signals only"}
     if patch_hit and not env_hit:
