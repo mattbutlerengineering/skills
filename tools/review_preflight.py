@@ -181,6 +181,8 @@ _FIXED = (r"[ \t]{0,40}r?(?:\"\"\"(?:(?!\"\"\")[^\n]){0,1000}\"\"\"|\'\'\'(?:(?!
           r"[ \t]{0,40}(?:/\*[^*\n]{0,200}\*/[ \t]{0,40})?(?:[;,)}\]]|//|$)")
 _STATEMENT = (r"[ \t]?(?:select|with|insert|update|delete[ \t]from|replace[ \t]into"
               r"|(?:create|drop|alter|truncate)[ \t](?:unique[ \t]|temp(?:orary)?[ \t])?(?:table|index|view|database|schema|user|role))[ \t]")
+# Text in quotes that no value is put into, where `$NAME` is one of the shell.
+_FIXED_COMMAND = r"""(?:"(?:[^"\\\n]|\\.){0,1000}"|'(?:[^'\\\n]|\\.){0,1000}'|`(?:[^`\\$\n]|\\.|\$(?!\{)){0,1000}`)[ \t]{0,40}(?:[,)}\]]|$)"""
 _SECURITY_HAZARDS = (
     (re.compile(r"\bsubprocess\.[^(]+\([^)]*shell\s*=\s*True\b"), "subprocess shell=True"),
     (re.compile(r"\bpickle\.loads\s*\("), "pickle.loads deserialization"),
@@ -198,7 +200,11 @@ _SECURITY_HAZARDS = (
     (re.compile(rf"\.(?:inner|outer)HTML[ \t]?\+?=(?!=)(?!{_FIXED})|\bv-html[ \t]?=|\{{@html\b|\bbypassSecurityTrust\w{{1,20}}\("
                 rf"|\b(?:document\.write(?:ln)?|(?<!def )mark_safe)\((?!{_FIXED})|\.insertAdjacentHTML\((?![^,\n]{{0,40}},{_FIXED})|\.html_safe\b"),
      "HTML written from code"),
-    (re.compile(rf"\bshell:[ \t]?true\b|\b(?:os\.system|os\.popen|execSync|shell_exec|passthru)\((?!{_FIXED}|\s*$)"), "shell command from a string"),
+    (re.compile(r"\bshell:[ \t]?true\b"
+                r"|(?:(?<!def )(?<!function )\b(?:os\.system|os\.popen|execSync|shell_exec|passthru|execAsync|execPromise|create_subprocess_shell)"
+                rf"|\b(?:child_process|childProcess|cp)(?:['\"]\))?\.exec)\((?!{_FIXED}|\s*$)"
+                r"|['\"](?:(?:/usr)?/bin/)?(?:(?:ba|z|da)?sh['\"],[ \t]?\[?[ \t]?['\"]-[a-z]{0,3}c|cmd(?:\.exe)?['\"],[ \t]?\[?[ \t]?['\"]/[cC])['\"],"
+                rf"[ \t]?(?!{_FIXED_COMMAND}|\s|$)"), "shell command from a string"),
     # A statement in quotes with a value put into it, or something added to it.
     (re.compile(r"\$(?:query|execute)RawUnsafe\(|(?:\.|->)(?:execute(?:Query|Update|many|script)?|query(?:Rowx?|Rows|One|x|Context|RowContext)?"
                 r"|prepare(?:Statement|Context)?|raw|exec(?:Context)?)(?:<[^()\n]{0,80}>)?\([ \t]?(?:[\w.()]{1,40},[ \t]?|\w{1,20}=)?"
@@ -207,6 +213,14 @@ _SECURITY_HAZARDS = (
                 r"(?:(?(python)(?<!\{)\{(?!\{)|[$#]\{)|(?P=quote)[ \t]?(?:\+|%[ \t(]|\.format\(|\.[ \t]?\$|r?f[\"'])))"
                 rf"|->(?:query|exec|prepare)\([ \t]?\"{_STATEMENT}[^\"\n]{{0,1000}}\$[a-z_]",
                 re.I), "SQL built from strings"),
+    (re.compile(rf"\b(?:sql|Prisma)\.(?:raw|unsafe)\((?!{_FIXED}|\s*$)|\b[sS]equelize\.literal\((?!{_FIXED}|\s*$)"), "SQL built from strings"),
+    # One that is kept to be run later. In capitals, or it may be a sentence.
+    (re.compile(r"(?:=|\breturn\b)[ \t]?\(?(?:(?P<python>r?fr?)|(?P<go>fmt\.Sprintf\())?(?P<quote>\"\"\"|\'\'\'|[\"'`])"
+                r"(?=[ \t]?(?:SELECT[ \t][^\n]{0,1000}[ \t]FROM|INSERT[ \t]INTO|UPDATE[ \t][^\n]{0,1000}[ \t]SET|DELETE[ \t]FROM)[ \t])"
+                r"(?(go)(?:(?!(?P=quote))[^\n]){0,1000}%[sdvq]|(?:(?!(?P=quote))[^\n]){0,1000}"
+                r"(?:(?(python)(?<!\{)\{(?!\{)|[$#]\{)|(?P=quote)[ \t]?(?:\+(?![ \t]*(?:$|[\"'`]))|%[ \t(]|\.format\(|\.[ \t]?\$|r?f[\"'])))"
+                r"|^[ \t]*(?:\$[\w>\[\]'-]{1,80}[ \t]?\.?=|return)[ \t]?\"(?:SELECT[ \t][^\"\n]{0,1000}[ \t]FROM|INSERT[ \t]INTO|UPDATE[ \t][^\"\n]{0,1000}[ \t]SET|DELETE[ \t]FROM)"
+                r"[ \t][^\"\n]{0,1000}\$[a-z_]"), "SQL built from strings"),
 )
 _EVAL_EXEC_RE = re.compile(rf"{_NO_METHOD}(?:eval|exec)\s*\(|\bnew[ \t]Function\(")
 _SILENT_EXCEPT_PASS_RE = re.compile(r"^\s*except\s*:\s*pass\b")
