@@ -509,6 +509,9 @@ def parse_verdict(text):
 
 
 def check_update_branch(old_head, new_head, origin_main, root=".", git=None):
+    """(problems, exit code) for NEW_HEAD as the merge that an update of the
+    branch makes: OLD_HEAD, then a commit of main, and exactly what git makes of
+    the two."""
     git = git or cli.runner("git")
     try:
         out = git(["-C", str(root), "rev-list", "--parents", "-n", "1", new_head]).stdout.strip()
@@ -528,6 +531,15 @@ def check_update_branch(old_head, new_head, origin_main, root=".", git=None):
         git(["-C", str(root), "merge-base", "--is-ancestor", p2, origin_main])
     except cli.CLI_FAILURES:
         return [f"{LABEL}: second parent {p2} is not an ancestor of {origin_main}"], 1
+    try:
+        plain = git(["-C", str(root), "merge-tree", "--write-tree", "--no-messages", p1, p2]).stdout.strip()
+        held = git(["-C", str(root), "rev-parse", f"{new_head}^{{tree}}"]).stdout.strip()
+    except cli.CLI_FAILURES as err:
+        if getattr(err, "returncode", None) == 1:
+            return [f"{LABEL}: the parents of {new_head} conflict, so someone chose what it holds"], 1
+        return [f"{LABEL}: git merge-tree failed (it needs git 2.38 or later and the history of both parents): {cli.detail(err)}"], 2
+    if plain != held:
+        return [f"{LABEL}: {new_head} holds changes that a plain merge of its two parents does not"], 1
     return [], 0
 
 

@@ -12,6 +12,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import linear_time  # noqa: E402
 import cli_contract  # noqa: E402
+import git_repo  # noqa: E402
 import queue_helper as qh  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -747,6 +748,94 @@ class TestQueueHelper(unittest.TestCase):
         code, out = cli_contract.capture(qh.main, [])
         self.assertEqual(code, 2)
         self.assertIn("queue-helper: usage:", out)
+
+
+class TestCheckUpdateBranch(unittest.TestCase):
+    """A merge that passes is taken as reviewed, so it holds what git's own merge holds."""
+
+    def setUp(self):
+        holder = tempfile.TemporaryDirectory()
+        self.addCleanup(holder.cleanup)
+        self.root = Path(git_repo.init(Path(holder.name) / "repo", "-b", "main"))
+        self.write("a.txt", "one\ntwo\nthree\nfour\nfive\n")
+        self.commit("start")
+        self.git("checkout", "-q", "-b", "pr")
+        self.write("a.txt", "ONE\ntwo\nthree\nfour\nfive\n")
+        self.old = self.commit("the change")
+        self.git("checkout", "-q", "main")
+        self.write("a.txt", "one\ntwo\nthree\nfour\nFIVE\n")
+        self.main = self.commit("main moves on")
+        self.git("checkout", "-q", "pr")
+
+    def git(self, *args):
+        return subprocess.run(["git", "-C", str(self.root), "-c", "user.name=t", "-c", "user.email=t@example.com", *args],
+                              check=True, capture_output=True, text=True).stdout.strip()
+
+    def write(self, name, text):
+        (self.root / name).write_text(text, encoding="utf-8")
+
+    def commit(self, message):
+        self.git("add", "-A")
+        self.git("commit", "-q", "--allow-empty", "-m", message)
+        return self.git("rev-parse", "HEAD")
+
+    def check(self, new="HEAD", main="main", old=None):
+        code, out = cli_contract.capture(qh.main, ["check-update-branch", old or self.old, new, main, str(self.root)])
+        return code, out.replace(self.git("rev-parse", new), "<new>")
+
+    def test_a_plain_merge_of_main_passes(self):
+        self.git("merge", "-q", "--no-edit", "main")
+        self.assertEqual(self.check(), (0, "queue-helper: 0 problem(s)\n"))
+
+    def test_a_merge_with_an_edit_of_its_own_is_refused(self):
+        for name, text in (("a.txt", "ONE\nand more\nFIVE\n"), ("new.txt", "x\n")):
+            with self.subTest(name):
+                self.git("reset", "-q", "--hard", self.old)
+                self.git("merge", "-q", "--no-commit", "--no-ff", "main")
+                self.write(name, text)
+                self.commit("Merge branch 'main' into pr")
+                self.assertEqual(self.check(self.git("rev-parse", "HEAD")), (
+                    1, "queue-helper: <new> holds changes that a plain merge of its two parents does not\n"
+                       "queue-helper: 1 problem(s)\n"))
+
+    def test_a_merge_that_leaves_out_what_main_brought_is_refused(self):
+        self.git("merge", "-q", "--no-edit", "-s", "ours", "main")
+        self.assertEqual(self.check()[0], 1)
+
+    def test_a_merge_that_settled_a_conflict_is_refused(self):
+        self.git("checkout", "-q", "main")
+        self.write("a.txt", "1\ntwo\nthree\nfour\nFIVE\n")
+        self.commit("main changes the same line")
+        self.git("checkout", "-q", "pr")
+        self.git("merge", "-q", "--no-edit", "-X", "ours", "main")
+        self.assertEqual(self.check(self.git("rev-parse", "HEAD")), (
+            1, "queue-helper: the parents of <new> conflict, so someone chose what it holds\n"
+               "queue-helper: 1 problem(s)\n"))
+
+    def test_the_wrong_parents_are_refused(self):
+        self.assertIn("has 1 parent(s), expected 2", self.check()[1])
+        self.git("branch", "third", "main~1")
+        self.git("checkout", "-q", "third")
+        third = self.commit("a third side")
+        self.git("checkout", "-q", "pr")
+        octopus = self.git("commit-tree", "-p", self.old, "-p", self.main, "-p", third, "-m", "three", "HEAD^{tree}")
+        self.assertIn("has 3 parent(s), expected 2", self.check(octopus)[1])
+        self.git("merge", "-q", "--no-edit", "main")
+        self.assertIn("does not match old-head", self.check(old=self.main)[1])
+        self.assertIn("is not an ancestor of", self.check(main=self.main + "~1")[1])
+
+    def test_a_git_that_cannot_merge_so_is_no_pass(self):
+        # Git before 2.38 has no `merge-tree --write-tree`.
+        self.git("merge", "-q", "--no-edit", "main")
+        real = qh.cli.runner("git")
+
+        def old_git(args, **kwargs):
+            if "merge-tree" in args:
+                raise subprocess.CalledProcessError(129, ["git"], "", "usage: git merge-tree <base-tree> <branch1> <branch2>\n")
+            return real(args, **kwargs)
+        problems, code = qh.check_update_branch(self.old, "HEAD", "main", root=self.root, git=old_git)
+        self.assertEqual(code, 2)
+        self.assertIn("git merge-tree failed (it needs git 2.38 or later and the history of both parents): ", problems[0])
 
 
 class TestPipedInput(unittest.TestCase):
