@@ -22,7 +22,7 @@ class TestThisPluginInAUsersRepo(unittest.TestCase):
     """`npx skills add` puts the tools and the skills into the user's repo."""
 
     def test_the_installed_tools_are_not_the_users_interface(self):
-        page = '<style>a:hover { color: red }</style><p>{n === 1 ? "item" : "items"}</p>\n'
+        page = '<style>a:hover { display: block }</style><p>{n === 1 ? "item" : "items"}</p>\n'
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp).resolve()
             ours = root / ".claude/skills/idea-to-prod-runtime/tools"
@@ -52,7 +52,7 @@ class TestUiAudit(unittest.TestCase):
                 '<html><head><meta name="viewport" content="width=device-width, maximum-scale=1">'
                 '<style>.btn { outline: none; transition: opacity 0.2s; }'
                 '.box { height: 40px; overflow: hidden; }'
-                '.card:hover { color: red; }</style></head>'
+                '.card:hover { opacity: 1; }</style></head>'
                 '<body><div onclick="go()">x</div>'
                 '<img src="a.png">'
                 '<input placeholder="Email">'
@@ -529,6 +529,25 @@ class TestUiAudit(unittest.TestCase):
             (Path(tmp) / name).write_text(text, encoding="utf-8")
             return [(f["line"], f["rule"]) for f in ui_audit.scan_polish(tmp, [])]
 
+    def test_a_hover_style_that_only_repaints_is_not_a_finding(self):
+        for body in ("color:red", "background:#eee;border-color:var(--a, #{$b})", "BACKGROUND-COLOR : red !important ; Box-Shadow:0 1px 2px #0003",
+                     "text-decoration:underline;cursor:pointer;transition:none", "fill:red;stroke:red;filter:brightness(1.1);outline:1px solid",
+                     "opacity:.8", "opacity: 80%", "transform:translateY(-2px)", "transform:translate(1px, -2px) scale(1.02)", "transform:scale(.98)",
+                     "transform:translate3d(0, -12px, 0) rotate(180deg)", "transform: translateY(-.5px)",
+                     "border:1px solid red;border-bottom-color:red", "-webkit-filter:none;-moz-box-shadow:none", "/* display:block */color:red", "", "&::after{color:red}", "@media print{color:red}"):
+            with self.subTest(body):
+                self.assertEqual(self.css(f".b:hover{{{body}}}", "a.scss"), [])
+        for body in ("display:block", "color:red;visibility:visible", "opacity:1", "opacity:0", "opacity: 100%", "transform:none", "transform:translateX(0)", "transform:translate(0, 0px)", "transform:translateY(-2px) translateX(0)", "transform:scale(1)",
+                     "transform:translateX(-100%)", "transform:translateY(-40px)", "max-height:20em", "left:0", "content:'x'", "width:auto", "background:url(x.png)", "--open:1",
+                     "@include show", ".show();", "@apply block", "color:red;.tip{display:block}", ".tip{.i{display:block}color:red}", "animation:show 1s", "clip-path:none"):
+            with self.subTest(body):
+                self.assertEqual(self.css(f".b:hover{{{body}}}", "a.scss"), [(1, "hover-without-focus")])
+        # What the file hides, a hover style may bring back.
+        for hidden, body in (("opacity:0", "opacity:.9"), ("opacity: 0.0 !important", "opacity:90%"), ("color:transparent", "color:red"), ("fill: transparent", "fill:red")):
+            with self.subTest(hidden):
+                self.assertEqual(self.css(f".b i{{{hidden}}}\n.b:hover i{{{body}}}"), [(2, "hover-without-focus")])
+        self.assertEqual(self.css(".b{background-color:transparent}.b:hover{color:red;opacity:.9}"), [])
+
     def test_a_hover_style_is_matched_with_the_focus_style_of_the_same_file(self):
         hover = "hover-without-focus"
         for text in (".b:hover{color:red}\n.b:focus-visible{color:red}", ".b:focus{color:red}.b:hover{color:red}",
@@ -625,7 +644,7 @@ class TestUiAudit(unittest.TestCase):
 
     def test_a_hostile_stylesheet_is_read_quickly(self):
         for text in ("a{overflow:hidden;height:" + "1" * 50000, "a{" * 20000, "&:hover{" * 20000 + "}" * 20000, "a /*" * 20000,
-                     "url(" * 20000, "&&{" * 20000 + "}" * 20000, "a:hover," * 20000 + "{}", "a:hover" + "[disabled=" * 20000 + "{}", "<style " * 20000, "<style <%" * 20000, "<style `" * 20001, "<script " * 20000, "<script>" * 20000, "<style>" * 20000,
+                     "url(" * 20000, "a{opacity:" + "0" * 50000 + "x}", "a:hover{opacity:" + "0" * 50000 + "x}", "a:hover{transform:" + "translate(1px) " * 20000 + "x}", "&&{" * 20000 + "}" * 20000, "a:hover," * 20000 + "{}", "a:hover" + "[disabled=" * 20000 + "{}", "<style " * 20000, "<style <%" * 20000, "<style `" * 20001, "<script " * 20000, "<script>" * 20000, "<style>" * 20000,
                      "<style =>" * 20000, "<style {" + "{}" * 20000, "<style " + "{" * 20000, "<style" + " {% %}" * 20000, "<style>{'" * 20000, "<style>{" + "`${" * 20000, "<style>{" + "`${`" * 20000, "<style>{" + "`" * 20001, "<style a=" * 20000):
             for name in ("a.scss", "a.html"):
                 with self.subTest(text=text[:20], name=name), linear_time.quick(5):
