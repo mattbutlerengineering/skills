@@ -72,6 +72,8 @@ def tape(plan, raw, against):
     return "\n".join(lines) + "\n"
 
 
+# The pulse is not seen. Playwright's recorder gets a picture when the page
+# is drawn, and now and then missed the only one a still card gave it.
 CARD_HTML = """<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><title>{title}</title>
 <style>
@@ -82,6 +84,9 @@ body {{ display: flex; flex-direction: column; justify-content: center;
   box-sizing: border-box; font-family: system-ui, sans-serif; }}
 h1 {{ font-size: 56px; font-weight: 700; margin: 0 0 24px; }}
 p {{ font-size: 28px; opacity: 0.8; margin: 0; }}
+body::after {{ content: ""; position: fixed; width: 1px; height: 1px;
+  background: #f3efe6; opacity: 0; animation: pulse 0.2s infinite; }}
+@keyframes pulse {{ to {{ opacity: 0.02; }} }}
 </style></head>
 <body><h1>{title}</h1><p>{text}</p></body></html>
 """
@@ -89,10 +94,13 @@ p {{ font-size: 28px; opacity: 0.8; margin: 0; }}
 # The browser driver, filled by driver: the scene code is generated
 # per scene and spliced in at {scenes}; the two values the run needs
 # travel as argv, never the environment.
-DRIVER_HEAD = """import {{ chromium }} from "playwright";
+DRIVER_HEAD = """import {{ createRequire }} from "node:module";
 import {{ renameSync, writeFileSync }} from "node:fs";
 import {{ join }} from "node:path";
 import {{ pathToFileURL }} from "node:url";
+
+// As the probe looks for it: an import would not search NODE_PATH.
+const {{ chromium }} = createRequire(import.meta.url)("playwright");
 
 const against = process.argv[2];
 const work = process.argv[3];
