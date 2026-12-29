@@ -73,16 +73,21 @@ tools were retired):
   `issue_read` with `method: get_labels`, then `issue_write` with
   `method: update` and `labels` set to the full resulting set, never
   only the label added.
-- `ci-status`: REST `gh api repos/{owner}/{repo}/commits/<head-sha>/check-runs --paginate`,
+- `ci-status`: REST `gh api repos/{owner}/{repo}/commits/<head-sha>/check-runs --paginate`
   **and** `gh api repos/{owner}/{repo}/commits/<head-sha>/status --paginate`,
   with `<head-sha>` from `gh api repos/{owner}/{repo}/pulls/<N> --jq .head.sha`.
   The second holds the commit statuses, through which some CI services
-  report instead of check runs; `gh pr checks` lists both kinds. Green
-  needs both reads to succeed, no check run red or pending (`skipped`
-  and `neutral` are neither, as in `gh pr checks`), and every entry of
-  `statuses` at `success` (`failure` and `error` are red). Read the
-  entries, not the top-level `state`: that is `pending` at `total_count`
-  0 too, when no service reports there. MCP (only if present):
+  report instead of check runs; `gh pr checks` lists both kinds. Judge
+  them with the tool, never by eye: pipe what both print, one after the
+  other, to
+  `python3 <this skill's directory>/../../tools/queue_helper.py ci-status <head-sha>`,
+  with one `--required '<name>'` for each `required_check` name. Only exit
+  0, `ci-status: green`, is green. Exit 1 names what is red, pending or
+  missing (`nothing succeeded`: every check was skipped); exit 2 says what
+  could not be read, and one more read may help. A `cancelled` check run is
+  red; a `skipped` or `neutral` one is neither red nor a success. The
+  top-level `state` of the second read decides nothing: it is `pending`
+  at `total_count` 0 too, when no service reports there. MCP (only if present):
   `pull_request_read` with `method: get_check_runs` and with
   `method: get_status`.
 - `changed-files`: REST (already the default)

@@ -2,7 +2,7 @@
 """queue-helper: deterministic helpers for implement-queue profiles, verdicts, CI, and batches.
 
 Covers profile validation (deriving canonical keys/hooks from SKILL.md),
-reviewer-comment parsing, update-branch parent checks, CI outcome
+reviewer-comment parsing, update-branch parent checks, CI results, CI outcome
 classification, the changed files a human must merge, and non-overlapping batch planning. Stdlib only, portable.
 """
 import difflib
@@ -21,6 +21,7 @@ USAGE = """queue-helper: usage:
   python3 tools/queue_helper.py check-profile [path] [--skill-root DIR] [--json]
   python3 tools/queue_helper.py parse-verdict [file|-] [--json]
   python3 tools/queue_helper.py check-update-branch <old-head> <new-head> <origin-main> [root]
+  python3 tools/queue_helper.py ci-status <head-sha> [file|-] [--required NAME]...
   python3 tools/queue_helper.py classify-ci [file|-] [--json]
   python3 tools/queue_helper.py held-files [file|-] --count N [--profile PATH]
   python3 tools/queue_helper.py batch-plan [file|-] [--priorities p1,p2] [--max N] [--json]"""
@@ -347,20 +348,83 @@ def _parts_match(parts, path):
     return any(at == len(path) or path[at] == "/" for at in ends)
 
 
+def _json_pages(text):
+    """The JSON values that TEXT holds one after the other, as `gh api
+    --paginate` prints them; [None] when it holds anything else."""
+    pages, at, text = [], 0, text.strip()
+    try:
+        while at < len(text):
+            page, at = json.JSONDecoder().raw_decode(text, at)
+            pages.append(page)
+            at += len(text[at:]) - len(text[at:].lstrip())
+    except (ValueError, RecursionError):
+        return [None]
+    return pages
+
+
+def ci_status(text, head, required=()):
+    """(the line to print, exit code) for the CI of the commit HEAD: 0 green,
+    1 not green, 2 when TEXT, the REST pages of its check runs and of its
+    combined commit status, does not tell. Green needs a success, nothing red
+    or pending, and a success of every REQUIRED name."""
+    no_answer = f"{LABEL}: this is not the REST answer for the checks of a commit", 2
+    kinds = {"check_runs": ("check runs", {}, []), "statuses": ("commit statuses", {}, [])}
+    for page in _json_pages(text):
+        key = [key for key in kinds if isinstance(page, dict) and isinstance(page.get(key), list)]
+        if len(key) != 1 or type(page.get("total_count")) is not int:
+            return no_answer
+        kind, found, totals = kinds[key[0]]
+        totals.append(page["total_count"])
+        shas = [page.get("sha")] if key == ["statuses"] else []
+        for row in page[key[0]]:
+            if not isinstance(row, dict):
+                return no_answer
+            if key == ["statuses"]:
+                name, state = row.get("context"), row.get("state")
+            else:
+                name, state = row.get("name"), row.get("conclusion") if row.get("status") == "completed" else "pending"
+                shas.append(row.get("head_sha"))
+            if not (state and isinstance(state, str) and isinstance(name, str) and type(row.get("id")) is int):
+                return no_answer
+            if row["id"] in found:
+                return f"{LABEL}: the same result is listed twice, so another may be missing: read both again", 2
+            found[row["id"]] = name, state
+        for sha in shas:
+            if sha != head:
+                return f"{LABEL}: a result is of another commit, {sha}", 2
+    for kind, found, totals in kinds.values():
+        if not totals:
+            return f"{LABEL}: the {kind} are not in the input", 2
+        if len(set(totals)) > 1:
+            return f"{LABEL}: the pages of the {kind} are not of one moment: read both again", 2
+        if len(found) != totals[0]:
+            return f"{LABEL}: the list has {len(found)} of {totals[0]} {kind}", 2
+    runs, statuses = (list(found.values()) for _, found, _ in kinds.values())
+    results = runs + statuses
+    red = [f"{name}: {state}" for name, state in results
+           if state not in ("success", "pending") and (name in required or state not in ("skipped", "neutral"))]
+    pending = [name for name, state in results if state == "pending"]
+    missing = [name for name in required if name not in dict(results)]
+    if not (results and any(state == "success" for _, state in results)):
+        missing = missing or ["nothing succeeded" if results else "nothing ran"]
+    if red:
+        verdict = f"red ({', '.join(red)})"
+    elif pending:
+        verdict = f"pending ({', '.join(pending + [name for name in missing if name in required])})"
+    elif missing:
+        verdict = f"missing ({', '.join(missing)})"
+    else:
+        return f"ci-status: green ({len(runs)} check run(s), {len(statuses)} commit status(es))", 0
+    return "ci-status: " + "".join(char if char.isprintable() else " " for char in verdict), 1
+
+
 def _changed_files(text, count):
     """(every path in TEXT, the pages of the REST list of a PR's files, whose
     entries must number COUNT; problem). Nothing else is read: another
     tool's words would pass for a path that no pattern matches."""
-    entries, at, text = [], 0, text.strip()
-    try:
-        while at < len(text):
-            page, at = json.JSONDecoder().raw_decode(text, at)
-            entries += page if isinstance(page, list) else [page]
-            at += len(text[at:]) - len(text[at:].lstrip())
-    except (ValueError, RecursionError):
-        entries = [None]
+    entries = [entry for page in _json_pages(text) for entry in (page if isinstance(page, list) else [page])]
     paths, seen = [], set()
-    for entry in entries if text else [None]:
+    for entry in entries if text.strip() else [None]:
         name, old, status = ([entry.get(key) for key in ("filename", "previous_filename", "status")]
                              if isinstance(entry, dict) else (None, None, None))
         if not isinstance(name, str) or not name or not isinstance(status, str) or not isinstance(old, str | None):
@@ -793,6 +857,23 @@ def main(argv):
                 print(p)
             return 2
         return cli.report(LABEL, problems)
+
+    if cmd == "ci-status":
+        required = []
+        while "--required" in rest[:-1]:
+            i = rest.index("--required")
+            required.append(rest[i + 1])
+            del rest[i:i + 2]
+        if len(rest) not in (1, 2) or any(arg.startswith("--") for arg in rest) or not re.fullmatch("[0-9a-f]{40}|[0-9a-f]{64}", rest[0]):
+            print(USAGE)
+            return 2
+        text, prob = _read_input(rest[1] if len(rest) > 1 else "-")
+        if prob or text is None:
+            print(f"{LABEL}: {prob or f'no file {rest[1]}'}")
+            return 2
+        line, code = ci_status(text, rest[0], required)
+        print(line)
+        return code
 
     if cmd == "classify-ci":
         if len(rest) > 1:
