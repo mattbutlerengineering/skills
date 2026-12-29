@@ -355,9 +355,13 @@ def _states(selector, state):
 
 
 _NO_OUTLINE = re.compile(r"\s*outline\s*:\s*(?:none|0)(?![\w.])", re.IGNORECASE)
+# A property with a value that can be seen, or a mixin or utility named for it.
 _SHOWS_FOCUS = re.compile(
-    r"\s*(?:outline|box-shadow|border|background|stroke|text-decoration)(?:-(?!offset|radius)[a-z-]+)?\s*:"
-    r"\s*(?!(?:none|0(?:px)?|transparent|inherit|initial|unset|\d+(?:px)?\s+solid\s+transparent)\s*(?:!|\Z))\S", re.IGNORECASE)
+    r"\s*(?:outline|box-shadow|border|background|stroke|text-decoration)(?:-(?!offset|collapse|spacing|size|clip|repeat|[a-z-]*radius)[a-z-]+)?\s*:"
+    r"\s*(?!(?:none|0(?:px)?|transparent|inherit|initial|unset|\d+(?:px)?\s+solid\s+transparent)"
+    r"(?:\s+(?:none|0(?:px)?|transparent|solid|auto))*\s*(?:!|\Z))\S"
+    r"|\s*@(?:include|extend|apply)\b(?![^;]*outline-none)[^;]*(?:focus|ring|outline|shadow|border)", re.IGNORECASE)
+_GROUP = re.compile(r"\s*\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)\s*")
 _NAME = re.compile(r"[.#]?(?:[\w-]|\\.|[\x01-\x03])+|\[[^\[\]]*\]")
 
 
@@ -383,12 +387,16 @@ def _focus_shown(rules):
         if ":focus" not in full.lower() or not any(map(_SHOWS_FOCUS.match, body.split(";"))):
             continue
         for part in _states(full, "focus"):
-            within = re.search(r":focus-within", full, re.I)
-            around = part.split("§")[0] if within else part.replace("§", "")
-            for each in _selectors(around.strip()[1:-1]) if re.fullmatch(r"\s*\([^()]*\)\s*", around) else [around]:
-                steps = _elements(each)
-                names = steps[-1] if steps else frozenset()
-                (inside if within else own).add(names if within or any(n[0] in ".#" for n in names) else frozenset())
+            part = re.sub(r":(?:is|where|host)(?=\()", "", part)
+            has = re.search(r":has\([^()]*§", part)
+            within = has or re.search(r":focus-within", full, re.I)
+            # `.a:focus + .b` shows the focus of .a, on .b.
+            for around in [part[:has.start()] if has else part.split("§")[0]] if within else [
+                    part.replace("§", ""), re.match(r"[^§]*§[^\s>+~]*", part)[0].replace("§", "")]:
+                for each in _selectors(around.strip()[1:-1]) if _GROUP.fullmatch(around) else [around]:
+                    steps = _elements(each)
+                    names = steps[-1] if steps else frozenset()
+                    (inside if within else own).add(names if within or any(n[0] in ".#" for n in names) else frozenset())
     return own, inside
 
 
@@ -400,8 +408,8 @@ def _is_shown(part, shown):
         few = sorted(names)[:6]  # more names than that, and only a rule for one of them, or for all, counts
         return any(frozenset(some) in those for size in range(len(few) + 1) for some in combinations(few, size)) or (
             names in those or any(frozenset((name,)) in those for name in names))
-    steps = _elements(_PLAIN_PSEUDO.sub("", _NOT.sub("", part)))
-    return bool(steps) and (covers(steps[-1], own) or any(names and covers(names, inside) for names in steps))
+    steps = _elements(_PLAIN_PSEUDO.sub("", _NOT.sub("", part))) or [frozenset()]  # `:focus` is for any element
+    return covers(steps[-1], own) or any(names and covers(names, inside) for names in steps)
 
 
 def _unseen(selector, full, body, shown):
@@ -415,9 +423,11 @@ def _unseen(selector, full, body, shown):
     if any(each.strip().lower().startswith("outline") for each in shows):
         return False
     for part in _selectors(full):
-        focused = re.search(r"(?<!\\):focus", _NOT.sub("", part), re.I)
-        if (re.search(r":not\(\s*:focus-visible\s*\)|\[tabindex=[\"']?-1", part, re.I) or focused and shows
-                or not focused and re.search(r"(?<!\\):(?:hover|active)\b", part, re.I) or _is_shown(part, shown)):
+        plain = _NOT.sub("", part)
+        focused = re.search(r"(?<!\\):focus", plain, re.I)
+        if (re.search(r":not\(\s*:focus-visible\s*\)", part, re.I) or focused and shows
+                or re.search(r"\[tabindex=[\"']?-1[^\s>+~]*\s*\Z", plain, re.I)
+                or not focused and re.search(r"(?<!\\):(?:hover|active)\b[^\s>+~]*\s*\Z", plain, re.I) or _is_shown(part, shown)):
             continue
         return True
     return False

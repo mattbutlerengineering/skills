@@ -536,13 +536,28 @@ class TestUiAudit(unittest.TestCase):
                      ".b{outline:none}:focus-visible{outline:2px solid}", ".b{outline:none}*:focus-visible{outline:2px solid}", ".b{outline:none}button:focus-visible{box-shadow:0 0 1px}",
                      ".b{outline:none}:is(a,button):focus-visible{outline:auto}", ".b{outline:none;&:focus-visible{outline:auto}}", ".a,.b{outline:none;&:focus-visible{outline:auto}}",
                      ".b{outline:none}.a:focus-visible,.b:focus-visible{outline:auto}", ".s:focus-within{box-shadow:0 0 1px}.s input{outline:none}", ".s>.b{outline:none}.s:focus-within{border:1px solid}",
-                     "[tabindex='-1']:focus{outline:none}", "a:active,a:hover{outline:0}", ".b{outline:none;outline:2px solid}", ".b{outline:0.5px solid}", ".b{outline-offset:0}",
+                     ":focus{outline:none}:focus-visible{outline:2px solid}", ":focus{outline:none}*:focus-visible{outline:2px solid}", ":host{outline:none}:host(:focus-visible){outline:auto}",
+                     "@mixin f{&:focus{outline:none}&:focus-visible{outline:auto}}", "input{outline:none}input:focus-visible~.track{outline:auto}",
+                     ".i{outline:none}.i:focus-visible~.track{box-shadow:0 0 1px}", ".b{outline:none}.b:focus-visible .c{outline:auto}", ".b{outline:none}.b:focus>.c{outline:auto}",
+                     ".wrap .i{outline:none}.wrap:has(:focus-visible){box-shadow:0 0 1px}", ".wrap .i{outline:none}.wrap:has(.i:focus-visible){border:1px solid}",
+                     ".b{outline:none}.b:is(:focus,:focus-visible){outline:auto}", ".b{outline:none}:is(.b,.c):focus-visible{outline:auto}", ".b{outline:none}:where(.c,.b):focus-visible{outline:auto}",
+                     ".x{.a,.b{.c,.d{outline:none;&:focus-visible{outline:auto}}}}", ".b{outline:none;&:focus-visible{@include focus-ring;}}", ".b{outline:none;&:focus-visible{@extend %ring;}}",
+                     ".b{outline:none;&:focus-visible{@apply ring-2;}}", ".b{outline:none}.b:focus{text-decoration:underline}", ".md\\:b{outline:none}.md\\:b:focus{border:1px solid}",
+                     ".a.b.c{outline:none}.b.c:focus{border:1px solid}", ".a.b.c.d.e.f.g.h{outline:none}.h:focus{border:1px solid}", ".b:not(.c){outline:none}.b:focus{border:1px solid}",
+                     "[tabindex='-1']:focus{outline:none}", ".b[tabindex='-1']{outline:none}", "a:active,a:hover{outline:0}", ".b{outline:none;outline:2px solid}", ".b{outline:0.5px solid}", ".b{outline-offset:0}",
                      ".b:focus::after{border:1px solid}.b{outline:none}", ".b{outline:none}@media print{.b:focus-visible{outline:auto}}", "$outline: none;"):
             with self.subTest(text):
                 self.assertEqual(self.css(text, "a.scss"), [])
         for text, name in ((".b{outline:none}", ".b"), (".b{ OUTLINE : 0 !important }", ".b"), (".b:focus{outline:none}", ".b:focus"), (".b:focus{outline:none;box-shadow:none}", ".b:focus"),
                            (".b:focus{outline:none;border:0;color:red}", ".b:focus"), (".b:focus{outline:none;border-color:transparent}", ".b:focus"),
-                           (".b{outline:none;box-shadow:0 0 1px}", ".b"), (".b{outline:none}.c:focus-visible{outline:auto}", ".b"), (".b{outline:none}.b.c:focus-visible{outline:auto}", ".b"),
+                           (".b{outline:none;box-shadow:0 0 1px}", ".b"),
+                           (".b{outline:0 none}", ".b"), (".b{outline:none 0 !important}", ".b"), (".b{outline:0 solid}", ".b"), (".b:focus{outline:0 none;color:#fff}", ".b:focus"),
+                           (".b{outline:none}.b:focus{outline:0 none}", ".b"), (".b:focus{outline:none;border:0 none}", ".b:focus"), (".b:focus{outline:none;background:0 0}", ".b:focus"),
+                           (".b:focus{outline:none;box-shadow:0 0 0 0 transparent}", ".b:focus"), (".b:focus{outline:none;outline-offset:2px;border-top-left-radius:4px}", ".b:focus"),
+                           (".b:focus{outline:none;border:1px solid transparent;border-color:inherit}", ".b:focus"), (".b:focus{outline:none;@apply outline-none;}", ".b:focus"),
+                           (":focus:not([tabindex='-1']){outline:none}", ":focus:not([tabindex='-1'])"), (".b:not([tabindex='-1']):focus{outline:none}", ".b:not([tabindex='-1']):focus"),
+                           ("[tabindex='-1'] .b{outline:none}", "[tabindex='-1'] .b"), (".m:active .b{outline:none}", ".m:active .b"), (".b:focus:hover{outline:none}", ".b:focus:hover"),
+                           (".b{outline:none}.b:not(:focus){border:1px solid}", ".b"), (".b:not(.c){outline:none}.c:focus{border:1px solid}", ".b:not(.c)"), (".b{outline:none}.c:focus-visible{outline:auto}", ".b"), (".b{outline:none}.b.c:focus-visible{outline:auto}", ".b"),
                            (".b{outline:none}.b:focus-visible{outline:none}", ".b"), (".b,.c{outline:none}.b:focus{outline:auto}", ".b,.c"), (".a{.b{outline:none}}", ".b"),
                            (".s .b{outline:none}.t:focus-within{border:1px solid}", ".s .b"), (".b{outline:none}.s:focus-within{border:1px solid}", ".b"), ("a,a:hover{outline:0}", "a,a:hover")):
             with self.subTest(text):
