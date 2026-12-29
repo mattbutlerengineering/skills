@@ -47,6 +47,8 @@ reviewers).
 
    A `not checked` or `not scanned` line is not a pass: it says why
    something could not be read or compared. Record it in `review.md`.
+   A lead shows the first place in a file and names the lines of the
+   others (all of them with `--json`): judge each place, not the first alone.
 
 4. **Review in seven passes:**
    - **Spec conformance** — grade the diff directly against `prd.md`'s

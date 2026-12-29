@@ -147,6 +147,35 @@ class TestLeads(Repo, unittest.TestCase):
             with self.subTest(name=name, text=text):
                 self.assertEqual(found, [expected] if expected else [])
 
+    def test_a_lead_says_its_line_and_the_lines_of_the_others(self):
+        root = self._repo()
+        write(root / "old.py", "".join(f"x{n} = {n}\n" for n in range(20)))
+        git(root, "add", ".")
+        git(root, "commit", "-m", "old")
+        lines = (root / "old.py").read_text(encoding="utf-8").splitlines()
+        lines[4] = "os.system(first)"
+        lines[9:9] = ["", "os.system(second)", "try:", "", "    f()", "except Exception:", "", "    pass", "except:", "    pass"]
+        lines += ["except Exception:", "    pass", "os.system(third)"]
+        write(root / "old.py", "\n".join(lines) + "\n")
+        write(root / "new.js", "\ntry { f() } catch {}\n" + "node.innerHTML = a; node.outerHTML = b;\n" * 9)
+        for add in (False, True):
+            if add:
+                git(root, "add", ".")
+            model = rp.run("HEAD", root=root)[0]
+            shell, html = "shell command from a string", "HTML written from code"
+            self.assertCountEqual(model["security_hazards"], [
+                {"file": "old.py", "kind": shell, "snippet": "os.system(first)", "line": 5, "also": [11, 33]},
+                {"file": "new.js", "kind": html, "snippet": "node.innerHTML = a; node.outerHTML = b;", "line": 3, "also": [4, 5, 6, 7, 8, 9, 10, 11]}])
+            self.assertCountEqual([(lead["file"], lead["kind"], lead["line"], lead["also"]) for lead in model["silent_failures"]], [
+                ("old.py", "except: pass", 15, [31]), ("old.py", "bare except: pass", 18, []), ("new.js", "empty catch block", 2, [])])
+        # The first form is found in one line and the second in two.
+        write(root / "two.py", "except:  pass\nx = 1\nwith suppress(Exception):\n    f()\nexcept: pass\n")
+        self.assertEqual([(lead["line"], lead["also"]) for lead in rp.run("HEAD", root=root)[0]["silent_failures"] if lead["file"] == "two.py"], [(1, [3, 5])])
+        out = cli_contract.capture(rp.main, ["HEAD", "--root", str(root)])[1]
+        self.assertIn(f"  old.py:5: {shell} — os.system(first) (also line 11, 33)\n", out)
+        self.assertIn(f"  new.js:3: {html} — node.innerHTML = a; node.outerHTML = b; (also line 4, 5, 6, 7, 8 and 3 more)\n", out)
+        self.assertIn("  old.py:18: bare except: pass — except:\n", out)
+
     def test_a_silent_failure_needs_lines_that_are_next_to_each_other(self):
         rest = "".join(f"    x{n}()\n" for n in range(5))
         cases = (  # name, before, after, leads
