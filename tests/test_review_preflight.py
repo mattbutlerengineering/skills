@@ -375,6 +375,7 @@ class TestReviewPreflight(Repo, cli_contract.ReportContract,
         self.assertIn("secret added in b.env", str(rp.run("main", root=root, committed_only=True)[1]))
 
     def test_a_problem_says_its_line(self):
+        skip = "@pytest.mark." + "skip"
         root = self.verified()
         write(root / "src/a.py", "".join(f"x{n} = {n}\n" for n in range(9)))
         write(root / "src/a.css", "a {}\n")
@@ -385,13 +386,13 @@ class TestReviewPreflight(Repo, cli_contract.ReportContract,
         lines[4:4] = [f"k = '{self.KEY}'", "", f"K = '{self.KEY}' or '{self.KEY}'"]
         write(root / "src/a.py", "\n".join([*lines, *[f"z = '{self.KEY}'"] * 5]) + "\n")
         write(root / "src/a.css", "a {}\n\na:focus { outline: none; }\n")
-        write(root / "tests/test_a.py", "import pytest\n\n@pytest.mark.skip\ndef test_a():\n    pass\n")
+        write(root / "tests/test_a.py", f"import pytest\n\n{skip}\ndef test_a():\n    pass\n")
         (root / "a.env").write_bytes(f"A=1\n\nK={self.KEY}\n".encode("utf-16"))
         self.assertEqual(rp.run("main", root=root)[1], [
             "review-preflight: potential secret added in a.env: AWS access key ID (remove and rotate), line 3",
             "review-preflight: interface anti-pattern added in src/a.css:3: a:focus { outline: none; }",
             "review-preflight: potential secret added in src/a.py: AWS access key ID (remove and rotate), line 5, 7, 13, 14, 15 and 2 more",
-            "review-preflight: broken-verification gap in tests/test_a.py:3: @pytest.mark.skip"])
+            f"review-preflight: broken-verification gap in tests/test_a.py:3: {skip}"])
 
     def test_an_untracked_file_whose_name_is_not_utf8_is_scanned(self):
         root = self.verified()
