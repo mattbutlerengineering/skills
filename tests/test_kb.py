@@ -11,6 +11,7 @@ import contextlib
 import io
 import json
 import socket
+import os
 import subprocess
 import sys
 import tempfile
@@ -503,6 +504,32 @@ class TestAge(Tree):
             " 2026-10-01, max-age 30d, due 2026-10-31 — re-check it"]
         self.assertEqual(problems, expected)
         self.assertEqual(direct, expected)
+
+
+class TestHiddenFiles(Tree):
+    """macOS, editors and Obsidian leave hidden files beside the pages."""
+
+    def test_they_are_no_pages(self):
+        write(self.root / "docs/kb/.trash/old.md", page())
+        (self.root / "docs/kb/._tenant-cache.md").write_bytes(b"\0\5\x16\7\0\2\0\0Mac OS X\xff")
+        os.symlink("me@host.123:1", self.root / "docs/kb/.#tenant-cache.md")
+        write(self.root / "docs/kb/notes/.trash/old.md", page())
+        self.kb_page("tenant-cache")
+        self.assertEqual(run_main(["index", str(self.root)]), (0, "kb: 0 problem(s)\n"))
+        self.assertEqual(self.lint(), [])
+        self.assertEqual([p["slug"] for p in kb.pages(self.root)], ["tenant-cache"])
+
+    def test_a_project_in_a_hidden_folder_is_checked(self):
+        root = self.root / ".worktrees/x"
+        write(root / "docs/kb/notes/old.md", page())
+        self.assertIn("kb: docs/kb/notes/old.md is in a subdirectory", "\n".join(kb.lint(root, git=lambda args: "")))
+
+    def test_a_page_cannot_relate_to_one(self):
+        write(self.root / "docs/kb/.draft.md", page())
+        self.kb_page("tenant-cache", related=".draft")
+        run_main(["index", str(self.root)])
+        self.assertEqual(len(self.lint()), 1)
+        self.assertIn(".draft", self.lint()[0])
 
 
 class TestPageShapes(Tree):

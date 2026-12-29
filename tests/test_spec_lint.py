@@ -254,6 +254,30 @@ class TestCheckSpecs(unittest.TestCase):
             problems = spec_lint.check_specs(tmp)
         self.assertEqual(problems, ["spec-lint: docs/spec is not a directory"])
 
+    def test_files_left_by_the_system_or_an_editor_are_no_specs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            write_tests(tmp)
+            spec = Path(tmp) / "docs/spec"
+            write(spec / "hospitality/availability.md", VALID_SPEC)
+            for name in (".DS_Store", "hospitality/.DS_Store", "hospitality/._availability.md",
+                         "hospitality/.availability.md.swp", "hospitality/availability.md~",
+                         "hospitality/#availability.md#", ".obsidian/app.json", ".obsidian/plugins/x/README.md"):
+                write(spec / name, "x\n")
+            (spec / "hospitality/.#availability.md").symlink_to("me@host.123:1")
+            self.assertEqual(spec_lint.check_specs(tmp), [])
+            write(spec / "hospitality/notes.txt", "x\n")
+            self.assertEqual(spec_lint.check_specs(tmp),
+                             ["spec-lint: docs/spec/hospitality/notes.txt: expected .md capability spec"])
+
+    def test_a_tilde_or_hash_elsewhere_in_a_name_is_judged(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / ".worktrees/x"
+            names = ["#a.md", "a#.md", "a.md#", "a~b.md", "~a.md"]
+            for name in names:
+                write(root / "docs/spec/shop" / name, VALID_SPEC)
+            problems = spec_lint.check_specs(root)
+        self.assertEqual([p.split(": ")[1] for p in problems], [f"docs/spec/shop/{name}" for name in sorted(names)])
+
     def test_valid_spec_passes(self):
         with tempfile.TemporaryDirectory() as tmp:
             write_tests(tmp)
