@@ -463,6 +463,24 @@ class TestHumanTurns(Tree):
             "agent": "Bash: make check",
             "session": "s1", "at": talk.at(3)}])
 
+    def test_a_correction_typed_with_a_curly_apostrophe_or_please(self):
+        for words in ("Don\u2019t do that.", "That\u2019s wrong.", "you shouldn\u02bct edit it", "Please don\u2019t touch it.",
+                      "please, stop", "Please revert that.", "No, problems remain.", "No.\nProblem: it fails.", "no problems found is wrong",
+                      "No worries, revert it.", "No problem, don't push yet."):
+            with self.subTest(words=words):
+                turn, = self.turns(Talk().human("start").say("Done.").human(words))
+                self.assertEqual((turn["kind"], turn["human"]), ("correction", words.replace("\n", " ")))
+
+    def test_no_problem_corrects_nothing(self):
+        for words in ("No problem, go ahead", "no worries!", "No problem. Thanks", "No problem", "ok no problem"):
+            for said in ("Done.", "Shall I push now?"):
+                with self.subTest(words=words, said=said):
+                    self.assertEqual(self.turns(Talk().human("start").say(said).human(words)), [])
+        for words in ("No problem, but keep the old flag.", "Thanks, no.", "ok, no", "problem"):
+            with self.subTest(words=words):
+                turn, = self.turns(Talk().human("start").say("Shall I push now?").human(words))
+                self.assertEqual((turn["kind"], turn["human"]), ("answer", words))
+
     def test_an_edit_is_named_by_its_path(self):
         talk = (Talk().human("tidy it").edit(f"{REPO}/src/a.py")
                 .human("Revert that, it was right."))
