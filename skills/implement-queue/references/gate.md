@@ -40,13 +40,20 @@ that needs it. A phrase such as "this file", "above", "below" or
    recorded head) and step 5 passes or the fast path applies. Red CI
    after a `pass` never merges.
 2. **Holds.** A `hold_labels` label on the PR or its issue ends the gate
-   here: no review, no merge. So does an issue whose title or body, read
-   now, differs from the text the worker got by more than ticked boxes:
+   here: no review, no merge. So does, for a PR of this queue, an issue
+   whose title or body, read now, differs from the text the worker got by
+   more than ticked boxes, line endings or spaces at the end of a line:
    the Owner may have asked for something the PR lacks. Run the
    `transition` hook to `needs-review` on the issue and report what
-   changed. A session that lacks the worker's text cannot compare and
-   says so in its report. Under `source: work-orders` the text is the
-   order's breakdown row, and nothing is compared here.
+   changed. Report the way back too. When the PR is still right, the
+   Owner swaps `needs-review` for `has-pr`. When it lacks something, the
+   Owner closes it, removes `needs-review` and adds `ready` last. Once
+   `needs-review` is gone from an issue held here, the title and body as
+   they read then are accepted: that text stands in for the one the worker
+   got. A session that lacks the worker's text cannot compare: it goes on
+   with step 3 and says so in its report. Under `source: work-orders`
+   nothing is compared here, since the worker got the order's breakdown
+   row.
 3. **Fast path.** If the `fast-path` hook says the diff at the recorded
    head is low-risk
    **and** no specialist reviewer matches it, skip step 4. That
