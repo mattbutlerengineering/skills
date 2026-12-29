@@ -384,6 +384,21 @@ class TestRunner(unittest.TestCase):
         else:
             self.fail("TimeoutExpired is not in CLI_FAILURES")
 
+    def test_the_users_diff_relative_hides_no_changed_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            git_repo.init(root)
+            git = cli.runner("git")
+            for name in ("docs/a.md", ".github/w.yml"):
+                (root / name).parent.mkdir()
+                (root / name).write_text("x", encoding="utf-8")
+            git(["-C", tmp, "add", "."])
+            git(["-C", tmp, "config", "diff.relative", "true"])
+            args = ["-C", f"{tmp}/docs", "diff", "--cached", "--name-only"]
+            self.assertEqual(git(args).stdout, ".github/w.yml\ndocs/a.md\n")
+            self.assertEqual(cli.bytes_runner("git")(args), b".github/w.yml\ndocs/a.md\n")
+            self.assertEqual(git([*args, "--relative"]).stdout, "a.md\n")
+
     def test_stdin_input_reaches_the_child(self):
         run = cli.runner("cat")
         self.assertEqual(run([], input="hello\n").stdout, "hello\n")

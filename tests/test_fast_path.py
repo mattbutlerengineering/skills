@@ -6,6 +6,7 @@ asserting the exact strings the queue profile's `fast-path` hook reads:
 and a `fast-path:` problem string with exit 2 when git itself fails,
 which is ADR-0088's fail-closed case.
 """
+import contextlib
 import subprocess
 import sys
 import tempfile
@@ -412,6 +413,26 @@ class TestRealGit(unittest.TestCase):
         self.git("-C", root, "commit", "-q", "-am", "edit")
         self.assertEqual(self.classify(root),
                          (1, 'fast-path: review (docs/adr/0998-a"b.md)\n'))
+
+    def test_a_gate_path_shows_from_a_folder_where_git_shows_only_its_own(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            git_repo.init(root, "-b", "main")
+            git = cli.runner("git")
+            for name, value in (("user.email", "t@t"), ("user.name", "t"), ("diff.relative", "true")):
+                git(["config", name, value], cwd=root)
+            for branch in ("main", "feat"):
+                git(["checkout", "-q", "-B", branch], cwd=root)
+                for name in ("docs/a.md", ".github/w.yml"):
+                    (root / name).parent.mkdir(exist_ok=True)
+                    (root / name).write_text(branch, encoding="utf-8")
+                git(["add", "."], cwd=root)
+                git(["commit", "-qm", branch], cwd=root)
+            for at in (root, root / "docs"):
+                for args, said in ((["gate", "main", "feat"], "gate-paths: human (.github/w.yml)\n"),
+                                   (["main", "feat"], "fast-path: review (.github/w.yml)\n")):
+                    with self.subTest(at=at.name, args=args), contextlib.chdir(at):
+                        self.assertEqual(cli_contract.capture(fast_path.main, args), (1, said))
 
 
 class TestGateMode(unittest.TestCase):
