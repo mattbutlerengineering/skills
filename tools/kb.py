@@ -116,22 +116,34 @@ def pages(root):
     return found
 
 
-def _nested_page_problems(root):
-    """A page below a subdirectory of docs/kb/ would be read by nothing;
-    a file there without a page's own fields is some other note."""
-    problems = []
-    for path in sorted((root / KB_DIR).glob("*/**/*.md")):
-        if any(part.startswith(".") for part in path.relative_to(root / KB_DIR).parts):
+def _unindexed_problems(root):
+    """What the index would pass over: a page below a subdirectory or with
+    another ending than `.md`, and there what cannot be read. A file
+    without a page's own fields is some other note."""
+    folder = root / KB_DIR
+    read, shut, problems = set(folder.glob(PAGE)), set(), []
+    for path in sorted({*folder.glob("*"), *folder.glob("*/**/*")} - read, key=lambda p: (p.parent != folder, p)):
+        if any(part.startswith(".") for part in path.relative_to(folder).parts):
             continue  # Obsidian keeps deleted pages in .trash
-        try:
-            fields = read_frontmatter(path)
-        except (OSError, UnicodeDecodeError):
+        if shut.intersection(path.parents):
             continue
-        if fields and "summary" in fields and "verified" in fields:
+        rel, found = path.relative_to(root).as_posix(), None
+        try:
+            if path.is_dir():
+                found = refused(path)
+            elif path.suffix.lower() in (".md", ".markdown"):
+                found = read_frontmatter(path)
+        except (OSError, UnicodeDecodeError) as err:
+            found = err
+        if isinstance(found, Exception):
+            shut.add(path)
+            problems.append(f"{LABEL}: {rel} cannot be read: {found}")
+        elif found and "summary" in found and "verified" in found:
+            to = f"{KB_DIR.as_posix()}/{'' if path.suffix == '.md' else path.stem + '.md'}"
             problems.append(
-                f"{LABEL}: {path.relative_to(root).as_posix()} is in a"
-                " subdirectory, which the index does not read — move it to"
-                f" {KB_DIR.as_posix()}/")
+                f"{LABEL}: {rel} does not end in .md, so the index does not read it — rename it to {to}"
+                if path.parent == folder else
+                f"{LABEL}: {rel} is in a subdirectory, which the index does not read — move it to {to}")
     return problems
 
 
@@ -605,7 +617,7 @@ def lint(root, git=_git, today=None):
     every = pages(root)
     block = render_index(every)
     problems = _budget_problems(block)
-    problems += _nested_page_problems(root)
+    problems += _unindexed_problems(root)
     for page in every:
         problems += _field_problems(page)
     for page in every:
@@ -660,7 +672,7 @@ def main(argv):
         return kb_harvest.main(argv[1:], KB_DIR)
     if argv and argv[0] == "drift":
         return kb_drift.main(argv[1:])
-    if not argv or argv[0] not in ("index", "lint", "stats") or len(argv) > 2:
+    if not argv or argv[0] not in ("index", "lint", "stats") or len(argv) > 2 or argv[-1].startswith("-"):
         print(USAGE)
         return 2
     verb, root = argv[0], argv[1] if len(argv) > 1 else cli.project_root("docs/kb")

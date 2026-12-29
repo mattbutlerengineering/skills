@@ -160,6 +160,8 @@ Run `kb.py lint`. For each problem:
   `30d`. `references/page-rubric.md` says when a page declares them.
 - **missing frontmatter, broken related or link** — fix the page, or
   delete it if nothing on it survives.
+- **a file the index does not read** (in a subdirectory, or not ending
+  in `.md`) — move or rename it as the line says, then `kb.py index`.
 - **over budget** — shorten summaries, merge pages, fold three or more
   pages that share a cause into one class page
   (`references/page-rubric.md`), or delete the page that pays least. `kb.py stats` shows page sizes. Past the budget, the
