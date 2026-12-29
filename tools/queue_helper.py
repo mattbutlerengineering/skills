@@ -61,15 +61,20 @@ _OTHER_SECTION = re.compile(r"[*_]*(?:resolutions|deferred)\b", re.IGNORECASE)
 _FENCE = re.compile(r"\s*(?:`{3,}[^`]*|~{3,}.*)")
 _LONG = 300  # no heading, nor a verdict with a bullet or bold, is longer
 _NO_ISSUES = ("none", "no issues", "no issues found", "n/a", "nothing")
-# `Depends on: #1, #2`, and the Markdown people write around it: bold, no
-# colon, linked references, "and", a bullet list on the next lines.
-_ISSUE_REF = r"\[?#[0-9]+(?:\]\([^)\n]*\))?"
+# `Depends on: #1, #2`, and the ways people write it: the words; one issue,
+# whose groups are the repo and number of a link, of a bare URL and of
+# `owner/name#1`; what stands between two issues; the end of a line that names
+# no more; and the start of a list item.
 _DEPENDS_ON = re.compile(
-    rf"(?<!not )(?<!n't )(?<!longer )\b(?:Depends on|Blocked by)[*_]*:?[*_]*\s*(?:[-*]\s+)?"
-    rf"({_ISSUE_REF}(?:(?:[ \t]*\([^()\n]*\))?"
-    rf"(?:\s*,?\s*(?:and|&)\s*|\s*,\s*|\s*\n\s*[-*]\s+|[ \t]+){_ISSUE_REF})*)",
-    re.IGNORECASE)
-_ISSUE_NUMBER = re.compile(r"#([0-9]+)")
+    r"(?<!not )(?<!n't )(?<!longer )\b(?:(?:Depends|Dependent)[ -](?:up)?on|Blocked[ -](?:by|on))\b[*_:| \t]*", re.IGNORECASE)
+_ISSUE_URL = r"https://github\.com/([\w.-]+/[\w.-]+)/(?:issues|pull)/([0-9]{1,18})"
+_ISSUE_REF = re.compile(
+    rf"(?:(?:issues?|PRs?|pull requests?|tickets?)[ \t]+)?[*_`]*(?:\[[^\[\]\n]{{0,300}}\]\({_ISSUE_URL}[^)\s]*\)|<?{_ISSUE_URL}[^\s,;)>\]]*>?"
+    r"|\[?(?:([\w.-]+/[\w.-]+)?#|GH-)([0-9]{1,18})\b(?:\]\([^)\n]*\)|\])?)[*_`]*", re.IGNORECASE)
+_REF_IN_TEXT = re.compile(rf"(?<![\w/&#.-])(?:{_ISSUE_REF.pattern})", re.IGNORECASE)
+_REF_NEXT = re.compile(r"(?:[ \t]*\([^()\n]*\))?(?:\s*[,;/+&]\s*(?:(?:and|or)\s+)?|\s*\b(?:and|or)\s+|[ \t]+)", re.IGNORECASE)
+_REFS_END = re.compile(r"[ \t]*(?:\([^()\n]*\))?[*_:| \t]*(?:\n|\Z)")
+_LIST_ITEM = re.compile(r"([ \t]*)(?:[-*+]|\d+[.)])[ \t]+(?:\[[ xX]\][ \t]+)?")
 # A backticked path, with an optional :line, :line-line or #L suffix. A name
 # with no slash counts only when it looks like a file, not `os.path`.
 _FILE_PATH_RE = re.compile(
@@ -542,6 +547,61 @@ def _path_overlap(files, claimed):
     return sorted(f for f in files if any(touches(f, c) for c in claimed))
 
 
+def _refs_at(text, at):
+    """([(the repo of a link, the repo in `owner/name#1`, number)] of the
+    issues TEXT names from AT on, where they end)"""
+    refs, ref = [], _ISSUE_REF.match(text, at)
+    while ref:
+        refs.append((ref[1] or ref[3], ref[5], int(ref[2] or ref[4] or ref[6])))
+        at = ref.end()
+        between = _REF_NEXT.match(text, at)
+        ref = between and _ISSUE_REF.match(text, between.end())
+    return refs, at
+
+
+def _listed_refs(body, at, indent, named):
+    """The refs in the list, or on the one line, that starts at AT, below the
+    words `Depends on`. INDENT is that of the list item the words are in, None
+    when they are in none: an item beside it counts only when it opens with a
+    ref. So does every item when the words' own line NAMED one."""
+    refs, listed = [], False
+    while at < len(body):
+        end = body.find("\n", at) + 1 or len(body)
+        line, at = body[at:end].rstrip(), end
+        item = _LIST_ITEM.match(line)
+        if item:
+            beside = indent is not None and len(item[1]) <= indent
+            found, _ = _refs_at(line, item.end())
+            if not found and (beside or _DEPENDS_ON.search(line)):
+                break
+            if not found and not named:
+                inside = _REF_IN_TEXT.search(line, item.end())
+                found = _refs_at(line, inside.start())[0] if inside else []
+            refs, listed = refs + found, True
+        elif line and not (listed and line[0].isspace()):
+            found = [] if listed or named or refs else _refs_at(line.lstrip(), 0)[0]
+            if not found:
+                break
+            refs = found
+    return refs
+
+
+def _dependencies(body, own_repo):
+    """The numbers of the issues BODY says it depends on, in OWN_REPO. When
+    that is None, a link is taken to be in it, and `owner/name#1` is not."""
+    body, refs = body.replace("\r\n", "\n"), []
+    for words in _DEPENDS_ON.finditer(body):
+        found, at = _refs_at(body, words.end())
+        refs += found
+        line_end = _REFS_END.match(body, at)
+        if line_end:
+            item = _LIST_ITEM.match(body, body.rfind("\n", 0, words.start()) + 1)
+            refs += _listed_refs(body, line_end.end(), len(item[1]) if item else None, bool(found))
+    own = (own_repo or "").lower()
+    return [number for link, name, number in refs
+            if (not link or not own or link.lower() == own) and (not name or name.lower() == own)]
+
+
 def batch_plan(issues, priorities=(), max_items=3):
     open_nums = {i.get("number") for i in issues if isinstance(i.get("number"), int)}
     prio_map = {p.strip().lower(): idx for idx, p in enumerate(priorities) if p.strip()}
@@ -561,8 +621,8 @@ def batch_plan(issues, priorities=(), max_items=3):
     for issue in ordered:
         num = issue.get("number")
         body = str(issue.get("body") or "")
-        deps = [int(d) for m in _DEPENDS_ON.finditer(body)
-                for d in _ISSUE_NUMBER.findall(m.group(1))]
+        own = re.match(_ISSUE_URL, str(issue.get("url") or issue.get("html_url") or ""))
+        deps = _dependencies(body, own and own[1])
         open_deps = [d for d in deps if d in open_nums]
         if open_deps:
             skipped.append({"number": num, "reason": f"blocked by open dep(s): {open_deps}"})
