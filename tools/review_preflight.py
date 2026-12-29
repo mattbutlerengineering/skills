@@ -159,9 +159,13 @@ _DROP_SHORT = re.compile(rf"{_CHANGE_OF}DROP\b{_NO_COLUMN}", re.IGNORECASE)
 # MySQL's own ways to give a column a new type or name.
 _MODIFY = re.compile(rf"{_CHANGE_OF}MODIFY\b(?!\s+(?:PARTITION|CONSTRAINT)\b)", re.IGNORECASE)
 _CHANGE = re.compile(rf"{_CHANGE_OF}CHANGE\s+(?:COLUMN\s+)?({_NAME})\s+({_NAME})", re.IGNORECASE)
-_RENAME_TABLES = re.compile(rf"\bRENAME\s+TABLE\s+{_TABLE}\s+TO\s+{_TABLE}", re.IGNORECASE)
+_RENAME_TABLES = re.compile(r"\bRENAME\s+TABLE\b", re.IGNORECASE)
+_RENAMED_TABLE = re.compile(rf"(?:\bRENAME\s+TABLE\s+|,\s*){_TABLE}\s+TO\s+{_TABLE}", re.IGNORECASE)
 # SQL Server's; the kind of thing is its last argument.
-_SP_RENAME = re.compile(r"\bsp_rename\b(?![^;]{0,600}'(?:INDEX|STATISTICS)')(?:\s+N?'([^']{1,400})'\s*,\s*N?'([^']{1,200})')?", re.IGNORECASE)
+_SP_RENAME = re.compile(r"\bsp_rename\b(?!(?:(?!\bsp_rename\b)[^;]){0,600}'(?:INDEX|STATISTICS)')(?:\s+(?:@objname\s*=\s*)?N?'([^']{1,400})'"
+                        r"\s*,\s*(?:@newname\s*=\s*)?N?'([^']{1,200})'(\s*,\s*(?:@objtype\s*=\s*)?N?'COLUMN')?)?", re.IGNORECASE)
+_SET_NOT_NULL = re.compile(rf"\bALTER\s+(?:COLUMN\s+)?({_NAME})\s+SET\s+NOT\s+NULL\b", re.IGNORECASE)
+_ROWS_CHANGED = re.compile(rf"\b(?:UPDATE|DELETE\s+FROM)\s+(?:ONLY\s+)?{_TABLE}", re.IGNORECASE)
 # SQL Server needs no `;` before the next statement.
 _NEXT_CHANGE = re.compile(r",\s*(?:ADD|ALTER|CHANGE|DROP|MODIFY|RENAME)\b|\n[ \t]*(?:ALTER|CREATE|DROP|DECLARE|EXEC|EXECUTE|UPDATE|INSERT|DELETE|BEGIN|END"
                           r"|IF(?!\s+NOT\s+EXISTS\s+[\w\"`\[]))\b", re.IGNORECASE)
@@ -169,6 +173,7 @@ _NOT_NULL = re.compile(r"\bNOT\s+NULL\b", re.IGNORECASE)
 # A name or a text in quotes that says DEFAULT fills nothing.
 _QUOTED = re.compile(r"""'[^']*'|"[^"]*"|`[^`]*`|\[[^\]]{0,200}\]""")
 _COLUMN_NAME = re.compile(r"\A\s*(?:\(\s*)?(?:IF\s+NOT\s+EXISTS\s+)?[\w$]+", re.IGNORECASE)
+_ADDED_NAME = re.compile(rf"\A\s*(?:\(\s*)?(?:IF\s+NOT\s+EXISTS\s+)?({_NAME})", re.IGNORECASE)
 # What fills the column in the rows that are there.
 _FILLED = re.compile(r"\b(?:(?:DEFAULT|GENERATED|(?:SMALL|BIG)?SERIAL|AUTO_?INCREMENT|IDENTITY(?!\s*(?:\.|\(\s*[a-z_']))|ROWVERSION)\b|AS\s*\()", re.IGNORECASE)
 _RENAME = re.compile(r"\bRENAME\b(?!\s+(?:CONSTRAINT|INDEX|KEY)\b)", re.IGNORECASE)
@@ -758,6 +763,8 @@ def _migration_hazards(blocks, sql):
     read by statement, without its comments; other code line by line."""
     found = []
     new = {}  # the tables made so far, which have no rows and no users yet
+    changed_rows = {}  # those whose rows were changed so far
+    filled = set()  # (table, column) of the columns added with a value
     for text in (text for block in blocks for text in (
             _STATEMENT_END.split(_SQL_QUOTE_OR_COMMENT.sub(_sql_text, block)) if sql else block.split("\n"))):
         for pattern, label in _MIGRATION_BAD:
@@ -773,23 +780,33 @@ def _migration_hazards(blocks, sql):
             added = [match for match in _ADD_COLUMN.finditer(text) if table or not match["short"]]
             for match, end in zip(added, [match.start() for match in added[1:]] + [len(text)]):
                 column = _NEXT_CHANGE.split(text[match.end():end], maxsplit=1)[0]
+                name = _ADDED_NAME.match(column)
                 column = _COLUMN_NAME.sub("", _QUOTED.sub("''", column))
-                if _NOT_NULL.search(column) and not _FILLED.search(column):
+                if _FILLED.search(column):
+                    if table and name:
+                        filled.add((_table_name(table[1])[0], _table_name(name[1])[0]))
+                elif _NOT_NULL.search(column):
                     found.append("ADD COLUMN NOT NULL without DEFAULT")
+            if table and not _is_new(table, changed_rows):
+                found += ["SET NOT NULL fails on rows that hold NULL" for column in _SET_NOT_NULL.findall(text)
+                          if (_table_name(table[1])[0], _table_name(column)[0]) not in filled]
             found += ["destructive DROP COLUMN"] * len(_DROP_SHORT.findall(text) if table else ())
             changed = [_table_name(old) == _table_name(name) for old, name in _CHANGE.findall(text)] if table else []
-            renamed = _RENAME_TABLES.search(text) or _SP_RENAME.search(text)
-            if _is_new(renamed, new):
-                made.append(renamed[2])
-            elif renamed and renamed[1] and _is_new(("", renamed[1].rpartition(".")[0]), new):
-                pass  # a column of a new table
-            elif table and _RENAME.search(text) or renamed or False in changed:
+            old_name = bool(table and _RENAME.search(text)) or False in changed
+            for renamed in [*(_RENAMED_TABLE.finditer(text) if _RENAME_TABLES.search(text) else ()), *_SP_RENAME.finditer(text)]:
+                column = renamed.lastindex == 3
+                if not _is_new(("", (renamed[1] or "").rpartition(".")[0]) if column else renamed, new):
+                    old_name = True
+                elif not column:
+                    made.append(renamed[2])
+            if old_name:
                 found.append("RENAME breaks code that uses the old name")
             if table and (_NEW_TYPE.search(text) or _MODIFY.search(text) or True in changed):
                 found.append("a column type change can rewrite the table")
-        for name in made:
-            made_table, schema = _table_name(name)
-            new.setdefault(made_table, set()).add(schema)
+        for tables, names in ((new, made), (changed_rows, _ROWS_CHANGED.findall(text))):
+            for name in names:
+                table_name, schema = _table_name(name)
+                tables.setdefault(table_name, set()).add(schema)
     return found
 
 
