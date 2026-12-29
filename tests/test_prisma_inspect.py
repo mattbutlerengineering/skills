@@ -543,11 +543,15 @@ class TestPrismaInspect(unittest.TestCase):
                     (["package.json"], []), ([], []), (["node_modules/x/prisma/schema.prisma", "a/node_modules/x/schema.prisma"], []),
                     (["packages/db/prisma/._schema.prisma"], []), (["prisma/schema.prisma", db], []), (["prisma/migrations/0_init/migration.sql", db], [named("packages/db")]),
                     (["package.json", "prisma/schema/schema.prisma", "prisma/migrations/0_init/migration.sql"],
-                     ["prisma/schema/schema.prisma was not checked: no config or package.json names it as the schema"])):
+                     [named("prisma/schema")])):
                 with self.subTest(files=files, git=git):
                     self.assertEqual([p for p in problems(files, git) if "untracked" not in p], found)
             self.assertEqual(problems(["packages/db/package.json", db], git, "packages/db"), [])
         self.assertEqual(problems([".gitignore", "a/generated/client/schema.prisma"]), [])
+        for schema, at in (("packages/db/prisma/schema.prisma", "packages/db"), ("prisma/schema/schema.prisma", "prisma/schema")):
+            root = self._plain((schema, 'url = "postgresql://admin:made-up@db.example.com/x"\n'), ("prisma/migrations/0_init/migration.sql", "a\n"))
+            self.assertIn(named(at), prisma_inspect.inspect(root)[1][0])
+            self.assertIn("hardcoded database URL", prisma_inspect.inspect(root / at)[1][0])
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             git_repo.init(root)
