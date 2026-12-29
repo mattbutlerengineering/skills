@@ -1144,7 +1144,7 @@ def topic_words(key):
     if "/" in bare or "\\" in bare or re.search(r"\w\.\w+$", bare) or bare.startswith(SCALES):
         return {}
     said = re.sub(r"['\u2019](?:s|t|re|ve|ll|d|m)(?![^\W_])", "", key.lower()).split()
-    parts = {word.strip("`\"'.,;:?!()[]"): re.findall(r"[^\W_]+", word) for word in said}
+    parts = {word.strip("`\"'.,;:?!()[]\u201c\u201d\u2018\u2019\u2026"): re.findall(r"[^\W_]+", word) for word in said}
     parts = {word: part for word, part in parts.items() if part}
     asked = {word: part for word, part in parts.items() if word not in ASKING} or parts
     return {word: re.compile(r"(?<![^\W_])" + r"[\W_]+".join([*(
@@ -1157,16 +1157,19 @@ def _forms(word):
     `retire` and `retiring`, and `state` does not find `status`."""
     if not word.isascii() or not word.isalpha():
         return re.escape(word)
-    if re.search(r"..(?:[cs]h|x|ss|zz)es\Z", word):
+    if re.search(r"..(?:[cs]h|x|ss|zz|[^aeo]us)es\Z", word):
         word = word[:-2]
     elif re.search(r"[a-z]{2}[^siu]s\Z", word) and not word.endswith("ies"):
         word = word[:-1]
-    stem = re.sub(r"(?:ies|(?<!^.)(?<!^..)y)\Z", "", word)
+    stem = re.sub(r"(?:ies|ied|(?<!^.)(?<!^..)y)\Z", "", word)
     if stem != word and len(stem) > 2:
         return stem + "(?:y|ie)"
     stem = re.sub(r"(?:ing|(?<!e)ed|e)\Z", "", word)
     if stem == word or len(stem) < 3 or not re.search("[aeiouy]", stem):
         return word
+    # `note` is not `not`, nor `role` `roll`: here the `e` is part of the word.
+    if word.endswith("e") or re.fullmatch("[^aeiou]*[aeiouy][^aeiouywx]", stem):
+        return stem + "(?:e|ing|ion|al|or)"
     if stem[-1] == stem[-2] and stem[-1] not in "aeioulsz":
         stem = stem[:-1]
     return rf"{stem}{stem[-1]}?(?:e|ing|ion|al|or|s?(?![^\W_]))"

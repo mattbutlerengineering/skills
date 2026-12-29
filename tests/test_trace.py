@@ -1318,7 +1318,7 @@ class TestTopicView(Repo):
 
     def test_a_question_is_read_as_the_words_it_asks_about(self):
         for key, kept in (("why the merge\u2019s queue", "merge, queue"),
-                          ("why do we use a merge queue?", "merge, queue"), ("What did we decide about the merge queue", "merge, queue"), ("why isn't the merge queue on?", "merge, queue"),
+                          ("why do we use a merge queue?", "merge, queue"), ("What did we decide about the merge queue", "merge, queue"), ("why isn't the merge queue on?", "merge, queue"), ("\u201cwhy\u201d merge\u2026 \u2018queue\u2019", "merge, queue"),
                           ("how was the merge-queue chosen", "merge-queue")):
             with self.subTest(key):
                 want, out = (self.trace(each)[1].splitlines() for each in (kept.replace(",", ""), key))
@@ -1332,11 +1332,12 @@ class TestTopicView(Repo):
     def test_a_word_is_found_in_its_other_forms(self):
         for asked, there in (("evals", "Eval records"), ("retired", "Retire it"), ("retiring", "Retired"), ("dependency", "Dependencies"), ("dependencies", "Dependency"),
                              ("branches", "Branch"), ("shipping", "Ship it"), ("shipped", "Ships"), ("bumps", "Bump"), ("releases", "Releasing"), ("append-only-records", "Append-only record"),
-                             ("processes", "A process"), ("caching", "Cached"), ("naming", "Named"), ("meetings", "We meet"), ("typed", "Types"), ("boxes", "Box"), ("copies", "Copy"), ("merged-queues", "Merge queue"), ("release", "Releasing"), ("Policies", "policy")):
+                             ("processes", "A process"), ("caching", "Cached"), ("statuses", "Status"), ("verified", "Verify"), ("copied", "Copies"), ("mapped", "Mapping"), ("maps", "Mapped"), ("creating", "Creation"),
+                             ("removing", "Removal"), ("validate", "Validator"), ("passes", "Pass"), ("caf\u00e9", "Caf\u00e9s"), ("tested", "Test"), ("naming", "Named"), ("meetings", "We meet"), ("typed", "Types"), ("boxes", "Box"), ("copies", "Copy"), ("merged-queues", "Merge queue"), ("release", "Releasing"), ("Policies", "policy")):
             with self.subTest(asked):
                 write(self.root / "docs/adr/0070-z.md", adr("accepted", "2026-01-07", there))
                 self.assertRegex(self.trace(asked)[1], r"ADR-0070 .*\(in its title\)")
-        for asked, there in (("string", "Strict"), ("string", "Street"), ("state", "Static"), ("state", "Status"), ("typed", "Typical"), ("speed", "Special"), ("x-ray", "Xylo ray"), ("axes", "Axiom"), ("policy", "Police"), ("process", "Proceed"), ("bring", "Brag"), ("speed", "Spectrum"), ("this", "Thin")):
+        for asked, there in (("notes", "Not"), ("noted", "Not"), ("role", "Rolled"), ("files", "Fill"), ("need", "Net"), ("bus", "Buy"), ("string", "Strict"), ("string", "Street"), ("state", "Static"), ("state", "Status"), ("typed", "Typical"), ("speed", "Special"), ("x-ray", "Xylo ray"), ("axes", "Axiom"), ("policy", "Police"), ("process", "Proceed"), ("bring", "Brag"), ("speed", "Spectrum"), ("this", "Thin")):
             with self.subTest(asked):
                 write(self.root / "docs/adr/0070-z.md", adr("accepted", "2026-01-07", there))
                 self.assertNotIn("ADR-0070", self.trace(asked)[1])
