@@ -70,12 +70,14 @@ _DEPENDS_ON = re.compile(
     r"(?<!not )(?<!n['\u2019]t )(?<!longer )(?<![^\W_])(?:(?P<plain>(?:Depends|Dependent)[ -](?:up)?on|Blocked[ -](?:by|on|until))"
     r"|(?<!never )(?<!else )(?<!nothing )(?<!even )(?<!or )(?<!no )(?<!reverse )(?<!downstream )(?:Requires|Needs|Dependenc(?:y|ies)|Pre-?req(?:uisite)?s?"
     r"|Wait(?:s|ing)?[ -](?:on|for)|(?P<when>After|Once)))(?![^\W_])[*_:| \t]*(?:-[ \t]*)?(?:both[ \t]+)?", re.IGNORECASE)
-# `the parser (`, in `Depends on the parser (#1)`.
+# `the parser (`, in `Depends on the parser (#1)`, and what may stand before
+# it: inside a sentence, `when it is blocked by a bot (#1)`, it is a story.
+_OPENS = re.compile(r"(?:^|[.!?][ \t])[^\w\n]{0,20}(?:x\][ \t])?(?:(?:this|it)[ \t](?:issue[ \t])?(?:is[ \t])?)?\Z", re.IGNORECASE | re.MULTILINE)
 _BY_NAME = re.compile(r"([^.,;:()\n]{1,80})\(")
 # After an issue in a `Dependencies` list, that it is the one to wait.
 _WAITS_FOR_THIS = re.compile(r"[ \t]*\(?(?:is[ \t]+)?(?:depends on|blocked by|waiting on|waits for) this\b", re.IGNORECASE)
-# What `After #1` and `Once #1` wait for.
-_DONE = re.compile(r"[ \t]+(?:(?:is|are|has|have|been)[ \t]+){0,2}(?:lands?|merges?|ships?|clos(?:es?|ed)|landed|merged|shipped|done|finished|fixed|resolved|released|completed?)\b", re.IGNORECASE)
+# What `After #1` and `Once #1` wait for; `after #1 merged` tells what was.
+_DONE = re.compile(r"[ \t]+(?:lands?|merges?|ships?|closes?|(?:is|are|has|have)[ \t]+(?:been[ \t]+)?(?:closed|landed|merged|shipped|done|finished|fixed|resolved|released|completed?))\b", re.IGNORECASE)
 _ISSUE_URL = r"https://github\.com/([\w.-]+/[\w.-]+)/(?:issues|pull)/([0-9]{1,18})"
 _ISSUE_REF = re.compile(
     rf"(?:(?:issues?|PRs?|pull requests?|tickets?)[ \t]+)?{_MARKS}(?:\[[^\[\]\n]{{0,300}}\]\({_ISSUE_URL}[^)\s]*\)|<?{_ISSUE_URL}[^\s,;)>\]]*>?"
@@ -768,7 +770,7 @@ def _dependencies(body, own_repo):
         if words["when"]:
             refs += found if _DONE.match(body, at) else []
             continue
-        name = not found and words["plain"] and _BY_NAME.match(body, at)
+        name = not found and words["plain"] and _OPENS.search(body, max(words.start() - 60, 0), words.start()) and _BY_NAME.match(body, at)
         if name and not _NO_ITEM.match(name[1].lstrip()):
             more, end = _refs_at(body, name.end())
             if body[end:end + 1] == ")":

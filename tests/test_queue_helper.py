@@ -662,14 +662,14 @@ class TestQueueHelper(unittest.TestCase):
                      "Depends on the parser (#2, #3).", "Blocked by the lexer work (#2 and #3)", "Depends on the parser (#2 and #3) for tokens.", "After #2 lands and once #3 has been merged"):
             with self.subTest(body=body):
                 self.assertEqual(self.deps(body), [2, 3])
-        for body in ("After PR #2 ships", "After #2 is fixed", "Once #2 has been released", "Wait for #2", "Prereqs: #2", "Depends on the parser (#2) and blocks the lexer (#3)",
+        for body in ("**Blocked by** the parser (#2)", "Text. This depends on the parser (#2).", "- [ ] This issue is blocked by the parser (#2)", "After PR #2 ships", "After #2 is fixed", "Once #2 has been released", "Wait for #2", "Prereqs: #2", "Depends on the parser (#2) and blocks the lexer (#3)",
                      "Blocked by the parser (#2), split from the epic (#3)", "## Dependencies\n- Blocked by:\n  - #2\n- Blocks:\n  - #3", "## Dependencies\n\n- Depends on:\n  - #2\n- Required by:\n  - #3",
                      "## Dependencies\n- #2\n- Blocks:\n  - #3", "## Dependencies\n- #3 is blocked by this\n- #2", "Dependencies:\n- #2 needs this doc\n- #3 (depends on this issue)"):
             with self.subTest(body=body):
                 self.assertEqual(self.deps(body), [2])
         self.assertEqual(self.deps("Depends on the parser (#2) that replaced the old one (#3)"), [2])
         for body in ("No longer needs #2", "This no longer requires #2", "Dependencies: none\n\nSee #2", "It needs a rethink (#2)", "Requires Node 20 (see #2)",
-                     "Requirements: #2", "After #2 we saw this", "Once #2 was open", "Look after #2", "Aftermath of #2", "Hereafter #2 lands", "Needs more. #2 is one.",
+                     "Requirements: #2", "After #2 we saw this", "Once #2 was open", "Seen on Monday after PRs #2 and #3 merged:", "It broke after #2 landed", "Decide what to do when it is blocked by PRs it does not own (#2), so it goes on", "Look after #2", "Aftermath of #2", "Hereafter #2 lands", "Needs more. #2 is one.",
                      "Depends on the parser. See (#2)", "Depends on the order (it was #2)", "Depends on the parser, see the old one (#2)", "Blocked by the parser (#2 and more)", "Blocked by " + "x" * 90 + " (#2)", "Depends on none of them (#2)", "Follow-up to #2", "Blocks #2", "Parent: #2",
                      "Depends on:\n- `a.py` (see #2)", "Needs triage\n#2 is another", "The dependencies\n- lodash 4 (see #2)", "Dependencies:\n- lodash 4 (#2)", "## User needs\n- Faster load (#2)", "## Dependencies\n- Blocks the lexer (#2)",
                      "## Dependencies\n- #2 depends on this", "## Dependencies\n- None\n- Blocks:\n  - #2", "## Dependencies\n- Parent epic (#2)", "Nothing else needs #2", "It never needs #2",
