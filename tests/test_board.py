@@ -169,7 +169,7 @@ class TestBoardEdges(unittest.TestCase):
             root = Path(tmp)
             features = root / "docs" / "features"
             write(features / "f" / "idea.md", "x")
-            write(root / "docs" / "idea.md", "x")
+            write(root / "docs" / "idea.md", frontmatter(stage="idea"))
             write(root / "docs" / "fixes" / "bug" / "defect.md",
                   frontmatter(stage="capture", **{"re-entry": "implement"})
                   + "- [ ] a\n")

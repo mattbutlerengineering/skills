@@ -219,18 +219,17 @@ def orient(root, run_arg=None, awaiting_retro=False):
     active = []
     awaiting = []
     complete_count = 0
-    closed = []
+    closed, own = [], []
     folders = kp.run_dirs(root, closed)
     closed += [(rdir, err) for rdir in folders if (err := kp.refused(rdir, listing=False))]
     problems = [f"{LABEL}: cannot open {folder.relative_to(root).as_posix()}: {err}" for folder, err in closed]
     for rdir in folders:
         if any(folder == rdir for folder, _ in closed):
             continue
-        has_artifact = any((rdir / name).is_file() for name in protocol.RUN_ARTIFACTS)
-        is_compacted = protocol._compacted(rdir)
-        if not has_artifact and not is_compacted:
-            continue
         try:
+            if not protocol.holds_run(rdir) and not protocol._compacted(rdir):
+                own += protocol.own_documents(rdir)
+                continue
             entry = _orient_one(root, rdir)
         except (OSError, UnicodeDecodeError, ValueError) as err:
             shown = rdir.relative_to(root).as_posix()
@@ -248,6 +247,7 @@ def orient(root, run_arg=None, awaiting_retro=False):
         "complete_skipped": complete_count,
         "awaiting_retro_count": len(awaiting),
         "unclaimed_seeds": _unclaimed_backlog(root) if not active else [],
+        "own_documents": [f"docs/{name}" for name in own],
     }
     if awaiting_retro:
         model["awaiting_retro"] = awaiting
@@ -275,6 +275,8 @@ def _print_orient(model):
         print(f"{LABEL}: {r['ref']} ({r['dir']}) -> {r['next_stage']}{prog}{rel}")
     for r in model.get("awaiting_retro", []):
         print(f"{LABEL}: awaiting-retro: {r['ref']} ({r['dir']})")
+    for path in model.get("own_documents", []):
+        print(f"{LABEL}: {path} {protocol.OWN_DOCUMENT}")
     seeds = model["unclaimed_seeds"]
     if seeds:
         print(f"{LABEL}: {len(seeds)} unclaimed backlog seed(s):")
