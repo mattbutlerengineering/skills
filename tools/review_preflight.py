@@ -209,6 +209,13 @@ _CODE_INDEXED_BY_NAME = re.compile(r"""\b(?:table|model)_name\s?=\s?['"]?([\w.]+
 _CODE_INDEXED_SECOND = re.compile(r"""\([^,]{1,300},\s{0,99}['"]?([\w.]+)""")
 # The arguments of an index without brackets: a list goes on over lines.
 _CODE_INDEX_ARGS = re.compile(r"(?:\[[^\]]{0,600}\]|\\\n|,[ \t]{0,40}(?:#[^\n]{0,200})?\n|[^\n])*")
+# The block that changes a table: `change_table` of Rails, `alterTable` of Knex.
+_CODE_BLOCK = re.compile(rf"""\bchange_table{_CODE_TABLE}[^\n|]{{0,200}}(?:\bdo|\{{)[ \t]?\|[ \t]?(\w+)[ \t]?\|"""
+                         r"""|\.(?:alterTable|table)\(\s{0,99}['"`]?([\w.]+)['"`]?,\s{0,99}(?:async\s{1,9})?(?:function\s{0,9}\w{0,40}\s{0,9})?\(?\s{0,9}(\w+)(?:\s?:[^\n()=]{1,80})?\s{0,9}\)?\s{0,9}(?:=>|\{)""")
+_CODE_BLOCK_NOT_NULL = re.compile(r"\bnull:\s*false\b|\.notNull(?:able)?\(")
+_CODE_BLOCK_FILLED = re.compile(r"\bdefault:|\.defaultTo\(")
+_CODE_BLOCK_ALTERED = re.compile(r"\.alter\(")
+_CODE_BLOCK_INDEX = re.compile(r"\.(?:index|unique)\b")
 # What Django only notes, as another operation does it in the database.
 _CODE_STATE = re.compile(r"\bstate_operations\s?=\s?(?=\[)")
 _SQUARE = re.compile(r"[\[\]]")
@@ -228,7 +235,7 @@ _CODE_HEREDOC = re.compile(r"""<<[-~<]["']?([A-Z_]\w*)""")
 # The last line of a signature: `}) => {`.
 _CODE_SIGNATURE_END = re.compile(r"\}\s*[):].*\{\s*\Z")
 # A helper that is named like a change is none.
-_CODE_HELPER = re.compile(r"([ \t]*def[ \t]+)(?:add|alter|change|drop|remove|rename)_\w*")
+_CODE_HELPER = re.compile(r"(?<![ \t])([ \t]*def[ \t]+)(?:add|alter|change|drop|remove|rename)_\w*")
 # SQL Server ends a batch with a line that says GO.
 _STATEMENT_END = re.compile(r";|^[ \t]*GO[ \t]*$", re.IGNORECASE | re.MULTILINE)
 _SQL_QUOTE_OR_COMMENT = re.compile(r"""'[^']*'|"[^"]*"|--[^\n]*|/\*.*?(?:\*/|\Z)""", re.DOTALL)
@@ -920,12 +927,42 @@ def _state_spans(text):
     return spans
 
 
+def _block_hazards(text, new, changed):
+    """The hazards in TEXT that stand inside the block of a table. NEW are the
+    tables that the migration makes, CHANGED where rows are first changed."""
+    found, at = [], 0
+    while block := _CODE_BLOCK.search(text, at):
+        at = block.end()
+        table, name = (block[1], block[2]) if block[1] else (block[3], block[4])
+        # It ends at the line that is indented no more than its first one.
+        first = text[text.rfind("\n", 0, block.start()) + 1:block.start() + 1]
+        end = re.compile(rf"\n[ \t]{{0,{len(first) - len(first.lstrip())}}}(?![ \t])").search(text, at)
+        inside = text[at:end.start() if end else len(text)]
+        at += len(inside)
+        if table.lower() in new:
+            continue
+        for call in re.split(rf"\b{name}(?=\s{{0,99}}\.\s?\w)", inside)[1:]:
+            required, altered = _CODE_BLOCK_NOT_NULL.search(call), _CODE_BLOCK_ALTERED.search(call)
+            if _CODE_BLOCK_INDEX.search(call) and not _CODE_CONCURRENT.search(call):
+                found.append("CREATE INDEX without CONCURRENTLY")
+            if altered:
+                found.append("a column type change can rewrite the table")
+            refused = (re.match(r"\s*\.(?:dropNullable\(|change_null\b)", call)
+                       and not re.search(r",\s*(?:true\b|false\s*,)", call)) or required and altered
+            if refused:
+                found += [] if changed and changed.start() < block.start() else ["SET NOT NULL fails on rows that hold NULL"]
+            elif required and not _CODE_BLOCK_FILLED.search(call):
+                found.append("ADD COLUMN NOT NULL without DEFAULT")
+    return found
+
+
 def _code_hazards(text, new):
     """The hazards in TEXT, the forward part of a migration in code, that it
     writes as calls. NEW are the tables that the migration makes."""
     found = [label for pattern, label in _CODE_CHANGES for _ in pattern.findall(text)]
     states = _state_spans(text)
     changed = _CODE_ROWS_CHANGED.search(text)
+    found += _block_hazards(text, new, changed)
     for call in _CODE_CALL.finditer(text):
         args = _call_text(text, call.end())
         table = _CODE_NAME.match(args)
