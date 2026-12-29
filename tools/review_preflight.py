@@ -304,12 +304,12 @@ _SECURITY_HAZARDS = (
     (re.compile(rf"(?<!def )\brender_template_string\((?!{_FIXED}|{_FIXED_COMMAND}|[ \t]?[A-Z][A-Z0-9_]{{0,60}}[ \t]?[,)]|\s*$)"
                 r"|\bTemplate\(r?f['\"]"), "template built from text"),
     # The random number is part of what the name is given, not of a condition.
-    (re.compile(rf"""(?<!\bif )(?<!\bnot )(?<!\bwhile )(?<!\? )\b\w{{0,40}}(?:token|secret|password|passwd|nonce|(?<![a-z])otp|session_?id|api_?key)['"]?\]?{_SPACE}(?::[ \t]?\w{{1,20}}[ \t]?(?==))?(?::=|(?:[+.]|\|\||\?\?)?=(?!>[^\n]{{0,120}}\bMath\.)|:)(?!=)(?![ \t]?[\w.|\[\]]{{1,40}}\)[^\n(]{{0,40}}(?:=>|\{{))"""
+    (re.compile(rf"""(?<!\bif )(?<!\bnot )(?<!\bwhile )(?<!\? )\b\w{{0,40}}(?:token|secret|password|passwd|nonce|(?<![a-z])otp|session_?id|api_?key)['"]?\]?{_SPACE}(?::[ \t]?\w{{1,20}}[ \t]?(?==))?(?::=|(?:[+.]|\|\||\?\?)?=(?!>[^\n]{{0,120}}(?:\bMath\.|(?-i:\bRandom)(?:\(|\.(?:Shared\.)?next)))|:)(?!=)(?![ \t]?[\w.|\[\]?]{{1,40}}\))"""
                 r"(?:(?!['\"}][ \t]\w{1,30}=[{$]|&\w{1,20}=)[^\n;,<]|\([ \t]?['\"][^'\"\n]{0,40}['\"],){0,120}?(?:\bMath\.random\(|\brandom\.(?:randint|randrange|random|getrandbits|randbytes)\("
                 r"|\brandom\.(?:choices?|sample)\([^\n]{0,60}?(?:string\.|ascii|digits|letters|alphabet|chars|['\"]\w{10})"
                 r"|\brand\.Int(?:n|31n?|63n?|32n|64n)\(|\bThreadLocalRandom\.current\(\)\.next|\bRandom\([^()\n]{0,40}\)\.next|(?-i:\bRandom)\.(?:Shared\.)?(?:next|rand\()|(?<![\w.:>])(?:mt_rand|rand|uniqid)\()(?!\)[ \t]?[<>])", re.I), "secret from a guessable random"),
     (re.compile(r"(?:(?<!def )(?<!function )(?<!func )(?<!def self\.)\b(?:md5|sha1)\((?!\w{1,30}[ \t]\w{1,30}[ \t]?[,)]|\w{1,30}\??:)|\b(?:hashlib\.new|crypto\.hash|(?<![.>:])hash)\(['\"](?:md5|sha1)['\"],"
-                r"|\bDigestUtils\.(?:md5|sha1?)(?:Digest)?(?:As)?(?:Hex)?\(|\bHashing\.(?:md5|sha1)\(\)\.|\b(?:md5|sha1)\.(?:Sum|HashData)\(|\b(?:md5|sha1)\w{0,20}\.ComputeHash\("
+                r"|\bDigestUtils\.(?:md5|sha1?)(?:Digest)?(?:As)?(?:Hex)?\(|\b(?:md5|sha1)\.(?:Sum|HashData|convert)\(|\b(?:md5|sha1)\w{0,30}(?:(?:\.Create)?\(\))?\.ComputeHash\("
                 r"|\bcreateHash\(['\"](?:md5|sha1)['\"]\)\.update\(|\bDigest::(?:MD5|SHA1)\.\w{1,20}[ (])[^;\n]{0,60}?passw", re.I),
      "password hashed with MD5 or SHA-1"),
     (re.compile(rf"\b(?:(?:[rR]edirect(?:_to|Response)?|sendRedirect|HttpResponseRedirect|RedirectResponse)(?:\(|(?<=_to) )[ \t]?(?:(?:\d{{3}}|http\.Status\w{{1,30}}),[ \t]?|w,[ \t]?(?:r|req),[ \t]?)?{_AS_ADDRESS}"
