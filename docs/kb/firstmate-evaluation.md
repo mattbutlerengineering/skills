@@ -139,7 +139,7 @@ Read from `bin/fm-teardown.sh` (4,388 lines, 208 KB),
   `report.md`, scratch worktree, no branch/push/PR) from ship
   `--mode <no-mistakes|direct-PR|local-only>`, and splits
   `## Captain's intent` from `## Firstmate spec`.
-- Our `tools/reap_worktrees.py` (439 lines, stdlib Python) already
+- Our `tools/reap_worktrees.py` (stdlib Python) already
   enforces clean checks (`IN_PROGRESS` git ops, `--untracked-files=all
   --ignore-submodules=none`, `assume-unchanged` / `skip-worktree` flags),
   `lsof -w +D` idle check, no-open-PR check, locked and nested-worktree
@@ -187,7 +187,7 @@ Note: issue #2528's initial evaluation pointed at `fm-teardown.sh` for
 | Live-verified quirks in `agy.md`, `claude.md`, `codex.md` (`.agents/hooks.json` top-level `version`, `skillListingBudgetFraction`, `$<skill>` vs `/<skill>`, Codex hook-trust modal) | unattended share / escape rate | **Tracked** in issue `#2532` (closed 2026-12-23); no duplicate issue opened |
 | `agy` `trustedWorkspaces` logical-path pre-registration and `CLAUDE.md` Escape-decline trap | unattended share | Declined for now: specific to interactive TUI pane launchers (`fm-spawn.sh`); plugin uses harness-native subagent dispatch with no recorded failure |
 | `fm-watch.sh` / `fm-busy-lib.sh` daemon + `launch-prompt` sidecar state + `wedge-alarm` | unattended share / overhead ratio | Declined: 364 KB of pane-watching bash for PTY workers; `harness-needs.md` and `worker-finish.md` already cover remote/plugin bounds |
-| `fm-teardown.sh` landed proof, `fm-landed-lib.sh`, `fm-brief.sh` `--scout` split | escape rate / overhead ratio | Declined: `tools/reap_worktrees.py` already covers our core safety invariants in 439 lines of stdlib Python; `worker-brief.md` covers no-PR evidence outcomes |
+| `fm-teardown.sh` landed proof, `fm-landed-lib.sh`, `fm-brief.sh` `--scout` split | escape rate / overhead ratio | Declined: `tools/reap_worktrees.py` already covers our core safety invariants in stdlib Python; `worker-brief.md` covers no-PR evidence outcomes |
 | `fm-lock-lib.sh` stale `packed-refs.lock` proof & `fm-fleet-sync.sh` clone recovery | unattended share | Declined: clean fail-safe design, but zero recorded `packed-refs.lock` incidents here and `implement-queue` does not fast-forward local `main` |
 | Unpromoted `data/learnings.md` memory and nautical persona / Relay / voice relay | none | Declined: conflicts with ADR-0078 (`knowledge-base`) and moves no ADR-0135 metric |
 
