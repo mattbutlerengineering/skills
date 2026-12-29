@@ -254,6 +254,23 @@ class TestReviewPreflight(cli_contract.ReportContract,
                 ("RENAME TABLE a TO b;", [rename]),
                 ("EXEC sp_rename 't.a', 'b', 'COLUMN';", [rename]),
                 ("EXEC sp_rename N't.i', N'j', N'INDEX';", []),
+                # The name of another table fills nothing.
+                ("ALTER TABLE t ADD COLUMN a UUID NOT NULL REFERENCES identity.users(id);\nALTER TABLE t ADD a UUID NOT NULL REFERENCES identity (id);", [null] * 2),
+                # SQL that is run from a text.
+                ("DO $$ BEGIN EXECUTE 'ALTER TABLE t ADD COLUMN a INT NOT NULL, ALTER COLUMN b SET DEFAULT 1'; END $$;", [null]),
+                ("SET @s = 'ALTER TABLE t ADD a INT NOT NULL, ADD b INT NOT NULL';", [null] * 2),
+                # SQL Server needs no `;` before the next statement.
+                ("ALTER TABLE t ADD a INT NULL\nALTER TABLE t ADD CONSTRAINT c CHECK (b IS NOT NULL)", []),
+                ("ALTER TABLE t ADD a INT NULL\nCREATE TABLE u (id INT NOT NULL)", []),
+                ("ALTER TABLE t ADD a INT NULL\n  END\nIF OBJECT_ID('x') IS NOT NULL PRINT 1", []),
+                ("ALTER TABLE t ADD a INT NOT NULL\nALTER TABLE u ADD CONSTRAINT d DEFAULT 0 FOR b", [null]),
+                ("ALTER TABLE t ADD COLUMN\n  IF NOT EXISTS a INT NOT NULL;\nALTER TABLE t ADD end INT NOT NULL;", [null] * 2),
+                ("CREATE TABLE dbo.Tmp_t (a INT)\nGO\nEXECUTE sp_rename N'dbo.Tmp_t', N't', 'OBJECT'\nGO\nALTER TABLE t ADD b INT NOT NULL", []),
+                ("CREATE TABLE t (a INT);\nEXEC sp_rename 't.a', 'b', 'COLUMN';\nEXEC sp_rename 'u.a', 'b', 'COLUMN';", [rename]),
+                ("EXEC sp_rename 't.s', 'u', 'STATISTICS';\nALTER TABLE t ALTER COLUMN a NOT NULL, ALTER COLUMN b DEFAULT 1;", []),
+                ("ALTER TABLE t ALTER COLUMN a RENAME TO b;", [rename]),
+                ("ALTER TABLE t ADD FULLTEXT (a), ADD SPATIAL (b), ADD EXCLUDE (c WITH =), ADD PERIOD FOR SYSTEM_TIME (d, e), MODIFY PARTITION p;", []),
+                ("ALTER TYPE t ADD ATTRIBUTE a INT, DROP a, MODIFY b INT, CHANGE c d INT;", []),
                 # A new table has no rows and no users.
                 ("CREATE TABLE t (a INT);\nALTER TABLE t ADD b INT NOT NULL, DROP a, MODIFY c INT, CHANGE d e INT, ALTER COLUMN f INT;\nRENAME TABLE t TO u;\nALTER TABLE u ADD g INT NOT NULL;", [])):
             with self.subTest(sql=sql):
