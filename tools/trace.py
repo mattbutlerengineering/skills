@@ -488,7 +488,7 @@ def artifact_events(root, run, git, edges=()):
             continue
         known = [c for c in commits if not _is_edge(c[0], edges)]
         cut = len(known) < len(commits)
-        sha, when, _ = next(c for c in commits if c not in known) if cut else commits[0]
+        sha, when, _ = commits[0]
         label = (f" ({run['prd']})" if name == "prd.md" and run["prd"]
                  else "") + (" in this commit or an earlier one" if cut else "")
         sections[section].append(event(when, when[:10],
@@ -1158,11 +1158,15 @@ def build_topic(root, key, words, runs, notes, since, git):
         title = _run_title(run)
         sha, when = started(run)
         label = run["ref"] + (f" ({run['prd']})" if run["prd"] else "")
-        return event(when, when[:10] or None, f"{label}{f': {title}' if title else ''} ({why})", sha, run["ref"])
+        said = f"{label}{f': {title}' if title else ''} ({why})"
+        if sha and _is_edge(sha, edges):
+            said += ", from this commit or an earlier one"
+        return event(when, when[:10] or None, said, sha, run["ref"])
     notes.append(f"{key} is no key, so these are what holds its words; trace one for its history")
     found, problems = adr_records(root)
     records = {f"ADR-{r['number']}": r for r in found}
     made = None
+    edges = shallow_edges(root, git)
     decisions = best("decisions", [
         (r["title"], f"{ref} {r['path'].stem}", "\n".join(r["lines"]), _adr_date(r), lambda why, ref=ref, r=r: event(
             "", _adr_date(r), f"{ref} {_adr_head(r, records)}: {sanitize(r['title'])} ({why})", ref=ref))

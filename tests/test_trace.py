@@ -241,6 +241,37 @@ class TestAShallowClone(Repo):
         self.assertEqual(code, 0, out)
         self.assertTrue(out.endswith("CHANGES SINCE 2026-01-05\n"), out)
 
+    def test_words_do_not_date_a_run_by_the_edge_commit(self):
+        write(self.run_dir / "idea.md", "# Zebra one\n")
+        edge = commit(self.root, "2026-01-06T10:00:00+00:00", "one")
+        write(self.root / "docs" / "features" / "new" / "idea.md", "# Zebra two\n")
+        last = commit(self.root, "2026-01-07T10:00:00+00:00", "two")
+        self.clone(2)
+        out = self.trace("zebra")[1]
+        self.assertIn(f"feature:demo (PRD-0001): Zebra one (in its title), from this commit or an earlier one  {edge}\n", out)
+        self.assertIn(f"  2026-01-07  feature:new: Zebra two (in its title)  {last}\n", out)
+
+    def test_a_merge_leaves_two_edges(self):
+        git = ["git", "-C", str(self.root), "-c", "user.email=t@example.com", "-c", "user.name=T", "-c", "commit.gpgsign=false"]
+        idea = self.run_dir / "idea.md"
+        write(idea, "# Idea\n" + "\nline\n" * 9)
+        commit(self.root, "2026-01-06T10:00:00+00:00", "longer")
+        subprocess.run([*git, "checkout", "-qb", "side"], check=True)
+        write(idea, "# Side\n" + "\nline\n" * 9)
+        commit(self.root, "2026-01-07T10:00:00+00:00", "side")
+        subprocess.run([*git, "checkout", "-q", "-"], check=True)
+        write(idea, "# Idea\n" + "\nline\n" * 9 + "\nend\n")
+        commit(self.root, "2026-01-08T10:00:00+00:00", "ours")
+        env = {**os.environ, "GIT_AUTHOR_DATE": "2026-01-09T10:00:00+00:00", "GIT_COMMITTER_DATE": "2026-01-09T10:00:00+00:00"}
+        subprocess.run([*git, "merge", "-q", "--no-ff", "-m", "both", "side"], check=True, env=env)
+        self.clone(2)
+        code, out = self.trace("feature:demo")
+        self.assertEqual(code, 0, out)
+        lines = [line for line in out.splitlines() if "idea.md" in line]
+        self.assertEqual([line for line in lines if "created in this commit or an earlier one" not in line], [])
+        self.assertEqual(len(lines), 1, out)
+        self.assertTrue(out.endswith("CHANGES SINCE 2026-01-07\n"), out)
+
     def test_a_clone_that_holds_the_root_commit_says_it_all(self):
         whole = self.trace("feature:demo")[1]
         self.clone(9)
