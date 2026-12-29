@@ -1448,6 +1448,61 @@ class TestReviewPreflight(cli_contract.ReportContract,
             with self.subTest(kind=kind, line=line[:22]):
                 self.assertEqual(found, [kind])
 
+    def test_a_password_or_key_in_the_code_is_a_lead_that_hides_it(self):
+        kind, key, word = "password or key in the code", self.MIXED[:24], "hunter" + "2222"
+        cases = (  # name, line, the line as it is shown
+            ("a.py", f'API_KEY = "{key}"', 'API_KEY = "[value]"'),
+            ("a.py", f"client = Client(secret_key='{key}', region='x')", "client = Client(secret_key='[value]', region='x')"),
+            ("a.py", f'password = "{word}"', 'password = "[value]"'),
+            ("a.py", f'os.environ["DB_PASSWORD"] = "{word}"', 'os.environ["DB_PASSWORD"] = "[value]"'),
+            ("a.ts", f"const jwtSecret: string = '{key}';", "const jwtSecret: string = '[value]';"),
+            ("a.ts", f"  authToken: '{key}',", "authToken: '[value]',"),
+            ("a.js", f'{{ "accessKey": "{key}", "password": "{word}" }}', '{ "accessKey": "[value]", "password": "[value]" }'),
+            ("a.go", f'token := "{key}"', 'token := "[value]"'),
+            ("a.rb", f"'secret' => '{key}'", "'secret' => '[value]'"),
+            ("a.php", f"define('X', 1); $db_password = '{word}';", "define('X', 1); $db_password = '[value]';"),
+            ("a.js", f"if (token === '{key}') return;", "if (token === '[value]') return;"),
+            # The same value may stand in the line again.
+            ("a.php", f"['password' => '{word}', 'password_confirmation' => '{word}']", "['password' => '[value]', 'password_confirmation' => '[value]']"),
+            ("a.js", f"try {{ f({{password:'{word}', again: '{word}'}}) }} catch (e) {{}}", "try { f({password:'[value]', again: '[value]'}) } catch (e) {}"),
+            ("a.py", f'api_key: Optional[str] = "{key}"', 'api_key: Optional[str] = "[value]"'),
+            ("a.py", f'password: str | None = "{word}"', 'password: str | None = "[value]"'),
+            ("a.ts", f"apiKey: string | undefined = '{key}';", "apiKey: string | undefined = '[value]';"),
+            ("a.py", f'token = "{key[:16]}"', 'token = "[value]"'), ("a.py", f'token = "{key[:15]}"', None),
+            ("a.py", f'password = "{key[:8]}"', 'password = "[value]"'), ("a.py", f'password = "{key[:7]}"', None),
+            ("a.php", "'password' => 'required|string|min:8',", None), ("a.php", "'token' => 'nullable|string|size:64',", None),
+            ("a.py", 'private_key = "~/.ssh/id_ed25519_deploy"', None), ("a.py", 'private_key = "C:/keys/id_rsa_2048.pem"', None),
+            ("a.py", f'eval(x, password="{word}")', 'eval(x, password="[value]")'),
+            (".env", f'SIGNING_KEY="{key}"', 'SIGNING_KEY="[value]"'),
+            ("a.js", f"const secret = process.env.A || '{key}';", "const secret = process.env.A || '[value]';"),
+            *((name, line, None) for name, line in (
+                ("a.py", f'name = "{key}"'), ("a.py", 'password = "password"'), ("a.py", 'api_key = os.environ["API_KEY_2"]'), ("a.py", 'token = "abc123"'),
+                ("a.py", f'API_KEY = "your-{key}"'), ("a.py", f'API_KEY = "test_{key}"'), ("a.py", 'secret = "changeme12345678"'), ("a.py", f'token = "{"x1" * 12}"'),
+                ("a.ts", 'token: "auth.reset.token.expired2",'), ("a.ts", 'secret: "projects/a-1/secrets/db-2/versions/3",'), ("a.ts", 'const tokenUrl = "https://a.b/v1/token/abc12345";'),
+                ("a.ts", 'token: "https://a.b/v1/token/abc12345",'), ("a.ts", "const token = `${a1}-abcdefgh12345678`;"), ("a.ts", 'password: "Enter 8 characters or more",'),
+                ("a.ts", 'accessToken: "next-auth.session-token.v2",'), ("a.ts", 'refreshToken: "refreshTokenCookieV2",'),
+                ("a.css", '--token: "a1";'), ("a.md", f'API_KEY = "{key}"'), ("tests/test_a.py", f'API_KEY = "{key}"'), ("a.py", f'# API_KEY = "{key}"'))))
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            init_repo(root)
+            write(root / "a.txt", "base\n")
+            git(root, "add", ".")
+            git(root, "commit", "-m", "base")
+            for n, (name, line, _) in enumerate(cases):
+                write(root / f"d{n}" / name, line + "\n")
+            model, problems, code = rp.run("HEAD", root=root)
+        self.assertEqual((problems, code), ([], 0))
+        self.assertNotIn(word, json.dumps(model))
+        found = {(lead["file"], lead["kind"]): lead["snippet"] for lead in model["security_hazards"]}
+        for n, (name, line, shown) in enumerate(cases):
+            with self.subTest(line=line):
+                self.assertEqual(found.get((f"d{n}/{name}", kind)), shown)
+
+    def test_a_key_in_the_code_is_found_in_linear_time(self):
+        for text in ("token" * 40_000, 'token = "' * 20_000, "token" + " " * 200_000, "token: " + "a" * 200_000, "token:" + "a | " * 50_000, "".join(f"token='{n:06}abcdefghijkl' " for n in range(8000)), 'token="' + "a" * 200_000, 'token="' + "a1" * 100_000, 'secret = x || ' * 15_000):
+            with self.subTest(text[:12]), linear_time.quick(1):
+                rp._without_values(text)
+
     def test_a_placeholder_is_no_secret(self):
         lines = [f"KEY={prefix}{'X' * size}" for prefix, size in (
             ("AKIA", 16), ("ghp_", 36), ("npm_", 36), ("glpat-", 20), ("sk-ant-api03-", 40), ("hf_", 34))]
