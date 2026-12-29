@@ -213,8 +213,8 @@ _CODE_QUOTES = ('"""', "\'\'\'", "`")
 _CODE_HEREDOC = re.compile(r"""<<[-~<]["']?([A-Z_]\w*)""")
 # The last line of a signature: `}) => {`.
 _CODE_SIGNATURE_END = re.compile(r"\}\s*[):].*\{\s*\Z")
-# No change: a comment, or the head of a helper that is named like one.
-_CODE_SKIPPED = re.compile(r"[ \t]*(?:#|def[ \t]+(?:add|alter|change|drop|remove|rename)_)")
+# A helper that is named like a change is none.
+_CODE_HELPER = re.compile(r"([ \t]*def[ \t]+)(?:add|alter|change|drop|remove|rename)_\w*")
 # SQL Server ends a batch with a line that says GO.
 _STATEMENT_END = re.compile(r";|^[ \t]*GO[ \t]*$", re.IGNORECASE | re.MULTILINE)
 _SQL_QUOTE_OR_COMMENT = re.compile(r"""'[^']*'|"[^"]*"|--[^\n]*|/\*.*?(?:\*/|\Z)""", re.DOTALL)
@@ -801,21 +801,23 @@ def _forward(block):
     """The lines of BLOCK, of a migration in code, without comments and
     without the part that takes the migration back, which ends at a line that
     is indented no more than its first one."""
-    kept, down, until = [], None, None
+    kept, down, until, braces = [], None, None, False
     for line in block.split("\n"):
         text = line.strip()
         if until:
-            if text.startswith(until) or until in _CODE_QUOTES and until in text:
+            if text.startswith(until) or until in _CODE_QUOTES and text.count(until) % 2:
                 until = None
             continue
-        if not text or _COMMENT_LINE.match(line) or _CODE_SKIPPED.match(line):
+        if not text or text[0] == "#" or _COMMENT_LINE.match(line):
             continue
         indent = len(line) - len(line.lstrip())
-        if down is None or not (indent > down or text[0] in "{)" or _CODE_SIGNATURE_END.match(text)):
-            down = indent if _CODE_DOWN.match(line) else None
+        if down is None or not (indent > down or text[0] in "{)" or _CODE_SIGNATURE_END.match(text) or braces and text[0] != "}"):
+            down, braces = indent if _CODE_DOWN.match(line) else None, False
         if down is None:
-            kept.append(line)
+            kept.append(_CODE_HELPER.sub(r"\1", line))
             continue
+        # Between braces a string may begin at column 0; only `}` ends them.
+        braces = braces or indent <= down and text[-1] == "{"
         heredoc = _CODE_HEREDOC.search(line)
         until = heredoc[1] if heredoc else next((quote for quote in _CODE_QUOTES if line.count(quote) % 2), None)
     return "\n".join(kept)

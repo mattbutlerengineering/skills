@@ -353,6 +353,7 @@ class TestReviewPreflight(cli_contract.ReportContract,
                 ("db/migrate/1.rb", rails % "safety_assured { change_column_null :t, :a, false }\n    #drop_table :t", [fails]),
                 ("db/migrate/1.rb", rails % "add_column :t, :a, :string, null: false, # new\n               default: ''", []),
                 ("migrations/1.py", "def drop_column(table, name):\n    pass\n", []),
+                ("migrations/1.py", "def drop_old(): op.drop_column('t', 'a')\n", [column]),
                 ("db/migrate/1.rb", rails % "reversible do |dir|\n      dir.up { remove_column :t, :a }\n      dir.down { add_column :t, :a, :string }\n    end\n    remove_column :t, :b", [column] * 2),
                 ("db/migrate/1.rb", rails % "reversible do |dir|\n      dir.down do\n        drop_table :u\n      end\n    end\n    change_table :t do |t|\n      t.remove :a\n    end", [column]),
                 ("database/migrations/1.php", "public function up(): void\n{\n    Schema::table('t', function (Blueprint $table) {\n        $table->dropColumn('a');\n        $table->bigInteger('b')->change();\n    });\n"
@@ -375,6 +376,13 @@ class TestReviewPreflight(cli_contract.ReportContract,
                 ("migrations/1.ts", "export const up = ({ context: q }) =>\n  q.removeColumn('t', 'a');\n", "export const down = ({ context: q }) =>\n  q.dropTable('t');\n"),
                 ("migrations/1.ts", "export const up = async ({\n  context: q,\n}) => {\n  await q.removeColumn('t', 'a');\n};\n", "export const down = async ({\n  context: q,\n}: Args): Promise<void> => {\n  await q.dropTable('t');\n};\n"),
                 ("migrations/1.js", "var up = function (k) {\n  return k.dropColumn('a');\n};\n", "var down = function (k) {\n  k.raw(`\nSELECT 1\n`);\n  return k.dropTable('t');\n};\n"),
+                ("Migrations/1.cs", "    protected override void Up(MigrationBuilder b)\n    {\n        b.DropColumn(name: \"A\", table: \"T\");\n    }\n",
+                 "    protected override void Down(MigrationBuilder b)\n    {\n        b.Sql(@\"\nSELECT 1\n\");\n        b.DropTable(\n            name: \"T\");\n    }\n"),
+                ("migrations/1.php", "function up() {\n    Schema::dropColumns('t', 'a');\n}\n", "function down() {\n    DB::statement(<<<'SQL'\nSELECT 1\nSQL);\n    DB::statement('\nSELECT 1\n');\n    Schema::drop('t');\n}\n"),
+                ("migrations/1.ts", "export async function up(q) {\n  await q.dropColumn('t', 'a');\n}\n", "export async function down(q) {\n  await q.query(`\nSELECT ${x.map((y) => `a`)}\n`);\n  await q.dropTable('t');\n}\n"),
+                ("migrations/1.py", "def schema_upgrades():\n    op.drop_column('t', 'a')\n", "def schema_downgrades():\n    op.drop_table('t')\n"),
+                ("migrations/1.py", "def drop_old():\n    op.drop_column('t', 'a')\n", "def downgrade():\n    op.drop_table('t')\n"),
+                ("migrations/1.rs", "    async fn up(&self, m: &M) -> R {\n        m.drop_column (a).await\n    }\n", "    async fn down(&self, m: &M) -> R {\n        m.drop_table(a).await\n    }\n"),
                 ("migrations/1.js", "  static async up(q) {\n    q.removeColumn('t', 'a');\n  }\n", "  static async down(q) { q.dropTable('t'); }\n")):
             for code in (up + "\n" + down, down + "\n" + up):
                 with self.subTest(code=code):
