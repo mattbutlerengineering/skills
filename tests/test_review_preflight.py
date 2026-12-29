@@ -190,8 +190,8 @@ class TestReviewPreflight(cli_contract.ReportContract,
                 ('ALTER TABLE t ADD COLUMN IF NOT EXISTS serial TEXT NOT NULL;', [null]),
                 ("ALTER TABLE t ADD COLUMN `sn` INT NOT NULL COMMENT 'Serial number';", [null]),
                 ("ALTER TABLE t ADD COLUMN a TEXT NOT NULL\nCHECK (a IN ('default', 'pro'));", [null]),
-                ("ALTER TABLE t ADD COLUMN `a` INT NOT NULL,\n    MODIFY `b` INT NOT NULL DEFAULT 1;", [null]),
-                ("ALTER TABLE t ADD COLUMN a INT NOT NULL, CHANGE COLUMN b c INT DEFAULT 1;", [null]),
+                ("ALTER TABLE t ADD COLUMN `a` INT NOT NULL,\n    MODIFY `b` INT NOT NULL DEFAULT 1;", [null, "a column type change can rewrite the table"]),
+                ("ALTER TABLE t ADD COLUMN a INT NOT NULL, CHANGE COLUMN b c INT DEFAULT 1;", [null, rename]),
                 ("DO $$ BEGIN\nIF EXISTS (SELECT 1 FROM a WHERE b) THEN\nDELETE FROM c;\nEND IF; END $$;", [every]),
                 ('WITH a AS (SELECT 1 FROM b WHERE c)\nDELETE FROM d USING a;', [every]),
                 ('DELETE FROM a\nDELETE FROM b WHERE c;', [every]),
@@ -222,6 +222,60 @@ class TestReviewPreflight(cli_contract.ReportContract,
                 ('ALTER TABLE a ALTER b TYPE int USING b::int, ALTER c SET DEFAULT 1;', ["a column type change can rewrite the table"])):
             with self.subTest(sql=sql):
                 self.assertEqual(self._hazards({"prisma/migrations/1_a/migration.sql": sql + "\n"}), hazards)
+
+    def test_a_column_is_changed_without_the_word_column(self):
+        null, drop = "ADD COLUMN NOT NULL without DEFAULT", "destructive DROP COLUMN"
+        rename, kind = "RENAME breaks code that uses the old name", "a column type change can rewrite the table"
+        for sql, hazards in (
+                ("ALTER TABLE t ADD a INT NOT NULL;", [null]),
+                ("ALTER TABLE `t`\n  ADD `a` INT NOT NULL,\n  ADD b INT NOT NULL DEFAULT 1,\n  ADD  c INT NOT NULL;", [null] * 2),
+                ("ALTER TABLE [dbo].[t] ADD [a] BIT NOT NULL\nGO", [null]),
+                ("ALTER TABLE t ADD (a INT NOT NULL);\nALTER TABLE t ADD(a INT NOT NULL);", [null] * 2),
+                ("ALTER TABLE t ADD IF NOT EXISTS a INT NOT NULL;", [null]),
+                ("ALTER TABLE t ADD a INT;\nALTER TABLE t ADD b INT NOT NULL DEFAULT 1;", []),
+                # The database itself fills these.
+                ("ALTER TABLE t ADD id INT NOT NULL AUTO_INCREMENT PRIMARY KEY;\nALTER TABLE t ADD id INT IDENTITY(1,1) NOT NULL;", []),
+                ("ALTER TABLE t ADD COLUMN a INT AS (b + 1) STORED NOT NULL;\nALTER TABLE t ADD v ROWVERSION NOT NULL;", []),
+                # What is added or dropped is no column.
+                ("ALTER TABLE t ADD  CONSTRAINT c CHECK (a IS NOT NULL);\nALTER TABLE t ADD CHECK (a IS NOT NULL), ADD\nUNIQUE KEY k (a);", []),
+                ("ALTER TABLE t DROP CONSTRAINT c, DROP  PRIMARY KEY, DROP INDEX i, DROP FOREIGN KEY f, DROP KEY k;", []),
+                ("ALTER TABLE t ALTER COLUMN a DROP NOT NULL, ALTER b DROP DEFAULT, ALTER c ADD GENERATED ALWAYS AS IDENTITY;", []),
+                ("ALTER TABLE t ALTER COLUMN a DROP NOT NULL, ADD PARTITION (PARTITION p VALUES LESS THAN (1));", []),
+                ("ALTER TABLE t ADD (CONSTRAINT c CHECK (a IS NOT NULL));\nALTER TABLE t ALTER COLUMN a COMMENT 'x';", []),
+                ("ALTER TABLE t DROP a;", [drop]),
+                ('ALTER TABLE t DROP IF EXISTS "a", DROP  b, DROP COLUMN c;', [drop] * 3),
+                ("ALTER TABLE t COMMENT 'one, drop it, add a not null, change b c';", []),
+                ("ALTER TABLE t MODIFY a BIGINT;", [kind]),
+                ("ALTER TABLE t MODIFY COLUMN a BIGINT, MODIFY b INT;", [kind]),
+                ("ALTER TABLE t CHANGE a `A` BIGINT;", [kind]),
+                ("ALTER TABLE t CHANGE COLUMN a b BIGINT;", [rename]),
+                ("ALTER TABLE t ALTER COLUMN a NVARCHAR(50) NOT NULL;", [kind]),
+                ("ALTER TABLE t ALTER COLUMN a RESTART WITH 1, ALTER COLUMN b SET STATISTICS 1, ALTER COLUMN c RESET (n_distinct);", []),
+                ("RENAME TABLE a TO b;", [rename]),
+                ("EXEC sp_rename 't.a', 'b', 'COLUMN';", [rename]),
+                ("EXEC sp_rename N't.i', N'j', N'INDEX';", []),
+                # The name of another table fills nothing.
+                ("ALTER TABLE t ADD COLUMN a UUID NOT NULL REFERENCES identity.users(id);\nALTER TABLE t ADD a UUID NOT NULL REFERENCES identity (id);", [null] * 2),
+                # SQL that is run from a text.
+                ("DO $$ BEGIN EXECUTE 'ALTER TABLE t ADD COLUMN a INT NOT NULL, ALTER COLUMN b SET DEFAULT 1'; END $$;", [null]),
+                ("SET @s = 'ALTER TABLE t ADD a INT NOT NULL, ADD b INT NOT NULL';", [null] * 2),
+                # SQL Server needs no `;` before the next statement.
+                ("ALTER TABLE t ADD a INT NULL\nALTER TABLE t ADD CONSTRAINT c CHECK (b IS NOT NULL)", []),
+                ("ALTER TABLE t ADD a INT NULL\nCREATE TABLE u (id INT NOT NULL)", []),
+                ("ALTER TABLE t ADD a INT NULL\n  END\nIF OBJECT_ID('x') IS NOT NULL PRINT 1", []),
+                ("ALTER TABLE t ADD a INT NOT NULL\nALTER TABLE u ADD CONSTRAINT d DEFAULT 0 FOR b", [null]),
+                ("ALTER TABLE t ADD COLUMN\n  IF NOT EXISTS a INT NOT NULL;\nALTER TABLE t ADD end INT NOT NULL;", [null] * 2),
+                ("CREATE TABLE dbo.Tmp_t (a INT)\nGO\nEXECUTE sp_rename N'dbo.Tmp_t', N't', 'OBJECT'\nGO\nALTER TABLE t ADD b INT NOT NULL", []),
+                ("CREATE TABLE t (a INT);\nEXEC sp_rename 't.a', 'b', 'COLUMN';\nEXEC sp_rename 'u.a', 'b', 'COLUMN';", [rename]),
+                ("EXEC sp_rename 't.s', 'u', 'STATISTICS';\nALTER TABLE t ALTER COLUMN a NOT NULL, ALTER COLUMN b DEFAULT 1;", []),
+                ("ALTER TABLE t ALTER COLUMN a RENAME TO b;", [rename]),
+                ("ALTER TABLE t ADD FULLTEXT (a), ADD SPATIAL (b), ADD EXCLUDE (c WITH =), ADD PERIOD FOR SYSTEM_TIME (d, e), MODIFY PARTITION p;", []),
+                ("ALTER TYPE t ADD ATTRIBUTE a INT, DROP a, MODIFY b INT, CHANGE c d INT;", []),
+                # A new table has no rows and no users.
+                ("CREATE TABLE t (a INT);\nALTER TABLE t ADD b INT NOT NULL, DROP a, MODIFY c INT, CHANGE d e INT, ALTER COLUMN f INT;\nRENAME TABLE t TO u;\nALTER TABLE u ADD g INT NOT NULL;", [])):
+            with self.subTest(sql=sql):
+                self.assertEqual(self._hazards({"migrations/1.sql": sql + "\n"}), hazards)
+        self.assertEqual(self._hazards({"migrations/1.py": 'op.execute("ALTER TABLE t ADD a INT NOT NULL")\nop.add_column(x, add, drop)\n'}), [null])
 
     def test_a_migration_that_is_not_sql_is_read_by_line(self):
         self.assertEqual(self._hazards({"migrations/1.py": 'op.execute("CREATE UNIQUE INDEX a ON t (b)")\nop.execute("DELETE FROM a")\n'}),
@@ -1260,7 +1314,9 @@ class TestReviewPreflight(cli_contract.ReportContract,
     def test_a_migration_is_read_in_linear_time(self):
         for text in ("/*" * 100_000, "'" * 100_001, "--" * 100_000, "ADD COLUMN a NOT NULL, " * 20_000, "CREATE INDEX a " * 20_000, "ALTER TABLE a " * 20_000,
                      "ALTER a " * 40_000, "DROP" + " " * 200_000, "CREATE TABLE a" + "." * 200_000, "CREATE TABLE [ " * 20_000, "ADD COLUMN [ NOT NULL " * 20_000,
-                     "CREATE TABLE \" " * 20_000, "DELETE FROM a " * 20_000):
+                     "CREATE TABLE \" " * 20_000, "DELETE FROM a " * 20_000,
+                     "ALTER TABLE a" + ", ADD a INT NOT NULL" * 20_000, "ALTER TABLE a" + ", DROP a" * 40_000, "ALTER TABLE a CHANGE " * 20_000, "ALTER TABLE a" + "," * 200_000,
+                     "ALTER TABLE a ADD" + " " * 200_000, "ALTER TABLE a ALTER COLUMN " * 20_000, "RENAME TABLE a TO " * 20_000, "sp_rename '" * 40_000):
             with self.subTest(text[:20]), linear_time.quick(2):
                 rp._migration_hazards([text], sql=True)
 

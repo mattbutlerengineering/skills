@@ -150,17 +150,32 @@ _CREATE_TABLE = re.compile(rf"\bCREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?{_TABL
 _ALTER_TABLE = re.compile(rf"\bALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?(?:ONLY\s+)?{_TABLE}", re.IGNORECASE)
 _CREATE_INDEX = re.compile(r"\bCREATE\s+(?:UNIQUE\s+)?INDEX\b(?!\s+CONCURRENTLY\b)", re.IGNORECASE)
 _INDEXED = re.compile(rf"\bON\s+(?:ONLY\s+)?{_TABLE}", re.IGNORECASE)
-_ADD_COLUMN = re.compile(r"\bADD\s+COLUMN\b", re.IGNORECASE)
-_NEXT_CHANGE = re.compile(r",\s*(?:ADD|ALTER|CHANGE|DROP|MODIFY|RENAME)\b", re.IGNORECASE)
+# In an ALTER TABLE, the word COLUMN may be left out, but not before these.
+_NO_COLUMN = (r"(?!\s*(?:\(\s*)?(?:COLUMN|CONSTRAINT|PRIMARY|UNIQUE|FOREIGN|CHECK|(?:FULLTEXT\s+|SPATIAL\s+)?(?:INDEX|KEY)|FULLTEXT|SPATIAL|EXCLUDE|DEFAULT"
+              r"|PARTITION|PERIOD\s+FOR|SYSTEM\s+VERSIONING)\b)(?=[\s(])")
+_CHANGE_OF = rf"(?:\bALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?(?:ONLY\s+)?{_NAME}(?:\.{_NAME}){{0,3}}\s*|,\s*)\b"
+_ADD_COLUMN = re.compile(rf"\bADD\s+COLUMN\b|(?P<short>{_CHANGE_OF}ADD\b{_NO_COLUMN})", re.IGNORECASE)
+_DROP_SHORT = re.compile(rf"{_CHANGE_OF}DROP\b{_NO_COLUMN}", re.IGNORECASE)
+# MySQL's own ways to give a column a new type or name.
+_MODIFY = re.compile(rf"{_CHANGE_OF}MODIFY\b(?!\s+(?:PARTITION|CONSTRAINT)\b)", re.IGNORECASE)
+_CHANGE = re.compile(rf"{_CHANGE_OF}CHANGE\s+(?:COLUMN\s+)?({_NAME})\s+({_NAME})", re.IGNORECASE)
+_RENAME_TABLES = re.compile(rf"\bRENAME\s+TABLE\s+{_TABLE}\s+TO\s+{_TABLE}", re.IGNORECASE)
+# SQL Server's; the kind of thing is its last argument.
+_SP_RENAME = re.compile(r"\bsp_rename\b(?![^;]{0,600}'(?:INDEX|STATISTICS)')(?:\s+N?'([^']{1,400})'\s*,\s*N?'([^']{1,200})')?", re.IGNORECASE)
+# SQL Server needs no `;` before the next statement.
+_NEXT_CHANGE = re.compile(r",\s*(?:ADD|ALTER|CHANGE|DROP|MODIFY|RENAME)\b|\n[ \t]*(?:ALTER|CREATE|DROP|DECLARE|EXEC|EXECUTE|UPDATE|INSERT|DELETE|BEGIN|END"
+                          r"|IF(?!\s+NOT\s+EXISTS\s+[\w\"`\[]))\b", re.IGNORECASE)
 _NOT_NULL = re.compile(r"\bNOT\s+NULL\b", re.IGNORECASE)
 # A name or a text in quotes that says DEFAULT fills nothing.
 _QUOTED = re.compile(r"""'[^']*'|"[^"]*"|`[^`]*`|\[[^\]]{0,200}\]""")
-_COLUMN_NAME = re.compile(r"\A\s*(?:IF\s+NOT\s+EXISTS\s+)?[\w$]+", re.IGNORECASE)
+_COLUMN_NAME = re.compile(r"\A\s*(?:\(\s*)?(?:IF\s+NOT\s+EXISTS\s+)?[\w$]+", re.IGNORECASE)
 # What fills the column in the rows that are there.
-_FILLED = re.compile(r"\b(?:DEFAULT|GENERATED|(?:SMALL|BIG)?SERIAL)\b", re.IGNORECASE)
+_FILLED = re.compile(r"\b(?:(?:DEFAULT|GENERATED|(?:SMALL|BIG)?SERIAL|AUTO_?INCREMENT|IDENTITY(?!\s*(?:\.|\(\s*[a-z_']))|ROWVERSION)\b|AS\s*\()", re.IGNORECASE)
 _RENAME = re.compile(r"\bRENAME\b(?!\s+(?:CONSTRAINT|INDEX|KEY)\b)", re.IGNORECASE)
 _RENAME_TABLE = re.compile(rf"\bRENAME\s+TO\s+{_TABLE}", re.IGNORECASE)
-_NEW_TYPE = re.compile(r"""\bALTER\s+(?:COLUMN\s+)?(?!COLUMN\b)(?:\w+|"[^"]*")\s+(?:SET\s+DATA\s+)?TYPE\b""", re.IGNORECASE)
+# SQL Server has no word TYPE.
+_NEW_TYPE = re.compile(rf"""\bALTER\s+(?:COLUMN\s+)?(?!COLUMN\b)(?:\w+|"[^"]*")\s+(?:SET\s+DATA\s+)?TYPE\b"""
+                       rf"""|\bALTER\s+COLUMN\s+{_NAME}\s+(?!(?:SET|DROP|ADD|TYPE|RESTART|RESET|COMMENT|RENAME|NOT|DEFAULT|UNSET)\b)[A-Za-z\[]""", re.IGNORECASE)
 _DELETE = re.compile(r"\bDELETE\s+FROM\b", re.IGNORECASE)
 _WHERE = re.compile(r"\bWHERE\b", re.IGNORECASE)
 # SQL Server ends a batch with a line that says GO.
@@ -720,17 +735,19 @@ def _table_name(name):
 def _is_new(match, new):
     """Whether the table that MATCH names is one of NEW, {table: schemas}. One
     written without its schema is taken for the one of that name."""
-    table, schema = _table_name(match[1]) if match else ("", "")
+    table, schema = _table_name(match[1]) if match and match[1] else ("", "")
     schemas = new.get(table, ())
     return schema in schemas or bool(schemas) and (not schema or "" in schemas)
 
 
 def _sql_text(match):
     """What stands for a quote or a comment of SQL while it is split: a `;` in
-    quotes ends no statement, and Drizzle's breakpoint ends one."""
+    quotes ends no statement, a `,` there comes before no other change of the
+    table, and Drizzle's breakpoint ends a statement."""
     text = match[0]
     if text[0] in "'\"":
-        return text.replace(";", " ")
+        text = text.replace(";", " ")
+        return text if _ALTER_TABLE.search(text) else text.replace(",", " ")  # SQL that is run from a text
     if text.startswith("/*!"):  # MySQL runs this
         return text[3:].removesuffix("*/")
     return ";" if text.startswith("--> statement-breakpoint") else " "
@@ -753,13 +770,22 @@ def _migration_hazards(blocks, sql):
         if _is_new(table, new):
             made += _RENAME_TABLE.findall(text)
         else:
-            for column in _ADD_COLUMN.split(text)[1:]:
-                column = _COLUMN_NAME.sub("", _QUOTED.sub("''", _NEXT_CHANGE.split(column, maxsplit=1)[0]))
+            added = [match for match in _ADD_COLUMN.finditer(text) if table or not match["short"]]
+            for match, end in zip(added, [match.start() for match in added[1:]] + [len(text)]):
+                column = _NEXT_CHANGE.split(text[match.end():end], maxsplit=1)[0]
+                column = _COLUMN_NAME.sub("", _QUOTED.sub("''", column))
                 if _NOT_NULL.search(column) and not _FILLED.search(column):
                     found.append("ADD COLUMN NOT NULL without DEFAULT")
-            if table and _RENAME.search(text):
+            found += ["destructive DROP COLUMN"] * len(_DROP_SHORT.findall(text) if table else ())
+            changed = [_table_name(old) == _table_name(name) for old, name in _CHANGE.findall(text)] if table else []
+            renamed = _RENAME_TABLES.search(text) or _SP_RENAME.search(text)
+            if _is_new(renamed, new):
+                made.append(renamed[2])
+            elif renamed and renamed[1] and _is_new(("", renamed[1].rpartition(".")[0]), new):
+                pass  # a column of a new table
+            elif table and _RENAME.search(text) or renamed or False in changed:
                 found.append("RENAME breaks code that uses the old name")
-            if table and _NEW_TYPE.search(text):
+            if table and (_NEW_TYPE.search(text) or _MODIFY.search(text) or True in changed):
                 found.append("a column type change can rewrite the table")
         for name in made:
             made_table, schema = _table_name(name)
