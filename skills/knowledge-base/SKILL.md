@@ -238,6 +238,9 @@ For "what did we decide about X", pass the words themselves, quoted
 hold all of them, titles and names first. That is
 a list to choose from, not an answer: open or trace the ones that fit.
 
+For the history of an ADR itself, trace its file. `ADR-0012` gives a run
+that cites it when there is one, and a note names the file.
+
 For "why was this line changed", run `git blame` and trace the `(#N)` its
 commit names. The report ends with the commit's MESSAGE and FILES.
 
