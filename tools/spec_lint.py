@@ -19,6 +19,9 @@ LABEL = "spec-lint"
 BYTE_BUDGET = 16384
 REQUIRED_SECTIONS = ("Current shipped behavior", "Invariants", "Requirements")
 
+# What a system or an editor leaves beside a file: .DS_Store, ._a.md,
+# .a.md.swp, a.md~, #a.md#. Hidden folders are no products either.
+LEFTOVER = re.compile(r"\.|.*~$|#.*#$")
 KEBAB_NAME = re.compile(r"^[a-z0-9][a-z0-9-]*$")
 SECTION_HEADING = re.compile(r"^##\s+(.+?)\s*#*\s*$")
 # A list item of any marker, depth or checkbox, or a ### heading, that
@@ -268,6 +271,8 @@ def check_specs(root):
             continue
         rel_spec = path.relative_to(spec_dir)
         parts = rel_spec.parts
+        if any(map(LEFTOVER.match, parts)):
+            continue
         rel = f"docs/spec/{rel_spec.as_posix()}"
         if path.is_dir():
             err = refused(path)

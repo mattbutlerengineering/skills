@@ -254,6 +254,21 @@ class TestCheckSpecs(unittest.TestCase):
             problems = spec_lint.check_specs(tmp)
         self.assertEqual(problems, ["spec-lint: docs/spec is not a directory"])
 
+    def test_files_left_by_the_system_or_an_editor_are_no_specs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            write_tests(tmp)
+            spec = Path(tmp) / "docs/spec"
+            write(spec / "hospitality/availability.md", VALID_SPEC)
+            for name in (".DS_Store", "hospitality/.DS_Store", "hospitality/._availability.md",
+                         "hospitality/.availability.md.swp", "hospitality/availability.md~",
+                         "hospitality/#availability.md#", ".obsidian/app.json", ".obsidian/plugins/x/README.md"):
+                write(spec / name, "x\n")
+            (spec / "hospitality/.#availability.md").symlink_to("me@host.123:1")
+            self.assertEqual(spec_lint.check_specs(tmp), [])
+            write(spec / "hospitality/notes.txt", "x\n")
+            self.assertEqual(spec_lint.check_specs(tmp),
+                             ["spec-lint: docs/spec/hospitality/notes.txt: expected .md capability spec"])
+
     def test_valid_spec_passes(self):
         with tempfile.TemporaryDirectory() as tmp:
             write_tests(tmp)

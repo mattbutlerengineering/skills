@@ -44,6 +44,8 @@ from knowledge_plane import link_target_problem, local_link_targets, refused, re
 from protocol import read_frontmatter
 
 LABEL = "kb"
+# Not a hidden file: `._page.md` is from macOS, `.#page.md` from Emacs.
+PAGE = "[!.]*.md"
 KB_DIR = Path("docs") / "kb"
 # one-owner: md_claims.AGENT_FILES (ADR-0061) — independent standalone shipped tool with no shared seam
 TARGETS = ("CLAUDE.md", "AGENTS.md", "GEMINI.md")
@@ -100,7 +102,7 @@ def pages(root):
     frontmatter block)}."""
     root = Path(root)
     found = []
-    for path in sorted((root / KB_DIR).glob("*.md")):
+    for path in sorted((root / KB_DIR).glob(PAGE)):
         # A page that cannot be read keeps fields None, so every check
         # that needs fields already skips it; unreadable carries why.
         try:
@@ -119,6 +121,8 @@ def _nested_page_problems(root):
     a file there without a page's own fields is some other note."""
     problems = []
     for path in sorted((root / KB_DIR).glob("*/**/*.md")):
+        if any(part.startswith(".") for part in path.relative_to(root / KB_DIR).parts):
+            continue  # Obsidian keeps deleted pages in .trash
         try:
             fields = read_frontmatter(path)
         except (OSError, UnicodeDecodeError):
@@ -311,7 +315,7 @@ def _extract_symbol(text, symbol):
 
 def _link_problems(root, page):
     fields, label = page["fields"], f"{LABEL}: {page['path']}"
-    slugs = {p.stem for p in (root / KB_DIR).glob("*.md")}
+    slugs = {p.stem for p in (root / KB_DIR).glob(PAGE)}
     # link_target_problem, not exists(): macOS finds src/gates.py for
     # src/Gates.py, but git's pathspec is case-sensitive, so the page
     # would never go stale; a source outside the repo fails git diff.
