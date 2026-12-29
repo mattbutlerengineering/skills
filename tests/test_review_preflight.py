@@ -2446,6 +2446,74 @@ class TestReviewPreflight(cli_contract.ReportContract,
             with self.subTest(name=name, line=line):
                 self.assertEqual([lead["kind"] for lead in model["security_hazards"] if lead["file"] == f"{number}/{name}"], [kind] if kind else [])
 
+    def test_a_value_of_the_request_that_picks_a_place_is_a_lead(self):
+        go, fetch, path = "redirect to an address from the request", "address from the request is fetched", "file path from the request"
+        cases = (
+            ("a.js", "res.redirect(req.query.next);", go),
+            ("a.js", "return res.redirect(302, req.query.next || '/');", go),
+            ("a.js", "res.redirect(`${req.body.url}`);", go),
+            ("a.js", "res.redirect(decodeURIComponent(req.query.next));", go),
+            ("a.ts", "return NextResponse.redirect(new URL(searchParams.get('to')!));", go),
+            ("a.ts", "return c.redirect(c.req.query('to'));", go),
+            ("a.js", "ctx.redirect(ctx.query.to);", go),
+            ("a.py", 'return redirect(request.args.get("next") or "/")', go),
+            ("a.py", 'return HttpResponseRedirect(request.GET["next"])', go),
+            ("a.py", 'return RedirectResponse(url=request.query_params["next"])', go),
+            ("a.rb", "redirect_to params[:url]", go),
+            ("a.rb", "redirect_to(params[:url], allow_other_host: true)", go),
+            ("a.php", "header('Location: ' . $_GET['url']);", go),
+            ("a.php", 'header("Location: $_GET[url]");', go),
+            ("a.php", "return redirect($request->input('to'));", go),
+            ("a.java", 'response.sendRedirect(request.getParameter("to"));', go),
+            ("a.go", 'http.Redirect(w, r, r.URL.Query().Get("to"), http.StatusFound)', go),
+            ("a.cs", 'return Redirect(Request.Query["to"]);', go),
+            ("a.js", "res.redirect('/login?next=' + req.query.next);", None),
+            ("a.js", "res.redirect(`/users/${req.params.id}`);", None),
+            ("a.js", "res.redirect('https://' + req.headers.host + req.url);", None),
+            ("a.js", "res.redirect(safe(req.query.next));", None),
+            ("a.py", 'return redirect(url_for("a", page=request.args["page"]))', None),
+            ("a.py", "return redirect(request.path)", None),
+            ("a.rb", "redirect_to user_path(params[:id])", None),
+            ("a.js", "// res.redirect(req.query.next);", None),
+            ("a.py", 'return redirect(view, request.GET["id"])', None),
+            ("a.py", 'with open(params["path"]) as f:', None),
+            ("a.js", "const r = await fetch(req.query.url);", fetch),
+            ("a.js", "axios.get(req.body.url)", fetch),
+            ("a.py", 'requests.get(request.args["url"], timeout=5)', fetch),
+            ("a.py", 'urllib.request.urlopen(request.form["url"])', fetch),
+            ("a.php", "$page = file_get_contents($_GET['url']);", fetch),
+            ("a.go", 'resp, err := http.Get(r.FormValue("url"))', fetch),
+            ("a.rb", "Net::HTTP.get(URI(params[:url]))", fetch),
+            ("a.py", "requests.get(URL, params=request.args)", None),
+            ("a.js", "fetch(`https://api.example.com/${req.params.id}`)", None),
+            ("a.js", "axios.post(URL, req.body)", None),
+            ("a.js", "res.sendFile(path.join(DIR, req.params.name));", path),
+            ("a.js", "fs.readFile('./files/' + req.query.name, done);", path),
+            ("a.js", "const s = fs.createReadStream(`up/${req.params.id}`);", path),
+            ("a.js", "res.download(req.query.file);", path),
+            ("a.py", 'with open(os.path.join(DIR, request.args["f"])) as f:', path),
+            ("a.py", 'return send_file(request.args["f"])', path),
+            ("a.php", "include $_GET['page'];", path),
+            ("a.php", "require_once('pages/' . $_GET['page'] . '.php');", path),
+            ("a.php", "readfile($dir . $_GET['f']);", path),
+            ("a.rb", "send_file Rails.root.join(params[:f])", path),
+            ("a.rb", "File.read(params[:f])", path),
+            ("a.go", 'data, err := os.ReadFile(r.URL.Query().Get("f"))', path),
+            ("a.js", "res.sendFile(req.params.name, { root: DIR });", None),
+            ("a.js", "fs.readFile(path.join(DIR, path.basename(req.params.name)), done);", None),
+            ("a.py", 'open(os.path.join(DIR, secure_filename(request.files["f"].filename)), "wb")', None),
+            ("a.py", 'open(PATH, "w").write(request.data)', None),
+            ("a.py", 'Image.open(request.files["f"])', None),
+            ("a.js", "fs.writeFile(FILE, req.body, done);", None),
+            ("a.js", "const name = req.query.name;", None))
+        root = self._repo()
+        for number, (name, line, _) in enumerate(cases):
+            write(root / str(number) / name, line + "\n")
+        found = rp.run("HEAD", root=root)[0]["security_hazards"]
+        for number, (name, line, kind) in enumerate(cases):
+            with self.subTest(name=name, line=line):
+                self.assertEqual([lead["kind"] for lead in found if lead["file"] == f"{number}/{name}"], [kind] if kind else [])
+
     def test_leads_are_found_in_linear_time(self):
         root = self._repo()
         for line in ("catch" + " " * 100_000, "catch(" * 20_000, ".catch(" * 20_000, "catch\n" * 20_000, "except Exception:" + "\n" * 100_000,
@@ -2454,6 +2522,7 @@ class TestReviewPreflight(cli_contract.ReportContract,
                      "unserialize(" * 20_000, "os.system('" * 20_000, "os.system('" + "\\'" * 50_000, ".query(\"select $" * 20_000, "insertAdjacentHTML(" * 20_000, ".query('select ' " * 20_000, "execSync(" + " " * 100_000, ".innerHTML =" + " " * 100_000, "shell" + " " * 100_000,
                      "algorithms=[" * 20_000, "alg: " * 20_000, "JWT.decode a, " * 20_000, "render_template_string('" * 20_000, "token=" * 20_000, "token: " + "a" * 200_000,
                      "random.choice(" * 20_000, "md5(" * 20_000, "createHash('md5').update(" * 20_000,
+                     "redirect(" * 20_000, "redirect(a, " * 20_000, "fetch(" * 20_000, "open(" * 20_000, "include " * 20_000, "header('location:" * 10_000,
                      ".catch((" + "a" * 100_000, ".catch(" + " " * 100_000):
             write(root / "a.py", line)
             with self.subTest(line=line[:20]), linear_time.quick(2):

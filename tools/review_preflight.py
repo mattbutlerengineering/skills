@@ -245,6 +245,13 @@ _STATEMENT = (r"[ \t]?(?:select|with|insert|update|delete[ \t]from|replace[ \t]i
 # It may go on over the next lines.
 _FIXED_COMMAND = (r"""(?:(?:[rb]{1,2})?(?:\"\"\"(?:(?!\"\"\")[^\n]){0,1000}(?:\"\"\"|$)|\'\'\'(?:(?!\'\'\')[^\n]){0,1000}(?:\'\'\'|$)"""
                   r"""|"(?:[^"\\\n]|\\.){0,1000}(?:"|\\$)|'(?:[^'\\\n]|\\.){0,1000}(?:'|\\$))|`(?:[^`\\$\n]|\\.|\$(?!\{)){0,1000}(?:`|$))[ \t]{0,40}(?:[,)}\]]|$)""")
+# A value that whoever sends the request picks. Not a header: a page that is
+# opened by a link sets none.
+_FROM_REQUEST = (r"(?:\b(?:req|request|ctx|ctx\.request|c\.req)\.(?:query|params?|body)\b|\bsearchParams\.get\(|\brequest\.(?:args|form|values|GET|POST|json|files|query_params|path_params)\b"
+                 r"|\bparams\[:|\$_(?:GET|POST|REQUEST|COOKIE)\[|\$request->(?:input|get|query|post)\(|\brequest\.getParameter\(|\br\.(?:URL\.Query\(\)|(?:Post)?FormValue\()"
+                 r"|\bRequest\.(?:Query|Form)\[|\bc\.(?:Query|Param|PostForm)\()")
+# It is the start of the address, so it picks the host too.
+_AS_ADDRESS = rf"(?:url=)?(?:[`\"'](?:\$\{{|(?=\$_))|(?:new URL|URI(?:\.parse)?|decodeURIComponent|unquote|String|str)\(){{0,2}}{_FROM_REQUEST}"
 _SECURITY_HAZARDS = (
     (re.compile(r"\bsubprocess\.[^(]+\([^)]*shell\s*=\s*True\b"), "subprocess shell=True"),
     (re.compile(r"\bpickle\.loads\s*\("), "pickle.loads deserialization"),
@@ -304,6 +311,14 @@ _SECURITY_HAZARDS = (
     (re.compile(r"(?:(?<!def )(?<!function )(?<!func )(?<!def self\.)\b(?:md5|sha1)\((?!\w{1,30}[ \t]\w{1,30}[ \t]?[,)]|\w{1,30}\??:)|\bhashlib\.new\(['\"](?:md5|sha1)['\"],"
                 r"|\bcreateHash\(['\"](?:md5|sha1)['\"]\)\.update\(|\bDigest::(?:MD5|SHA1)\.\w{1,20}[ (])[^;\n]{0,60}?passw", re.I),
      "password hashed with MD5 or SHA-1"),
+    (re.compile(rf"\b(?:(?:[rR]edirect(?:_to|Response)?|sendRedirect|HttpResponseRedirect|RedirectResponse)(?:\(|(?<=_to) )[ \t]?(?:\d{{3}},[ \t]?|w,[ \t]?r,[ \t]?)?{_AS_ADDRESS}"
+                rf"|header\([ \t]?['\"][lL]ocation:[ \t]?(?:['\"][ \t]?\.[ \t]?)?{_FROM_REQUEST})"), "redirect to an address from the request"),
+    (re.compile(r"\b(?:fetch|axios(?:\.(?:get|post|put|request|head))?|got(?:\.(?:get|post))?|requests\.(?:get|post|put|head)|httpx\.(?:get|post)|urlopen|http\.Get|file_get_contents"
+                rf"|curl_init|Net::HTTP\.get(?:_response)?|HTTParty\.get|URI\.open)\([ \t]?{_AS_ADDRESS}"), "address from the request is fetched"),
+    # What takes the folders out of the name, or keeps it below one, is in between.
+    (re.compile(rf"(?:{_NO_METHOD}(?:open|fopen|readfile|(?:include|require)(?:_once)?|send_file|FileResponse)|\b(?:sendFile|readFile(?:Sync)?|createReadStream|unlink(?:Sync)?|os\.(?:Open|ReadFile)"
+                rf"|File\.(?:read|open|ReadAllText|ReadAllBytes))|\.download)[ (](?![^\n]{{0,200}}\broot\b[:,}} \t])(?:(?!basename|secure_filename|safe_join)[^\n;)]){{0,120}}?{_FROM_REQUEST}"),
+     "file path from the request"),
 )
 _EVAL_EXEC_RE = re.compile(rf"{_NO_METHOD}(?:eval|exec)\s*\(|\bnew[ \t]Function\(")
 _SILENT_EXCEPT_PASS_RE = re.compile(r"^\s*except\s*:\s*pass\b")
