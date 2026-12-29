@@ -135,10 +135,29 @@ _MIGRATION_BAD = (
     (re.compile(r"\bDROP\s+COLUMN\b", re.IGNORECASE), "destructive DROP COLUMN"),
     (re.compile(r"\bTRUNCATE\b", re.IGNORECASE), "destructive TRUNCATE"),
     (re.compile(r"\bON\s+DELETE\s+CASCADE\b", re.IGNORECASE), "ON DELETE CASCADE"),
-    (re.compile(r"\bCREATE\s+INDEX\b(?!.*\bCONCURRENTLY\b)", re.IGNORECASE), "CREATE INDEX without CONCURRENTLY"),
 )
-_ADD_NOT_NULL = re.compile(r"\bADD\s+COLUMN\b.*\bNOT\s+NULL\b(?!.*\bDEFAULT\b)", re.IGNORECASE)
-_DELETE_NO_WHERE = re.compile(r"\bDELETE\s+FROM\b(?!.*\bWHERE\b)", re.IGNORECASE)
+_NAME = r"""(?:[\w$]+|"[^"]{0,200}"|`[^`]{0,200}`|\[[^\]]{0,200}\])"""
+_TABLE = rf"({_NAME}(?:\.{_NAME}){{0,3}})"
+_CREATE_TABLE = re.compile(rf"\bCREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?{_TABLE}", re.IGNORECASE)
+_ALTER_TABLE = re.compile(rf"\bALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?(?:ONLY\s+)?{_TABLE}", re.IGNORECASE)
+_CREATE_INDEX = re.compile(r"\bCREATE\s+(?:UNIQUE\s+)?INDEX\b(?!\s+CONCURRENTLY\b)", re.IGNORECASE)
+_INDEXED = re.compile(rf"\bON\s+(?:ONLY\s+)?{_TABLE}", re.IGNORECASE)
+_ADD_COLUMN = re.compile(r"\bADD\s+COLUMN\b", re.IGNORECASE)
+_NEXT_CHANGE = re.compile(r",\s*(?:ADD|ALTER|CHANGE|DROP|MODIFY|RENAME)\b", re.IGNORECASE)
+_NOT_NULL = re.compile(r"\bNOT\s+NULL\b", re.IGNORECASE)
+# A name or a text in quotes that says DEFAULT fills nothing.
+_QUOTED = re.compile(r"""'[^']*'|"[^"]*"|`[^`]*`|\[[^\]]{0,200}\]""")
+_COLUMN_NAME = re.compile(r"\A\s*(?:IF\s+NOT\s+EXISTS\s+)?[\w$]+", re.IGNORECASE)
+# What fills the column in the rows that are there.
+_FILLED = re.compile(r"\b(?:DEFAULT|GENERATED|(?:SMALL|BIG)?SERIAL)\b", re.IGNORECASE)
+_RENAME = re.compile(r"\bRENAME\b(?!\s+(?:CONSTRAINT|INDEX|KEY)\b)", re.IGNORECASE)
+_RENAME_TABLE = re.compile(rf"\bRENAME\s+TO\s+{_TABLE}", re.IGNORECASE)
+_NEW_TYPE = re.compile(r"""\bALTER\s+(?:COLUMN\s+)?(?!COLUMN\b)(?:\w+|"[^"]*")\s+(?:SET\s+DATA\s+)?TYPE\b""", re.IGNORECASE)
+_DELETE = re.compile(r"\bDELETE\s+FROM\b", re.IGNORECASE)
+_WHERE = re.compile(r"\bWHERE\b", re.IGNORECASE)
+# SQL Server ends a batch with a line that says GO.
+_STATEMENT_END = re.compile(r";|^[ \t]*GO[ \t]*$", re.IGNORECASE | re.MULTILINE)
+_SQL_QUOTE_OR_COMMENT = re.compile(r"""'[^']*'|"[^"]*"|--[^\n]*|/\*.*?(?:\*/|\Z)""", re.DOTALL)
 # The scans parse patch text, so pin its shape against user config
 # (diff.noprefix, diff.mnemonicPrefix, color.diff, diff.external, ...):
 # an unrecognized header would otherwise read as a clean diff.
@@ -628,6 +647,62 @@ def _uncommented(text):
     return text
 
 
+def _table_name(name):
+    """(table, schema or "") of a table's NAME, as two spellings compare."""
+    schema, _, table = re.sub(r'["`\[\]]', "", name).lower().rpartition(".")
+    return table, schema
+
+
+def _is_new(match, new):
+    """Whether the table that MATCH names is one of NEW, {table: schemas}. One
+    written without its schema is taken for the one of that name."""
+    table, schema = _table_name(match[1]) if match else ("", "")
+    schemas = new.get(table, ())
+    return schema in schemas or bool(schemas) and (not schema or "" in schemas)
+
+
+def _sql_text(match):
+    """What stands for a quote or a comment of SQL while it is split: a `;` in
+    quotes ends no statement, and Drizzle's breakpoint ends one."""
+    text = match[0]
+    if text[0] in "'\"":
+        return text.replace(";", " ")
+    if text.startswith("/*!"):  # MySQL runs this
+        return text[3:].removesuffix("*/")
+    return ";" if text.startswith("--> statement-breakpoint") else " "
+
+
+def _migration_hazards(blocks, sql):
+    """The hazards in BLOCKS, the runs of added lines of one migration. SQL is
+    read by statement, without its comments; other code line by line."""
+    found = []
+    new = {}  # the tables made so far, which have no rows and no users yet
+    for text in (text for block in blocks for text in (
+            _STATEMENT_END.split(_SQL_QUOTE_OR_COMMENT.sub(_sql_text, block)) if sql else block.split("\n"))):
+        for pattern, label in _MIGRATION_BAD:
+            found += [label] * len(pattern.findall(text))
+        found += ["CREATE INDEX without CONCURRENTLY" for index in _CREATE_INDEX.split(text)[1:]
+                  if not _is_new(_INDEXED.search(index), new)]
+        found += ["DELETE FROM without WHERE" for rows in _DELETE.split(text)[1:] if not _WHERE.search(rows)]
+        table = _ALTER_TABLE.search(text)
+        made = _CREATE_TABLE.findall(text) if sql else []
+        if _is_new(table, new):
+            made += _RENAME_TABLE.findall(text)
+        else:
+            for column in _ADD_COLUMN.split(text)[1:]:
+                column = _COLUMN_NAME.sub("", _QUOTED.sub("''", _NEXT_CHANGE.split(column, maxsplit=1)[0]))
+                if _NOT_NULL.search(column) and not _FILLED.search(column):
+                    found.append("ADD COLUMN NOT NULL without DEFAULT")
+            if table and _RENAME.search(text):
+                found.append("RENAME breaks code that uses the old name")
+            if table and _NEW_TYPE.search(text):
+                found.append("a column type change can rewrite the table")
+        for name in made:
+            made_table, schema = _table_name(name)
+            new.setdefault(made_table, set()).add(schema)
+    return found
+
+
 def _signals(texts):
     """Counter of (signal, its text) in TEXTS, each read by itself. The text
     is the word it stands in and its value, so that `alt="a"` is not
@@ -824,6 +899,7 @@ def run(base, head="HEAD", root=".", run_dir=None, committed_only=False, git=Non
                       "as an installed copy of this plugin")
     seen_secrets = set()
     security_hazards = []
+    migration_blocks = {}
     seen_sec_leads = set()
     silent_failures = []
     seen_silent_leads = set()
@@ -891,15 +967,13 @@ def run(base, head="HEAD", root=".", run_dir=None, committed_only=False, git=Non
         if fpath in ui_set and _INTERFACE_ADDED_BAD.search(text):
             problems.append(f"{LABEL}: interface anti-pattern added in {fpath}: {_shown(text)}")
         if fpath in mig_set:
-            for pat, label in _MIGRATION_BAD:
-                if pat.search(text):
-                    problems.append(f"{LABEL}: migration hazard in {fpath}: {label}")
-            if _ADD_NOT_NULL.search(text):
-                problems.append(f"{LABEL}: migration hazard in {fpath}: ADD COLUMN NOT NULL without DEFAULT")
-            if _DELETE_NO_WHERE.search(text):
-                problems.append(f"{LABEL}: migration hazard in {fpath}: DELETE FROM without WHERE")
+            migration_blocks.setdefault(fpath, {}).setdefault(hunk, []).append(text)
     if pending_bare_except is not None:
         _add_lead(silent_failures, seen_silent_leads, pending_bare_except[0][0], "bare except:", pending_bare_except[1])
+    for fpath, hunks in migration_blocks.items():
+        blocks = ["\n".join(lines) for lines in hunks.values()]
+        problems += [f"{LABEL}: migration hazard in {fpath}: {label}"
+                     for label in _migration_hazards(blocks, sql=fpath.lower().endswith(".sql"))]
     for (fpath, _), lines in lead_blocks.items():
         block = "\n".join([*lines, ""])
         for pat, kind in _SILENT_BLOCKS:

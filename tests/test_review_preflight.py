@@ -155,6 +155,83 @@ class TestReviewPreflight(cli_contract.ReportContract,
         self.assertEqual(model["not_checked"], [
             "searched for secrets only: 3 changed file(s) in idea-to-prod-runtime, src/idea-to-prod-runtime, z 0/idea-to-prod-runtime, as an installed copy of this plugin"])
 
+    def _hazards(self, files, base=None):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            init_repo(root)
+            for path, text in {"README.md": "base\n", **(base or {})}.items():
+                write(root / path, text)
+            git(root, "add", ".")
+            git(root, "commit", "-m", "base")
+            for path, text in files.items():
+                write(root / path, text)
+            problems = rp.run("HEAD", root=root)[1]
+        return [p.split(": ", 2)[2] for p in problems if "migration hazard" in p]
+
+    def test_a_migration_is_read_by_statement(self):
+        index, null = "CREATE INDEX without CONCURRENTLY", "ADD COLUMN NOT NULL without DEFAULT"
+        rename, every = "RENAME breaks code that uses the old name", "DELETE FROM without WHERE"
+        for sql, hazards in (
+                ('CREATE UNIQUE INDEX "User_email_key" ON "User"("email");', [index]),
+                ('CREATE UNIQUE INDEX "a"\nON "User"("email");', [index]),
+                ('CREATE UNIQUE INDEX CONCURRENTLY "a" ON "User"("email");', []),
+                ('CREATE INDEX\n  CONCURRENTLY IF NOT EXISTS a ON t (b);', []),
+                ('CREATE INDEX a ON t (b); -- not CONCURRENTLY, the table is small', [index]),
+                # A new table has no rows to lock or to fill.
+                ('CREATE TABLE "User" (\n  "id" INT\n);\n\n-- CreateIndex\nCREATE UNIQUE INDEX "k" ON "User"("id");', []),
+                ('create table if not exists public.t (a int);\ncreate index i on only "public"."t" (a);\nalter table t add column b int not null;', []),
+                ('CREATE TABLE a (b int);\nCREATE INDEX i ON c (b);', [index]),
+                ('CREATE TABLE x.t (b int);\nCREATE INDEX i ON y.t (b);\nCREATE INDEX j ON x.t (b);\nCREATE INDEX k ON t (b);', [index]),
+                ('CREATE INDEX i ON a (b)\nCREATE INDEX j ON a (c)', [index] * 2),
+                ('DELETE FROM a\nGO\nSELECT 1 WHERE 1\ngo\n', ["DELETE FROM without WHERE"]),
+                ('ALTER TABLE t ALTER COLUMN type SET DEFAULT 1;', []),
+                # A name or a text that says DEFAULT fills no row.
+                ('ALTER TABLE t ADD COLUMN "default" BOOLEAN NOT NULL;', [null]),
+                ('ALTER TABLE t ADD COLUMN IF NOT EXISTS serial TEXT NOT NULL;', [null]),
+                ("ALTER TABLE t ADD COLUMN `sn` INT NOT NULL COMMENT 'Serial number';", [null]),
+                ("ALTER TABLE t ADD COLUMN a TEXT NOT NULL\nCHECK (a IN ('default', 'pro'));", [null]),
+                ("ALTER TABLE t ADD COLUMN `a` INT NOT NULL,\n    MODIFY `b` INT NOT NULL DEFAULT 1;", [null]),
+                ("ALTER TABLE t ADD COLUMN a INT NOT NULL, CHANGE COLUMN b c INT DEFAULT 1;", [null]),
+                ("DO $$ BEGIN\nIF EXISTS (SELECT 1 FROM a WHERE b) THEN\nDELETE FROM c;\nEND IF; END $$;", [every]),
+                ('WITH a AS (SELECT 1 FROM b WHERE c)\nDELETE FROM d USING a;', [every]),
+                ('DELETE FROM a\nDELETE FROM b WHERE c;', [every]),
+                ('DELETE FROM a\n--> statement-breakpoint\nUPDATE b SET c = 1 WHERE d;', [every]),
+                ('/*!50000 DROP TABLE a */;', ["destructive DROP TABLE"]),
+                ('ALTER TABLE a RENAME  CONSTRAINT b TO c;\nALTER TABLE a RENAME\nINDEX b TO c;\nALTER TABLE a RENAME KEY b TO c;', []),
+                # The new table takes the old one's name only later.
+                ('ALTER TABLE a RENAME TO a_old;\nCREATE TABLE a (b int);\nCREATE INDEX i ON a (b);', [rename]),
+                ('CREATE INDEX i ON a (b);\nDROP TABLE a;\nCREATE TABLE a (b int);', [index, "destructive DROP TABLE"]),
+                ('CREATE TABLE "new_T" (a int);\nALTER TABLE "new_T" RENAME TO "T";\nCREATE UNIQUE INDEX i ON "T"("a");', []),
+                ("INSERT INTO a VALUES ('; WHERE');\nCREATE TABLE [dbo].[T] (a int);\nCREATE INDEX i ON dbo.t (a);", []),
+                ('CREATE TABLE "new_T" (a int);\nDROP TABLE "T";\nALTER TABLE "new_T" RENAME TO "T";', ["destructive DROP TABLE"]),
+                ('ALTER TABLE t ADD COLUMN a TEXT\n  NOT NULL;', [null]),
+                ('ALTER TABLE t ADD COLUMN a TEXT\n  NOT NULL\n  DEFAULT 1;', []),
+                ('ALTER TABLE t ADD COLUMN a INT NOT NULL, ADD COLUMN b INT NOT NULL DEFAULT 1;', [null]),
+                ('ALTER TABLE t ADD COLUMN a INT, ALTER COLUMN b SET NOT NULL;', []),
+                ('ALTER TABLE t ADD COLUMN "id" SERIAL NOT NULL;\nALTER TABLE t ADD COLUMN n INT NOT NULL GENERATED ALWAYS AS IDENTITY;', []),
+                ('DELETE FROM a\nWHERE b = 1;', []),
+                ('DELETE FROM a;\nDELETE FROM b WHERE c;', ["DELETE FROM without WHERE"]),
+                ('-- no DROP TABLE here\n/* nor a\nDROP COLUMN */\nSELECT 1;', []),
+                ("INSERT INTO a VALUES ('-- it''s; /*');\nDROP TABLE b;", ["destructive DROP TABLE"]),
+                ("DO $$ BEGIN EXECUTE 'DROP TABLE a'; END $$;", ["destructive DROP TABLE"]),
+                ('ALTER TABLE a DROP COLUMN b,\nDROP COLUMN c;', ["destructive DROP COLUMN"] * 2),
+                ('ALTER TABLE "a" RENAME COLUMN "b" TO "c";', ["RENAME breaks code that uses the old name"]),
+                ('ALTER TABLE a\nRENAME TO b;', ["RENAME breaks code that uses the old name"]),
+                ('ALTER INDEX a RENAME TO b;\nALTER TABLE a RENAME CONSTRAINT b TO c;', []),
+                ('ALTER TABLE "a" ALTER COLUMN "b" SET DATA TYPE BIGINT;', ["a column type change can rewrite the table"]),
+                ('ALTER TABLE a ALTER b TYPE int USING b::int, ALTER c SET DEFAULT 1;', ["a column type change can rewrite the table"])):
+            with self.subTest(sql=sql):
+                self.assertEqual(self._hazards({"prisma/migrations/1_a/migration.sql": sql + "\n"}), hazards)
+
+    def test_a_migration_that_is_not_sql_is_read_by_line(self):
+        self.assertEqual(self._hazards({"migrations/1.py": 'op.execute("CREATE UNIQUE INDEX a ON t (b)")\nop.execute("DELETE FROM a")\n'}),
+                         ["CREATE INDEX without CONCURRENTLY", "DELETE FROM without WHERE"])
+
+    def test_two_edited_places_of_a_migration_are_no_one_statement(self):
+        base = "SELECT 1\n;\n" + "SELECT 2;\n" * 5
+        self.assertEqual(self._hazards({"migrations/1.sql": "DELETE FROM a\n;\n" + "SELECT 2;\n" * 4 + "UPDATE a SET b = 1 WHERE c;\n"}, {"migrations/1.sql": base}),
+                         ["DELETE FROM without WHERE"])
+
     def test_a_document_about_migrations_is_no_migration(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -1179,6 +1256,13 @@ class TestReviewPreflight(cli_contract.ReportContract,
             write(root / "a.tsx", '<p lang="de">\n<hr>\n<a>\n')
             write(root / "a.py", "\n")
             self.assertEqual(rp.run("HEAD", root=root)[1], ["review-preflight: interface signal removed in a.tsx: 'lang='"])
+
+    def test_a_migration_is_read_in_linear_time(self):
+        for text in ("/*" * 100_000, "'" * 100_001, "--" * 100_000, "ADD COLUMN a NOT NULL, " * 20_000, "CREATE INDEX a " * 20_000, "ALTER TABLE a " * 20_000,
+                     "ALTER a " * 40_000, "DROP" + " " * 200_000, "CREATE TABLE a" + "." * 200_000, "CREATE TABLE [ " * 20_000, "ADD COLUMN [ NOT NULL " * 20_000,
+                     "CREATE TABLE \" " * 20_000, "DELETE FROM a " * 20_000):
+            with self.subTest(text[:20]), linear_time.quick(2):
+                rp._migration_hazards([text], sql=True)
 
     def test_signals_are_compared_in_linear_time(self):
         for line in ("tabindex=" + " " * 200_000, "outline" * 30_000, "a" * 200_000 + ":focus-visible", "/*" * 100_000, "<!--" * 60_000,
