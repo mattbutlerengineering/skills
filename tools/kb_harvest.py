@@ -428,7 +428,7 @@ def shell_edits(command, cwd):
     not through a variable, `cp`, `patch` or a tool it calls, and none in a
     scratch folder, unless the repository is there."""
     command, bodies = _without_heredocs(command.replace("\\\n", " "))
-    found, folder, outer = {}, cwd, []
+    found, folder, outer, seen = {}, cwd, [], set()
     for words, redirects, end in _commands(command) or ():
         words = list(itertools.dropwhile(lambda word: word in BEFORE_PROGRAM or ENV_ASSIGN.match(word), words))
         if words[:1] == ["cd"]:
@@ -436,8 +436,9 @@ def shell_edits(command, cwd):
             known = folder is not None and len(folder) < 400 and not re.match(r"[-~]|.*[$`*?{]", to)
             folder = os.path.join(folder, to) if known else None
         for path in dict.fromkeys(_written(words, redirects, bodies)):
-            if not path or re.search(r"[$`*?{\n]|^~", path) or folder is None and not path.startswith("/"):
+            if not path or (folder, path) in seen or re.search(r"[$`*?{\n]|^~", path) or folder is None and not path.startswith("/"):
                 continue
+            seen.add((folder, path))
             path = _relative(os.path.normpath(os.path.join(folder or "", path)), cwd)
             if not path.startswith(NOT_KEPT) and cut(path, SEARCHED) == path:
                 found[path] = True
