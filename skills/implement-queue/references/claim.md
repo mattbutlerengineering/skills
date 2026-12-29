@@ -33,6 +33,20 @@ An issue the queue's Phase 1 drop list drops is not claimable by any
 driver. For a driver other than the queue, "an issue already taken in
 this batch" in that list reads as an issue this driver holds.
 
+## What GitHub says blocks it
+
+GitHub keeps `blocked by` links between issues beside their text, where
+neither `gh issue list` nor `batch-plan` shows them. Before the claim, read
+`gh api repos/{owner}/{repo}/issues/<N>/dependencies/blocked_by --paginate --jq '.[] | select(.state != "closed") | .html_url'`.
+If it names an issue, in this repo or another, skip the issue and report
+it with what blocks it. It keeps `ready` and takes no slot of the batch:
+take the next one that passes the same drops. The queue reads this in
+priority order, only until its batch is full, and an issue skipped here
+counts as dropped when it decides whether to run the `promote` hook. On a
+404 for an issue that can be read otherwise, the server does not have these links: say so once
+in the report and go on. If the read fails in any other way, claim
+nothing for it and report it.
+
 ## The pre-claim read
 
 Labels show only drivers that claimed. A driver that skipped this step

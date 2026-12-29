@@ -87,6 +87,23 @@ class TestOutcomeTable(unittest.TestCase):
         self.assertTrue(resolved[0].startswith("closed"))
 
 
+class TestBlockedOnGitHub(unittest.TestCase):
+    def test_an_issue_that_github_says_is_blocked_is_not_claimed(self):
+        """GitHub's own `blocked by` links stand in no issue's text."""
+        claim = (SKILL_DIR / "references" / "claim.md").read_text(encoding="utf-8")
+        before, rule = claim.split("## What GitHub says blocks it", 1)
+        self.assertNotIn("## The claim transition", before)
+        rule = " ".join(rule.split("\n## ", 1)[0].split())
+        for part in ("""gh api repos/{owner}/{repo}/issues/<N>/dependencies/blocked_by --paginate --jq '.[] | select(.state != "closed") | .html_url'""",
+                     "Before the claim, read",
+                     "If it names an issue, in this repo or another, skip the issue and report it with what blocks it", "keeps `ready`", "takes no slot",
+                     "only until its batch is full", "the server does not have these links: say so once in the report and go on", "in any other way, claim nothing for it"):
+            with self.subTest(part):
+                self.assertIn(part, rule)
+        phase = SKILL.read_text(encoding="utf-8").split("## Phase 1", 1)[1].split("## Phase 2", 1)[0]
+        self.assertIn("references/claim.md#what-github-says-blocks-it", phase)
+
+
 class TestTextFromOutside(unittest.TestCase):
     """On a public repo anyone may comment, and the author of an issue may
     edit it after the Owner made it `ready`."""
