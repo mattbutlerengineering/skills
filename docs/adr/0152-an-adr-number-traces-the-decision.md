@@ -29,8 +29,8 @@ outlives the run that made it, and many later runs cite it.
 1. **`trace.py ADR-NNNN` reports the ADR's own file,** cited by a run or
    not. It is the report that the file's path gives.
 2. **The runs that cite it are named in a note,** five at most and a
-   count of the rest. A run that changed in the same commit as the ADR
-   stays in REQUIREMENTS.
+   count of the rest. A run that the ADR cites, or that changed in the
+   same commit, is in REQUIREMENTS instead.
 3. **A number with no file in `docs/adr/` still resolves to a run that
    cites it.** When two files hold one number, the first is reported and
    a note names the other.

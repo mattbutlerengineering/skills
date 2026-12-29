@@ -325,6 +325,20 @@ class TestKeyResolution(Repo):
         code, out = self.trace("ADR-0002")
         self.assertEqual(code, 0, out)
         self.assertIn("note: this is docs/adr/0002-new.md; ADR-0002 is also docs/adr/0002-other.md\n", out)
+        self.assertIn("note: mentioned, but not changed, by feature:demo, maintenance:bug\n", out)
+        self.assertIn("DECISIONS\n  2026-01-02  ADR-0002 accepted: New (this decision", out)
+
+    def test_an_unreadable_decision_still_names_the_runs_that_cite_it(self):
+        (self.root / "docs/adr/0002-new.md").write_bytes(b"\xff")
+        self.assertIn("note: mentioned, but not changed, by feature:demo, maintenance:bug\n", self.trace("ADR-0002")[1])
+
+    def test_a_run_changed_with_the_decision_is_not_only_a_mention(self):
+        write(self.root / "docs/adr/0002-new.md", adr("accepted", "2026-01-02", "New") + "\nMore.\n")
+        write(self.root / "docs/fixes/bug/defect.md", "# Defect\n\nSee ADR-0002 again.\n")
+        commit(self.root, "2026-01-06T10:00:00+00:00", "both")
+        out = self.trace("ADR-0002")[1]
+        self.assertIn("note: mentioned, but not changed, by feature:demo\n", out)
+        self.assertIn("maintenance:bug: Defect (changed in the same commit)", out)
 
     def test_a_cited_number_with_no_file_shows_a_run_that_cites_it(self):
         write(self.run_dir / "idea.md", "# Idea\n\nADR-0005\n")

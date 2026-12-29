@@ -14,7 +14,8 @@ the run's artifacts from `--since` (default: the run's first commit).
 
 A key may also be any file git knows, and an `ADR-####` (ADR-0152), or
 a `docs/kb/` page whose `sources` lead to no run, is read as its own
-file. An ADR with no file here is read as a run that cites it. A file's report answers "why is this file the way it is":
+file. An ADR with no file here is read as a run that cites it. A file's
+report answers "why is this file the way it is":
 the runs, ADRs, pages and meetings the file is linked to, each with the
 evidence for the link. DECISIONS come first, strongest evidence first,
 so the byte cap never cuts the answer. A run that only mentions the file
@@ -1095,8 +1096,9 @@ def build_file(root, key, rel, runs, notes, since, git, was=()):
     notes.extend(_missing(root, cited, "\n".join(line for _, line in unfenced(lines)) if rel.endswith(".md") else "", runs))
     found, problems = adr_records(root)
     notes.extend(problems)
-    records = {f"ADR-{r['number']}": r for r in found}
-    own = next((k for k, r in records.items() if r["path"] == path), None)
+    own = next((f"ADR-{number}" for number, adr in adr_paths(root) if adr == path), None)
+    # Of two files that hold one number, the traced one is the decision.
+    records = {f"ADR-{r['number']}": r for r in sorted(found, key=lambda r: r["path"] == path)}
     named = [names_file(root, path, git) for path in paths]
 
     def names(doc, text):
