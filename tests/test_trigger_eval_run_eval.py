@@ -15,7 +15,9 @@ import subprocess
 import sys
 import tempfile
 import time
+import threading
 import unittest
+from unittest import mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -186,7 +188,7 @@ class Stopping(unittest.TestCase):
 
     def test_a_signal_raises_nothing_where_it_comes(self):
         """An exception from the handler would be dropped in a finalizer, and
-        in as_completed it would leave the locks of the futures taken."""
+        in the thread pool it would leave locks taken."""
         class Finalized:
             def __del__(self):
                 os.kill(os.getpid(), signal.SIGTERM)
@@ -211,12 +213,53 @@ class Stopping(unittest.TestCase):
         done = subprocess.run([sys.executable, "-c", code, str(ROOT / "tools")], capture_output=True, encoding="utf-8", timeout=60)
         self.assertEqual((done.returncode, done.stdout), (-signal.SIGHUP, "on\n"), done.stderr)
 
+    def test_a_later_signal_ends_the_tool_while_a_run_never_starts(self):
+        code = ("import os, signal, sys, threading, time; sys.path.insert(0, sys.argv[1]); import trigger_eval\n"
+                "def stuck(runs, held):\n"
+                "    with runs._lock:\n"
+                "        held.set(); time.sleep(60)\n"
+                "with trigger_eval._pool(1) as (executor, runs):\n"
+                "    held = threading.Event(); threading.Thread(target=stuck, args=(runs, held), daemon=True).start(); held.wait()\n"
+                "    threading.Timer(1.3, os.kill, (os.getpid(), signal.SIGHUP)).start()\n"
+                "    os.kill(os.getpid(), signal.SIGTERM)\n")
+        done = subprocess.run([sys.executable, "-c", code, str(ROOT / "tools")], capture_output=True, encoding="utf-8", timeout=30)
+        self.assertEqual(done.returncode, -signal.SIGHUP, done.stderr)
+
+    def test_a_signal_that_wakes_nothing_is_noticed_before_a_run_ends(self):
+        """One that comes just before the main thread starts to wait does not
+        end the wait. Sent to another thread, it does the same every time."""
+        def run(*args):
+            child = args[-1](["sleep", "30"], start_new_session=True)
+            self.addCleanup(child.kill)
+            time.sleep(0.3)
+            signal.pthread_kill(threading.get_ident(), signal.SIGTERM)
+            child.wait()
+
+        begun = time.monotonic()
+        with mock.patch.object(trigger_eval, "run_single_query", run), self.assertRaises(trigger_eval._Stopped):
+            trigger_eval.run_eval([{"id": "a", "query": "q"}], {}, 1, 1, 60, 0.5, None, False)
+        self.assertLess(time.monotonic() - begun, 20)
+
+    def test_a_signal_while_the_pool_ends_is_not_lost(self):
+        with self.assertRaises(trigger_eval._Stopped):
+            with trigger_eval._pool(1) as (executor, runs):
+                executor.submit(lambda: (time.sleep(0.2), os.kill(os.getpid(), signal.SIGTERM)))
+
+    def test_a_signal_while_the_runs_are_stopped_does_not_hang(self):
+        with self.assertRaises(trigger_eval._Stopped):
+            with trigger_eval._pool(1) as (executor, runs):
+                with runs._lock:
+                    os.kill(os.getpid(), signal.SIGTERM)
+
     def test_an_exception_in_the_eval_stops_its_runs(self):
         with self.assertRaises(ZeroDivisionError):
             with trigger_eval._pool(1) as (executor, runs):
                 child = runs.spawn(["sleep", "60"], start_new_session=True)
                 self.addCleanup(child.kill)
-                busy, waiting = executor.submit(child.wait), executor.submit(child.wait)
+                started = threading.Event()
+                busy = executor.submit(lambda: (started.set(), child.wait())[1])
+                waiting = executor.submit(child.wait)
+                self.assertTrue(started.wait(30))
                 1 / 0
         self.assertEqual(busy.result(), -signal.SIGKILL)
         self.assertTrue(waiting.cancelled())

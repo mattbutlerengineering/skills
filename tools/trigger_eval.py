@@ -37,6 +37,7 @@ import datetime
 import json
 import math
 import os
+import queue
 import re
 import shutil
 import signal
@@ -47,7 +48,7 @@ import threading
 import time
 import uuid
 from collections import Counter, namedtuple
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import cli
@@ -593,13 +594,13 @@ class _Runs:
     def on_signal(self, signum, frame):
         """Stop the runs, and let the main thread find out in check(). An
         exception raised here could come anywhere: a finalizer drops it, and
-        in as_completed it leaves locks behind that the pool waits for. A
+        the thread pool it leaves locks behind that the pool waits for. A
         signal that comes a second later or more ends the tool at once."""
         if self._signum is None:
+            self._since = time.monotonic()  # first: stop() can wait for a start
             self._signum = signum
             self.stop()
-            self._since = time.monotonic()
-        elif self._since is not None and time.monotonic() - self._since >= 1:
+        elif time.monotonic() - self._since >= 1:
             signal.signal(signum, signal.SIG_DFL)
             signal.raise_signal(signum)
 
@@ -624,12 +625,13 @@ def _pool(workers):
                 yield executor, runs
                 runs.check()
             except BaseException:
+                executor.shutdown(wait=False, cancel_futures=True)  # first, or a waiting one gets its turn
                 runs.stop()
-                executor.shutdown(wait=False, cancel_futures=True)
                 raise
     finally:
         for signum, handler in previous.items():
             signal.signal(signum, handler)
+    runs.check()  # for one that came while the pool ended
 
 
 def run_eval(cases, descriptions, workers, runs_per_query, timeout,
@@ -645,8 +647,18 @@ def run_eval(cases, descriptions, workers, runs_per_query, timeout,
         fired_by_case = {}
         errors_by_case = {}
         done = 0
-        for future in as_completed(future_to_case):
-            runs.check()  # a stopped run ends too, so this is reached
+        ended = queue.SimpleQueue()
+        for future in future_to_case:
+            future.add_done_callback(ended.put)
+        while done < len(future_to_case):
+            try:
+                # A signal that comes just before the wait does not end it.
+                future = ended.get(timeout=0.5)
+            except queue.Empty:
+                future = None
+            runs.check()  # before the result: a stopped run is not a failed one
+            if future is None:
+                continue
             case_id = future_to_case[future]
             counts = fired_by_case.setdefault(case_id, Counter())
             errors_by_case.setdefault(case_id, 0)
