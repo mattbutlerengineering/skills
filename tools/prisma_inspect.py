@@ -31,9 +31,10 @@ _CONFIGS = [f"{name}.{ext}" for name in (
 # A path in the config: a string, or strings put together by path.join, which
 # may start from the folder of the config.
 _PATH = r"""\s*:\s*(["'][^"']{1,200}["']|(?:path\.)?(?:join|resolve)\([^()]{1,200}\))"""
-_CONFIG_SCHEMA_RE = re.compile(r"""\bschema["']?""" + _PATH)
+_KEY = r"""(?:\bschema|["']schema["'])"""
+_CONFIG_SCHEMA_RE = re.compile(rf"{_KEY}{_PATH}")
 # The key, alone or with a value, whether or not its value can be read.
-_CONFIG_NAMES_SCHEMA_RE = re.compile(r"""\bschema["']?\s*:|[{,]\s*schema\s*[,}]""")
+_CONFIG_NAMES_SCHEMA_RE = re.compile(_KEY + r"\s*:|[{,]\s*schema\s*[,}]")
 _CONFIG_MIGRATIONS_RE = re.compile(r"\bmigrations\s*:\s*\{[^{}]*?\bpath" + _PATH)
 _UNSAFE_CI_RE = re.compile(
     r"""(?<![\w-])prisma(?:@(?:\$\{\{[^{}]*\}\}|(?!\$\{\{)[^\s"']){1,80}["']?)?\s+(?:migrate\s+(?:dev|reset)|db\s+push)\b""")
@@ -81,8 +82,9 @@ def _node_path(source, folder):
 
 
 def _config(root):
-    """(file, schema, migrations path, whether it names a schema) of the project's Prisma config, None for
-    what it does not say. A path in it starts from the folder it is in."""
+    """(file, schema, migrations path, whether it names a schema) of the
+    project's Prisma config. A path that it does not say, or not in a way
+    that is read here, is None; one in it starts from the folder it is in."""
     name = next((name for name in _CONFIGS if (root / name).is_file()), None)
     if not name:
         return None, None, None, False

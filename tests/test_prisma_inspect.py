@@ -337,6 +337,10 @@ class TestPrismaInspect(unittest.TestCase):
                 (None, "schema=unknown config=prisma.config.ts", ((config, """x({ "schema" : f() })"""), default)),
                 ("db/a.prisma", "schema=db/a.prisma config=prisma.config.ts", ((config, """x({ "schema": 'db/a.prisma' })"""), default)),
                 ("prisma/schema.prisma", "schema=prisma/schema.prisma config=prisma.config.ts", ((config, "x({ schemas: f(), myschema: 1 })"), default)),
+                (None, "schema=unknown config=prisma.config.ts", ((config, 'x({ schema: f ? "prisma/schema" : "prisma/dev" })'), default)),
+                ("prisma/schema.prisma", "schema=prisma/schema.prisma config=prisma.config.ts", ((config, """x({ "my-schema": "a", schemaless: "b" })"""), default)),
+                ("prisma/schema.prisma", "schema=prisma/schema.prisma config=prisma.config.ts", ((config, "x({ myschema: 'a' })"), default)),
+                ("b.prisma", "schema=b.prisma migrations", (("package.json", '{"dependencies": {"prisma": "^7.0.0"}, "prisma": {"schema": "b.prisma"}}'),)),
                 # Prisma 7 reads no package.json; an older one does if the config names none.
                 ("prisma/schema.prisma", "schema=prisma/schema.prisma config=prisma.config.ts",
                  ((config, "x({})"), default, ("package.json", '{"dependencies": {"prisma": "^7.0.0"}, "prisma": {"schema": "b.prisma"}}'))),
@@ -349,7 +353,8 @@ class TestPrismaInspect(unittest.TestCase):
                 ("b.prisma", "schema=b.prisma migrations", (default, ("package.json", '{"prisma": {"schema": "b.prisma"}}')))):
             with self.subTest(files=files):
                 root = self._plain(*files)
-                self.assertEqual(prisma_inspect.inspect(root)[0]["prisma"]["schema_path"], schema)
+                model = prisma_inspect.inspect(root)[0]["prisma"]
+                self.assertEqual((model["schema_path"], model["schema_unread"]), (schema, "=unknown" in shown))
                 self.assertIn(shown, cli_contract.capture(prisma_inspect.main, [str(root)])[1])
 
     def test_a_path_joined_from_its_parts_is_read(self):
