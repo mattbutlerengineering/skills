@@ -155,16 +155,19 @@ _OUTAGE = re.compile(
 # A failure in the code under test, as its tool reports it.
 _PATCH_PATTERNS = re.compile(
     r"\b(?:AssertionError|FAIL(?=:)|(?:Type|Syntax|Name|Import|ModuleNotFound|Key|Value|Attribute|Index|Reference|Range)Error|"
-    r"FAIL(?=[ \t]+\S*[/.])|test timed out|tests? failed|could not compile|(?<!attempt )[1-9]\d* (?:tests? )?(?:failing|failed|failures?)|"
+    r"FAIL(?=[ \t]+\S*[/.])|test timed out|tests? failed|could not compile|(?<!attempt )(?<!attempt \d/)(?<!attempt \d of )[1-9]\d* (?:tests? )?(?:failing|failed|failures?)|"
     r"Failures: *[1-9]\d*|[1-9]\d* problems? \([1-9]|Found [1-9]\d* errors?\b(?! \(\d+ fixed, 0 remaining)|panicked at|panic(?=:)|"
     r"waiting for expect|error\[E\d+|(?<!\d:)(?<!\d)\d+:\d+:? +error|"
     r"compile error|compilation error|type error|error (?:TS|CS)\d+|expected .{1,200} got|"
     r"[1-9]\d* files? would be reformatted|code style issues|module not found|coverage threshold|merge conflict in|cannot find module|Cannot install with|lockfile (?:needs to be updated|had changes|is not up to date))\b"
     r"|\b[1-9]\d* problem\(s\)|\w:\d+: error:|\.\w{1,5}:\d+:\d+: (?!warning|note|info|hint|help|remark)\S|\bFailed: +[1-9]|^[ \t]{0,20}not ok \d|^Failures:[ \t\r]{0,9}\n\s{0,20}1\)",
     re.IGNORECASE | re.MULTILINE)
-# What says that the outage on this line, or one of the two above, was tried again.
+# What says that the outage on this line, or one of the two above, was tried
+# again. In a sentence, `attempt 3 of 3` may tell of the try that failed last.
 _RETRIED = re.compile(
-    r"\b(?:will retry|retrying|retries left|before retry|trying again|(?:tries|1 try) remaining|have been ignored|attempt \d+ failed)\b", re.IGNORECASE)
+    r"\b(?:will retry|retrying|retries left|before retry|trying again|(?:tries|1 try) remaining|have been ignored|will try again|attempt \d+ failed|"
+    r"(?:retry|try|attempt)[ #]{1,2}(\d+) ?(?:/|of) ?(?!\1\b)\d+)\b"
+    r"|^[^\w\n]{0,20}(?:retry in \d+ ?s\w*|(?:retry|try|(?:retry )?attempt)[ #]{1,2}\d+(?: ?(?:/|of) ?\d+)?)[^\w\n]{0,20}$", re.IGNORECASE | re.MULTILINE)
 # A tool that warns goes on, so what it warns of mostly did not end the step.
 _WARNING = re.compile(r"\s{0,20}(?:##\[warning\]|::warning\b|(?:npm[ \t])?\[?warn(?:ing)?(?:\]?[:\s]|\[\d)|W:[ \t]).*", re.IGNORECASE)
 # This may be missing because it was not downloaded.
