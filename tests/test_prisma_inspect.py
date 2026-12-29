@@ -367,16 +367,23 @@ class TestPrismaInspect(unittest.TestCase):
                      "x({ // don't\n schema: 'db', migrations: { path: 'db/m' } })",
                      "x({ a: 1,// schema: 'old',\n schema: 'db',/* schema: 'old', */ migrations: { path: 'db/m' } })",
                      "x({ a: /^https?:\\/\\//.test(b), schema: 'db', migrations: { path: 'db/m' } })",
+                     "x({ a: b.filter((n) => !/[/*]/.test(n)),\n schema: 'db', migrations: { path: 'db/m' } })",
+                     "x({\n schema: 'db', migrations: { seed: c.replace(/'/g, '') + ' seeds/*.ts', path: 'db/m' } }) /* end */",
+                     "x({ a: b.split( /[\"'`]//*  c */ ), schema: 'db', migrations: { path: 'db/m' } })",
+                     "x({ a: `${b ? `s/*.ts` : ''}`,\n schema: 'db', migrations: { path: 'db/m' } })",
+                     "x({ a: b / c, // d / e\n schema: 'db', migrations: { path: 'db/m' } })",
+                     "/* schema: 'old'\n * migrations: { path: 'old' }\n */ x({ schema: 'db', migrations: { path: 'db/m' } })",
+                     'x({ a: "say \\"hi\\" /*",\n schema: "db", migrations: { path: "db/m" } }) /* end */',
                      "// schema: 'old'\r\nx({ schema: 'db', migrations: { path: 'db/m' } })"):
             with self.subTest(text=text):
                 root = self._plain(("prisma.config.ts", text))
                 self.assertEqual(prisma_inspect._config(root)[1:], ("db", "db/m", True))
-        for text in ("x({ url: 'http://a' }) /* schema: 'old'", "x({}) // schema: 'old'", "x({ a: 'b' })// schema: 'old'"):
+        for text in ("x({ url: 'http://a' }) /* schema: 'old' */", "x({}) // schema: 'old'", "x({ a: 'b' })// schema: 'old'"):
             with self.subTest(text=text):
                 self.assertEqual(prisma_inspect._config(self._plain(("prisma.config.ts", text)))[1:], (None, None, False))
 
     def test_a_hostile_config_is_read_quickly(self):
-        for text in ("/* ", " //", "'\\'", '"\\"', "`\\`", "/*/", "migrations: { ", "schema: join("):
+        for text in ("/* ", " //", "'\\'", '"\\"', "`\\`", "/*/", "migrations: { ", "schema: join(", "=/[", "=/a", "= ", "=/\\\\"):
             root = self._plain(("prisma.config.ts", text * 60_000))
             with self.subTest(text=text), linear_time.quick(2):
                 prisma_inspect._config(root)
@@ -506,8 +513,14 @@ class TestPrismaInspect(unittest.TestCase):
         root = self._plain((".github/workflows/ci.yml", "\n".join(lines)))
         self.assertEqual([p.split(":")[2] for p in prisma_inspect.inspect(root)[1]], ["1", "2", "3", "4", "5", "6"])
 
+    def test_a_long_password_is_found(self):
+        for length, found in ((21, True), (1000, True), (1001, False)):
+            with self.subTest(length=length):
+                self.assertEqual(prisma_inspect._has_secret(f'url = "postgres://admin:{"x" * length}@db.example.com/a"'), found)
+        self.assertTrue(prisma_inspect._has_secret(f'url = "prisma://accelerate.prisma-data.net/?api_key={"x" * 2000}"'))
+
     def test_a_hostile_line_is_read_quickly(self):
-        for text in ("sqlserver://", "sqlserver://;", "sqlserver://a;" * 10, "prisma://a/?" * 10, "postgres://" + "a:" * 60, "sqlserver://a;password=", "prisma@", "prisma@${{", "prisma@" + "${{x}}" * 20, "postgres://a:b@,", "postgres://a:b@::", "prisma://?api_key", "mongodb://a:", "postgres://a:b@c,"):
+        for text in ("sqlserver://", "sqlserver://;", "sqlserver://a;" * 10, "prisma://a/?" * 10, "prisma://a/?api_key=<" * 10, "postgres://" + "a:" * 60, "sqlserver://a;password=", "prisma@", "prisma@${{", "prisma@" + "${{x}}" * 20, "postgres://a:b@,", "postgres://a:b@::", "prisma://?api_key", "mongodb://a:", "postgres://a:b@c,"):
             with self.subTest(text), linear_time.quick(3):
                 prisma_inspect.inspect(self._plain((".github/workflows/ci.yml", text * 1500)))
 
