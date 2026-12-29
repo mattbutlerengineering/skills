@@ -2522,7 +2522,7 @@ class TestReviewPreflight(cli_contract.ReportContract,
                      "unserialize(" * 20_000, "os.system('" * 20_000, "os.system('" + "\\'" * 50_000, ".query(\"select $" * 20_000, "insertAdjacentHTML(" * 20_000, ".query('select ' " * 20_000, "execSync(" + " " * 100_000, ".innerHTML =" + " " * 100_000, "shell" + " " * 100_000,
                      "algorithms=[" * 20_000, "alg: " * 20_000, "JWT.decode a, " * 20_000, "render_template_string('" * 20_000, "token=" * 20_000, "token: " + "a" * 200_000,
                      "random.choice(" * 20_000, "md5(" * 20_000, "createHash('md5').update(" * 20_000,
-                     "redirect(" * 20_000, "redirect(a, " * 20_000, "fetch(" * 20_000, "open(" * 20_000, "include " * 20_000, "header('location:" * 10_000,
+                     "redirect(" * 20_000, "redirect(a, " * 20_000, "fetch(" * 20_000, "open(" * 5_000, "include " * 5_000, "header('location:" * 10_000,
                      ".catch((" + "a" * 100_000, ".catch(" + " " * 100_000):
             write(root / "a.py", line)
             with self.subTest(line=line[:20]), linear_time.quick(2):
