@@ -81,7 +81,8 @@ candidate:
 - **arcs** — a check failed, files were edited, and the same check
   passed later in the session. `check` is the command's identity,
   `failure` the line that said what broke, `fixed_by` the files edited
-  in between, `attempts` how many times it failed first.
+  in between (by a shell command too, where its text names them),
+  `attempts` how many times it failed first.
 - **recurring errors** — the same tool error, digits and shas
   normalized, two or more times across the scanned transcripts.
 - **human_turns** — in a top-level interactive transcript, a human turn

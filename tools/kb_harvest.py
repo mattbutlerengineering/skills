@@ -8,7 +8,9 @@ Three shapes are mined:
 
 - **arcs**: a check (a Bash command) fails, files are edited, and the
   same check later passes in the same session. A failure followed by a
-  pass with no edit between is a flake or a retry, never an arc.
+  pass with no edit between is a flake or a retry, never an arc. Another
+  Bash command that writes a file (`sed -i`, `cat > file`, a script) is
+  an edit too, as far as `shell_edits` can tell.
 - **recurring errors**: the same tool error, digits and shas
   normalized, seen two or more times across the scanned transcripts.
 - **human turns**: in a top-level transcript, a human turn that
@@ -55,6 +57,7 @@ parent of git's common dir) first, so the same transcripts are found.
 No flag scans the newest top-level session; --days N scans every
 transcript, subagents included, modified in the last N days.
 """
+import itertools
 import json
 import os
 import re
@@ -143,6 +146,24 @@ DIGITS = re.compile(r"\d+")
 # A Claude Code worktree's name, the part of a path that differs per run.
 WORKTREE = re.compile(r"\bagent-[0-9a-f]{7,40}\b")
 SUMMARY_TOP = 10
+HEREDOC = re.compile(r"(?<!<)<<(-?)[ \t]{0,9}(?:\\|(['\"]))?([A-Za-z_][\w.-]{0,40})(?(2)\2)")
+# A redirection, an end of a simple command, or a word with its quotes.
+SHELL_TOKEN = re.compile(r"""[ \t\r]+|(?P<redirect>\d?(?:<<<|<<|<[&>]?|>>|>[&|]?)|&>>?)|(?P<end>[;&|()\n])
+    |(?P<word>(?:[^\s;&|()<>"'\\]|\\.|'[^']*'|"(?:[^"\\]|\\.)*")+)""", re.VERBOSE | re.DOTALL)
+QUOTED = re.compile(r"""'([^']*)'|"((?:[^"\\]|\\.)*)"|\\(.)""", re.DOTALL)
+# What may stand before the program of a simple command.
+BEFORE_PROGRAM = frozenset(("do", "then", "else", "{", "!", "sudo", "time", "command"))
+# Not `perl -Mstrict`.
+IN_PLACE = re.compile(r"-(?![MI])[A-Za-z0-9]{0,9}i|--in-place\b")
+SCRIPT_OPTION = re.compile(r"(-[A-Za-z0-9]{0,9}e|--expression|-f|--file)(?:$|=)|-[ef]")
+MAC_IN_PLACE = re.compile(r"-[A-Za-z0-9]{0,9}i")
+MAC_SUFFIX = re.compile(r"(?:\.\w{1,8})?")
+SCRIPT_RUNNER = re.compile(r"(?:python[\d.]*|node|ruby)$")
+SCRIPT_WRITES = re.compile(r"\bwrite_(?:text|bytes)\(|\b(?:write|append)FileSync\(|\bFile\.write\("
+                           r"|\bopen\((?:[^()\n]{0,200},[ ]?)?(?:mode=)?['\"][wax]b?\+?['\"]")
+# A path that a script gives to a name or a call, not one it looks for.
+SCRIPT_PATH = re.compile(r"(?:=[ ]?|\b(?:open|Path|(?:write|append)FileSync|File\.write)\()['\"]([\w./-]{1,200}\.[A-Za-z]\w{0,7})['\"]")
+NOT_KEPT = ("/dev/", "/tmp/", "/var/", "/private/")
 
 
 def slug(path):
@@ -315,9 +336,121 @@ def _relative(path, cwd):
         return str(path)
 
 
+def _without_heredocs(command):
+    """(command with the number of its body in place of each heredoc's
+    name, those bodies)."""
+    kept, bodies, open_ = [], [], []
+
+    def number(found):
+        bodies.append([])
+        open_.append((len(bodies) - 1, found[1], found[3]))
+        return f"<<{len(bodies) - 1}"
+    at = 0
+    for line in command.split("\n"):
+        if at < len(open_):
+            body, tabs, end = open_[at]
+            if (line.lstrip("\t") if tabs else line) == end:
+                at += 1
+            else:
+                bodies[body].append(line)
+            continue
+        kept.append(HEREDOC.sub(number, line))
+    return "\n".join(kept), ["\n".join(body) for body in bodies]
+
+
+def _unquoted(word):
+    return QUOTED.sub(lambda m: m[1] or (m[2] or "").replace('\\"', '"') or m[3] or "", word)
+
+
+def _commands(command):
+    """(words, [(redirection, target)], ends) for each simple command: ends is
+    the character after it. None when a quote is left open."""
+    found, words, redirects, redirect, at = [], [], [], None, 0
+    while at < len(command):
+        token = SHELL_TOKEN.match(command, at)
+        if command[at] == "#" and (at == 0 or command[at - 1] in " \t\n;&|()"):
+            line = command.find("\n", at)
+            at = line if line >= 0 else len(command)
+            continue
+        if not token:
+            return None
+        at = token.end()
+        if token["redirect"]:
+            redirect = token["redirect"]
+        elif token["word"]:
+            word = _unquoted(token["word"])
+            if redirect:
+                redirects.append((redirect, word))
+            else:
+                words.append(word)
+            redirect = None
+        elif token["end"]:
+            found.append((words, redirects, token["end"]))
+            words, redirects, redirect = [], [], None
+    return [*found, (words, redirects, "")]
+
+
+def _in_place_files(args):
+    """The files among the arguments of a `sed` or `perl` that edits them."""
+    files, script, skip = [], False, False
+    for n, arg in enumerate(args):
+        option = SCRIPT_OPTION.match(arg)
+        if skip:
+            skip = False
+        elif option:
+            script, skip = True, option[1] == arg
+        elif n and n + 1 < len(args) and MAC_IN_PLACE.fullmatch(args[n - 1]) and MAC_SUFFIX.fullmatch(arg):
+            continue
+        elif not arg.startswith("-"):
+            files.append(arg)
+    return files if script else files[1:]
+
+
+def _written(words, redirects, bodies):
+    """The files that one simple command writes."""
+    if not words:
+        return []
+    program, args = words[0].rsplit("/", 1)[-1], words[1:]
+    if program in ("sed", "perl") and any(IN_PLACE.match(arg) for arg in args):
+        return _in_place_files(args)
+    if program == "tee":
+        return [arg for arg in args if not arg.startswith("-")]
+    if program in ("cat", "echo", "printf"):
+        return [target for redirect, target in redirects if redirect.lstrip("1&") in (">", ">>", ">|")]
+    if SCRIPT_RUNNER.match(program):
+        codes = [bodies[int(target)] for redirect, target in redirects if redirect == "<<" and target.isdigit() and int(target) < len(bodies)]
+        return [path for code in (*codes, *args) if SCRIPT_WRITES.search(code) for path in SCRIPT_PATH.findall(code)]
+    return []
+
+
+def shell_edits(command, cwd):
+    """The files that a Bash command writes, as far as its text shows them:
+    not through a variable, `cp`, `patch` or a tool it calls, and none in a
+    scratch folder, unless the repository is there."""
+    command, bodies = _without_heredocs(command.replace("\\\n", " "))
+    found, folder, outer = {}, cwd, []
+    for words, redirects, end in _commands(command) or ():
+        words = list(itertools.dropwhile(lambda word: word in BEFORE_PROGRAM or ENV_ASSIGN.match(word), words))
+        if words[:1] == ["cd"]:
+            to = words[1] if len(words) > 1 else "-"
+            known = folder is not None and len(folder) < 400 and not re.match(r"[-~]|.*[$`*?{]", to)
+            folder = os.path.join(folder, to) if known else None
+        for path in dict.fromkeys(_written(words, redirects, bodies)):
+            if not path or re.search(r"[$`*?{\n]|^~", path) or folder is None and not path.startswith("/"):
+                continue
+            path = _relative(os.path.normpath(os.path.join(folder or "", path)), cwd)
+            if not path.startswith(NOT_KEPT) and cut(path, SEARCHED) == path:
+                found[path] = True
+        if end == "(":  # a `cd` in a subshell ends with it
+            outer.append(folder)
+        elif end == ")" and outer:
+            folder = outer.pop()
+    return list(found)
+
+
 def events(records):
     """(kind, detail) per tool call in transcript order: ("bash", dict)
-    with check, same, failed, failure, at, session; ("edit", path);
+    with check, same, failed, command, cwd, failure, at, session; ("edit", path);
     ("error", dict) with tool, error, example, session."""
     uses = {}
     for record in records:
@@ -345,7 +478,7 @@ def events(records):
 def _result(use, item, record):
     if use is None:
         return
-    name, inputs, _ = use
+    name, inputs, call = use
     text = _text(item.get("content"))
     failed = _failed(item, text) and not text.startswith(NOT_ERRORS)
     session = record.get("sessionId", "")
@@ -357,6 +490,7 @@ def _result(use, item, record):
     if command:
         yield "bash", {"check": check_key(command),
                        "same": same_check(command), "failed": failed,
+                       "command": command, "cwd": call.get("cwd", ""),
                        "failure": excerpt(text) if failed else "",
                        "at": record.get("timestamp", ""),
                        "session": session}
@@ -381,6 +515,13 @@ def arcs(stream):
             if pending["fixed_by"]:
                 found.append({**pending, "fixed_by": sorted(
                     pending["fixed_by"]), "passed_at": detail["at"]})
+        # What a check writes itself did not fix it.
+        others = [pending for same, pending in open_.items()
+                  if kind == "bash" and same != detail["same"]]
+        for path in shell_edits(detail["command"], detail["cwd"]) if others else ():
+            for pending in others:
+                if path not in pending["fixed_by"]:
+                    pending["fixed_by"].append(path)
     return found
 
 

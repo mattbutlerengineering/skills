@@ -296,6 +296,75 @@ class TestMine(Tree):
         result, _ = self.harvest()
         self.assertEqual(result["arcs"], [])
 
+    def test_a_file_that_a_shell_command_edits_is_a_fix(self):
+        for command, files in (
+                ("sed -i 's/a;b/c d/' src/a.py", ["src/a.py"]),
+                ("sed -i -e 's/a/b/' -e 's/c/d/' src/a.py b.py", ["b.py", "src/a.py"]),
+                ("sed -Ei.bak 's/a/b/' src/a.py", ["src/a.py"]),
+                ("sed --in-place 's/a/b/' src/a.py", ["src/a.py"]),
+                ("sed -i '' 's/a/b/' src/a.py", ["src/a.py"]),
+                ("perl -pi -e 's/a/b/' src/a.py", ["src/a.py"]),
+                ("cat > src/a.py <<'E'\nx = 1 > 0\nsed -i s/a/b/ no.py\nE", ["src/a.py"]),
+                ("cat <<E >> 'my notes.md'\nx\nE\necho done", ["my notes.md"]),
+                ("echo x >> .gitignore && git status", [".gitignore"]),
+                ("printf 'a' > a.txt 2>/dev/null", ["a.txt"]),
+                ("echo x | tee -a a.txt >/dev/null", ["a.txt"]),
+                ("cd /work/acme.app/sub && sed -i s/a/b/ a.py", ["sub/a.py"]),
+                (f"sed -i s/a/b/ {REPO}/src/a.py; ls", ["src/a.py"]),
+                ("LC_ALL=C sed -i s/a/b/ a.py", ["a.py"]),
+                ("python3 - <<'E'\np = 'src/a.py'; s = open(p).read()\nopen(p, 'w').write(s.replace('b.py', ''))\nE", ["src/a.py"]),
+                ("python3 -c \"from pathlib import Path; Path('a.py').write_text('')\"", ["a.py"]),
+                ("node -e \"fs.writeFileSync('a.js', '')\"", ["a.js"]),
+                ("sed -i s/a/b/ src/a.py 2>/dev/null", ["src/a.py"]), ("sed -i s/a/b/ a.py > /dev/null 2>&1", ["a.py"]),
+                ("sed -i s/a/b/ src/a.py # rename a", ["src/a.py"]), ("sed -i .bak 's/a/b/' a.py", ["a.py"]), ("sed -i -e's/a/b/' a.py", ["a.py"]),
+                ("sed -i --expression=s/a/b/ a.py b.py", ["a.py", "b.py"]), ("sed -i -f x.sed a.py", ["a.py"]), ("/usr/bin/sed -i s/a/b/ ../acme.app/a.py", ["a.py"]),
+                ("sed -i \\\n s/a/b/ a.py a.py", ["a.py"]), ("perl -0pi -e 's/a/b/' a.py", ["a.py"]), ("perl -i -pe 's/a/b/' a.py", ["a.py"]),
+                ("python3 -c \"\nopen('a.py', 'w').write('')\n\"", ["a.py"]), ("python3 -c \"open('a.py', mode='a')\"", ["a.py"]),
+                ("echo '\n(c) x > b' >> a.txt", ["a.txt"]), ("echo 2 > version", ["version"]), ("echo x >| a.txt", ["a.txt"]), ("echo x &> a.txt", ["a.txt"]),
+                ("(cd sub && make); sed -i s/a/b/ a.py", ["a.py"]), ("X=$(cd sub && pwd); echo x > a.py", ["a.py"]), ("(cd sub && sed -i s/a/b/ a.py)", ["sub/a.py"]),
+                ("for x in 1; do sed -i s/a/b/ a.py; done", ["a.py"]), ("cat > a.txt <<-E\n\tx\n\tE\necho x > b.txt", ["a.txt", "b.txt"]),
+                ("cat > a.txt <<A; cat > b.txt <<B\nx\nA\ny\nB\necho x > c.txt", ["a.txt", "b.txt", "c.txt"]), ("cat > a.txt <<\\E-1\necho > b.txt\nE-1", ["a.txt"]),
+                ("cat > a.txt <<E\n  E\necho x > b.txt\nE", ["a.txt"]),
+                ("git commit -m \"$(cat <<'E'\nit's\nE\n)\" && python3 - <<'E'\nPath('a.py').write_text('1')\nE", ["a.py"]),
+                ("{ cd sub; echo x > a.txt; }", ["sub/a.txt"]), ("CDPATH= cd sub && echo x > a.txt", ["sub/a.txt"]), ("cd sub; (cd b); echo x > a.txt", ["sub/a.txt"]),
+                ("sed -Ei '' 's/a/b/' a.py", ["a.py"]), ("sed -e s/a/b/ -i .env", [".env"]), ("sudo tee a.txt <b.txt", ["a.txt"]),
+                ("echo x &>> a.txt", ["a.txt"]), ("echo x 1> a#b.txt", ["a#b.txt"]), ("echo x > a\\ b.txt", ["a b.txt"]),
+                ("python3 -c \"open('a.bin', 'wb')\"", ["a.bin"]), ("python3 -c \"Path('a.bin').write_bytes(b)\"", ["a.bin"]),
+                ("node -e \"fs.appendFileSync('a.js', x)\"", ["a.js"]), ("ruby -e \"File.write('a.rb', x)\"", ["a.rb"]),
+                # Nothing of the repository is edited.
+                ("for d in a b; do cd $d; sed -i s/a/b/ a.py; cd -; done", []), ("cd p/* && echo x > a.txt", []), ("cd {a,b} && echo x > a.txt", []),
+                ("cd `x` && echo x > a.txt", []), ("echo x > {a,b}.txt", []), ("echo x > src/token=abc123def", []), ("perl -Ilib -ne 1 a.py", []),
+                ("sed -i s/a/b/ /tmp/x.txt 2>/dev/null", []), ("ls | tee /tmp/a.log 2>/dev/null", []), ("perl -Mstrict -ne 'print' a.py", []), ("perl -MList::Util=sum -ne 1 a.py", []),
+                ("sed -i s/a/b/ src/*.py", []), ("echo x > `date`", []), ("echo x > ~/a.txt", []), ("cd - && echo x > a.txt", []), ("cd && echo x > a.txt", []), ("echo x >&2", []),
+                ("echo x > /var/a", []), ("echo x > /private/tmp/a", []), ("python3 - <<'E'\nv = '1.2.3'; open(p, 'w')\nE", []), ("echo x > a?token=hunter22222x", []),
+                ("sed -i .bak 's/OLD/password=hunter22x/' $F", []), ("# sed -i s/a/b/ a.py", []),
+                ("sed -n 1,5p src/a.py", []), ("sed 's/a/b/' src/a.py > /tmp/a.py", []), ("cat src/a.py", []), ("cat a.py > /dev/null", []),
+                ("echo x > /tmp/a.txt", []), ("echo x > $OUT/a.txt", []), ("echo 'a > b.py'", []), ("ls > a.txt", []), ("echo a 2>b.txt", []),
+                ("python3 - <<'E'\nprint(open('a.py').read())\nE", []), ("git commit -m 'sed -i a b.py'", []), ("echo it's > a.txt", []),
+                ("cat <<E\nsed -i s/a/b/ a.py", []), ("sed -i", []), ("tee", []), ("echo >", []), ("cd $X && sed -i s/a/b/", [])):
+            with self.subTest(command=command):
+                self.save(Session().bash("make check", "Exit code 2\nboom", error=True).bash(command).bash("make check", "ok"))
+                self.assertEqual([arc["fixed_by"] for arc in self.harvest()[0]["arcs"]], [files] if files else [])
+
+    def test_a_repository_in_a_scratch_folder_is_no_scratch_file(self):
+        for command in ("sed -i s/a/b/ src/a.py", "cat > /tmp/repo/src/a.py <<E\nE"):
+            self.assertEqual(kb_harvest.shell_edits(command, "/tmp/repo"), ["src/a.py"])
+
+    def test_a_check_is_not_fixed_by_its_own_edit(self):
+        script = "python3 - <<'E'\nopen('out.txt', 'w').write('')\nE"
+        self.save(Session().bash(script, "Exit code 1\nboom", error=True).bash(script, "ok"))
+        self.assertEqual(self.harvest()[0]["arcs"], [])
+        # An edit after the check has passed is no fix of it either.
+        self.save(Session().bash("make check", "Exit code 1\nboom", error=True).bash("make check; sed -i s/a/b/ a.py", "ok").bash("make check", "ok"))
+        self.assertEqual(self.harvest()[0]["arcs"], [])
+
+    def test_shell_edits_are_read_in_linear_time(self):
+        for text in ("echo" + " > a" * 40_000, "sed -i" + " -e x" * 40_000, "cd a; echo > b;" * 10_000, "a\\" * 60_000, "echo '" * 20_001, "(" * 100_000, "# " * 60_000, "<<E " * 30_000,
+                     "sed -i " * 20_000, "<<E\n" * 20_000, "sed -i 's/a/b/' a.py; " * 5_000, "echo > a.py\n" * 10_000, "python3 -c '" + "open(" * 40_000 + "'",
+                     "python3 -c \"x='a.py';" + "write_text(" * 20_000 + "='a" * 20_000 + '"'):
+            with self.subTest(text[:12]), linear_time.quick(1):
+                kb_harvest.shell_edits(text, "/work")
+
     def test_repeated_failures_count_as_attempts(self):
         self.save(Session()
                   .bash("make check", "Exit code 2\nlint: 3 problem(s)",
