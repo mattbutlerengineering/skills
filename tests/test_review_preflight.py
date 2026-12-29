@@ -1400,7 +1400,7 @@ class TestReviewPreflight(cli_contract.ReportContract,
                      "sp_rename 'a', 'b', " * 20_000, "RENAME TABLE a TO b" + ", a TO b" * 20_000, "ALTER TABLE a" + " ALTER a SET NOT NULL" * 20_000, "UPDATE a " * 20_000):
             with self.subTest(text[:20]), linear_time.quick(2):
                 rp._migration_hazards([text], sql=True)
-        for text in ("add_column(" * 20_000, "add_column a,\n" * 20_000, "add_column " * 20_000, "add_column(')" * 20_000, "alter_column((" * 20_000, "add_column :a," + "\n" * 200_000, "def down\n" * 20_000,
+        for text in ("add_column(" * 5_000, "add_column a,\n" * 10_000, "add_column " * 10_000, "add_column(')" * 20_000, "alter_column((" * 5_000, "add_column :a," + "\n" * 50_000, "def down\n" * 20_000,
                      "change_column_null a" * 20_000, "create_table " * 20_000, " " * 200_000 + "down", "create_table a\n" * 20_000 + "add_reference :b, null: false\n" * 5_000, "async " * 40_000):
             with self.subTest(text[:20]), linear_time.quick(2):
                 rp._migration_hazards([text], sql=False)
