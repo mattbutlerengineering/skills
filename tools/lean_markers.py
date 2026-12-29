@@ -20,7 +20,9 @@ import cli
 LABEL = "lean-markers"
 USAGE = f"{LABEL}: usage: python3 tools/lean_markers.py [root] [--json]"
 
-_SKIP_DIRS = {".git", "node_modules", "dist", "build", "vendor", "__pycache__", ".venv", ".next"}
+# The folder `npx skills add` puts this plugin's tools in; npx_bundle builds it.
+OWN_COPY = "idea-to-prod-runtime"
+_SKIP_DIRS = {".git", "node_modules", "dist", "build", "vendor", "__pycache__", ".venv", ".next", OWN_COPY}
 _SKIP_EXTS = {".md", ".png", ".jpg", ".jpeg", ".gif", ".svg", ".ico", ".woff", ".woff2",
               ".mp4", ".webm", ".pdf", ".zip", ".lock", ".json", ".jsonl"}
 _MARKER = re.compile(r"(#+|(?<![a-z]:)//+|/\*+|--+|<!--)\s*lean:\s*(.*)$",

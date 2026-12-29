@@ -40,6 +40,16 @@ class TestLeanMarkers(unittest.TestCase):
             self.assertEqual(code, 0, out)
             self.assertIn("0 marker(s), 0 problem(s)", out)
 
+    def test_this_plugins_own_installed_copy_is_not_the_users_debt(self):
+        # `npx skills add` puts the tools into the user's repo.
+        with tempfile.TemporaryDirectory() as tmp:
+            for name in (".claude/skills/idea-to-prod-runtime/tools/a.py", "idea-to-prod-runtime-notes/b.py", "src/c.py"):
+                (Path(tmp) / name).parent.mkdir(parents=True)
+                (Path(tmp) / name).write_text("# lean: naive\n", encoding="utf-8")
+            markers, problems = lean_markers.scan(tmp)
+        self.assertEqual([m["file"] for m in markers], ["idea-to-prod-runtime-notes/b.py", "src/c.py"])
+        self.assertEqual(len(problems), 2)
+
     def found(self, name, text):
         """[(line, text, has_trigger)] for one file holding TEXT."""
         with tempfile.TemporaryDirectory() as tmp:

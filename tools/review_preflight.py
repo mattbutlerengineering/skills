@@ -562,6 +562,15 @@ def _skips_a_test(path, line):
     return bool(skip.search(line))
 
 
+def _own_copy(path):
+    """The folder around PATH that `npx skills add` puts this plugin's tools
+    in, whose patterns match themselves, or None."""
+    folders = path.split("/")[:-1]
+    if lean_markers.OWN_COPY not in folders:
+        return None
+    return "/".join(folders[:folders.index(lean_markers.OWN_COPY) + 1])
+
+
 def _iter_added_lines(root, diff_text, untracked, unread):
     """Yield (file_path, line_text, hunk number) across tracked diff
     additions and untracked text files, whose number is 0: the lines of one
@@ -712,9 +721,12 @@ def run(base, head="HEAD", root=".", run_dir=None, committed_only=False, git=Non
         return None, [err_prob], 2
 
     domains = classify_domains(paths)
+    ui_set = {path for path in domains.get("Interface", ()) if not _own_copy(path)}
+    # A document in a folder of migrations runs no SQL.
+    mig_set = {path for path in domains.get("Migrations", ()) if not path.lower().endswith(".md")}
     try:
         hidden, unread = _hidden_lines(root, base, head, include_worktree, untracked, raw)
-        dropped = _dropped_signals(root, full_diff, set(domains.get("Interface", ())), include_worktree, unread, raw)
+        dropped = _dropped_signals(root, full_diff, ui_set, include_worktree, unread, raw)
     except (OSError, *cli.CLI_FAILURES) as err:
         return None, [f"{LABEL}: git diff failed: {cli.detail(err)}"], 2
 
@@ -731,8 +743,12 @@ def run(base, head="HEAD", root=".", run_dir=None, committed_only=False, git=Non
         for p in spec_lint.check_specs(root):
             problems.append(f"{LABEL}: {p}")
 
-    ui_set = set(domains.get("Interface", ()))
-    mig_set = set(domains.get("Migrations", ()))
+    own_copies = list(filter(None, map(_own_copy, paths)))
+    if own_copies:
+        # A name made to break the line must not hide it.
+        where = "".join(c if c.isprintable() else " " for c in ", ".join(sorted(set(own_copies))))
+        unread.append(f"searched for secrets only: {len(own_copies)} changed file(s) in {where}, "
+                      "as an installed copy of this plugin")
     seen_secrets = set()
     security_hazards = []
     seen_sec_leads = set()
@@ -761,6 +777,9 @@ def run(base, head="HEAD", root=".", run_dir=None, committed_only=False, git=Non
 
     for fpath, text, hunk in _iter_added_lines(root, full_diff, untracked, unread):
         if not text or text.isspace():
+            continue
+        if fpath and _own_copy(fpath):
+            _scan_secrets(fpath, text)
             continue
         if fpath and _skips_a_test(fpath, text):
             problems.append(f"{LABEL}: broken-verification gap in {fpath}: {_shown(text)}")
