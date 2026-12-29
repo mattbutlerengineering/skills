@@ -265,6 +265,20 @@ class TestUnreadableDocs(CheckerTreeTest):
             ["cannot read README.md",
              f"cannot read {skill.relative_to(self.root).as_posix()}"])
 
+    def test_a_link_to_nothing_or_a_folder_named_like_a_doc_is_reported(self):
+        # Emacs marks a file with unsaved edits by the first of these.
+        skill = sorted((self.root / "skills").glob("*/SKILL.md"))[0].parent
+        for name in (".#SKILL.md", "gone.md", "references/gone.md"):
+            with self.subTest(name=name):
+                link = skill / name
+                link.parent.mkdir(exist_ok=True)
+                link.symlink_to("me@host.1")
+                self.assertEqual(lint.lint(self.root), [f"cannot read {link.relative_to(self.root).as_posix()}: not a file"])
+                link.unlink()
+                link.mkdir()
+                self.assertEqual(lint.lint(self.root), [f"cannot read {link.relative_to(self.root).as_posix()}: not a file"])
+                link.rmdir()
+
 
 class TestCleanTree(CheckerTreeTest):
     def test_every_checker_reports_zero_problems(self):

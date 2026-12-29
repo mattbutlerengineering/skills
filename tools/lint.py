@@ -1656,6 +1656,8 @@ def unreadable_docs(root):
                                        str)
                 if problem:
                     problems.append(problem)
+            else:
+                problems.append(f"cannot read {path.relative_to(root).as_posix()}: not a file")
     return problems
 
 
