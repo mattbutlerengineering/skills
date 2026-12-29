@@ -200,6 +200,52 @@ class TestRunReport(Repo):
         self.assertTrue(out.startswith(
             f"feature:demo (PRD-0001) as of {self.d}\n"))
 
+    def view(self, **sections):
+        lists = {name: [trace_view.event("", "2026-01-01", f"{name} {n:03}") for n in range(count)] for name, count in sections.items()}
+        return {"key": "k", "run": None, "prd": None, "head": "h", "since": "s", "notes": [], "decisions": [], "requirements": [], "tickets": [],
+                "feedback": [], "changes": [], **lists}
+
+    def test_a_cut_report_keeps_some_of_every_section(self):
+        view = self.view(decisions=50, pages=2, requirements=9, feedback=4, changes=60)
+        whole = "".join(f"{line}\n" for line in trace_view.render(view))
+        self.assertEqual(trace_view.fit(view, len(whole)), whole)
+        for budget in (900, 1500, 2500, len(whole) - 1):
+            with self.subTest(budget):
+                out = trace_view.fit(view, budget)
+                self.assertLessEqual(len(out), budget)
+                self.assertGreater(len(out), budget - 80)
+                self.assertTrue(out.endswith(f"... cut at {budget} bytes; raise --budget\n"))
+                self.assertIn("DECISIONS\n  2026-01-01  decisions 000\n  2026-01-01  decisions 001\n  2026-01-01  decisions 002\n", out)
+                self.assertIn("PAGES\n  2026-01-01  pages 000\n  2026-01-01  pages 001\nREQUIREMENTS\n", out)
+                self.assertIn("  2026-01-01  requirements 008\nTICKETS\nFEEDBACK\n", out)
+                self.assertIn("  2026-01-01  changes 059\n... cut", out)
+                shown = [int(line.split()[-1]) for line in out.splitlines() if " changes " in line]
+                self.assertEqual(shown, list(range(60 - len(shown), 60)))
+                self.assertIn(f"CHANGES SINCE s\n  ... {60 - len(shown)} earlier\n", out)
+        # What room there is goes to the first section first.
+        out = trace_view.fit(view, 1500)
+        self.assertEqual(out.count(" changes "), 3)
+        self.assertGreater(out.count(" decisions "), 8)
+        self.assertIn(f"  ... {50 - out.count(' decisions ')} more\nPAGES\n", out)
+
+    def test_a_run_and_a_change_keep_the_right_end_of_each_list(self):
+        view = {**self.view(tickets=9, requirements=9, decisions=9, changes=30), "run": "feature:x", "meetings": []}
+        out = trace_view.fit(view, 600)
+        self.assertRegex(out, "TICKETS\n  ... [0-9] earlier\n(  .*\n)*  2026-01-01  tickets 008\nREQUIREMENTS\n  ... 6 earlier\n")
+        self.assertIn("  2026-01-01  decisions 008\nFEEDBACK\n", out)
+        view = {**self.view(changes=1), "message": [f"m{n}" for n in range(90)], "files": [f"f{n}" for n in range(90)]}
+        out = trace_view.fit(view, 400)
+        self.assertIn("MESSAGE\n  m0\n  m1\n", out)
+        self.assertIn("FILES\n  f0\n  f1\n  f2\n  ... 87 more\n... cut", out)
+
+    def test_a_topic_keeps_its_best_matches_and_newest_commits(self):
+        view = self.view(decisions=10, requirements=10, meetings=10, changes=10)
+        del view["tickets"], view["feedback"]
+        out = trace_view.fit(view, 700)
+        for name in ("decisions", "requirements", "meetings"):
+            self.assertIn(f"{name.upper()}\n  2026-01-01  {name} 000\n", out)
+        self.assertIn("  2026-01-01  changes 009\n... cut", out)
+
     def test_a_maintenance_run_cites_its_adr_and_has_no_prd(self):
         code, out = self.trace("maintenance:bug")
         self.assertEqual(code, 0)

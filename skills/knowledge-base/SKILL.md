@@ -256,7 +256,8 @@ Report only what the tool printed. When it says issue history was not
 read (offline, gh unauthenticated, or CI set), say so; do not fill the
 gap from memory or by guessing. When it prints a problem string, the
 key did not resolve: pass the string on and ask for another key. When
-the report ends with a cut marker, rerun with a larger `--budget` or a
+the report ends with a cut marker, each list shows only its best or
+newest and how many it left out: rerun with a larger `--budget` or a
 later `--since` rather than summarising past the cut.
 
 The citation rule (ADR-0092): feedback about a requirement or decision

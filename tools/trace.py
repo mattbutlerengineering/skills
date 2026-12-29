@@ -18,7 +18,7 @@ file. For an ADR that a run does cite, a note gives the file to trace.
 A file's report answers "why is this file the way it is":
 the runs, ADRs, pages and meetings the file is linked to, each with the
 evidence for the link. DECISIONS come first, strongest evidence first,
-so the byte cap never cuts the answer. A run that only mentions the file
+so the byte cap leaves out the weakest. A run that only mentions the file
 is counted in a note, not listed. It reads
 files and git only, never gh. A commit with no parent (an import, or
 the edge of a shallow clone) links nothing, because it touches every
@@ -55,6 +55,10 @@ A key is read as people write it (read_key): `12`, `adr-2`, `src/a.py:40`,
 a run's folder or slug, a github.com link to this repo. A file of that
 very name, a deleted one included, comes first. Without `--root` the checkout around the working
 directory is read, and a path is taken from that directory first.
+
+A report over `--budget` keeps at least three of each list, the best or
+the newest, and gives the rest of the room to the lists in order. `... 40
+more` or `... 7 earlier` says what each left out.
 
 A derived view, never a store: it is regenerated on every call, never
 committed, and draws only edges the existing grammar expresses — the
@@ -112,6 +116,8 @@ REPO = "repos/{owner}/{repo}"
 NAMED_OTHERS = 5
 # How many of a kind a topic lists.
 TOPIC_SHOWN = 10
+# How many of each list a cut report keeps, whatever comes before it.
+SHOWN_AT_LEAST = 3
 SECTIONS = ("tickets", "requirements", "meetings", "decisions", "feedback")
 # A file view answers "why" first: the byte cap cuts from the bottom.
 FILE_SECTIONS = ("decisions", "pages", "requirements", "meetings", "tickets",
@@ -1437,38 +1443,84 @@ def _line(e):
     return f"  {e['date'] or NO_DATE}  {e['text']}{tail}"
 
 
-def render(view):
+def blocks(view):
+    """[(head lines, items, best first)] of the report. A list that is not
+    best first is by date, so its end is its newest."""
     prd = f" ({view['prd']})" if view["prd"] else ""
-    lines = [f"{view['run'] or view['key']}{prd} as of {view['head']}"]
-    lines += [f"note: {n}" for n in view["notes"]]
+    found = [([f"{view['run'] or view['key']}{prd} as of {view['head']}", *(f"note: {n}" for n in view["notes"])], [], True)]
     for name in SECTIONS if view["run"] else FILE_SECTIONS:
         if name not in view or name in ("meetings", "pages") and not view[name]:
             continue
-        lines.append(name.upper())
-        lines += [_line(e) for e in view[name]]
-    lines.append(f"CHANGES SINCE {view['since'] or 'the start'}")
-    lines += [_line(e) for e in view["changes"]]
+        # A word search, which has no tickets, ranks every list but the commits.
+        best_first = "tickets" not in view or not view["run"] and name in ("decisions", "pages")
+        found.append(([name.upper()], [_line(e) for e in view[name]], best_first))
+    found.append(([f"CHANGES SINCE {view['since'] or 'the start'}"], [_line(e) for e in view["changes"]], False))
     for name in ("message", "files"):  # a change view's own
         if view.get(name):
-            lines += [name.upper(), *(f"  {line}" for line in view[name])]
-    return lines
+            found.append(([name.upper()], [f"  {line}" for line in view[name]], True))
+    return found
 
 
-def cap(lines, budget):
-    """The lines that fit in `budget` bytes, newline-terminated; when
-    they do not all fit, the last line kept is a marker saying so. A name
-    that is not UTF-8 holds surrogates."""
-    text = "".join(f"{line}\n" for line in lines)
-    if len(text.encode("utf-8", "surrogatepass")) <= budget:
-        return text
-    marker = f"... cut at {budget} bytes; raise --budget\n"
-    kept, size = [], len(marker.encode("utf-8"))
+def render(view):
+    return [line for head, items, _ in blocks(view) for line in head + items]
+
+
+def _size(lines):
+    """Bytes of LINES. A name that is not UTF-8 holds surrogates."""
+    return sum(len(line.encode("utf-8", "surrogatepass")) + 1 for line in lines)
+
+
+def cap(lines, budget, cut=False):
+    """The lines that fit in `budget` bytes, newline-terminated; when they
+    do not all fit, or were CUT before, the last line kept is a marker
+    saying so."""
+    if not cut and _size(lines) <= budget:
+        return "".join(f"{line}\n" for line in lines)
+    marker = _marker(budget)
+    kept, size = [], _size([marker])
     for line in lines:
-        size += len(f"{line}\n".encode("utf-8", "surrogatepass"))
+        size += _size([line])
         if size > budget:
             break
-        kept.append(f"{line}\n")
-    return "".join(kept) + marker
+        kept.append(line)
+    return "".join(f"{line}\n" for line in [*kept, marker])
+
+
+def _marker(budget):
+    return f"... cut at {budget} bytes; raise --budget"
+
+
+def fit(view, budget):
+    """The report in at most `budget` bytes. One that does not fit keeps
+    SHOWN_AT_LEAST items of each list, the best or the newest; the room
+    that is left goes to the lists in order. Each says how many it left
+    out, and the last line that the report was cut."""
+    lines = render(view)
+    if _size(lines) <= budget:
+        return cap(lines, budget)
+    parts = blocks(view)
+
+    def left_out(items, best_first, count):
+        left = len(items) - count
+        return [f"  ... {left} {'more' if best_first else 'earlier'}"] if left else []
+
+    def shown(items, best_first, count):
+        told = left_out(items, best_first, count)
+        return items[:count] + told if best_first else told + items[len(items) - count:]
+    counts = [min(SHOWN_AT_LEAST, len(items)) for _, items, _ in parts]
+    room = budget - _size([_marker(budget)]) - sum(
+        _size(head + shown(items, best_first, count)) for (head, items, best_first), count in zip(parts, counts))
+    for n, (_, items, best_first) in enumerate(parts):
+        while counts[n] < len(items):
+            count = counts[n]
+            following = items[count if best_first else -count - 1]
+            more = _size([following, *left_out(items, best_first, count + 1)]) - _size(left_out(items, best_first, count))
+            if more > room:
+                break
+            room -= more
+            counts[n] += 1
+    return cap([line for (head, items, best_first), count in zip(parts, counts)
+                for line in head + shown(items, best_first, count)], budget, True)
 
 
 def _git(args):
@@ -1560,7 +1612,7 @@ def main(argv, run=None, environ=os.environ, git=_git):
     if args.json:
         print(json.dumps(view, indent=2))
     else:
-        sys.stdout.write(cap(render(view), args.budget))
+        sys.stdout.write(fit(view, args.budget))
     return 0
 
 
