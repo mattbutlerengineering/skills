@@ -669,6 +669,69 @@ def memory_file(name, description="A lesson.", kind="project",
 PAGES = ("cross-pr-merge-hazards", "manifest-regen", "pr-body-contract")
 
 
+class TestSecrets(Tree):
+    """A transcript holds what was typed, keys too; a harvest is read by
+    others."""
+
+    KEY = "ghp_" + "a1B2c3D4e5F6" * 3
+    SHOWN = "[GitHub token]"
+
+    def test_a_token_is_hidden_wherever_it_is_printed(self):
+        key, folder = self.KEY, self.dir / "memory"
+        for sid in ("s1", "s2"):
+            self.save(Talk(sid).human("go").bash(f"deploy --with {key} --now", f"Exit code 1\nerror: bad key {key}", error=True)
+                      .edit(f"{REPO}/a.py").bash(f"deploy --with {key} --now")
+                      .human(f"No, use {key} there").tool("AskUserQuestion", {"questions": [{"question": f"Is {key} right?"}]}, f'"a"="use {key}"')
+                      .say(f"Shall I use {key}?").human(f"the old one, {key}").bash(f"export A={key}").human(f"Don't export {key}"), age_days=1)
+        folder.mkdir()
+        (folder / "a.md").write_text(memory_file("A", f"The key is {key}."), encoding="utf-8")
+        result, problems = self.harvest(days=7, memory=True)
+        text = json.dumps(result)
+        self.assertEqual(problems, [])
+        self.assertNotIn(key[:12], text)
+        error, = result["recurring_errors"]
+        self.assertEqual((error["error"], error["example"]), (f"error: bad key {self.SHOWN}", f"deploy --with {self.SHOWN} --now"))
+        self.assertEqual({(arc["check"], arc["failure"]) for arc in result["arcs"]}, {(f"deploy --with {self.SHOWN}", f"error: bad key {self.SHOWN}")})
+        self.assertEqual([(t["human"], t["agent"]) for t in result["human_turns"][:3]],
+                         [(f"No, use {self.SHOWN} there", f"Bash: deploy --with {self.SHOWN}"), (f"the old one, {self.SHOWN}", f"Shall I use {self.SHOWN}?"),
+                          (f"Don't export {self.SHOWN}", f"Bash: export A={self.SHOWN}")])
+        self.assertEqual((result["question_answers"][0]["human"], result["question_answers"][0]["agent"]),
+                         (f'use {self.SHOWN}"', f"AskUserQuestion: Is {self.SHOWN} right?"))
+        self.assertEqual(result["memory"]["candidates"][0]["description"], f"The key is {self.SHOWN}.")
+
+    def test_a_token_that_the_cap_cuts_is_hidden(self):
+        for before in range(kb_harvest.EXCERPT - 45, kb_harvest.EXCERPT + 5):
+            with self.subTest(before=before):
+                self.assertNotIn("ghp_", kb_harvest.cut("x" * (before - 1) + " " + self.KEY))
+
+    def test_a_password_is_known_by_its_place(self):
+        for text, shown in (
+                ("psql postgres://me:hunter2@db/app", "psql postgres://me:[secret]@db/app"),
+                ("curl -H 'Authorization: Bearer abc.def-123' x", "curl -H 'Authorization: Bearer [secret]' x"),
+                ("API_TOKEN=abcd1234efgh make", "API_TOKEN=[secret] make"),
+                ('DB_PASSWORD="abcd 1234" make', 'DB_PASSWORD="[secret]" make'),
+                ("tool --password=s3cr3t-enough", "tool --password=[secret]"),
+                ("tool --api-token s3cr3t-enough --now", "tool --api-token [secret] --now"),
+                ("tool --password 's3cr3t enough' --now", "tool --password '[secret]' --now"),
+                ("AWS_SECRET_ACCESS_KEY=abc/123+def456 make", "AWS_SECRET_ACCESS_KEY=[secret] make"),
+                ("-H 'X-Api-Key: abc123def456' x", "-H 'X-Api-Key: [secret]' x"),
+                ("Authorization: Basic dXNlcjpwYXNzMQ==", "Authorization: Basic [secret]"),
+                ('{"password": "hunter2222", "a": 1}', '{"password": "[secret]", "a": 1}'),
+                ("https://a.b/?token=abcd1234&c=1", "https://a.b/?token=[secret]&c=1"),
+                ("curl -u me:hunter2 https://a.b", "curl -u me:[secret] https://a.b"),
+                ("curl -u 'me:hunter2' https://a.b", "curl -u 'me:[secret]' https://a.b"),
+                *((text, text) for text in ("API_TOKEN=$TOKEN make", "Unexpected token = at 12", "max_tokens=1000", "http://localhost:3000/a@b", "KEY=", "api_key=os.environ['KEY_1234']", "token = parse(text1234)", "curl -u me https://a.b", "docker run -u 1000:1000 x",
+                                            "git push -u origin a:b", "token count: 12345678", "python3 -u a.py x:y", "TOKEN=$(cat a1234567)",
+                                            "git clone git@github.com:a/b", "PASSWORD=${A_1} make", "the bearer of news"))):
+            with self.subTest(text=text):
+                self.assertEqual(kb_harvest.cut(text), shown)
+
+    def test_a_long_line_is_cut_quickly(self):
+        for text in ("://a:" * 100_000, "Bearer " * 100_000, "TOKEN=" * 100_000, "--a-" * 100_000, " -u a" * 100_000, "secret_" * 100_000, "x" * 500_000, "-----BEGIN " * 50_000):
+            with self.subTest(text=text[:10]), linear_time.quick(1):
+                kb_harvest.cut(text)
+
+
 class TestMemory(Tree):
     """Auto-memory entries as candidates, read only on request, paired
     with pages by file name, user scope never shown."""

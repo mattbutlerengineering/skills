@@ -1507,13 +1507,13 @@ class TestReviewPreflight(cli_contract.ReportContract,
                 ("glpat-" + self.MIXED[:27] + ".01.0z1abcdef;", "[GitLab token];"),
                 ("ghs_12_ey" + "Jhb.eyJ" + "b2" * 6 + ".c3", "[GitHub token]")):
             with self.subTest(shown):
-                self.assertEqual(rp._shown(line), shown)
+                self.assertEqual(rp.shown(line), shown)
 
     def test_hostile_lines_are_read_quickly(self):
         for text in ("ghs_1_eyJa-", "ghs_1_eyJaaaaaaaaaa.a", "glpat-", "sk-admin-", "sk-", "a", "SG.", "xapp-1-A-1"):
             with self.subTest(text):
                 with linear_time.quick(5):
-                    rp._shown(text * (200000 // len(text)))
+                    rp.shown(text * (200000 // len(text)))
 
     def test_names_that_only_look_like_tokens(self):
         lines = ["npm_config_registry_and_a_long_variable_name", "npm_lifecycle_event", "hf_hub_download(repo_id)",

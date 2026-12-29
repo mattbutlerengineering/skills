@@ -247,21 +247,21 @@ _SILENT_BLOCKS = (
 _COMMENT_LINE = re.compile(r"\s*(?://|#(?=\s)(?!\s*define\b)|\*\s(?!.*\*/))")
 
 
-def _shown(text):
-    """The first 80 characters of a line of the diff, each secret that starts
+def shown(text, limit=80):
+    """The first LIMIT characters of a line of text, each secret that starts
     in them replaced by its kind. The cut is made in the line as it was, so
     that hiding a secret brings no other text into view."""
-    text, shown, at = text.strip(), "", 0
+    text, out, at = text.strip(), "", 0
     for start, end, kind in sorted((*found.span(), kind) for pat, kind in _SECRET_PATTERNS
                                    for found in pat.finditer(text)):
-        if start >= 80:
+        if start >= limit:
             break
         if start >= at:
-            shown += f"{text[at:start]}[{kind}]"
+            out += f"{text[at:start]}[{kind}]"
         at = max(at, _SECRET_REST.match(text, end).end())
         if text.startswith("-----BEGIN", start):
             at = _KEY_REST.match(text, end).end()
-    return shown + text[at:80]
+    return out + text[at:limit]
 
 
 def classify_domains(paths):
@@ -815,7 +815,7 @@ def _check_lean_markers(root, head, include_worktree, untracked, lean_lines, git
             if not has_trigger and lines[lineno - 1] in added:
                 added.remove(lines[lineno - 1])
                 problems.append(
-                    f"{LABEL}: lean: marker in {rel} lacks trigger/upgrade clause: {_shown(marker)}")
+                    f"{LABEL}: lean: marker in {rel} lacks trigger/upgrade clause: {shown(marker)}")
     return problems
 
 
@@ -929,7 +929,7 @@ def run(base, head="HEAD", root=".", run_dir=None, committed_only=False, git=Non
         key = (fpath, kind)
         if key not in seen:
             seen.add(key)
-            target.append({"file": fpath, "kind": kind, "snippet": _shown(snippet)})
+            target.append({"file": fpath, "kind": kind, "snippet": shown(snippet)})
 
     def _scan_secrets(fpath, text):
         for pat, kind in _SECRET_PATTERNS:
@@ -949,7 +949,7 @@ def run(base, head="HEAD", root=".", run_dir=None, committed_only=False, git=Non
             _scan_secrets(fpath, text)
             continue
         if fpath and _skips_a_test(fpath, text):
-            problems.append(f"{LABEL}: broken-verification gap in {fpath}: {_shown(text)}")
+            problems.append(f"{LABEL}: broken-verification gap in {fpath}: {shown(text)}")
         if fpath and not fpath.endswith(".md") and "lean:" in text.lower():
             lean_lines.setdefault(fpath, []).append(text)
         if fpath:
@@ -983,7 +983,7 @@ def run(base, head="HEAD", root=".", run_dir=None, committed_only=False, git=Non
                 elif _BARE_EXCEPT_RE.match(text):
                     pending_bare_except = ((fpath, hunk), stripped)
         if fpath in ui_set and _INTERFACE_ADDED_BAD.search(text):
-            problems.append(f"{LABEL}: interface anti-pattern added in {fpath}: {_shown(text)}")
+            problems.append(f"{LABEL}: interface anti-pattern added in {fpath}: {shown(text)}")
         if fpath in mig_set:
             migration_blocks.setdefault(fpath, {}).setdefault(hunk, []).append(text)
     if pending_bare_except is not None:

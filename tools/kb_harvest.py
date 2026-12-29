@@ -37,7 +37,8 @@ adapt practices from anthropics/knowledge-work-plugins (Apache-2.0).
 
 The tool only reads. It prints candidates as JSON for the skill to turn
 into proposals a human promotes; nothing is written anywhere. Transcript
-text is untrusted data, and the excerpts it prints are capped.
+text is untrusted data, and the excerpts it prints are capped. A key of
+a known form, and a password in its usual place, is printed as its kind.
 
 Transcripts live in `<projects dir>/<slug>/`, where the projects dir is
 `$CLAUDE_CONFIG_DIR/projects` or `~/.claude/projects`, and the slug is
@@ -62,11 +63,26 @@ from pathlib import Path
 
 import cli
 import protocol
+import review_preflight
 
 LABEL = "harvest"
 SLUG_LIMIT = 200
 EXCERPT = 160
 RECURRING = 2
+# What of a line is searched for secrets; the longest is far shorter.
+SEARCHED = 5000
+# A secret without a form of its own, after what names it: the password of a
+# URL or of curl's `-u`, a header, a variable, an option or a field. It holds a
+# digit, or it may be a word; `$NAME` and `read(...)` are no secrets.
+_NAMED = (r"""(?:(?:password|passwd|secret|token|(?:api|access|secret)[_-]?key)["']?(?:=|:[ ]?)"""
+          r"""|--(?:[a-z]{1,20}-){0,3}(?:password|secret|token|key)[ ]|\bBearer[ ])""")
+_NO_CODE = r"(?![\w.]{1,80}[(\[])"
+NAMED_SECRET = re.compile("|".join((
+    r"""(?<=://)([^\s:/@'"]{0,80}:)[^\s/@'"]{1,200}(?=@)""",
+    r"""(\bAuthorization["']?:[ ]?["']?[a-z]{1,20}[ ])[^\s"'$][^\s"']{5,}""",
+    r"""(\bcurl\b[^\n]{0,200}?[ ]-u[ ]?["']?[^\s:"']{1,80}:)[^\s"'$][^\s"']*""",
+    rf"""({_NAMED}["'])(?=[^"'\n]{{0,60}}\d)[^"'$\n][^"'\n]{{5,}}""",
+    rf"""({_NAMED}){_NO_CODE}(?=[^\s&]{{0,60}}\d)[^\s"'`$&][^\s"'&]{{5,}}""")), re.IGNORECASE)
 EDIT_TOOLS = ("Edit", "Write", "MultiEdit", "NotebookEdit")
 EXIT_LINE = re.compile(r"^Exit code (\d+)$")
 FAIL_LINE = re.compile(r"error|fail|traceback|problem\(s\)|not found|"
@@ -200,6 +216,11 @@ def select(dirs, days, session, now):
     return sorted(top, key=lambda p: p.stat().st_mtime)[-1:]
 
 
+def cut(text, limit=EXCERPT):
+    """The first LIMIT characters of a line, no secret among them."""
+    return review_preflight.shown(NAMED_SECRET.sub(lambda m: m[m.lastindex] + "[secret]", text[:SEARCHED]), limit)
+
+
 def _command_words(command):
     """(words, code) of command's first segment that is not a `cd`: its
     words without env assignments, and, when the segment opens code of
@@ -237,8 +258,8 @@ def check_key(command):
     worktree name normalized."""
     words, _ = _command_words(command)
     if words is None:
-        return unworktree(command.strip()[:EXCERPT])
-    return unworktree(" ".join(words[:3]))
+        return cut(unworktree(command.strip()))
+    return cut(unworktree(" ".join(words[:3])), SEARCHED)
 
 
 def same_check(command):
@@ -254,7 +275,7 @@ def example(command):
     segment check_key picks, capped, so the failing argument shows."""
     words, _ = _command_words(command)
     text = " ".join(words) if words else " ".join(command.split())
-    return unworktree(text)[:EXCERPT]
+    return cut(unworktree(text))
 
 
 def _text(content):
@@ -280,7 +301,7 @@ def excerpt(text):
              if line.strip() and not EXIT_LINE.match(line.strip())]
     pick = next((line for line in lines if FAIL_LINE.search(line)),
                 lines[0] if lines else "")
-    return pick[:EXCERPT]
+    return cut(pick)
 
 
 def _relative(path, cwd):
@@ -387,7 +408,7 @@ def _line(text):
 
 
 def _clip(text):
-    return " ".join(text.split())[:EXCERPT]
+    return cut(" ".join(text.split()))
 
 
 def _action(item, cwd):
@@ -461,7 +482,7 @@ def human_turns(records):
             for item in items:
                 if item.get("type") == "text" and _line(item.get("text", "")):
                     said = _line(item["text"])
-                    agent = {"excerpt": said[:EXCERPT],
+                    agent = {"excerpt": cut(said),
                              "question": said.endswith("?")}
                 elif item.get("type") == "tool_use":
                     said = _action(item, record.get("cwd", ""))
