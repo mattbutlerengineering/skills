@@ -87,7 +87,8 @@ spends money unless the repo chooses a voice that does.
   narration's length plus a short settle; the title card for at least
   three seconds. The tool computes the terminal timeline and refuses a
   recording that drifts from it; the browser timeline is measured from
-  the driver's own marks.
+  the driver's own marks, and a recording shorter than they say has
+  lost its start and is refused: run `render` again.
 
 ## Where the happy path comes from
 

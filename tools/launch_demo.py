@@ -54,6 +54,9 @@ _REQUIRED_COPY_FIELDS = ("launch", "date", "video")
 TITLE_SECONDS = 3
 SETTLE = 0.5
 DRIFT_BAND = (0.75, 1.25)
+# How much shorter than its scenes a browser recording may be, seconds;
+# Playwright's own ends about one second after them.
+SHORT_BY = 0.5
 
 # Per-child timeouts, seconds: the probes and measurements, one
 # narration line, one recording, one mux, and the reachability HEAD.
@@ -467,7 +470,8 @@ def record_browser(plan, workdir, against, runner=cli.runner):
     directory, removed after — Node resolves an ES module's imports from
     its own file, so only a driver in the repo finds the playwright the
     probe resolved — then measures offsets from the marks it recorded
-    (page creation, then each scene start). Knows no publish path."""
+    (page creation, then each scene start), and refuses a recording that
+    is shorter than they say. Knows no publish path."""
     workdir = Path(workdir)
     outro = plan["scenes"][-1]
     (workdir / "title.html").write_text(
@@ -497,6 +501,14 @@ def record_browser(plan, workdir, against, runner=cli.runner):
         return None, [f"{failed}: marks.json has {len(marks)} marks for"
                       f" {scenes} scenes"]
     offsets = [round((mark - marks[0]) / 1000, 3) for mark in marks[1:]]
+    recorded, problem = _duration(raw, runner)
+    if problem:
+        return None, [f"{failed}: {problem}"]
+    took = offsets[-1] + outro["hold"]
+    if recorded < took - SHORT_BY:
+        return None, [f"{failed}: the recording is {recorded:.1f} s long where"
+                      f" its scenes took {took:.1f} s, so its start is"
+                      " missing; run render again"]
     return (raw, offsets), []
 
 

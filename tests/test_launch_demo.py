@@ -1363,6 +1363,10 @@ BROWSER_BOARD = {
 MARKS = [1000, 1000, 4100, 8300, 12000]
 
 
+# What ffprobe measures of a recording of MARKS: a second past the outro.
+LENGTH = "13.4\n"
+
+
 def node_writes(marks=MARKS):
     def answer(args, input):
         work = Path(args[2])
@@ -1468,7 +1472,7 @@ class TestRecordBrowser(CwdMixin, WorkdirMixin, unittest.TestCase):
 
     def test_the_driver_runs_from_a_scratch_dir_under_the_cwd(self):
         seen = []
-        runners = FakeRunners({"node": [node_records(seen, node_writes())]})
+        runners = FakeRunners({"node": [node_records(seen, node_writes())], "ffprobe": [LENGTH]})
         result, problems = self.record(runners)
         self.assertEqual(problems, [])
         self.assertEqual(runners.calls[0][2][1:],
@@ -1524,12 +1528,13 @@ class TestRecordBrowser(CwdMixin, WorkdirMixin, unittest.TestCase):
                                           runners)
 
     def test_the_driver_the_node_run_and_the_measured_offsets(self):
-        runners = FakeRunners({"node": [node_writes()]})
+        runners = FakeRunners({"node": [node_writes()], "ffprobe": [LENGTH]})
         result, problems = self.record(runners)
         self.assertEqual(problems, [])
         self.assertEqual(result, (self.work / "raw.webm",
                                   [0.0, 3.1, 7.3, 11.0]))
-        [(binary, timeout, args, stdin)] = runners.calls
+        [(binary, timeout, args, stdin), measured] = runners.calls
+        self.assertEqual((measured[0], measured[2][-1]), ("ffprobe", str(self.work / "raw.webm")))
         self.assertEqual((binary, timeout, args[1:], stdin),
                          ("node", launch_demo.RECORD_TIMEOUT,
                           [self.AGAINST, str(self.work)], None))
@@ -1543,7 +1548,7 @@ class TestRecordBrowser(CwdMixin, WorkdirMixin, unittest.TestCase):
             for part in text:
                 self.assertIn(part, page)
         script = (self.work / "demo.mjs").read_text(encoding="utf-8")
-        for needle in ('import { chromium } from "playwright"', "recordVideo",
+        for needle in ('{ chromium } = createRequire(import.meta.url)("playwright")', "recordVideo",
                        "width: 1280", "height: 720", "process.argv[2]",
                        "process.argv[3]", "title.html", "outro.html",
                        "Date.now()", "marks.json", "addInitScript",
@@ -1570,6 +1575,23 @@ class TestRecordBrowser(CwdMixin, WorkdirMixin, unittest.TestCase):
             "launch-demo: browser recorder failed: marks.json has 3 marks"
             " for 4 scenes"]))
 
+    def test_a_recording_without_its_start_is_a_problem(self):
+        # Playwright can miss the first card: all after it is seen too early.
+        for seconds, lost in (("9.6\n", "9.6"), ("11.9\n", "11.9"), ("12.1\n", None), ("12.5\n", None)):
+            with self.subTest(seconds=seconds):
+                result, problems = self.record(FakeRunners({"node": [node_writes()], "ffprobe": [seconds]}))
+                self.assertEqual(problems, [f"launch-demo: browser recorder failed: the recording is {lost} s long"
+                                            " where its scenes took 12.5 s, so its start is missing; run render again"] if lost else [])
+                self.assertEqual(result is None, bool(lost))
+
+    def test_a_recording_that_cannot_be_measured_is_a_problem(self):
+        self.assertEqual(self.record(FakeRunners({"node": [node_writes()], "ffprobe": ["N/A\n"]})), (None, [
+            "launch-demo: browser recorder failed: ffprobe answered 'N/A'"]))
+
+    def test_a_card_never_stands_still(self):
+        # Playwright records a page when it is drawn, and a still one is drawn once.
+        self.assertRegex(launch_demo.drivers.card("a", "b"), r"animation: pulse [^;]* infinite;[^<]*@keyframes pulse \{")
+
 
 class TestRenderBrowser(CwdMixin, RenderMixin, unittest.TestCase):
     AGAINST = "http://127.0.0.1:8765"
@@ -1586,7 +1608,7 @@ class TestRenderBrowser(CwdMixin, RenderMixin, unittest.TestCase):
                                                        encoding="utf-8")
         script = produced_script()
         script["ffprobe"] = ["2.0\n", "3.0\n", "1.0\n", "1.0\n",
-                             PROBE_LINES]
+                             LENGTH, PROBE_LINES]
         # The probe resolves playwright through node first; the
         # recorder's run is the second node answer.
         self.runners = FakeRunners({**script, "node": ["", node_writes()]})
@@ -1615,7 +1637,7 @@ class TestRenderBrowser(CwdMixin, RenderMixin, unittest.TestCase):
                                             "launch.mp4", "storyboard.json"])
         self.assertEqual(self.runners.binaries(), [
             "node", "say", "ffprobe", "say", "ffprobe", "say", "ffprobe",
-            "say", "ffprobe", "node", "ffmpeg", "ffprobe"])
+            "say", "ffprobe", "node", "ffprobe", "ffmpeg", "ffprobe"])
         ffmpeg = [call for call in self.runners.calls
                   if call[0] == "ffmpeg"][0]
         self.assertIn(str(self.scratch / "raw.webm"), ffmpeg[2])
