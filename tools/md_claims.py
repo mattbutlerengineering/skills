@@ -132,7 +132,7 @@ def doc_set(root, paths=None):
                 problems.append(f"{LABEL}: {rel} does not exist")
         return docs, problems
     docs = [p.name for p in sorted(root.glob("*.md"))
-            if p.name not in AGENT_FILES]
+            if p.name not in AGENT_FILES and not p.name.startswith("._")]
     docs = [name for name in docs if not SNAPSHOT.match(name) and not CHANGELOG.fullmatch(name)]
     records = set(_records(root))
     return docs + [doc for doc in _walk_md(root, root / "docs") if doc not in records], []
@@ -178,7 +178,7 @@ def _walk_md(root, top):
     for path in sorted(top.rglob("*.md")):
         if SKIP_DIRS & set(path.relative_to(root).parts):
             continue
-        if not SNAPSHOT.match(path.name):
+        if not SNAPSHOT.match(path.name) and not path.name.startswith("._"):  # macOS metadata
             found.append(path.relative_to(root).as_posix())
     return found
 

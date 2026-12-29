@@ -115,7 +115,8 @@ def _schema_files(root, schema):
     for place in [named] if named else ["prisma/schema.prisma", "schema.prisma"]:
         if (root / place).is_dir():
             return found + sorted((Path(place) / p.relative_to(root / place)).as_posix() for p in (root / place).rglob("*.prisma")
-                                  if "node_modules" not in p.relative_to(root / place).parts)
+                                  if "node_modules" not in p.relative_to(root / place).parts
+                                  and not p.name.startswith("._"))  # macOS metadata
         if (root / place).is_file():
             return found + [Path(place).as_posix()]
     return found
@@ -366,6 +367,8 @@ def inspect(root, diff_base=None, git=None):
     wf_dir = root / ".github" / "workflows"
     if wf_dir.is_dir():
         for wf in sorted(wf_dir.glob("*.y*ml")):
+            if wf.name.startswith("._"):  # macOS metadata
+                continue
             rel = wf.relative_to(root).as_posix()
             for idx, line in enumerate(_read(root, rel, problems).splitlines(), 1):
                 if _UNSAFE_CI_RE.search(_runs(line)):

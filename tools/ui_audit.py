@@ -362,6 +362,7 @@ def _collect_files(root, extra_paths, suffixes, unread):
         for dp, dns, fns in os.walk(t, onerror=locked) if is_dir else ():
             dns[:] = sorted(d for d in dns if d not in _IGNORE_DIRS)
             files += [Path(dp) / fn for fn in fns if Path(fn).suffix.lower() in suffixes
+                      and not fn.startswith("._")  # macOS metadata
                       and (extra_paths or not fn.lower().endswith(".min.css"))]
     return sorted(files)
 
