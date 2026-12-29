@@ -314,9 +314,18 @@ class TestKeyResolution(Repo):
     def test_an_id_more_runs_cite_names_the_others(self):
         code, out = self.trace("ADR-0002")
         self.assertEqual(code, 0)
-        self.assertEqual(out.splitlines()[:2], [
+        self.assertEqual(out.splitlines()[:3], [
             f"feature:demo (PRD-0001) as of {self.d}",
-            "note: ADR-0002 is also cited by maintenance:bug"])
+            "note: ADR-0002 is also cited by maintenance:bug",
+            "note: this is a run that cites ADR-0002; for the decision itself trace docs/adr/0002-new.md"])
+
+    def test_the_note_names_the_file_of_the_cited_decision(self):
+        write(self.root / "docs/adr/0004-one.md", adr("accepted", "2026-01-04", "One"))
+        write(self.root / "docs/adr/0002-other.md", adr("accepted", "2026-01-04", "Other"))
+        write(self.run_dir / "idea.md", "# Idea\n\nADR-0004, ADR-0005\n")
+        for key, said in (("ADR-0004", "docs/adr/0004-one.md\n"), ("ADR-0002", "docs/adr/0002-new.md or docs/adr/0002-other.md\n")):
+            self.assertIn(f"note: this is a run that cites {key}; for the decision itself trace {said}", self.trace(key)[1])
+        self.assertNotIn("the decision itself", self.trace("ADR-0005")[1])
 
     def test_the_other_citing_runs_are_capped_at_five(self):
         runs = [{"ref": f"feature:r{n}"} for n in range(8)]
@@ -486,6 +495,12 @@ class TestKeyResolution(Repo):
         self.assertIn("note: docs/kb/draft.md is not committed\n", self.trace("docs/kb/draft.md")[1])
         # One whose sources lead to a run is still that run.
         self.assertRegex(self.trace("docs/kb/page.md")[1], "^(feature|maintenance):")
+        self.assertIn("note: this is a run that cites ADR-0002; for the decision itself trace docs/adr/0002-new.md\n", self.trace("docs/kb/page.md")[1])
+        write(self.root / "docs/kb/direct.md", page.replace("src/a.py", "docs/features/demo/prd.md"))
+        out = self.trace("docs/kb/direct.md")[1]
+        self.assertRegex(out, "^feature:demo ")
+        for text in (out, self.trace("PRD-0001")[1], self.trace("WO-0001")[1], self.trace("feature:demo")[1]):
+            self.assertNotIn("for the decision itself", text)
 
     def test_a_page_that_moved_is_traced_where_it_is_now(self):
         (self.root / "docs/kb/new.md").write_bytes((self.root / "docs/kb/page.md").read_bytes())
