@@ -79,7 +79,7 @@ _NAMED = (r"""(?:(?:password|passwd|secret|token|(?:api|access|secret)[_-]?key)\
 _NO_CODE = r"(?![\w.]{1,80}[(\[])"
 # One pass each, the names first: what one pattern keeps, another may hide.
 NAMED_SECRETS = tuple(re.compile(pattern, re.IGNORECASE) for pattern in (
-    rf"""({_NAMED}\\?["'])(?=[^"'\n]{{0,60}}\d)[^"'$\n][^"'\n]{{5,}}""",
+    rf"""({_NAMED}\\?["'])(?=[^"'\n]{{0,60}}\d)[^\s"'$,)][^"'\n]{{5,}}""",
     rf"""({_NAMED}){_NO_CODE}(?=[^\s&]{{0,60}}\d)[^\s"'`$&\\][^\s"'&]{{5,}}""",
     r"""(?<=://)([^\s:/@'"]{0,80}:)[^\s/@'"]{1,200}(?=@)""",
     r"""(\bAuthorization["']?:[ ]?["']?(?:Basic|Bearer|Token|ApiKey)[ ])(?!token=)[^\s"'$][^\s"']{5,}""",

@@ -730,8 +730,12 @@ class TestSecrets(Tree):
                 ('Authorization: Token token="abc12345"', 'Authorization: Token token="[secret]"'),
                 ("a bearer abc123def", "a bearer [secret]"),
                 ("passwd=hunter2222", "passwd=[secret]"),
+                ('grep -n "secret=" a1.py --password "hunter2222"', 'grep -n "secret=" a1.py --password "[secret]"'),
+                ("Authorization: ApiKey abcdefgh", "Authorization: ApiKey [secret]"),
+                ("curl --user=me:hunter2 x", "curl --user=me:[secret] x"),
                 (r'curl -d "{\"password\": \"hunter2222\"}"', r'curl -d "{\"password\": \"[secret]"}"'),
-                *((text, text) for text in ("API_TOKEN=$TOKEN make", "Unexpected token = at 12", "max_tokens=1000", "http://localhost:3000/a@b", "KEY=", "error: authorization: access denied", "Authorization: user cannot read", "password=hunter", 'password="hunter"', "api_key=os.environ['KEY_1234']", "token = parse(text1234)", "curl -u me https://a.b", "docker run -u 1000:1000 x",
+                *((text, text) for text in ("API_TOKEN=$TOKEN make", "Unexpected token = at 12", "max_tokens=1000", "http://localhost:3000/a@b", "KEY=", 'grep -rn "token=" src/auth2.py', 'print("token:", tok1234)', 'rg "Bearer " src/v2/client.ts "x"', 'f("token:")(tok1234)',
+                                            "error: authorization: access denied", "Authorization: user cannot read", "password=hunter", 'password="hunter"', "api_key=os.environ['KEY_1234']", "token = parse(text1234)", "curl -u me https://a.b", "docker run -u 1000:1000 x",
                                             "git push -u origin a:b", "token count: 12345678", "python3 -u a.py x:y", "TOKEN=$(cat a1234567)",
                                             "git clone git@github.com:a/b", "PASSWORD=${A_1} make", "the bearer of news"))):
             with self.subTest(text=text):
