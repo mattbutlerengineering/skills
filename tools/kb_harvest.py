@@ -57,6 +57,7 @@ parent of git's common dir) first, so the same transcripts are found.
 No flag scans the newest top-level session; --days N scans every
 transcript, subagents included, modified in the last N days.
 """
+import itertools
 import json
 import os
 import re
@@ -155,6 +156,7 @@ BEFORE_PROGRAM = frozenset(("do", "then", "else", "{", "!", "sudo", "time", "com
 # Not `perl -Mstrict`.
 IN_PLACE = re.compile(r"-(?![MI])[A-Za-z0-9]{0,9}i|--in-place\b")
 SCRIPT_OPTION = re.compile(r"(-[A-Za-z0-9]{0,9}e|--expression|-f|--file)(?:$|=)|-[ef]")
+MAC_IN_PLACE = re.compile(r"-[A-Za-z0-9]{0,9}i")
 MAC_SUFFIX = re.compile(r"(?:\.\w{1,8})?")
 SCRIPT_RUNNER = re.compile(r"(?:python[\d.]*|node|ruby)$")
 SCRIPT_WRITES = re.compile(r"\bwrite_(?:text|bytes)\(|\b(?:write|append)FileSync\(|\bFile\.write\("
@@ -397,7 +399,7 @@ def _in_place_files(args):
             skip = False
         elif option:
             script, skip = True, option[1] == arg
-        elif n and args[n - 1] == "-i" and MAC_SUFFIX.fullmatch(arg):
+        elif n and n + 1 < len(args) and MAC_IN_PLACE.fullmatch(args[n - 1]) and MAC_SUFFIX.fullmatch(arg):
             continue
         elif not arg.startswith("-"):
             files.append(arg)
@@ -406,12 +408,9 @@ def _in_place_files(args):
 
 def _written(words, redirects, bodies):
     """The files that one simple command writes."""
-    at = 0
-    while at < len(words) and (words[at] in BEFORE_PROGRAM or ENV_ASSIGN.match(words[at])):
-        at += 1
-    if at == len(words):
+    if not words:
         return []
-    program, args = words[at].rsplit("/", 1)[-1], words[at + 1:]
+    program, args = words[0].rsplit("/", 1)[-1], words[1:]
     if program in ("sed", "perl") and any(IN_PLACE.match(arg) for arg in args):
         return _in_place_files(args)
     if program == "tee":
@@ -431,9 +430,10 @@ def shell_edits(command, cwd):
     command, bodies = _without_heredocs(command.replace("\\\n", " "))
     found, folder, outer = {}, cwd, []
     for words, redirects, end in _commands(command) or ():
+        words = list(itertools.dropwhile(lambda word: word in BEFORE_PROGRAM or ENV_ASSIGN.match(word), words))
         if words[:1] == ["cd"]:
             to = words[1] if len(words) > 1 else "-"
-            known = folder is not None and len(folder) < 400 and not re.match(r"[-~]|.*[$`]", to)
+            known = folder is not None and len(folder) < 400 and not re.match(r"[-~]|.*[$`*?{]", to)
             folder = os.path.join(folder, to) if known else None
         for path in dict.fromkeys(_written(words, redirects, bodies)):
             if not path or re.search(r"[$`*?{\n]|^~", path) or folder is None and not path.startswith("/"):
