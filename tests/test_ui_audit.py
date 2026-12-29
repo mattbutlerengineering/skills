@@ -696,7 +696,26 @@ class TestUiAudit(unittest.TestCase):
                     self.assertIn("nothing was checked: no file in the root is of a kind", self.audit(mode, f"{tmp}/ios")[2])
             write(Path(tmp) / "go/package.json", "{}")
             write(Path(tmp) / "go/data.json", "{}")
-            self.assertEqual(self.audit("writing", tmp, "go")[0], 1)
+            for args in (("go",), ("go/data.json",)):
+                code, _unread, out = self.audit("writing", tmp, *args)
+                self.assertEqual(code, 1)
+                self.assertIn("; .json only where the path has i18n, locale, lang, messages or strings in it)", out)
+            out = self.audit("polish", tmp, "ios")[2]
+            self.assertNotIn(".ts,", out)
+            self.assertNotIn(".json", out)
+            self.assertIn("(.astro, .css, ", out)
+
+    def test_a_patterns_page_that_was_read_is_not_nothing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            write(Path(tmp) / "ios/View.swift", "")
+            page = Path(tmp) / "docs/ux-patterns.md"
+            for text, found in ((b"See `ios/View.swift`.\n", (0, [])), (b"See `ios/Gone.swift`.\n", (1, [])),
+                                (b"", (1, ["nothing was checked"])), (b"\xe9", (1, ["cannot read docs/ux-patterns.md"]))):
+                page.parent.mkdir(exist_ok=True)
+                page.write_bytes(text)
+                with self.subTest(text=text):
+                    self.assertEqual(self.audit("patterns", tmp)[:2], found)
+                    self.assertEqual(self.audit("patterns", tmp, "ios")[:2], found)
 
     def test_a_missing_path_is_an_error_not_a_clean_scan(self):
         with tempfile.TemporaryDirectory() as tmp:
