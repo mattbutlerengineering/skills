@@ -120,7 +120,7 @@ _INTERFACE_DROPPED = (
 _VALUE = r"""(?:"[^"]*"|'[^']*'|\{[^{}\n]*\}|[^\s>"'{]*)"""
 _SIGNAL_REST = {
     # With its rules, if they are on the same line.
-    ":focus-visible": r"(?:[^{},\n]{0,200}\{[^{}\n]*\})?",
+    ":focus-visible": r"(?:[^{}\n]{0,200}\{[^{}\n]*\})?",
     "prefers-reduced-motion": r"[^)\n]*(?:\)[^{\n]{0,200}\{[^\S\n]*\S.*)?",
     "var(--": r"[\w-]*",
     "outline": r"""[\w-]*(?:["']?\s*:[^;}\n]*)?""",
@@ -611,8 +611,8 @@ def _bare(line):
 
 def _uncommented(text):
     """TEXT without `//` lines and without `/*` and `<!--` comments. One with
-    no end runs on into lines that did not change, unless a word comes right
-    before it, as in `image/*`."""
+    no end runs on into lines that did not change; a `/*` right after a word,
+    a quote or the like is none, as in `image/*`."""
     text = re.sub(r"(?m)^[ \t]*//.*", "", text)
     for start, end in (("/*", "*/"), ("<!--", "-->")):
         first, *rest = text.split(start)
@@ -620,7 +620,7 @@ def _uncommented(text):
         for part in rest:
             if end in part:
                 kept.append(part.split(end, 1)[1])
-            elif kept[-1][-1:] in ("", "{") or kept[-1][-1:].isspace():
+            elif start == "<!--" or kept[-1][-1:] in ("", "{", "}", ";", ">") or kept[-1][-1:].isspace():
                 break
             else:
                 kept.append(start + part)
