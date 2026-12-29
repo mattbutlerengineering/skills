@@ -533,15 +533,6 @@ def _is_everything(domain):
 _NOT_IN_FORCE = {"deprecated", "retired", "superseded", "draft", "proposed", "disabled", "off"}
 
 
-def _place(root, git):
-    """Where ROOT stands in its repo, as `packages/app/`: git names a changed
-    file from the top, and an untracked one from ROOT."""
-    try:
-        return git(["-C", str(root), "rev-parse", "--show-prefix"]).stdout.removesuffix("\n")
-    except cli.CLI_FAILURES:
-        return ""
-
-
 def _load_standards(root, paths, own):
     """(standards that apply to PATHS, those of other domains, entries left
     out, why nothing could be read or None). A standard applies when it names
@@ -1122,7 +1113,7 @@ def run(base, head="HEAD", root=".", run_dir=None, committed_only=False, git=Non
     except (OSError, *cli.CLI_FAILURES) as err:
         return None, [f"{LABEL}: git diff failed: {cli.detail(err)}"], 2
 
-    place = _place(root, git)
+    place = cli.place(root, git)  # an untracked file is named from ROOT, not from the top
     own = {*untracked, *(p.removeprefix(place) for p in {*paths}.difference(untracked))}
     standards, other_standards, left_out, no_standards = _load_standards(root, paths, own)
     if left_out:

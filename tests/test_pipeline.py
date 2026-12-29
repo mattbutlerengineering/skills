@@ -1107,6 +1107,34 @@ class TestCheckArtifactAndHelpers(unittest.TestCase):
             "path": str(wt), "branch": None,
             "runs": ["docs/features/committed", "docs/fixes/caf\u00e9 bug"]}])
 
+    def test_in_flight_sees_the_runs_of_a_package_in_other_worktrees(self):
+        root = self._repo_with_a_merged_run()
+        app = root / "packages/app"
+        (app / "docs/features/old").mkdir(parents=True)
+        (app / "docs/features/old/idea.md").write_text("x", encoding="utf-8")
+        self._git(root, "add", ".")
+        self._git(root, "commit", "-m", "app")
+        for name in ("one", "two", "three"):
+            self._git(root, "worktree", "add", "-b", name, str(root.parent / name))
+        for tree, run in (("one", "packages/app/docs/features/search"), ("one", "packages/app/docs/fixes/slow"),
+                          ("two", "packages/app/docs/features/pay"), ("three", "docs/features/top"), ("three", "packages/web/docs/features/web")):
+            (root.parent / tree / run).mkdir(parents=True)
+            (root.parent / tree / run / "idea.md").write_text("x", encoding="utf-8")
+        self._git(root.parent / "two", "add", ".")
+        self._git(root.parent / "two", "commit", "-m", "pay")
+        # What this checkout itself holds is not in another worktree.
+        (app / "docs/features/mine").mkdir()
+        (app / "docs/features/mine/idea.md").write_text("x", encoding="utf-8")
+        def runs(at):
+            return {Path(w["path"]).name: w["runs"] for w in self._in_flight(at)["worktrees"]}
+        self.assertEqual(runs(app), {"one": ["docs/features/search", "docs/fixes/slow"], "two": ["docs/features/pay"]})
+        self.assertEqual(runs(root), {"three": ["docs/features/top"]})
+        # A worktree from before the package has none of its runs.
+        self._git(root.parent / "one", "clean", "-fdq")
+        self._git(root.parent / "one", "checkout", "-q", "--detach", "HEAD~1")
+        self.assertEqual(self._in_flight(app)["worktrees_status"], "ok")
+        self.assertEqual(runs(app), {"two": ["docs/features/pay"]})
+
     def test_in_flight_ignores_a_deleted_worktree(self):
         root = self._repo_with_a_merged_run()
         wt = root.parent / "wt"
