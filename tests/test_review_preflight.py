@@ -308,6 +308,31 @@ class TestReviewPreflight(Repo, cli_contract.ReportContract,
                         "potential secret added in caf\ufffd.bin", "potential secret added in tab\t"])
                     "\n".join(problems).encode("utf-8")  # can be printed
 
+    def test_a_carriage_return_hides_no_line(self):
+        """Neither what follows it on its line nor the lines after that."""
+        root = self.verified()
+        for name in ("a.py", "b.css", "c.py", "d.py"):
+            write(root / name, "x\n")
+        git(root, "add", ".")
+        git(root, "commit", "-qm", "base")
+        git(root, "checkout", "-qb", "feat")
+        for fake in ("diff --git a/z b/z", "@@ 50%", "@@ -1 +700 @@", "+ z", "- z", "+++ b/z", ""):
+            (root / "a.py").write_bytes(f"x = '\r{fake}'\neval(a)\n\rkey = '{self.KEY}'\n".encode())
+            (root / "b.css").write_bytes(f"/* \r{fake} */\na:focus {{ outline: none; }}\n".encode())
+            (root / "c.py").write_bytes(b"x\r\neval(a)\r\r\n")
+            (root / "d.py").write_bytes(b"x\reval(a)\r")
+            for flags in ((), ("--committed-only",)):
+                if flags:
+                    git(root, "add", ".")
+                    git(root, "commit", "-qm", "new")
+                with self.subTest(fake, flags=flags):
+                    model, problems, _ = rp.run("main", root=root, committed_only=bool(flags))
+                    self.assertEqual([(lead["file"], lead["line"], lead["also"]) for lead in model["security_hazards"]],
+                                     [("a.py", 2, []), ("c.py", 2, []), ("d.py", 1, [])])
+                    self.assertEqual([p for p in problems if "secret" in p], ["review-preflight: potential secret added in a.py: AWS access key ID (remove and rotate)"])
+                    self.assertEqual(len([p for p in problems if "anti-pattern added in b.css" in p]), 1, problems)
+            git(root, "reset", "-q", "--hard", "main")
+
     def test_every_byte_of_a_utf16_file_counts(self):
         # Both hold a carriage return byte: U+4E0D and U+010D.
         root, adr = self.base_adr("x\n")
