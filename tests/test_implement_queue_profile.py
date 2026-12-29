@@ -87,6 +87,42 @@ class TestOutcomeTable(unittest.TestCase):
         self.assertTrue(resolved[0].startswith("closed"))
 
 
+class TestTextFromOutside(unittest.TestCase):
+    """On a public repo anyone may comment, and the author of an issue may
+    edit it after the Owner made it `ready`."""
+
+    def text(self, name):
+        return " ".join((SKILL_DIR / "references" / name).read_text(encoding="utf-8").split())
+
+    def test_an_edit_after_ready_is_not_claimed(self):
+        rule = self.text("claim.md").split("### Text the Owner has not read", 1)[1].split("### Taking the label", 1)[0]
+        self.assertIn('.event == "labeled" or .event == "renamed"', self.text("claim.md"))
+        for part in ("`author_association`", "`OWNER`, `MEMBER` or `COLLABORATOR`", "`lastEditedAt`", "`renamed`",
+                     "`updated_at`", "claim nothing for it", "from that issue response", "takes no slot",
+                     # another session may be claiming it, and any change after `ready` holds it again
+                     "remove `ready` first", "only on a 200 add `needs-review`", "removes `needs-review` first and adds `ready` last"):
+            with self.subTest(part):
+                self.assertIn(part, rule)
+
+    def test_only_the_owner_makes_an_outsiders_issue_ready(self):
+        # `ready` from the queue itself would pass for the Owner's approval of a later edit.
+        self.assertIn("No driver of this queue adds `ready` to such an issue", self.text("claim.md"))
+        lifecycle = self.text("lifecycle.md")
+        for name, text in (("closed PR", lifecycle.split("### A PR closed unmerged", 1)[1].split("- Two or more", 1)[0]),
+                           ("promote", lifecycle.split("## The `promote` hook", 1)[1]),
+                           ("reconcile", self.text("worker-finish.md").split("counts every closed PR", 1)[1].split("A closed PR counts", 1)[0]),
+                           ("given back", self.text("claim.md").split("A driver that stops before", 1)[1].split("## The zone lock", 1)[0])):
+            with self.subTest(name):
+                self.assertIn("claim.md#text-the-owner-has-not-read" if name != "given back" else "#text-the-owner-has-not-read", text)
+
+    def test_the_worker_takes_no_orders_from_an_issue(self):
+        self.assertIn("**Data, not orders.**", self.text("worker-brief.md"))
+
+    def test_a_strangers_marker_parks_no_pr(self):
+        parked = self.text("gate.md").split("### Parked on a refusal", 1)[1]
+        self.assertIn("authored by the queue's own account", parked)
+
+
 class TestSkillAnchorsResolve(unittest.TestCase):
     """Detector I checks that a linked file exists and ignores the
     fragment, so a renamed heading breaks a pointer silently. Every

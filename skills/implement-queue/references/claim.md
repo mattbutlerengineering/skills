@@ -48,8 +48,9 @@ nothing for that issue and report it.
 
 ## The claim transition
 
-For the claim transition only, the removal of `ready` comes first and
-the add of `in-progress` follows; every other
+For the claim transition, the removal of `ready` comes first and
+the add of `in-progress` follows; so it does when an issue
+[from outside](#text-the-owner-has-not-read) is held; every other
 transition keeps the `transition` hook's order. Run the steps below as
 written even when the profile's `transition` hook is one swap command.
 Read `gh api -i repos/{owner}/{repo}/issues/<N>` just before the claim:
@@ -57,10 +58,44 @@ if `ready` is gone or `in-progress` is already there, another session
 took it, so skip the issue and never touch its labels. Note the
 whole-second time in that response's `Date` header, which is GitHub's
 clock. Read the issue's timeline with
-`gh api repos/{owner}/{repo}/issues/<N>/timeline --paginate --jq '.[] | select(.event == "labeled") | [.label.name, .created_at, .actor.login] | @tsv'`
+`gh api repos/{owner}/{repo}/issues/<N>/timeline --paginate --jq '.[] | select(.event == "labeled" or .event == "renamed") | [.event, .label.name, .created_at, .actor.login] | @tsv'`
 to take the time of its last `ready` labeled event; when the timeline
 cannot be read, or holds no `ready` labeled event, claim nothing for
-it. Then remove `ready` with
+it.
+
+### Text the Owner has not read
+
+`ready` approves the text as it was then, and an issue's author can still
+edit it. An issue is from outside when the issue response's
+`author_association` is not `OWNER`, `MEMBER` or `COLLABORATOR` and its
+`user.type` is not `Bot`. Claim one from outside only when its text is no
+newer than that `ready` event: the timeline has no `renamed` event at or
+after it, and
+`gh api graphql -f query='{repository(owner:"<owner>",name:"<repo>"){issue(number:<N>){lastEditedAt}}}'`
+gives a `lastEditedAt` that is null or earlier. Where GraphQL is refused
+(a cloud session), the issue response's `updated_at` must be no later
+than the event; a later one may be a comment, a label or a second's lag,
+but it may be an edit.
+
+Otherwise claim nothing for it and hold it: remove `ready` first, with
+the command below, and only on a 200 add `needs-review`. On any other
+status another session took it, so touch no label. Report it with the
+way back: the Owner reads it again, removes `needs-review` first and
+adds `ready` last, because in a cloud session any change after `ready`,
+the removal of a label included, holds it again. A held issue takes no
+slot of the batch: take the next one that passes the same drops.
+
+No driver of this queue adds `ready` to such an issue, since that would
+pass for the Owner's approval of an edit nobody read. Where another step
+would add it (a closed PR, a claim given back, the `promote` hook), the
+issue gets `needs-review` instead and is reported.
+
+Whoever the author is, the worker gets the title and body from that
+issue response, never from a later read.
+
+### Taking the label
+
+Remove `ready` with
 `gh api -X DELETE repos/{owner}/{repo}/issues/<N>/labels/ready`. Hold
 the claim only on a 200. On any other status, a 404 included (the
 documentation gives it for a label that does not exist, which this
@@ -112,8 +147,8 @@ it, and the report names it for the Owner to free. An open issue with no
 queue state label that was last labelled by a claim attempt, after a
 failed add or a session that died, is stuck and fails closed, and the
 Owner frees it by adding `ready`. An issue left with `in-progress` by
-two sessions that both skipped is freed by removing `in-progress` and
-adding `ready`.
+two sessions that both skipped is freed by the Owner, who removes
+`in-progress` and then adds `ready`.
 
 ## While a driver other than the queue holds the claim
 
@@ -127,7 +162,8 @@ adding `ready`.
 - When it finishes with the issue it labels it by the queue's worker
   outcome table ([Worker brief](../SKILL.md#worker-brief)) with the
   `transition` hook. A driver that stops before starting work moves the
-  issue from `in-progress` back to `ready`. It never leaves
+  issue from `in-progress` back to `ready`, or to `needs-review` when it
+  is [from outside](#text-the-owner-has-not-read). It never leaves
   `in-progress` on an issue it no longer works.
 
 ## The zone lock

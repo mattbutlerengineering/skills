@@ -83,7 +83,7 @@ tools were retired):
   `python3 <this skill's directory>/../../tools/queue_helper.py ci-status <head-sha>`,
   with one `--required '<name>'` for each `required_check` name. Only exit
   0, `ci-status: green`, is green. Exit 1 names what is red, pending or
-  missing (`nothing succeeded`: every check was skipped); exit 2 says what
+  missing (`nothing succeeded`: every check was skipped or neutral); exit 2 says what
   could not be read, and one more read may help. A `cancelled` check run is
   red; a `skipped` or `neutral` one is neither red nor a success. The
   top-level `state` of the second read decides nothing: it is `pending`

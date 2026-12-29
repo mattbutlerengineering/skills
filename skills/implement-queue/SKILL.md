@@ -155,7 +155,7 @@ hook:
 | No usable change | `agent-failed` |
 | Second failure on the same issue | `stealable` |
 | PR closed unmerged, the issue's first ([rule](references/lifecycle.md#a-pr-closed-unmerged)) | `ready` |
-| PR closed unmerged, the issue's second or later | `needs-review` |
+| PR closed unmerged, the issue's second or later, or an issue [from outside](references/claim.md#text-the-owner-has-not-read) | `needs-review` |
 
 Then run the `telemetry` hook, if any, with the worker's real usage and
 its [peak context and compaction count](references/worker-finish.md#telemetry).
@@ -245,7 +245,7 @@ An iteration in flight:
 | `ready` | Available to claim |
 | `in-progress` | A worker has it |
 | `has-pr` | PR open: in the gate or the train, or reviewed and awaiting the human merge |
-| `needs-review` | Partial work, a repeat flag, or evidence that no repo change can fix it; a human looks next |
+| `needs-review` | Partial work, a repeat flag, evidence that no repo change can fix it, or an outsider's issue to read again; a human looks next |
 | `agent-failed` | No usable change this time |
 | `stealable` | Failed twice; needs a different approach |
 

@@ -207,10 +207,12 @@ red, pending, or unproven CI or a moved head.
 
 The refusal outlives the session (#2056): end that comment with
 `<!-- merge-denied: <head-sha> -->`, the gated head. A later session
-reading the PR in Phase 0 treats a PR whose newest such marker names its
-current head as **parked on merge denial**: it is not gated again and its
-merge is not re-attempted, by any route, and the report counts it ("N PRs
-parked on merge denial") instead of listing a fresh attempt. A new head
-SHA, a changed `hold_labels` or label set, or the Owner's word that the
-runtime now allows the merge ends the park; the PR then goes through the
-gate as any other.
+reading the PR in Phase 0 treats a PR whose newest such marker, in a comment
+authored by the queue's own account (the author rule of
+[merge-train.md](merge-train.md) step 1), names its current head as
+**parked on merge denial**: it is not gated again and its merge is not
+re-attempted, by any route, and the report counts it ("N PRs parked on
+merge denial") instead of listing a fresh attempt. A new head SHA, a
+changed `hold_labels` or label set, or the Owner's word that the runtime
+now allows the merge ends the park; the PR then goes through the gate as
+any other.
