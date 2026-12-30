@@ -324,6 +324,10 @@ def gate(run_dir, stage):
         if s == stage:
             break
         art = _run_artifact_name(rdir, s) or s
+        if s == "implement" and (rdir / art).is_file():
+            text = cli.read_file(rdir / art, art, str)[0]
+            problems += [f"{LABEL}: {art}:{lineno}: an open checkbox not read as a work item (write `- [ ] …`): {line}"
+                         for lineno, line, open_ in _unread_boxes(text or "") if open_]
         if st not in ("done", "skipped"):
             missing.append({"stage": s, "artifact": art, "state": st})
             problems.append(f"{LABEL}: missing predecessor {s} ({art}) for {stage}")
@@ -708,6 +712,27 @@ def _item_names(title, label):
         name, name.strip(" .*"), decompose_grade.clause_text(name)) if n)
 
 
+# A box of a work item that protocol's grammar does not count: another marker
+# or none, no space after it, or none or two within it.
+_BOX = re.compile(r"[ \t]*(?:(?:[-*+]|\d{1,9}[.)]|#{1,6})[ \t]+){0,3}\*{0,2}\[\s{0,3}([xX]?)\s{0,3}\](?![(\[:])")
+
+
+def _unread_boxes(text):
+    """(line number, line, open) of each checkbox in TEXT that is not
+    counted as a work item, though it looks like one."""
+    out = []
+    for lineno, line in kp.unfenced(kp.drop_commented_lines(text.splitlines())):
+        box = _BOX.match(line)
+        if box and not protocol.checkboxes(line + "\n"):
+            out.append((lineno, line.strip(), not box[1]))
+    return out
+
+
+def _check_boxes(rel, text, problems):
+    for lineno, line, _ in _unread_boxes(text):
+        problems.append(f"{LABEL}: {rel}:{lineno}: a checkbox not read as a work item (write `- [ ] …`): {line}")
+
+
 def next_item(run_dir):
     """(model, problems): checked/total and ready unblocked work items."""
     rdir = Path(run_dir).resolve()
@@ -764,11 +789,13 @@ def next_item(run_dir):
             ready.append(item)
         item["unmet_blockers"] = unmet
     done_count, total_count = protocol.checkbox_progress(bpath)
+    unread = _unread_boxes(text)
     return {
         "file": bpath.name,
         "done": done_count,
         "total": total_count,
-        "complete": total_count > 0 and done_count == total_count,
+        "complete": total_count > 0 and done_count == total_count and not any(open_ for *_, open_ in unread),
+        "not_read": [{"line": lineno, "text": line, "done": not open_} for lineno, line, open_ in unread],
         "ready": ready,
         "open": [i for i in items if not i["done"]],
     }, []
@@ -1328,6 +1355,8 @@ def check_artifact(path):
         _check_prd(rel, fm, text, problems)
     elif name == "defect.md":
         _check_defect(rel, fm, text, problems)
+        if fm.get("re-entry") == "implement":
+            _check_boxes(rel, text, problems)
     elif name == "architecture.md":
         _check_architecture(p, rel, fm, text, problems)
     elif name == "verification.md":
@@ -1337,6 +1366,7 @@ def check_artifact(path):
         accepts = " ".join(decompose_grade.accept_text(row["block"]) or ""
                            for row in kp.breakdown_rows(text.splitlines()))
         _check_traced(p, rel, accepts, "is on no Accept line", problems)
+        _check_boxes(rel, text, problems)
     elif name == "review.md":
         _check_review(rel, fm, text, problems)
     elif name == "release.md":
@@ -1670,6 +1700,7 @@ def _run(argv):
             [print(f"  READY L{i['line']}: {i['title']}"
                    + (f" (tracker: {i['tracker']})" if i["tracker"] else ""))
              for i in m["ready"]],
+            [print(f"  not read as a work item L{i['line']}: {i['text']}") for i in m["not_read"]],
         ))
         return 0
 
