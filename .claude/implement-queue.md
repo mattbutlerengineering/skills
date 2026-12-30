@@ -67,8 +67,9 @@ this classification included. If they are equal, confirm `git cat-file
 head that does not resolve to a commit, means the classifier cannot
 prove its input: fail closed, review the PR and dispatch every
 specialist. Exit 0 prints
-`fast-path: low-risk`: every changed path is under `docs/` and none is
-a gate path, and the classification is the review for a PR no
+`fast-path: low-risk`: every changed path is prose, data or media under
+`docs/`, and none is a gate path or has a name that a harness or a
+package manager loads (ADR-0153), and the classification is the review for a PR no
 specialist matches (ADR-0088). Exit 1 prints `fast-path: review
 (<path>)`: review the PR. Exit 2 prints a `fast-path:` problem string
 (git failed, a ref did not resolve): fail closed, review the PR and
