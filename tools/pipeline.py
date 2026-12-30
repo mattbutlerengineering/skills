@@ -84,7 +84,7 @@ _STOP_AFTER_MENTION = re.compile(
     re.IGNORECASE)
 _OPERATE_LINE = re.compile(r"^[ \t]*operate:", re.MULTILINE | re.IGNORECASE)
 _OPERATE_END = re.compile(r"\n(?=[ \t]*(?:#|(?:[-*+][ \t]+)?[*_`]*stop-after\b))", re.IGNORECASE)
-_OPERATE_VALUE = re.compile(r"(skip)(?![\w-])|(?:wait|minimum-signal):|(?:wait|minimum)\s", re.IGNORECASE)
+_OPERATE_VALUE = re.compile(r"(skip)(?![\w-])|(?:wait|minimum-signal):|(?:wait|minimum)[ \t]", re.IGNORECASE)
 _OPERATE_SETTING = re.compile(r"\b(?:wait|minimum[- ]signal):", re.IGNORECASE)
 _PLACEHOLDER = re.compile(r"\s*<(?!https?:)[^<>\n]*>\s*")
 _BACKLOG_HEADER = (

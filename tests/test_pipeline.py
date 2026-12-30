@@ -915,7 +915,7 @@ class TestBriefOperate(unittest.TestCase):
         for text, got in (("operate: maybe", "maybe"), ("operate: skipping", "skipping"), ("operate: skip-ish", "skip-ish"),
                           ("operate:\n\nLater.\nOr not.", "Later."), ("operate: wait: <N days>", "wait: <N days>"),
                           ("operate:\n  wait: <N days>\n  minimum-signal: <what>", "wait: <N days>"),
-                          ("operate: wait:", "wait:"), ("operate: wait:\n- **stop-after:** ship", "wait:"),
+                          ("operate: wait:", "wait:"), ("operate: wait\nUntil then, no retro.", "wait"), ("operate: wait:\n- **stop-after:** ship", "wait:"),
                           ("operate:\n  wait:\n## Next", "wait:"), ("operate:\n- minimum signal:\n\n## More", "- minimum signal:"),
                           ("operate: wait: `<N days>`\n\nMore.", "wait: `<N days>`")):
             with self.subTest(text=text):
