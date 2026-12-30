@@ -52,7 +52,8 @@ the correct stage skill. This skill never produces an artifact itself.
    (boxes inside a fenced code block, or not followed by whitespace, are
    not work items). Where `orient` names an open checkbox that it did not
    read as a work item, the next stage is Implement: correct the box
-   first. An existing `retro.md` settles the
+   first. If it is no work item, put its brackets in backticks and run
+   `orient` again. An existing `retro.md` settles the
    walk first: populated or predating the line means complete,
    unpopulated means Operate, whatever earlier stage is missing. In a
    feature or maintenance run with no `retro.md`, an existing `summary.md`

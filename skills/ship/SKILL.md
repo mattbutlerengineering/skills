@@ -28,7 +28,8 @@ branch.
    unfixed critical requires the user to say so explicitly, logged in the
    artifact.
 
-3. **Pre-flight.** Confirm and record each:
+3. **Pre-flight.** Confirm and record each; step 7 says what to do with
+   one that does not hold, before anything is released:
    - Verification is green (`verification.md` has no unresolved failures).
    - No secrets in the diff; required configuration exists in the target
      environment.
@@ -103,7 +104,11 @@ branch.
    `rolled-back`, or `prepared` with its `pending-merge:` — as the
    protocol's "The Ship outcome" section defines them. Tick a pre-flight
    item only when it holds; in a `released` run, one that stays unticked
-   says `accepted by <who>` or `n/a`. Validate with
+   says `accepted by <who>` or `n/a`. Only the user accepts an item, so
+   settle each one before step 5 releases anything: with nobody to ask,
+   take step 5's prepare-and-stop path, or leave a write-back `prepared`,
+   finish steps 7 and 8, and name the item in your report; never write an
+   acceptance nobody gave. Validate with
    `python3 <this skill's directory>/../../tools/pipeline.py check-artifact <run-dir>/release.md`.
 
 8. **Hand off.** Delivery is complete once `outcome:` is `released` or

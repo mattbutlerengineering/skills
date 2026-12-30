@@ -29,8 +29,8 @@ Scoped to feedback capture and retrospective — not monitoring infrastructure.
    and its duplicates when `defect.md` names them. Settle each unticked
    item under `## Pre-flight`: tick it only when it holds, otherwise ask
    the user whether to write `accepted by <who>` or `n/a`. With no user
-   to ask, put `outcome: prepared` back, stop and name the item; never
-   write an acceptance nobody gave. Run
+   to ask, put `outcome: prepared` back without `released-at:`, stop and
+   name the item; never write an acceptance nobody gave. Run
    `python3 <this skill's directory>/../../tools/pipeline.py check-artifact <run-dir>/release.md`,
    fix what it reports from the run's own record (an older `release.md`
    may lack its `Door:` or `Blast radius:` line), and commit the
