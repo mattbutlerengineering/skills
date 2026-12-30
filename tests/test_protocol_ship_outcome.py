@@ -232,6 +232,13 @@ class TestSkillsRecite(unittest.TestCase):
         self.assertIn("never written over a release that is still waiting",
                       gate)
 
+    def test_a_write_back_by_operate_settles_what_ship_would(self):
+        text = flat(skill_text("operate"))
+        gate = text[text.index("soft gate"):text.index("let it breathe")]
+        for said in ("close the intake issue", "`## pre-flight`", "check-artifact <run-dir>/release.md"):
+            with self.subTest(said):
+                self.assertIn(said, gate)
+
     def test_autorun_says_what_a_prepared_release_records(self):
         text = flat(skill_text("autorun"))
         self.assertIn("`outcome: prepared`", text)

@@ -1053,8 +1053,8 @@ def _settles_operate(value):
     if setting is None or setting[1]:
         return setting is not None
     said = _OPERATE_SETTING.split(plain)[1:]
-    return not said or any(part.strip(" \t\n-+") and not _PLACEHOLDER.fullmatch(part.split("\n", 1)[0])
-                           for part in said)
+    return any(part.strip(" \t\n-+") and not _PLACEHOLDER.fullmatch(part.split("\n", 1)[0])
+               for part in said)
 
 
 def _check_autorun_brief(path, rel, fm, text, problems):
