@@ -888,6 +888,48 @@ class TestStopAfter(unittest.TestCase):
                 self.assertEqual(self.problems(text + "\n"), [])
 
 
+class TestBriefOperate(unittest.TestCase):
+    def problems(self, text):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "docs/features/x/autorun-brief.md"
+            write(path, text)
+            return [p.split("autorun-brief.md: ")[1] for p in pipeline.check_artifact(path)[0]]
+
+    def test_every_way_of_writing_a_setting_is_accepted(self):
+        for text in ("operate: skip", "operate:\n  skip", "Operate: Skip.", "operate: skip (no users yet)",
+                     "operate: skip \u2014 no retro", "operate: `skip`\n\nNo retro this run.", "operate: **skip**",
+                     "operate:\n  wait: 5 days\n  minimum-signal: a report", "operate:\n- wait: 5 days",
+                     "operate:\n\n- **wait:** 5 days\n- **minimum-signal:** a report", "operate: wait 7 days",
+                     "operate: `wait: 7 days`", "operate: minimum-signal: `uses.json` exists", "operate: wait: a week",
+                     "operate:\n  wait:\n  minimum-signal: a report", "operate: minimum signal: one report",
+                     "operate:\n  minimum-signal:\n    one report", "operate: skip\nNo users, so there is no minimum signal.",
+                     "operate: skip, no wait", "operate: skip\n- **Release:** no wait:", "operate: minimum-signal:\n\n- one report",
+                     "operate:\n  wait:\n\n    5 days", "operate: minimum-signal: <https://example.com/issues/5>",
+                     "operate:\n  wait: <N days>\n  minimum-signal: a report", "- **operate:** skip",
+                     "operate:\n  minimum-signal:\n    #2805 is merged", "operate: wait 5 days\n  minimum-signal: <what>",
+                     "operate: wait: <N days> before a retro",
+                     "- Ship: prepare\n- Operate: the retro, later", "---\noperate: skip\n---\n",
+                     "---\noperate: Skip.\n---\n", "No such line."):
+            with self.subTest(text=text):
+                self.assertEqual(self.problems("# Brief\n\n" * (text[0] != "-" or text[1] != "-") + text + "\n"), [])
+
+    def test_a_line_that_settles_nothing_is_refused(self):
+        for text, got in (("operate: maybe", "maybe"), ("operate: skipping", "skipping"), ("operate: skip-ish", "skip-ish"),
+                          ("operate:\n\nLater.\nOr not.", "Later."), ("operate: wait: <N days>", "wait: <N days>"),
+                          ("operate:\n  wait: <N days>\n  minimum-signal: <what>", "wait: <N days>"),
+                          ("operate: wait:", "wait:"), ("operate: wait: -", "wait: -"), ("  operate: maybe", "maybe"), ("operate: wait\nUntil then, no retro.", "wait"), ("operate: wait:\n- **stop-after:** ship", "wait:"),
+                          ("operate:\n  wait:\n## Next", "wait:"), ("operate:\n- minimum signal:\n\n## More", "- minimum signal:"),
+                          ("operate: wait: `<N days>`\n\nMore.", "wait: `<N days>`")):
+            with self.subTest(text=text):
+                self.assertEqual(self.problems(f"# Brief\n\n{text}\n"), [
+                    "operate: must be 'skip', 'wait: <N days>', or 'minimum-signal: <what>'" f" (got {got!r})"])
+
+    def test_a_quoted_or_commented_line_is_no_setting(self):
+        for text in ("```\noperate: maybe\n```\n", "<!--\noperate: maybe\n-->\n", "`operate:` maybe\n"):
+            with self.subTest(text=text):
+                self.assertEqual(self.problems(text), [])
+
+
 class TestBacklogWrites(unittest.TestCase):
     def run_backlog(self, before, *args):
         """(exit code, output, the file's bytes after) of one command."""
