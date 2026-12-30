@@ -131,8 +131,11 @@ _FILE_STAGE = {v: k for k, v in protocol.STAGE_ARTIFACTS if k != "implement"}
 _FILE_STAGE["defect.md"] = "capture"
 _FILE_STAGE["autorun-brief.md"] = "autorun"
 # Where the evidence of one criterion starts in a verification.md.
-_CRITERION_START = re.compile(r"#{1,6}\s|(?:(?:[-*+]|\d{1,3}[.)])\s{1,4}|\|\s{0,20})[*_`]{0,3}AC-\d")
+_CRITERION_START = re.compile(r"#{1,6}\s|(?:(?:[-*+]|\d{1,3}[.)])\s{1,4}|\|\s{0,20}(?:\d{1,3}\s{0,20}\|\s{0,20})?)[*_`]{0,3}AC-\d")
 _AC_ID = re.compile(r"\bAC-\d+(?:\.\d+)*")
+# A line is about the first AC-n in it and those joined to that one; a later
+# one is only mentioned.
+_FIRST_ACS = re.compile(_AC_ID.pattern + r"(?:[*_`]{0,3}(?:\s?[,/&+]\s?|\sand\s)[*_`]{0,3}AC-\d+(?:\.\d+)*)*")
 _BULLET = re.compile(r"^\s*[-*+]\s+(.*)$")
 _LIST_ITEM = re.compile(r"^\s*(?:[-*+]|\d+\.)\s+(.*)$")
 
@@ -927,15 +930,24 @@ def _results(text):
 def _failed_criteria(text):
     """The name of each criterion of TEXT with a FAIL and no PASS elsewhere
     in it, as a second verification would leave. A criterion is known by its
-    AC-n, else by its heading."""
+    AC-n, else by its heading, below an AC-n's together with that one."""
     lines = _uncomment(text).splitlines()
     starts = [(lineno - 1, line) for lineno, line in kp.unfenced(lines) if _CRITERION_START.match(line)]
-    named, failed, passed = "Summary", {}, set()
+    named, parent, depth, failed, passed = "Summary", "", 0, {}, set()
     for (at, line), (end, _) in zip([(0, "")] + starts, starts + [(len(lines), "")]):
-        own = _AC_ID.findall(line)
+        first = _FIRST_ACS.search(line)
+        own = _AC_ID.findall(first[0]) if first else []
         if own or line.startswith("#"):
-            named = line.strip("#-*+|_ ").split(" | ")[0].strip("*_` ")
-        ids = frozenset(own or _AC_ID.findall(named)) or frozenset([named])
+            named = re.sub(r"^\d+\s*\|\s*", "", line.strip("#-*+|_ ")).split(" | ")[0].strip("*_` ")
+        if line.startswith("#"):
+            level = len(line) - len(line.lstrip("#"))
+            if own:
+                parent, depth = named, level
+            elif parent and level > depth:
+                named = f"{parent}, {named}"
+            else:
+                parent = ""
+        ids = frozenset(own or [named])
         results = _results("\n".join(lines[at:end]))
         if "FAIL" in results:
             failed.setdefault(ids, named)

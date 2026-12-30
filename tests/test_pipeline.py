@@ -632,6 +632,13 @@ class TestFailedVerificationAtTheGate(unittest.TestCase):
                            ("1. AC-2: b\n   - Result: FAIL\n", "1. AC-2: b"),
                            ("### AC-2: b\n\n- Result: FAIL, accepted by Matt\n", "AC-2: b"),
                            ("### AC-2: b\n\n- Result: FAIL\n- Result: PASS\n", "AC-2: b"),
+                           ("### AC-2: b\n\n- Result: FAIL\n\n### AC-3: c, as AC-2 does\n\n- Result: PASS\n", "AC-2: b"),
+                           ("| AC-2 | b | FAIL |\n| AC-3 | builds on AC-2 | PASS |\n", "AC-2"),
+                           ("| 1 | AC-1 | PASS |\n| 2 | AC-2 | FAIL |\n", "AC-2"),
+                           ("### AC-1\n\n#### Result\n\nResult: PASS\n\n### AC-2\n\n#### Result\n\nResult: FAIL\n", "AC-2, Result"),
+                           ("### AC-1\n\n- Result: PASS\n\n### Accept: b\n\n- Result: FAIL\n", "Accept: b"),
+                           ("### **AC-1.2**: b\n\n- Result: FAIL\n\n### AC-1.3\n\n- Result: PASS\n", "AC-1.2**: b"),
+                           ("- **AC-2** b\n  - Result: FAIL\n", "AC-2** b"),
                            ("Result: FAIL\n", "Summary")):
             for stage in ("review", "ship"):
                 with self.subTest(body=body, stage=stage):
@@ -651,6 +658,8 @@ class TestFailedVerificationAtTheGate(unittest.TestCase):
                      "## Re-verification\n\n### AC-1 again\n\n- Result: PASS\n\n## Prior\n\n### AC-1: a\n\n- Result: FAIL\n",
                      "### AC-1: a\n\n- Result: FAIL\n\n## Again\n\n| AC-1 | PASS |\n",
                      "### Accept: a\n\n- Result: FAIL\n\n### Accept: a\n\n- Result: PASS\n",
+                     "### AC-1: a\n\n- Result: FAIL\n\n| 1 | AC-1 | PASS |\n",
+                     "### AC-1: a\n\n- Result: FAIL\n\n## Again\n\n### AC-3, AC-1 and AC-2\n\n- Result: PASS\n",
                      "### AC-1: a\n\n```\n### AC-9\nResult: FAIL\n```\n- Result: PASS\n", "<!--\n### AC-1\n- Result: FAIL\n-->\n"):
             with self.subTest(body):
                 self.assertEqual(self._failed(body), [])
