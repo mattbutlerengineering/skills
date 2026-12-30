@@ -297,6 +297,97 @@ class TestCriteriaNotRead(unittest.TestCase):
                 self.assertEqual(cli_contract.capture(pipeline.main, ["criteria", tmp])[1], "pipeline: ux_required=False\n" + found)
 
 
+class TestOtherWaysToWriteAVerdict(unittest.TestCase):
+    """A failed check or a critical finding is read however it is set."""
+
+    def _problems(self, name, text):
+        with tempfile.TemporaryDirectory() as tmp:
+            write(Path(tmp) / name, text)
+            return [p.split(": ", 2)[2] for p in pipeline.check_artifact(Path(tmp) / name)[0]]
+
+    def _verification(self, results, summary="All criteria pass."):
+        return self._problems("verification.md", (
+            "---\nstage: verify\nrun: feature:x\ndate: 2026-12-01\n---\n# V\n\n## Summary\n\n"
+            f"{summary}\n\n## Criteria & evidence\n\n### A\n\n{results}\n"))
+
+    def test_a_failed_check_the_summary_hides(self):
+        for line in ("- Result: FAIL", "- **Result:** FAIL", "- **Result**: FAIL", "- Result: **FAIL**", "- Result: `FAIL`",
+                     "- Result: \u274c FAIL", "- Result: FAILED", "- _Result:_ FAIL - it broke", "- Result: `exit 1` FAIL", "**Result:** \u274c **FAIL**", "- Result:\n  FAIL",
+                     "| AC-1 | FAIL |", "| **AC-1** x | **Fail** | log |", "| AC-1 | \u274c FAILED |", "| AC-1 | PASS | FAIL |"):
+            with self.subTest(line):
+                self.assertEqual(self._verification(line), ["## Summary does not disclose 1 Result: FAIL item(s)"])
+                self.assertEqual(self._verification(line, "1 PASS, 1 FAIL."), [])
+
+    def test_a_check_not_run_the_summary_hides(self):
+        for line in ("- Result: NOT RUN", "- **Result:** NOT RUN (no key)", "- Result: **NOT RUN**", "- Result: Not-run", "| AC-1 | NOT RUN |"):
+            with self.subTest(line):
+                self.assertEqual(self._verification(line), [
+                    "## Summary must disclose NOT RUN / unverified items (1 NOT RUN, 0 Not verified)"])
+
+    def test_other_text_is_no_result(self):
+        for text in ("- **Result:** PASS", "| AC-1 | PASS |", "| AC-1 | it must FAIL on x |", "| Pass | Fail |\n|---|---|\n| 3 | 0 |", "| test without the guard | FAIL |",
+                     "```\nResult: **FAIL**\n| AC-1 | FAIL |\n```", "- Result: failure text is shown, PASS",
+                     "- Check: `grep '| FAIL |'` finds none", "- Results: FAIL is printed", "- Result:\n\n## NOT RUN things",
+                     "- Evidence: a file with `Result: FAIL` is named\n- **Result:** PASS",
+                     "- Check: broke it: `test result: FAILED. 3 passed; 1 failed`\n- Result: PASS",
+                     "test result: FAILED. 3 passed; 1 failed\n- Result: PASS", "- Result: ~~FAIL~~ PASS", "- **Result:** ~~FAIL~~ PASS",
+                     "| AC-1 | FAIL | PASS |", "| AC-1 | NOT RUN | PASS | log |", "- Expected result: fails with a 403\n- Result: PASS"):
+            with self.subTest(text):
+                self.assertEqual(self._verification(text), [])
+
+    def _review(self, findings):
+        return self._problems("review.md", (
+            "---\nstage: review\nrun: feature:x\ndate: 2026-12-01\nlenses-ran: " + ", ".join(pipeline._REVIEW_LENSES)
+            + f"\n---\n# R\n\n## Findings\n\n{findings}\n\n## Verdict\n\nReady.\n"))
+
+    def test_an_open_critical_finding(self):
+        for heading in ("### Critical: x", "### **Critical**: x", "### [Critical] x", "### 1. Critical: x", "### C1: Critical - x",
+                        "### F1 \u2014 Critical: x", "### Finding 2: critical: x", "### Severity: Critical: x", "#### Critical: x",
+                        "### (Critical) x", "### 1. [CRITICAL] x"):
+            with self.subTest(heading):
+                said = [f"unresolved critical finding heading: {heading}"]
+                self.assertEqual(self._review(heading + "\n\n- Scenario: y"), said)
+                self.assertEqual(self._review(heading + "\n\n- Decision: deferred"), said)
+                self.assertEqual(self._review(heading + "\n\n#### Detail\n\n- Decision: fixed" if heading.startswith("### ")
+                                              else heading + "\n\n- Decision: fixed"), [])
+                self.assertEqual(self._review(heading + "\n\n**Decision:** fixed in abc123"), [])
+                self.assertEqual(self._review(heading + " (fixed)"), [])
+
+    def test_a_severity_line_makes_a_finding_critical(self):
+        for line in ("- Severity: Critical", "- **Severity:** critical", "Severity: **Critical**"):
+            with self.subTest(line):
+                self.assertEqual(self._review(f"### x\n\n{line}\n"), ["unresolved critical finding heading: ### x"])
+                self.assertEqual(self._review(f"### x\n\n{line}\n- Decision: fixed\n"), [])
+        for text in ("- Severity: Critical (fixed)", "- Severity: Critical \u2014 fixed in abc123", "Severity: critical / major / minor",
+                     "- Severity: Critical \u2192 Minor (not reachable)", "**Severity:** Critical\n**Decision:** fixed"):
+            with self.subTest(text):
+                self.assertEqual(self._review(f"### x\n\n{text}\n"), [])
+        self.assertEqual(self._review("### x (fixed)\n\n- Severity: Critical\n"), [])
+        self.assertEqual(self._review("- Severity: Critical\n"), [])
+        self.assertEqual(self._review("### Critical: a\n### b\n- Severity: Critical\n#### Critical: c\n"), [
+            f"unresolved critical finding heading: {heading}" for heading in ("### Critical: a", "### b", "#### Critical: c")])
+        self.assertEqual(self._review("### x\n\n- Severity: Major\n- y\n\n### z\n\n- Severity: not critical\n"), [])
+
+    def test_a_group_of_no_critical_findings(self):
+        for text in ("### Critical\n\nNone.", "### Critical findings\n\n- none", "### Critical issues\nNo critical findings.",
+                     "### No critical findings", "### Minor: critical path is slow", "### 2 critical paths are slow", "### Critical\n\nN/A", "### 1. Critical hunks", "### 1. Critical logic: tokens",
+                     "#### Critical paths checked", "### 2. Critical-path coverage"):
+            with self.subTest(text):
+                self.assertEqual(self._review(text), [])
+        self.assertEqual(len(self._review("### Critical\n\nNone of the input is checked.")), 1)
+        for text in ("### Critical: a\n\nNone.", "### Critical", "### Critical\n\nNone.\n\n#### C1: a leak\n- Decision: deferred",
+                     "### Critical\n\nNone.\nLater: a leak.", "### Critical\n\nNone.\n- Decision: deferred"):
+            with self.subTest(text):
+                self.assertEqual(self._review(text), ["unresolved critical finding heading: " + text.splitlines()[0]])
+
+    def test_a_long_line_is_read_quickly(self):
+        with linear_time.quick(3):
+            for text in ("### " + "[" * 50000, "### " + "1" * 100000, "|" * 50000, "| " + " " * 100000, "Result" + "*" * 100000,
+                         "Result:" + " " * 100000, "Result:* " * 20000, "### x\n" * 20000, "- Severity" + "*" * 100000):
+                pipeline._results(text)
+                pipeline._unresolved_criticals(text)
+
+
 class TestUnreadBoxes(unittest.TestCase):
     """A work item whose checkbox is mistyped is not counted: the tools say so."""
 
