@@ -27,9 +27,7 @@ def write(path, text):
 
 
 def init_git(root):
-    git_repo.init(root, "-b", "main")
-    subprocess.run(["git", "-C", str(root), "config", "user.email", "t@t"], check=True, capture_output=True)
-    subprocess.run(["git", "-C", str(root), "config", "user.name", "t"], check=True, capture_output=True)
+    git_repo.init(root, "-b", "main", user=True)
 
 
 class TestOrientAndGate(unittest.TestCase):
