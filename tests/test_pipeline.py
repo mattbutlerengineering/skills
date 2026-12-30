@@ -907,8 +907,9 @@ class TestOrientNamesAnOpenItemItDidNotCount(unittest.TestCase):
     def test_a_run_past_implement_names_it(self):
         note = ("  breakdown.md:7: an open checkbox not read as a work item, so Implement is not finished"
                 " (write `- [ ] \u2026`): 1. [ ] Two\n")
-        verified = ("verification.md", "---\nstage: verify\n---\n")
-        for more, stage in ((), "verify"), ((verified,), "review"):
+        verified, reviewed = (("verification.md", "---\nstage: verify\n---\n"),
+                              ("review.md", "---\nstage: review\n---\n"))
+        for more, stage in ((), "verify"), ((verified,), "review"), ((verified, reviewed), "ship"):
             with self.subTest(stage):
                 files = self.feature(self.ITEMS, *more)
                 self.assertEqual(self.orient(files), "pipeline: feature:x (docs/features/x) -> "
@@ -928,6 +929,7 @@ class TestOrientNamesAnOpenItemItDidNotCount(unittest.TestCase):
                             ("released", self.feature(self.ITEMS, *released))):
             with self.subTest(name):
                 self.assertNotIn("not read", self.orient(files))
+                self.assertNotIn("not read", self.orient(files, "--run", "docs/features/x"))
 
 
 class TestBriefOperate(unittest.TestCase):

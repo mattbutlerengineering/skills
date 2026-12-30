@@ -172,6 +172,21 @@ def _unreadable_near(args):
     return [problem for real, shown in folders.items() for problem in _unreadable(real, shown)]
 
 
+def open_not_read(run_dir, stage):
+    """The open checkboxes that RUN_DIR's work item count left out, when
+    STAGE, its next one, takes the items for done."""
+    if stage not in ("verify", "review", "ship"):  # at Implement, next-item names them
+        return []
+    path = protocol.breakdown_path(run_dir)
+    text = cli.read_file(path, path.name, str)[0]
+    return [{"file": path.name, "line": n, "text": line} for n, line, open_ in _unread_boxes(text or "") if open_]
+
+
+def open_not_read_line(item):
+    return (f"{item['file']}:{item['line']}: an open checkbox not read as a work item,"
+            f" so Implement is not finished (write `- [ ] …`): {item['text']}")
+
+
 def _orient_one(root, run_dir):
     run_dir = Path(run_dir).resolve()
     root = Path(root).resolve()
@@ -189,10 +204,6 @@ def _orient_one(root, run_dir):
             "outcome": fm.get("outcome"),
             "pending_merge": fm.get("pending-merge"),
         }
-    missed = []
-    if nxt in ("verify", "review", "ship"):  # at Implement, next-item names them
-        text = cli.read_file(bpath, bpath.name, str)[0]
-        missed = [{"file": bpath.name, "line": n, "text": line} for n, line, open_ in _unread_boxes(text or "") if open_]
     return {
         "ref": ref,
         "kind": kind,
@@ -203,7 +214,7 @@ def _orient_one(root, run_dir):
         "compacted": protocol._compacted(run_dir) and not (run_dir / "retro.md").is_file(),
         "stages": states,
         "progress": {"done": done, "total": total, "file": bpath.name} if total else None,
-        "open_not_read": missed,
+        "open_not_read": open_not_read(run_dir, nxt),
         "release": release_info,
     }
 
@@ -314,8 +325,7 @@ def _print_orient(model):
             rel = f" (prepared, pending-merge: {pm})"
         print(f"{LABEL}: {r['ref']} ({r['dir']}) -> {r['next_stage']}{prog}{rel}")
         for item in r["open_not_read"]:
-            print(f"  {item['file']}:{item['line']}: an open checkbox not read as a work item,"
-                  f" so Implement is not finished (write `- [ ] …`): {item['text']}")
+            print(f"  {open_not_read_line(item)}")
     for r in model.get("awaiting_retro", []):
         print(f"{LABEL}: awaiting-retro: {r['ref']} ({r['dir']})")
     for path in model.get("own_documents", []):

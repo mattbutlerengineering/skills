@@ -189,6 +189,7 @@ def _check_runs(repo_root, all_runs, problems):
             continue
         rel = rdir.relative_to(repo_root).as_posix()
         orient_lines.append(f"orient: {rel} -> {nxt}")
+        orient_lines += [f"orient: {rel}/{pipeline.open_not_read_line(item)}" for item in pipeline.open_not_read(rdir, nxt)]
         # A symlinked run's artifacts name the directory it points at.
         ref = None if rdir.is_symlink() else protocol.run_ref(repo_root, rdir)
         for name in protocol.RUN_ARTIFACTS:
