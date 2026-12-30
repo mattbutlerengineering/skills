@@ -412,6 +412,18 @@ class TestAcceptCheck(unittest.TestCase):
         self.assertEqual(dg.grade(text, ARCH)["feedback"],
                          [untestable("A1", "empty")])
 
+    def test_an_accept_line_may_be_bold_or_a_list(self):
+        for accept in (f"- **Accept:** {GOOD_ACCEPT}", f"- **Accept**: {GOOD_ACCEPT}", f"- __Accept:__ {GOOD_ACCEPT}",
+                       f"- *Accept:* {GOOD_ACCEPT}", f"- Accept:\n    - {GOOD_ACCEPT}", f"- **Accept:**\n\n      * {GOOD_ACCEPT}"):
+            with self.subTest(accept=accept):
+                text = breakdown(f"- [ ] **A1 Thing** — {BOTH}\n  {accept}\n  - Blocked by: —")
+                self.assertEqual(dg.grade(text, ARCH)["feedback"], [])
+        for accept in ("- **Accept:**", "- **Accept:**\n  - Notes: " + GOOD_ACCEPT, "- Accepted: " + GOOD_ACCEPT,
+                       "- **Accept:**\n- Notes: " + GOOD_ACCEPT):
+            with self.subTest(accept=accept):
+                text = breakdown(f"- [ ] **A1 Thing** — {BOTH}\n  {accept}\n  - Blocked by: —")
+                self.assertEqual(dg.grade(text, ARCH)["feedback"], [untestable("A1", "empty")])
+
     def test_an_empty_accept_line_is_empty(self):
         for accept in ("", "  ", "."):
             self.assertEqual(self.grade_accept(accept)["feedback"],
