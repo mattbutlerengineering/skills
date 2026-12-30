@@ -235,7 +235,8 @@ class TestSkillsRecite(unittest.TestCase):
     def test_a_write_back_by_operate_settles_what_ship_would(self):
         text = flat(skill_text("operate"))
         gate = text[text.index("soft gate"):text.index("let it breathe")]
-        for said in ("close the intake issue", "`## pre-flight`", "check-artifact <run-dir>/release.md"):
+        for said in ("close the intake issue", "`## pre-flight`", "never write an acceptance nobody gave",
+                     "check-artifact <run-dir>/release.md"):
             with self.subTest(said):
                 self.assertIn(said, gate)
 
