@@ -357,9 +357,7 @@ def gate(run_dir, stage):
             break
         art = _run_artifact_name(rdir, s) or s
         if s == "implement" and (rdir / art).is_file():
-            text = cli.read_file(rdir / art, art, str)[0]
-            problems += [f"{LABEL}: {art}:{lineno}: an open checkbox not read as a work item (write `- [ ] …`): {line}"
-                         for lineno, line, open_ in _unread_boxes(text or "") if open_]
+            problems += _open_unread(rdir / art, art)
         if st not in ("done", "skipped"):
             missing.append({"stage": s, "artifact": art, "state": st})
             problems.append(f"{LABEL}: missing predecessor {s} ({art}) for {stage}")
@@ -395,7 +393,8 @@ def _git_clean_artifact(repo_root, rel_artifact, git=None):
 
 
 def boundary(run_dir, stage, git=None):
-    """(model, problems): stage-boundary completion + git commit verification."""
+    """(model, problems): stage-boundary completion, the artifact's own
+    check (check_artifact) and git commit verification."""
     rdir = Path(run_dir).resolve()
     if not rdir.is_dir():
         return None, [f"{LABEL}: run directory {run_dir} does not exist"]
@@ -417,14 +416,16 @@ def boundary(run_dir, stage, git=None):
     if stage == "ship":
         fm = protocol.read_frontmatter(art_path) or {}
         if fm.get("outcome") == "prepared":
-            if not fm.get("pending-merge"):
-                problems.append(f"{LABEL}: {rel_art} has outcome: prepared without pending-merge:")
-            else:
+            if fm.get("pending-merge"):  # check_artifact asks for one
                 status_word = "prepared"
         elif st not in ("done", "skipped"):
             problems.append(f"{LABEL}: {rel_art} is not complete (state: {st})")
     elif st not in ("done", "skipped"):
         problems.append(f"{LABEL}: {rel_art} is not complete (state: {st})")
+    if stage == "implement":  # its artifact is the code; Decompose wrote this one
+        problems += _open_unread(art_path, rel_art)
+    else:
+        problems += [p.replace(art_path.as_posix(), rel_art, 1) for p in check_artifact(art_path)[0]]
     ok_git, git_probs = _git_clean_artifact(repo_root, rel_art, git=git)
     if not ok_git:
         problems.extend(git_probs)
@@ -760,6 +761,12 @@ def _unread_boxes(text):
         if box and not protocol.checkboxes(line + "\n"):
             out.append((lineno, line.strip(), not box[1]))
     return out
+
+
+def _open_unread(path, shown):
+    text = cli.read_file(path, shown, str)[0]
+    return [f"{LABEL}: {shown}:{lineno}: an open checkbox not read as a work item (write `- [ ] …`): {line}"
+            for lineno, line, open_ in _unread_boxes(text or "") if open_]
 
 
 def _check_boxes(rel, text, problems):
