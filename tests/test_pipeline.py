@@ -547,9 +547,64 @@ class TestOtherWaysToWriteAVerdict(unittest.TestCase):
             with self.subTest(text):
                 self.assertEqual(self._review(text), ["unresolved critical finding heading: " + text.splitlines()[0]])
 
+    TABLE = "| # | Severity | Finding | Decision |\n|---|---|---|---|\n"
+
+    def test_an_open_critical_finding_in_a_table(self):
+        for row in ("| 1 | Critical | a leak | deferred |", "| 1 | **Critical** | a leak | |", "| 1 | \U0001f534 critical | a leak | open |",
+                    "| 1 | Critical (new) | a leak | not fixed |", "| 1 | CRITICAL | a leak | to be fixed |",
+                    "| 1 | Critical | the fixed width \\| was lost | must be fixed |"):
+            with self.subTest(row):
+                self.assertEqual(self._review(self.TABLE + "| 0 | Major | b | deferred |\n" + row), [f"unresolved critical finding: {row}"])
+        for text in (self.TABLE + "| 1 | Critical | a leak | fixed |", self.TABLE + "| 1 | Critical | a leak | **Fixed** in abc123 |",
+                     self.TABLE + "| 1 | Critical | a leak | resolved by WO-1 |", self.TABLE + "| 1 | Major | critical path | deferred |",
+                     "| Severity | Meaning |\n|---|---|\n| Critical | data loss |", "| Severity | Count |\n|---|---|\n| Critical | 0 |",
+                     "| Severity | Open | Status |\n|---|---|---|\n| Critical | 0 | none |",
+                     "```\n" + self.TABLE + "| 1 | Critical | a leak | open |\n```"):
+            with self.subTest(text):
+                self.assertEqual(self._review(text), [])
+
+    def test_a_table_with_no_decision_is_read_only_alone(self):
+        row = "| 1 | Critical | a leak |"
+        table = "| # | Severity | Finding |\n|---|---|---|\n" + row
+        self.assertEqual(self._review(table), [f"unresolved critical finding: {row}"])
+        self.assertEqual(self._review(table + "\n\n### Critical: a leak\n\n- Decision: fixed\n"), [])
+        self.assertEqual(self._review(table + "\n\n### Critical: a leak\n\n- Decision: deferred\n"),
+                         ["unresolved critical finding heading: ### Critical: a leak"])
+
+    def test_an_open_critical_finding_in_a_list(self):
+        for item in ("- Critical: a leak", "- **Critical**: a leak", "* **Critical:** a leak \u2014 deferred", "1. [Critical] a leak",
+                     "- **Critical (auth)** \u2014 a leak", "- \U0001f534 Critical - a leak", "- C1 (Critical): a leak",
+                     "- Critical: must be fixed", "- Critical: a leak, not fixed"):
+            with self.subTest(item):
+                said = [f"unresolved critical finding: {item}"]
+                self.assertEqual(self._review(item), said)
+                self.assertEqual(self._review(item + "\n  - Decision: deferred"), said)
+                self.assertEqual(self._review(item + "\n  - Decision: fixed"), [])
+                self.assertEqual(self._review(item + "\n- Scenario: y\n- Decision: fixed"), [])
+        for text in ("- **Critical (gate 3 silent)** \u2014 FIXED, WO-0030.", "- **Critical: fixed** (`9670deb`)", "- Critical: a leak (fixed)",
+                     "- Critical: a leak that every\n  reader sees \u2014 fixed in abc123", "- Critical: none", "- Critical: 0", "- Critical: none found.",
+                     "- Critical path: checked", "- Critical paths: all read", "- Major: critical path", "- [x] Critical: a leak (resolved)",
+                     "### Critical: a leak\n\n- Critical: it is open to all\n- Decision: fixed"):
+            with self.subTest(text):
+                self.assertEqual(self._review(text), [])
+        # Only under Findings: a rubric elsewhere says what critical means.
+        self.assertEqual(self._review("none\n\n## Severities\n\n- Critical: data loss"), [])
+
+    def test_other_critical_headings(self):
+        for heading in ("## Critical: a leak", "## Critical", "## Critical findings", "### \U0001f534 Critical: a leak", "## \U0001f6a8 Critical"):
+            with self.subTest(heading):
+                self.assertEqual(self._review("none\n\n" + heading + "\n\n- a leak"), [f"unresolved critical finding heading: {heading}"])
+                self.assertEqual(self._review("none\n\n" + heading + "\n\n- a leak\n- Decision: fixed"), [])
+        for text in ("## Critical findings\n\nNone.", "## Critical\n\nNone found.", "### Critical\n\n- None identified.", "### Critical\n\nNo critical findings found.",
+                     "## Critical files read\n\n- a.py", "## Critical path\n\n- a.py", "## Critical\n\n### F1: a leak (fixed)\n\n- x\n\n### F2: b \u2014 fixed"):
+            with self.subTest(text):
+                self.assertEqual(self._review("none\n\n" + text), [])
+
     def test_a_long_line_is_read_quickly(self):
         with linear_time.quick(3):
-            for text in ("### " + "[" * 50000, "### " + "1" * 100000, "|" * 50000, "| " + " " * 100000, "Result" + "*" * 100000,
+            for text in ("## Findings\n" + "- Critical: x\n" * 20000, "## Findings\n- Critical" + "(" * 50000, "## Findings\n- " + "*" * 100000,
+                         self.TABLE + "| 1 | Critical | x | open |\n" * 10000, self.TABLE + "| " * 50000, "- " + " " * 100000,
+                         "## Findings\n- Critical: x\n" + "  y\n" * 50000, "### " + "[" * 50000, "### " + "1" * 100000, "|" * 50000, "| " + " " * 100000, "Result" + "*" * 100000,
                          "Result:" + " " * 100000, "Result:* " * 20000, "### x\n" * 20000, "- Severity" + "*" * 100000):
                 pipeline._results(text)
                 pipeline._unresolved_criticals(text)

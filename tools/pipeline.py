@@ -6,6 +6,7 @@ reap_worktrees.py, and cli.py. Never writes files except `backlog append`
 and `backlog claim`. Stdlib only, portable across any target repo.
 """
 import datetime
+import itertools
 import json
 import os
 import re
@@ -65,11 +66,22 @@ _ZERO_NOT_RUN = re.compile(r"(?<!\d)0 not run\b", re.IGNORECASE)
 # `### Critical: x`; and, where a `:` or the like shows that it is the severity,
 # one level lower, set in marks or behind a number or a finding's name.
 _CRITICAL_HEADING = re.compile(
-    r"^(?:###\s+Critical\b|#{3,6}\s+(?:(?:finding\s+)?[*\[(]{0,3}[A-Z]{0,2}\d{1,4}[*\])]{0,3}\s?[.:)\u2013\u2014-]\s*|severity:\s*)?"
-    r"[*_`\[(]{0,3}Critical\b(?=\W*$|[\])*_`]|\s*[:(\u2013\u2014]|\s+-\s))(.*)$", re.IGNORECASE)
+    r"^(?:###\s+Critical\b|##\s+Critical (?:findings?|issues?)(?=\W*$)|#{2,6}\s+(?:(?:finding\s+)?[*\[(]{0,3}[A-Z]{0,2}\d{1,4}[*\])]{0,3}\s?[.:)\u2013\u2014-]\s*|severity:\s*)?"
+    r"[*_`\[(]{0,3}(?:[^\w\s*_`\[(]{1,2}\s?)?Critical\b(?=\W*$|[\])*_`]|\s*[:(\u2013\u2014]|\s+-\s))(.*)$", re.IGNORECASE)
 _SEVERITY_CRITICAL = re.compile(
     r"^\s*(?:[-*+]\s+)?[*_]{0,2}Severity[*_]{0,2}:[*_]{0,2}\s*[*_`]{0,2}Critical\b(?=\W*$|[*_`]{0,2}\s*[(\u2013\u2014;.])", re.IGNORECASE)
-_NO_CRITICAL = re.compile(r"^\W*(?:none|n/a|no critical(?: \w+)?)\W*$", re.IGNORECASE)
+_NO_CRITICAL = re.compile(r"^\W*(?:none(?: (?:found|identified|remaining))?|0|n/a|no critical(?: \w+){0,2})\W*$", re.IGNORECASE)
+# The same finding as a list item (`- **Critical (auth)** — …`), and as a
+# cell of a table that has a severity column.
+_CRITICAL_ITEM = re.compile(
+    r"^(?:[-*+]|\d{1,4}[.)])\s+(?:\[[ xX]\]\s+)?[*_]{0,3}(?:[A-Z]{0,2}\d{1,4}[.:)]?\s)?[*_\[(]{0,3}(?:[^\w\s*_\[(]{1,2}\s?)?"
+    r"Critical\b(?:[*_\])]{1,4}\s?[:\u2013\u2014]?|\s?[:(\u2013\u2014]|\s-\s)(.*)$", re.IGNORECASE)
+_CRITICAL_CELL = re.compile(r"[*_]{0,3}(?:[^\w\s*_]{1,2}\s?)?Critical\b[*_]{0,3}\s?(?:\(.*)?", re.IGNORECASE)
+_SEVERITY_COLUMN = re.compile(r"\W*(?:severity|rank|priority|level)\W*", re.IGNORECASE)
+_DECISION_COLUMN = re.compile(r"\W*(?:decision|status|state|resolution|outcome|disposition|fix)\W*", re.IGNORECASE)
+_FINDING_COLUMN = re.compile(r"\W*(?:findings?|issues?|defects?|problems?|title|description|summary|what)\W*", re.IGNORECASE)
+_FINDING_FIELD = re.compile(r"[-*+]\s+\W{0,3}(?:Scenario|Standard|Decision)\b", re.IGNORECASE)
+_FIXED = re.compile(r"[\W_]*(?:fixed|resolved|addressed)\b(?!-)", re.IGNORECASE)
 # "(fixed)", "— resolved in abc123": a status, not "must be fixed".
 _RESOLVED_STATUS = re.compile(r"[(\[;,\u2013\u2014-]\s*(?:fixed|resolved|addressed)\b(?!-)", re.IGNORECASE)
 _DECISION_LINE = re.compile(r"^\s*(?:[-*+]\s+\**Decision:?\**:?|\**Decision(?::\**|\**:))\s*(.*)$", re.IGNORECASE)
@@ -996,7 +1008,7 @@ def _unresolved_criticals(body):
         end = min((ends[n] for n in range(1, level + 1) if n in ends), default=len(lines))
         own, following, ends[level] = lines[at + 1:following], at, at
         match = _CRITICAL_HEADING.match(lines[at])
-        if level < 3 or not (match or any(_SEVERITY_CRITICAL.match(line) and not _RESOLVED_STATUS.search(line) for line in own)):
+        if level < 2 or not (match or level > 2 and any(_SEVERITY_CRITICAL.match(line) and not _RESOLVED_STATUS.search(line) for line in own)):
             continue
         title = match[1] if match else lines[at]
         said = [line for line in lines[at + 1:end] if line.strip()]
@@ -1004,9 +1016,55 @@ def _unresolved_criticals(body):
                 match and re.fullmatch(r"\W*(?:(?:findings?|issues?)\W*)?", title, re.I) and len(said) == 1 and _NO_CRITICAL.match(said[0])):
             continue
         decisions = [found[1].strip(" *").lower() for found in map(_DECISION_LINE.match, lines[at + 1:end]) if found]
+        below = [line for line, deep in zip(lines[at + 1:end], levels[at + 1:end]) if deep]
+        if level == 2 and not decisions and below and all(map(_RESOLVED_STATUS.search, below)):
+            continue
         if not decisions or not all(re.match(r"(?:fixed|resolved|addressed)\b", d) for d in decisions):
             unresolved.append(lines[at].strip())
     return unresolved[::-1]
+
+
+def _critical_rows(lines):
+    """(row, whether its table has a column for the decision) of each open
+    critical finding in a table that has a severity column."""
+    header, found = None, []
+    for line in lines:
+        if not line.lstrip().startswith("|"):
+            header = None
+            continue
+        cells = [cell.strip() for cell in _CELL_SEPARATOR.split(line.strip().strip("|"))]
+        if header is None:
+            header = cells
+            severity = next((n for n, cell in enumerate(cells) if _SEVERITY_COLUMN.fullmatch(cell)), None)
+            decision = next((n for n, cell in enumerate(cells) if _DECISION_COLUMN.fullmatch(cell)), None)
+            judged = severity is not None and any(map(_FINDING_COLUMN.fullmatch, cells))
+        elif judged and severity < len(cells) and _CRITICAL_CELL.fullmatch(cells[severity]):
+            said = cells[decision] if decision is not None and decision < len(cells) else ""
+            if not (_FIXED.match(said) or _RESOLVED_STATUS.search(line)):
+                found.append((line.strip(), decision is not None))
+    return found
+
+
+def _critical_items(lines):
+    """Each open critical finding that is a list item: one with no `Decision:
+    fixed` in it, or below the heading that it stands under."""
+    found, decided = [], False
+    for at, line in enumerate(lines):
+        if re.match(r"#{1,6}\s", line):
+            own = itertools.takewhile(lambda below: not re.match(r"#{1,6}\s", below), lines[at + 1:])
+            decisions = [match[1] for match in map(_DECISION_LINE.match, own) if match and not match[0][0].isspace()]
+            decided = bool(decisions) and all(map(_FIXED.match, decisions))
+        match = None if decided else _CRITICAL_ITEM.match(line)
+        if not match:
+            continue
+        more = list(itertools.takewhile(lambda below: below[:1].isspace() or _FINDING_FIELD.match(below), lines[at + 1:]))
+        decisions = [said[1] for said in map(_DECISION_LINE.match, more) if said]
+        text = " ".join([line, *(part.strip() for part in more)])
+        if (_FIXED.match(match[1]) or _NO_CRITICAL.match(match[1]) or _RESOLVED_STATUS.search(text)
+                or decisions and all(map(_FIXED.match, decisions))):
+            continue
+        found.append(line.strip())
+    return found
 
 
 def _check_review(rel, fm, text, problems):
@@ -1023,6 +1081,10 @@ def _check_review(rel, fm, text, problems):
         problems.append(f"{LABEL}: {rel}: missing '## Verdict' section")
     for heading in _unresolved_criticals(body):
         problems.append(f"{LABEL}: {rel}: unresolved critical finding heading: {heading}")
+    findings = (_section_text(body, "Findings") or "").splitlines()
+    detailed = any(map(_CRITICAL_HEADING.match, findings))
+    rows = [row for row, has_decision in _critical_rows(findings) if has_decision or not detailed]
+    problems += [f"{LABEL}: {rel}: unresolved critical finding: {line}" for line in rows + _critical_items(findings)]
 
 
 def _settled(item):
