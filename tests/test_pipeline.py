@@ -965,11 +965,24 @@ class TestAResultIsOneOfThree(unittest.TestCase):
                         self.assertEqual(self.problems(line), [said])
         self.assertEqual(self.problems("- Result: PASS\n- FAIL was wanted here"), [])
         self.assertEqual(self.problems("- Result:\n\n\n- Case 1\n- FAIL")[0][:4], ":12:")
+        for line in ("- Result:\n- `FAIL`: no mail", "- Result:\n- failed", "- Result:  \n+ FAIL the mail is missing"):
+            with self.subTest(line=line):
+                self.assertEqual(self.problems(line), [": ## Summary does not disclose 1 Result: FAIL item(s)"])
+
+    def test_the_item_after_a_result_is_no_second_verdict(self):
+        for line in ("- Result: `PASS`\n- Fail-first run: red, then green", "- Result: `PASS`\n- Not run in Safari: out of scope",
+                     "- Result: `PASS`\n- FAIL was wanted here", "- Result:\n  ```\n  PASS\n  ```\n- FAIL-first run: red",
+                     "- Result:\n  - Failed logins are refused: PASS", "- Result:\n  - FAIL-closed path: PASS",
+                     "- Result:\n\n\n  - FAIL: too far below", "<!--\n- Result:\n- FAIL\n-->\n- Result: PASS",
+                     "<!--\n- **Result:** FAIL\n-->\n- Result: PASS"):
+            with self.subTest(line=line):
+                self.assertEqual(self.problems(line), [])
 
     def test_no_not_run_does_not_disclose_an_unknown(self):
         self.assertEqual(self.problems("- Result: UNKNOWN", "3 PASS, 0 FAIL, 0 NOT RUN."), [
             ": ## Summary must disclose NOT RUN / unverified items (0 NOT RUN, 0 Not verified, 1 UNKNOWN)"])
         self.assertEqual(self.problems("- Result: UNKNOWN\n- Result: NOT RUN", "0 FAIL, 1 NOT RUN."), [])
+        self.assertEqual(self.problems("- Result: UNKNOWN", "3 PASS, 0 NOT RUN, 1 unverified."), [])
 
     def test_an_unknown_result_is_disclosed_like_one_not_run(self):
         for line in ("- Result: UNKNOWN", "- **Result:** unknown (no log)"):
