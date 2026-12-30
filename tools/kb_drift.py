@@ -15,7 +15,8 @@ false, never a matter of style:
   as a path only when it ends in a known file extension or, holding a
   slash, ends in `/`; placeholders, globs, URLs, `~` and absolute paths
   are skipped, a bare filename resolves anywhere in the repo, and a
-  path the root .gitignore covers is generated output, not drift.
+  path the root .gitignore covers is generated output, not drift. In a
+  section, a path after a `cd` to a folder of the repo may be in it.
 - **imports** — an `@path` outside code whose file does not exist beside
   the importing file: Claude Code skips it without a word. A name with
   no known extension may be a handle or an alias, and is not judged.
@@ -29,10 +30,11 @@ false, never a matter of style:
   file the repo lacks, cannot be read, or is written by CMake or automake.
 - **table drift** — a markdown table whose first header cell says
   "skill" or "agent": a listed name not on disk, and, once such a table
-  exists, an on-disk entry no table of that kind lists. Agents are
+  exists, an on-disk entry no table of that kind lists. A skill that only
+  .agents/skills or another harness's folder holds need not be listed. Agents are
   named by their frontmatter `name:` — the harness registry's key.
 - **slash commands** — a backticked `/name` or `/plugin:name` that no
-  in-repo skill or command, no Claude Code built-in, and (for a
+  in-repo skill (of any harness) or command, no Claude Code built-in, and (for a
   plugin-qualified one) no plugin enabled in .claude/settings.json
   resolves. A user-level install does not count: a checked-in file is
   read by cloud sessions and worktree agents that do not have it. One
@@ -125,6 +127,9 @@ SPAN = re.compile(r"`([^`\n]+)`")
 COMMAND = re.compile(r"(?:^|\s)(?:python3?|node|bash|sh|zsh|bun|deno|"
                      r"ruby|tsx)\s+(\S+)")
 HEADING = re.compile(r" {0,3}#{1,6}(?:\s|$)")
+CD = re.compile(r"""(?:^|[\s;&|(])(?:cd|pushd)\s+(["']?)([\w.@+/-]+)\1(?=[\s;&|)]|$)""")
+# Where the harnesses other than Claude Code read a repo's skills.
+OTHER_SKILLS = (".agents", ".codex", ".opencode", ".pi", ".omp")
 SLASH = re.compile(r"^/([a-z][a-z0-9_-]*)(?::([a-z][a-z0-9_-]*))?(?:\s|$)")
 IGNORE = re.compile(r"<!--\s*drift-ignore:\s*(.*?)\s*-->")
 TABLE_NAME = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
@@ -222,6 +227,8 @@ class Disk:
         self.problems = [f"{LABEL}: {problem}"] if problem else []
         self.ignore = _ignore_rules(text or "")
         self.skills = self._skills()
+        self.skill_names = set(self.skills) | {
+            skill.parent.name for base in OTHER_SKILLS for skill in (root / base).glob("skills/*/SKILL.md")}
         self.agents = self._agents()
         self.plugins = self._plugins()
 
@@ -248,8 +255,19 @@ class Disk:
         return (rules is None or any(rule.fullmatch(name) for rule in rules)
                 or any(name + ext in self.names() for ext in ("", *md_claims.BUILT_BY_MAKE)))
 
-    def exists(self, token, base):
+    def folder(self, base, name):
+        """The folder of the repo that `cd NAME` leads to from BASE, in the root when
+        that is relative, or None."""
+        root = os.path.abspath(self.root)
+        path = os.path.normpath(os.path.join(root, base, name))
+        inside = path == root or path.startswith(root + os.sep)
+        return Path(path) if inside and os.path.isdir(path) else None
+
+    def exists(self, token, base, *others):
+        """Whether TOKEN is in the repo's root, in BASE or in one of OTHERS."""
         if gitignored(self.ignore, token):
+            return True
+        if any(os.path.exists(other / token) for other in others):
             return True
         if "/" not in token.rstrip("/"):
             return os.path.exists(self.root / token) or token.rstrip(
@@ -397,12 +415,38 @@ def _names_a_file(written, folder):
         and os.path.isdir(folder / first))
 
 
-def _path_problems(disk, rel, number, line, in_fence, doc, ignored):
+class _Folders:
+    """The folders that the commands of a section went to."""
+
+    def __init__(self, disk):
+        self.disk, self.found = disk, []
+        self.now = ""
+        self.level = self.moved = 0
+
+    def read(self, line, in_fence):
+        """Go where LINE goes; at a heading, back when the section ends."""
+        heading = not in_fence and HEADING.match(line)
+        if heading:
+            self.level = len(line.split()[0])
+            if self.moved < 2 or self.level <= self.moved:
+                self.found, self.now = [], ""
+        for text in [line] if in_fence else SPAN.findall(line):
+            for _, name in CD.findall(text):
+                if not self.found:
+                    self.moved = self.level
+                folder = self.disk.folder(self.now, name) or self.disk.folder("", name)
+                if folder:
+                    self.now = folder
+                    if folder not in self.found:
+                        self.found.append(folder)
+
+
+def _path_problems(disk, rel, number, line, in_fence, doc, ignored, folders):
     problems = []
     for written in _candidates(line, in_fence):
         token = path_token(written)
         if token and written not in ignored and token not in ignored \
-                and not disk.exists(token, doc.parent):
+                and not disk.exists(token, doc.parent, *folders.found):
             problems.append(f"{LABEL}: {rel}:{number} names path {token!r},"
                             " which does not exist")
     return problems + ([] if in_fence else _link_problems(
@@ -478,7 +522,7 @@ def _slash_problems(disk, settings, rel, number, line, ignored):
                 or ROUTE_AFTER.match(line, span.end(), span.end() + 200)):
             continue
         if plugin is None:
-            every = set(disk.skills) | disk.commands() | BUILTINS
+            every = disk.skill_names | disk.commands() | BUILTINS
             if not any(name in names for names in disk.plugins.values()) \
                     and name not in every:
                 problems.append(f"{LABEL}: {rel}:{number} references {ref},"
@@ -526,9 +570,10 @@ def _table_rows(lines):
 def _table_problems(disk, tables):
     """Listed-but-absent per row, then on-disk-but-unlisted per kind."""
     on_disk = {"skill": disk.skills, "agent": disk.agents}
+    there = {"skill": disk.skill_names, "agent": disk.agents}
     problems = [f"{LABEL}: {rel}:{number} lists {kind} {name!r}, which is"
                 " not on disk" for rel, kind, number, name in tables
-                if name not in on_disk[kind]]
+                if name not in there[kind]]
     for kind in ("skill", "agent"):
         listed = {name for _, k, _, name in tables if k == kind}
         if not listed:
@@ -576,14 +621,16 @@ def _file_problems(disk, settings, path, text):
     ignored = {token for match in IGNORE.finditer(text)
                for token in match.group(1).split()}
     lines, problems, prose = text.splitlines(), [], {}
+    folders = _Folders(disk)
     for number, line, fence in fenced(lines):
         if line is None:  # the unclosed event; its lines were read above
             continue
         in_fence = fence is not None
         if not in_fence:
             prose[number] = line
+        folders.read(line, in_fence)
         problems += _path_problems(disk, rel, number, line, in_fence,
-                                   path, ignored)
+                                   path, ignored, folders)
         if not in_fence:
             problems += _slash_problems(disk, settings, rel, number, line,
                                         ignored)
