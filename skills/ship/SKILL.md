@@ -25,15 +25,14 @@ branch.
    and check both predecessor artifacts with
    `python3 <this skill's directory>/../../tools/pipeline.py check-artifact <run-dir>/review.md`
    and `<run-dir>/verification.md`. If missing or blocked, apply soft gating — shipping past an
-   unfixed critical, or a criterion the gate names as FAIL, requires the
-   user to say so explicitly, logged in the artifact (for a FAIL, `accepted
-   by <who>` in its `Result:` line in `verification.md`).
+   unfixed critical requires the user to say so explicitly, logged in the
+   artifact.
 
 3. **Pre-flight.** Confirm and record each; step 7 says what to do with
-   one that does not hold (a red verification nobody accepted routes back
-   instead), before anything is released:
+   one that does not hold (a red verification routes back instead),
+   before anything is released:
    - Verification is green (`verification.md` has no unresolved failures;
-     step 2's gate names them).
+     step 2's `gate` names a criterion that records FAIL).
    - No secrets in the diff; required configuration exists in the target
      environment.
    - Migrations/data changes have a tested forward path.

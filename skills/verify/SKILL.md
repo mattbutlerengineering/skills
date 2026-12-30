@@ -65,9 +65,8 @@ verdict.
    `python3 <this skill's directory>/../../tools/pipeline.py check-artifact <run-dir>/verification.md`
    to verify frontmatter, placeholders, and the fail-closed NOT RUN roll-up.
 
-7. **Hand off.** Failures route back to Implement, and `gate` names them
-   at Review and Ship; one the user accepts says `accepted by <who>` in its
-   `Result:` line. Otherwise next stage is Review. Commit the artifact on the run's branch — the protocol's
+7. **Hand off.** Failures route back to Implement. Otherwise next stage is
+   Review. Commit the artifact on the run's branch — the protocol's
    "Commit at the stage boundary" section owns the rule and the commit
    subject.
 

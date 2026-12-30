@@ -630,28 +630,23 @@ class TestFailedVerificationAtTheGate(unittest.TestCase):
                            ("- AC-2: b\n  - Result: FAIL\n- AC-3: c\n  - Result: PASS\n", "AC-2: b"),
                            ("| Criterion | Result |\n|---|---|\n| AC-1 | PASS |\n| AC-2 | FAIL |\n", "AC-2"),
                            ("1. AC-2: b\n   - Result: FAIL\n", "1. AC-2: b"),
-                           ("### AC-2: b\n\n- Evidence: accepted by the server; n/a\n- Result: FAIL\n", "AC-2: b"),
-                           ("### AC-2: b\n\n- Result: FAIL, n/a here\n", "AC-2: b"),
-                           ("### AC-2: b\n\n- Result: FAIL\n- Result: FAIL, accepted by Matt\n", "AC-2: b"),
+                           ("### AC-2: b\n\n- Result: FAIL, accepted by Matt\n", "AC-2: b"),
                            ("### AC-2: b\n\n- Result: FAIL\n- Result: PASS\n", "AC-2: b"),
                            ("Result: FAIL\n", "Summary")):
             for stage in ("review", "ship"):
                 with self.subTest(body=body, stage=stage):
                     self.assertEqual(self._failed(body, stage), [
                         f"pipeline: predecessor verify (verification.md) records FAIL for: {name} "
-                        "(back to implement, or write `accepted by <who>` in its Result: line)"])
+                        "— back to implement"])
             self.assertEqual(self._failed(body, "operate"), [])
             self.assertEqual(self._failed(body, "verify"), [])
 
     def test_every_failed_criterion_is_named_once(self):
         [problem] = self._failed("### AC-1: a\n\n- Result: FAIL\n- Result: FAIL\n\n### AC-2: b\n\n- Result: FAIL\n")
-        self.assertIn("records FAIL for: AC-1: a; AC-2: b (back", problem)
+        self.assertIn("records FAIL for: AC-1: a; AC-2: b — back", problem)
 
     def test_a_failure_that_no_longer_stands_is_not_named(self):
         for body in ("### AC-1: a\n\n- Result: PASS\n", "### AC-1: a\n\n- Result: NOT RUN\n",
-                     "### AC-1: a\n\n- Result: FAIL, accepted by Matt\n", "### AC-1: a\n\n- Result: **FAIL** (accepted by **Matt**)\n",
-                     "### AC-1: a\n\n- Result: FAIL, the log is late,\n  accepted by Matt\n", "| AC-1 | FAIL | accepted by Matt |\n",
-                     "### AC-1: a\n\n- Result: FAIL, accepted by Matt\n- Result: PASS on Linux\n",
                      "### AC-1: a\n\n- Result: FAIL\n\n## Re-verification\n\n### AC-1 again\n\n- Result: PASS\n",
                      "## Re-verification\n\n### AC-1 again\n\n- Result: PASS\n\n## Prior\n\n### AC-1: a\n\n- Result: FAIL\n",
                      "### AC-1: a\n\n- Result: FAIL\n\n## Again\n\n| AC-1 | PASS |\n",
