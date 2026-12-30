@@ -48,6 +48,62 @@ class Tree(unittest.TestCase):
         return kb_drift.drift(self.root)
 
 
+class TestAPathAfterCd(Tree):
+    """A command is run in the folder that the text went to."""
+
+    def setUp(self):
+        super().setUp()
+        self.file("web/scripts/seed.py", "")
+        self.file("web/api/scripts/load.py", "")
+
+    def missing(self, text):
+        """[(line, path)] said to be missing."""
+        self.file("CLAUDE.md", text)
+        found = [kb_drift.re.fullmatch(r"drift: CLAUDE.md:(\d+) names path '(.*)', which does not exist", line)
+                 for line in self.drift()]
+        return [(int(match[1]), match[2]) for match in found]
+
+    def test_a_path_in_the_folder_is_there(self):
+        for text in ("```bash\ncd web\npython scripts/seed.py\n```\n",
+                     "```\ncd ./web/ && python scripts/seed.py\n```\n",
+                     "Or `cd web && python scripts/seed.py`.\n",
+                     "First `cd web`, then `python scripts/seed.py`.\n",
+                     '`pushd "web"; python scripts/seed.py`\n',
+                     "```\ncd web\ncd api\npython scripts/load.py\n```\n",
+                     "```\ncd web/api\ncd ..\npython scripts/seed.py\n```\n",
+                     "```\ncd web\nls\ncd ../src\n```\nand `src/app.py`\n",
+                     "## A\n\n`cd web`\n\n### B\n\n`python scripts/seed.py`\n"):
+            with self.subTest(text=text):
+                self.assertEqual(self.missing(text), [])
+
+    def test_a_path_in_neither_folder_is_not(self):
+        for text, line in (("```\ncd web\npython scripts/gone.py\n```\n", 3),
+                           ("```\npython scripts/gone.py\ncd web\n```\n", 2),
+                           ("`cd nowhere && python scripts/gone.py`\n", 1),
+                           ("`cd $DIR && python scripts/gone.py`\n", 1),
+                           ("`cd ../.. && python scripts/gone.py`\n", 1)):
+            with self.subTest(text=text):
+                self.assertEqual(self.missing(text), [(line, "scripts/gone.py")])
+
+    def test_the_folder_holds_for_what_follows_in_its_section(self):
+        for text, line in (("```\npython scripts/seed.py\n```\n\n`cd web`\n", 2),
+                           ("## A\n\n`cd web`\n\n## B\n\n`python scripts/seed.py`\n", 7),
+                           ("### A\n\n`cd web`\n\n## B\n\n`python scripts/seed.py`\n", 7),
+                           ("# A\n\n`cd web`\n\n## B\n\n`python scripts/seed.py`\n", 7),
+                           ("The cd web player: `python scripts/seed.py`\n", 1)):
+            with self.subTest(text=text):
+                self.assertEqual(self.missing(text), [(line, "scripts/seed.py")])
+
+    def test_a_folder_outside_the_repo_says_nothing(self):
+        with tempfile.TemporaryDirectory() as other:
+            write(Path(other) / "scripts" / "gone.py", "")
+            inside = os.path.relpath(other, self.root)
+            for folder in (other, inside):
+                with self.subTest(folder):
+                    self.assertEqual(self.missing(f"`cd {folder} && python scripts/gone.py`\n"),
+                                     [(1, "scripts/gone.py")])
+
+
 class TestFiles(Tree):
     def test_no_instruction_file_is_one_problem(self):
         self.assertEqual(self.drift(), [
@@ -239,6 +295,17 @@ class TestTables(Tree):
             "drift: skill 'tdd' is on disk (.claude/skills/tdd/) but no"
             " skill table in an instruction file lists it",
         ])
+
+    def test_a_skill_of_another_harness_is_on_disk(self):
+        # Named, it resolves; not named, it may be one that an installer put there.
+        for harness in (".agents", ".codex", ".opencode", ".pi", ".omp"):
+            self.skill(harness[1:], f"{harness}/skills")
+        self.skill("spare", ".agents/skills")
+        self.file("AGENTS.md", "| Skill | Use |\n|---|---|\n| `agents` | a |\n| `codex` | b |\n| `ghost` | c |\n\n"
+                  "Run `/opencode`, `/pi`, `/omp` or `/gone`.\n")
+        self.assertEqual(self.drift(), [
+            "drift: AGENTS.md:7 references /gone, which resolves to no skill or command in this repo",
+            "drift: AGENTS.md:5 lists skill 'ghost', which is not on disk"])
 
     def test_agent_table_uses_the_frontmatter_name(self):
         self.agent("reviewer.md", "code-reviewer")
