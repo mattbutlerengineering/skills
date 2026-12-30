@@ -68,7 +68,13 @@ Where there is no equivalent, or a rule covers less than it looks:
   ([Codex subagents](https://learn.chatgpt.com/docs/agent-configuration/subagents)).
   An untrusted project's `.codex/` layer is not loaded at all.
 - **OpenCode:** hooks are plugins, not config. A `read` deny does not cover
-  the `shell` action, so `cat` on the same file needs its own rule.
+  the `shell` action, so `cat` on the same file needs its own rule. Nor does a
+  `shell` or `edit` deny cover OpenCode's own API: since 2.7.0 a Code Mode
+  script can `fetch("opencode:///api/...")`, which the `opencode_api` action
+  governs ([release notes](https://github.com/anomalyco/opencode/releases/tag/v2.7.0)).
+  A read-only or locked-down agent needs
+  `{"action": "opencode_api", "resource": "*", "effect": "deny"}` as well; of
+  the built-in agents, the notes name only `plan` as denying it.
 - **Grok:** project rules and hooks load only in a trusted folder.
 
 To finish a `not verified` row by hand, `--keep` leaves the projects that were
@@ -163,7 +169,11 @@ Distinguishing **repo-verified facts** from **upstream-reported quirks**
   `action.type: "shell"` unless `automation_create` is also denied alongside
   `shell`, and model-level retries of partially-failed scripts can repeat
   side effects. Escape hatch to pin behavior against future default flips:
-  `"permission": {"execute": "deny"}` in `opencode.json`.
+  `"permissions": [{"action": "execute", "resource": "*", "effect": "deny"}]` in
+  `opencode.json` (V2 form). Since 2.7.0 that also costs web fetching: the
+  `webfetch` tool became `fetch()` inside Code Mode, still gated by the
+  `webfetch` permission, and an agent that denies `execute` has to allow it to
+  fetch URLs directly.
 
 ## Live smoke verification (2026-12-23)
 

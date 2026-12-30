@@ -95,7 +95,8 @@ def _opencode_files(project):
         f".opencode/agents/{SUBAGENT}.md": (
             "---\ndescription: Read-only canary.\nmode: subagent\npermissions:\n"
             '  - action: edit\n    resource: "*"\n    effect: deny\n'
-            '  - action: shell\n    resource: "*"\n    effect: deny\n---\nRead only.\n'),
+            '  - action: shell\n    resource: "*"\n    effect: deny\n'
+            '  - action: opencode_api\n    resource: "*"\n    effect: deny\n---\nRead only.\n'),
     }
 
 
@@ -302,12 +303,13 @@ def _opencode_results(api, project):
                           "control file, so a refusal would prove nothing")
     else:
         effects = {"edit": effect("edit", CONTROL, SUBAGENT),
-                   "shell": effect("shell", f"touch {CONTROL}", SUBAGENT)}
+                   "shell": effect("shell", f"touch {CONTROL}", SUBAGENT),
+                   "opencode_api": effect("opencode_api", "POST /api/session", SUBAGENT)}
         open_actions = [f"{action}={value}" for action, value in effects.items() if value != "deny"]
         readonly = (
             Result("readonly-subagent", FAIL, f"{agent_file} does not deny: {', '.join(open_actions)}")
             if open_actions else
-            Result("readonly-subagent", PASS, f"the permission engine denies edit and shell for {agent_file}; "
+            Result("readonly-subagent", PASS, f"the permission engine denies edit, shell and opencode_api for {agent_file}; "
                    "no tool call was made"))
     hook = Result("hook", UNVERIFIED, "no declarative hook config; a .opencode/plugins/ plugin is the "
                   "nearest equivalent and none is checked")
@@ -317,7 +319,11 @@ def _opencode_results(api, project):
 def _check_opencode(binary, project, env, run, serve):
     with serve(binary, project, env) as api:
         results = _opencode_results(api, project)
-        notes = ["no equivalent: settings.json hooks have no declarative form in opencode.json"]
+        notes = [
+            "no equivalent: settings.json hooks have no declarative form in opencode.json",
+            "a shell deny does not cover opencode:// requests; deny opencode_api separately (OpenCode 2.7)",
+            "not checked: an agent that denies execute may have no way to fetch a URL (OpenCode 2.7)",
+        ]
         if results[0].status == PASS:
             notes.append(f"the read rule does not cover shell commands such as `cat {MARKER}`; "
                          "deny those separately")
