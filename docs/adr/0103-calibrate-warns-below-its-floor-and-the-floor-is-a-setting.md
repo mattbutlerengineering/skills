@@ -1,6 +1,6 @@
 # Calibrate warns below its floor, and the floor is a setting
 
-- Status: provisional
+- Status: superseded by ADR-0145 (was: provisional)
 - Date: 2026-10-16
 
 Amends the `calibrate` verb of PRD-0013 (issues #799, #830): the floor

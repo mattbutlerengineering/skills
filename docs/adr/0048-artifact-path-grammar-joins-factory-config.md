@@ -1,6 +1,6 @@
 # The installed-vs-payload path grammar joins factory_config
 
-- Status: accepted
+- Status: superseded by ADR-0145
 - Date: 2026-08-05
 
 ## Context

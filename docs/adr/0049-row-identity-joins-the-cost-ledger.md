@@ -1,6 +1,6 @@
 # The row identity joins the cost ledger
 
-- Status: accepted
+- Status: superseded by ADR-0145
 - Date: 2026-08-05
 
 Amends ADR-0041. Its dedup rule reads "the passage timestamp keys

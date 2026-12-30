@@ -1,6 +1,6 @@
 # A zero count in a verification Summary names nothing
 
-- Status: provisional
+- Status: superseded by ADR-0145 (was: provisional)
 - Date: 2026-10-17
 
 Recorded by the `a-zero-count-names-nothing` maintenance run

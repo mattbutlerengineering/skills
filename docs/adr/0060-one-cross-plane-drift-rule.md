@@ -1,6 +1,6 @@
 # One cross-plane drift rule; the caller declares what absence means
 
-- Status: accepted
+- Status: superseded by ADR-0145
 - Date: 2026-08-22
 
 ## Context

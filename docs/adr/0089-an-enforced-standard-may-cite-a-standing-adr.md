@@ -1,6 +1,6 @@
 # An enforced standard may cite a standing ADR
 
-- Status: accepted (Owner, 2026-10-12)
+- Status: superseded by ADR-0145 (was: accepted (Owner, 2026-10-12))
 - Date: 2026-10-12
 
 The Owner chose this on 2026-10-12, in session. It resolves issue #763.

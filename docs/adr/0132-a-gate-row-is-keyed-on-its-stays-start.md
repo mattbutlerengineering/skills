@@ -1,6 +1,6 @@
 # A gate row is keyed on its stay's start
 
-- Status: accepted
+- Status: superseded by ADR-0145
 - Date: 2026-11-20
 
 Amends ADR-0041. Its dedup rule reads "the passage timestamp keys

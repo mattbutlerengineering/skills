@@ -1,6 +1,6 @@
 # The dispatched agent holds no write credential
 
-- Status: provisional
+- Status: superseded by ADR-0145 (was: provisional)
 - Date: 2026-10-10
 
 Amends no record. ADR-0032's dispatch plane, ADR-0033's gates and

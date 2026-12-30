@@ -1,6 +1,6 @@
 # A quoted work-order token is not a claim
 
-- Status: provisional
+- Status: superseded by ADR-0145 (was: provisional)
 - Date: 2026-08-23
 
 ADR-0057 gave both lifecycle legs `--uncited skip` and gated the

@@ -1,6 +1,6 @@
 # Factory roles seam: factory_roles.py owns the role vocabulary
 
-- Status: accepted
+- Status: superseded by ADR-0145
 - Date: 2026-08-05
 
 The factory's role taxonomy had no seam; its de-facto authority was a

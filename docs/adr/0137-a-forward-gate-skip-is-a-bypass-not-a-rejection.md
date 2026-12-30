@@ -1,6 +1,6 @@
 # A forward gate skip is a bypass, not a rejection
 
-- Status: accepted (by the Owner, 2026-11-24, option 1 on #2309)
+- Status: superseded by ADR-0145 (was: accepted (by the Owner, 2026-11-24, option 1 on #2309))
 - Date: 2026-11-24
 
 Amends ADR-0056's stay partition.

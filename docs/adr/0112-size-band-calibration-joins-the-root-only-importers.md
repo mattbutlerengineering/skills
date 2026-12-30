@@ -1,6 +1,6 @@
 # size_band_calibration joins the root-only importers of cli.py, knowledge_plane.py, cost_ledger.py and factory_config.py
 
-- Status: provisional
+- Status: superseded by ADR-0145 (was: provisional)
 - Date: 2026-10-20
 
 Follows ADR-0110, which added `decompose_signals` to three rows of the

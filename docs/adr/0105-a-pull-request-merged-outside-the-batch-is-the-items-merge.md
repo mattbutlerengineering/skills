@@ -1,6 +1,6 @@
 # A pull request merged outside the batch is the item's merge
 
-- Status: provisional
+- Status: superseded by ADR-0145 (was: provisional)
 - Date: 2026-10-16
 
 Amends no record. ADR-0085's rule that a Conductor merge executes an
