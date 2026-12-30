@@ -360,9 +360,11 @@ class TestReleaseRecord(unittest.TestCase):
 
     CALL = "Door: two-way.\nBlast radius: the page.\n"
 
-    def _problems(self, body, outcome="released"):
+    def _problems(self, body, outcome="released", verification=None):
         with tempfile.TemporaryDirectory() as tmp:
             rel = Path(tmp) / "release.md"
+            if verification:
+                write(rel.with_name("verification.md"), "---\nstage: verify\n---\n# V\n\n" + verification)
             write(rel, "---\nstage: ship\nrun: feature:x\ndate: 2026-12-01\n"
                        + (f"outcome: {outcome}\npending-merge: x\n" if outcome else "") + f"---\n# R\n\n{body}")
             return [p.split(": ", 2)[2] for p in pipeline.check_artifact(rel)[0]]
@@ -386,6 +388,17 @@ class TestReleaseRecord(unittest.TestCase):
                 self.assertEqual(self._problems(f"## Pre-flight\n\n{items}\n\n{self.CALL}"), [said + "A"])
         self.assertIn(said + "A, accepted by <who>", self._problems(f"## Pre-flight\n\n- [ ] A, accepted by <who>\n\n{self.CALL}"))
         self.assertEqual(len(self._problems(f"## Pre-flight\n\n- [ ] A, not accepted\n\n- [ ] Accepted risk list\n\n{self.CALL}")), 2)
+
+    def test_a_release_on_a_red_verification(self):
+        red = "### AC-1: opens\n\n- Result: FAIL\n\n### AC-2: closes\n\n- Result: PASS\n"
+        said = "released though verification.md records FAIL for: AC-1: opens (nobody accepts a red verification: back to implement)"
+        for item in ("- [x] Verification green", "- [ ] Verification green: 1 FAIL, accepted by Ada", "- [x] Rollback plan"):
+            with self.subTest(item):
+                body = f"## Pre-flight\n\n{item}\n\n{self.CALL}"
+                self.assertEqual(self._problems(body, verification=red), [said])
+                for outcome in ("prepared", "rolled-back", ""):
+                    self.assertEqual(self._problems(body, outcome, red), [])
+                self.assertEqual(self._problems(body, verification=red + "\n### AC-1: again\n\n- Result: PASS\n"), [])
 
     def test_the_door_and_the_blast_radius(self):
         for text in ("**Door:** two-way\n**Blast radius:** x", "- **Door**: one-way\n- **Blast radius**: x",
@@ -1556,8 +1569,10 @@ class TestBoundaryAndBacklog(unittest.TestCase):
             init_git(root)
             rdir = root / "docs" / "features" / "f"
             for stage, name, text, said in (
-                    ("verify", "verification.md", verified.format("PASS"), None),
                     ("verify", "verification.md", verified.format("FAIL"), "## Summary does not disclose 1 Result: FAIL item(s)"),
+                    ("ship", "release.md", release.format("released\n").replace("[ ]", "[x]"),
+                     "released though verification.md records FAIL for: Criteria & evidence (nobody accepts a red verification: back to implement)"),
+                    ("verify", "verification.md", verified.format("PASS"), None),
                     ("review", "review.md", head.format("review", lenses) + "### Critical: a leak\n\n- Decision: open\n\n## Verdict\n\nReady.\n",
                      "unresolved critical finding heading: ### Critical: a leak"),
                     ("ship", "release.md", release.format("released\n"),
