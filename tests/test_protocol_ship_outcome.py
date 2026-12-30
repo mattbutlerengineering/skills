@@ -248,14 +248,27 @@ class TestSkillsRecite(unittest.TestCase):
     def test_a_write_back_closes_the_issue_only_when_it_stays_released(self):
         ship, operate = flat(skill_text("ship")), flat(skill_text("operate"))
         for text, first, last in (
-                (ship[ship.index("this pass is the write-back"):ship.index("otherwise execute the")],
-                 "apply step 7's pre-flight rule and validation", "only if it is still `released`, run step 6's intake bullet"),
+                (ship[ship.index("this pass is the write-back"):ship.index("for a new release, execute the")],
+                 "apply step 7's pre-flight rule and validation", "only if it is still `released` and validation passes, run step 6's intake bullet"),
                 (operate[operate.index("soft gate"):operate.index("let it breathe")],
                  "put `outcome: prepared` back", "only then close the intake issue")):
             with self.subTest(last):
                 self.assertIn(first, text)
                 self.assertIn(last, text)
                 self.assertLess(text.index(first), text.index(last))
+
+    def test_a_write_back_never_releases(self):
+        ship = flat(skill_text("ship"))
+        back = ship[ship.index("this pass is the write-back"):ship.index("for a new release, execute the")]
+        for said in ("this pass is the write-back and releases nothing", "still open: leave `prepared` and name the pull request",
+                     "closed unmerged: the same, and the user decides", "only when they say to ship again is it a new release",
+                     "in every case but that one, go to step 8 and not on to the release below"):
+            with self.subTest(said):
+                self.assertIn(said, back)
+
+    def test_operate_reads_the_section_its_gate_follows(self):
+        text = flat(skill_text("operate"))
+        self.assertIn(HEADING.lower(), text[text.index("read only these sections"):text.index("do not load the whole file")])
 
     def test_ship_asks_who_accepts_an_open_item(self):
         text = flat(skill_text("ship"))

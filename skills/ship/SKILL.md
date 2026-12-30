@@ -68,18 +68,27 @@ branch.
    are each one log line, and the release proceeds.
 
 5. **Release.** If `release.md` already records `outcome: prepared`, this
-   pass is the write-back, not a new release: read the pull request
+   pass is the write-back and releases nothing: read the pull request
    `pending-merge:` names and record what it reached, per the protocol's
-   "The Ship outcome" section. If it reached `released`, apply
-   step 7's pre-flight rule and validation. Only if it is still
-   `released`, run step 6's intake bullet (close the intake issue and its
-   duplicates); this pass skips the rest of step 6. Then go to step 8.
-   Otherwise execute the
-   project's release mechanism step by step, recording each
-   command/action and its result as it happens. Version and tag
-   according to the project's convention. Without release authorization
-   — an unattended run's prepare-and-stop default — push the branch,
-   open the pull request, and stop there: the artifact records
+   "The Ship outcome" section.
+   - Merged: it reached `released`, so apply step 7's pre-flight rule and
+     validation. Only if it is still `released` and validation passes, run
+     step 6's intake bullet (close the intake issue and its duplicates);
+     this pass skips the rest of step 6.
+   - Still open: leave `prepared` and name the pull request in your
+     report.
+   - Closed unmerged: the same, and the user decides whether to ship again
+     or abandon the run. Only when they say to ship again is it a new
+     release.
+
+   In every case but that one, go to step 8 and not on to the release
+   below.
+
+   For a new release, execute the project's release mechanism step by
+   step, recording each command/action and its result as it happens.
+   Version and tag according to the project's convention. Without release
+   authorization — an unattended run's prepare-and-stop default — push the
+   branch, open the pull request, and stop there: the artifact records
    `outcome: prepared` and `pending-merge: <PR url>`, and the run stays
    at Ship until the merge is written back. For any `fix:` PR, put a
    line starting with `Fixes-PR: #<pr>` (when repairing a prior PR's
