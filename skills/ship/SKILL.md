@@ -100,7 +100,9 @@ branch.
    into the run directory as `release.md` with protocol frontmatter,
    including the `outcome:` the release actually reached — `released`,
    `rolled-back`, or `prepared` with its `pending-merge:` — as the
-   protocol's "The Ship outcome" section defines them. Validate with
+   protocol's "The Ship outcome" section defines them. Tick a pre-flight
+   item only when it holds; in a `released` run, one that stays unticked
+   says `accepted by <who>` or `n/a`. Validate with
    `python3 <this skill's directory>/../../tools/pipeline.py check-artifact <run-dir>/release.md`.
 
 8. **Hand off.** Delivery is complete once `outcome:` is `released` or

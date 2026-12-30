@@ -297,6 +297,42 @@ class TestCriteriaNotRead(unittest.TestCase):
                 self.assertEqual(cli_contract.capture(pipeline.main, ["criteria", tmp])[1], "pipeline: ux_required=False\n" + found)
 
 
+class TestReleaseRecord(unittest.TestCase):
+    """What check-artifact finds in a release.md."""
+
+    CALL = "Door: two-way.\nBlast radius: the page.\n"
+
+    def _problems(self, body, outcome="released"):
+        with tempfile.TemporaryDirectory() as tmp:
+            rel = Path(tmp) / "release.md"
+            write(rel, "---\nstage: ship\nrun: feature:x\ndate: 2026-12-01\n"
+                       + (f"outcome: {outcome}\npending-merge: x\n" if outcome else "") + f"---\n# R\n\n{body}")
+            return [p.split(": ", 2)[2] for p in pipeline.check_artifact(rel)[0]]
+
+    def test_a_release_with_an_unticked_pre_flight_item(self):
+        said = "released with a pre-flight item not ticked (tick it, or write `accepted by <who>` or `n/a` in it): "
+        text = "## Pre-flight\n\n- [x] A\n- [ ] Rollback plan\n  is concrete\n* [ ] C\n\n## Test plan\n\n- [ ] D\n\n"
+        self.assertEqual(self._problems(text + self.CALL), [said + "Rollback plan is concrete", said + "C"])
+        for outcome in ("prepared", "rolled-back", ""):
+            with self.subTest(outcome):
+                self.assertEqual(self._problems(text + self.CALL, outcome), [])
+        for item in ("- [x] A", "- [ ] Migrations: n/a", "- [ ] Verification green: 1 FAIL,\n  accepted by Ada", "- [ ] N/A: no data",
+                     "- A", "```\n- [ ] A\n```", "<!--\n- [ ] A\n-->"):
+            with self.subTest(item):
+                self.assertEqual(self._problems(f"## Pre-flight\n\n{item}\n\n{self.CALL}"), [])
+        self.assertEqual(len(self._problems(f"## Pre-flight\n\n- [ ] A, not accepted\n\n- [ ] Accepted risk list\n\n{self.CALL}")), 2)
+
+    def test_the_door_and_the_blast_radius(self):
+        for text in ("**Door:** two-way\n**Blast radius:** x", "- **Door**: one-way\n- **Blast radius**: x",
+                     "Door: **two-way** - a revert\nBlast radius: x", "_Door_: two-way\n_Blast radius_: x"):
+            with self.subTest(text):
+                self.assertEqual(self._problems(text + "\n"), [])
+        for door in ("Door: one-way | two-way", "Door: one-way or two-way", "Door: one-way/two-way", "Door: `one-way | two-way`", "Door: open"):
+            with self.subTest(door):
+                self.assertEqual(self._problems(f"{door}\nBlast radius: x\n"), ["missing 'Door: one-way | two-way'"])
+        self.assertEqual(self._problems("Door: two-way\n\nThe blast radius is x.\n"), ["missing 'Blast radius:'"])
+
+
 class TestSeedsNotRead(unittest.TestCase):
     """A seed that breaks the backlog's grammar is not offered: that is said."""
 
