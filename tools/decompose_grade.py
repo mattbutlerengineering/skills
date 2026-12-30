@@ -63,8 +63,8 @@ _NO_EDGE = {"", "—", "–", "-", "none", "nothing", "n/a"}
 # "None — can start now": no edge, and then a reason.
 _NOTHING_BUT = re.compile(r"(?:none|nothing|n/a)(?:\s+[—–-]\s|\.\s)",
                           re.IGNORECASE)
-_ACCEPT = re.compile(r"^\s*[-*+]\s+accept:[ \t]*(.*)$", re.IGNORECASE)
-_BULLET = re.compile(r"^\s*[-*+]\s")
+_ACCEPT = re.compile(rf"^(\s*)[-*+]\s+{_EMPHASIS}accept{_EMPHASIS}:{_EMPHASIS}[ \t]*(.*)$", re.IGNORECASE)
+_BULLET = re.compile(r"^(\s*)[-*+]\s+(.*)$")
 _SLOT = re.compile(r"<[^<>\n]+>")
 _CODE = re.compile(r"`([^`\n]*)`")
 _DIGITS = re.compile(r"\b\d+\b")
@@ -284,16 +284,22 @@ def build_anchors(architecture_text, prd_text=""):
 
 def accept_text(block):
     """The text of the block's `Accept:` sub-bullet, continuation lines
-    included, or None when it has none."""
-    found = None
+    included, or None when it has none. The bullets below it are read where it
+    has no words of its own, or ends in a colon; else they are notes."""
+    found, indent, listed = None, 0, None
     for line in block.splitlines()[1:]:
-        match = _ACCEPT.match(line)
+        match, bullet = _ACCEPT.match(line), _BULLET.match(line)
         if match:
-            found = [match.group(1)]
-        elif found is not None and not _BULLET.match(line):
-            found.append(line.strip())
+            found, indent, listed = [match[2]], len(match[1].expandtabs()), None
+        elif found is not None and bullet:
+            if listed is None:
+                own = " ".join(found).strip()
+                listed = not _WORD.search(own) or own.rstrip("*_").endswith(":")
+            if not listed or len(bullet[1].expandtabs()) <= indent:
+                break
+            found.append(bullet[2].strip())
         elif found is not None:
-            break
+            found.append(line.strip())
     return " ".join(found).strip() if found is not None else None
 
 

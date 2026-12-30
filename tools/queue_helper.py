@@ -690,10 +690,11 @@ def classify_ci(text):
 
 
 def _path_overlap(files, claimed):
-    """The paths in FILES that CLAIMED also touches; `src/pay/` touches
-    everything below it."""
+    """The paths in FILES that CLAIMED also touches; `src/pay/`, or
+    `src/pay`, touches everything below it."""
     def touches(a, b):
-        return a == b or (a.endswith("/") and b.startswith(a)) or (b.endswith("/") and a.startswith(b))
+        a, b = f"{a.rstrip('/')}/", f"{b.rstrip('/')}/"
+        return a.startswith(b) or b.startswith(a)
     return sorted(f for f in files if any(touches(f, c) for c in claimed))
 
 

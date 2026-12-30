@@ -24,15 +24,17 @@ REQUIRED_SECTIONS = ("Current shipped behavior", "Invariants", "Requirements")
 LEFTOVER = re.compile(r"\.|.*~$|#.*#$")
 KEBAB_NAME = re.compile(r"^[a-z0-9][a-z0-9-]*$")
 SECTION_HEADING = re.compile(r"^##\s+(.+?)\s*#*\s*$")
-# A list item of any marker, depth or checkbox, or a ### heading, that
-# opens with a REQ- id. An item this misses would go unchecked in silence.
+# A list item of any marker, depth or checkbox, a ### heading, or a table
+# row, that opens with a REQ- id, which may be a link, but not to a heading
+# of the same file (`(#req-001)`), as in an index. An item this misses would
+# go unchecked in silence.
 REQ_LINE = re.compile(
-    r"^(?:(?P<indent>\s*)(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?|(?P<heading>#{3,6})\s+)"
-    r"[*_`]*(?P<id>REQ-(?:[A-Za-z0-9-]|_(?!_))*)[*_`]*(?=$|[\s:.,;—–-])"
+    r"^(?:(?P<indent>\s*)(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?|(?P<heading>#{3,6})\s+|(?P<row>\|)\s*)"
+    r"(?![*_`]*\[[^\]]*\]\(#)[*_`\[]*(?P<id>REQ-(?:[A-Za-z0-9-]|_(?!_))*)[*_`]*(?:\](?:\([^)\s]*\))?[*_`]*)?(?=$|[\s:.,;|—–-])"
 )
 # A nested bullet defines a requirement when a colon follows its id, past
 # any markup and a parenthesis; otherwise it refers to one.
-DEFINES = re.compile(r"[*_`]*\s*(?:\([^)]*\)\s*)?:")
+DEFINES = re.compile(r"[*_`\]]*\s*(?:\([^)]*\)[*_`\s]*)?:")
 VALID_REQ_ID = re.compile(r"^REQ-(?:[A-Z][A-Z0-9]*-)*\d+$")
 CODE_OR_LINK = re.compile(r"`([^`\n]+)`|\[[^\]]*\]\(([^)\s]+)\)")
 TEST_PATH = re.compile(
@@ -145,12 +147,16 @@ def _entries(lines):
     through blank and indented lines; a heading runs to the next heading
     of its level or requirement. A nested bullet that refers to a
     requirement, or repeats the id of one listed at the top level, stays
-    in the entry around it."""
-    top = {match["id"] for _, line in lines
-           if (match := REQ_LINE.match(line)) and not match["indent"]}
+    in the entry around it. So is a table row of one that is listed, or
+    below a heading that is one."""
+    found = [match for _, line in lines if (match := REQ_LINE.match(line))]
+    top = {match["id"] for match in found if not match["indent"] and not match["row"]}
+    listed = {match["id"] for match in found if not match["row"]}
     entries, active, level = [], None, 0
     for lineno, line in lines:
         match = REQ_LINE.match(line)
+        if match and match["row"] and (match["id"] in listed or active and level):
+            match = None
         if match and (not match["indent"] or (
                 match["id"] not in top
                 and DEFINES.match(line, match.end("id")))):

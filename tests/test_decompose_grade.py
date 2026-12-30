@@ -412,6 +412,33 @@ class TestAcceptCheck(unittest.TestCase):
         self.assertEqual(dg.grade(text, ARCH)["feedback"],
                          [untestable("A1", "empty")])
 
+    def test_an_accept_line_may_be_bold_or_a_list(self):
+        for accept in (f"- **Accept:** {GOOD_ACCEPT}", f"- **Accept**: {GOOD_ACCEPT}", f"- __Accept:__ {GOOD_ACCEPT}",
+                       f"- *Accept:* {GOOD_ACCEPT}", f"- Accept:\n    - {GOOD_ACCEPT}", f"- **Accept:**\n\n      * {GOOD_ACCEPT}"):
+            with self.subTest(accept=accept):
+                text = breakdown(f"- [ ] **A1 Thing** — {BOTH}\n  {accept}\n  - Blocked by: —")
+                self.assertEqual(dg.grade(text, ARCH)["feedback"], [])
+        for accept in ("- **Accept:**", "- **Accept:**\n  - Notes: " + GOOD_ACCEPT, "- Accepted: " + GOOD_ACCEPT,
+                       "- **Accept:**\n- Notes: " + GOOD_ACCEPT):
+            with self.subTest(accept=accept):
+                text = breakdown(f"- [ ] **A1 Thing** — {BOTH}\n  {accept}\n  - Blocked by: —")
+                self.assertEqual(dg.grade(text, ARCH)["feedback"], [untestable("A1", "empty")])
+
+    def test_a_note_below_an_accept_line_with_words_is_no_part_of_it(self):
+        for note in ("- Note: returns `x` as Map<string, number>", "- see <https://x.test/a>"):
+            with self.subTest(note=note):
+                self.assertEqual(self.grade_accept(f"{GOOD_ACCEPT}\n    {note}")["feedback"], [])
+        self.assertEqual(self.grade_accept(f"Works correctly.\n    - Note: {GOOD_ACCEPT}")["feedback"],
+                         [untestable("A1", "unanchored")])
+        self.assertEqual(self.grade_accept(f"all of these hold:\n    - {GOOD_ACCEPT}\n    - {GOOD_ACCEPT}")["feedback"], [])
+
+    def test_every_bullet_of_an_accept_list_is_read(self):
+        for lead, own in (("", ""), ("all of these:", "all of these: "), ("**all of these:**", "**all of these:** "), (".", ". ")):
+            with self.subTest(lead=lead):
+                self.assertEqual(dg.accept_text(
+                    f"- [ ] **A**\n\t- Accept: {lead}\n\t\t- one\n\t\t  more\n\t\t- two\n\t- Files: x\n\t\t- three"), f"{own}one more two")
+        self.assertEqual(dg.accept_text("- [ ] A\n  - Accept:\n    - one\n  - Accept: two\n    - three"), "two")
+
     def test_an_empty_accept_line_is_empty(self):
         for accept in ("", "  ", "."):
             self.assertEqual(self.grade_accept(accept)["feedback"],
