@@ -312,8 +312,8 @@ class TestOtherWaysToWriteAVerdict(unittest.TestCase):
 
     def test_a_failed_check_the_summary_hides(self):
         for line in ("- Result: FAIL", "- **Result:** FAIL", "- **Result**: FAIL", "- Result: **FAIL**", "- Result: `FAIL`",
-                     "- Result: \u274c FAIL", "- Result: FAILED", "- _Result:_ FAIL - it broke", "- Result: FAILS on x", "**Result:** \u274c **FAIL**", "- Result:\n  FAIL",
-                     "| AC-1 | FAIL |", "| **AC-1** x | **Fail** | log |", "| AC-1 | \u274c FAILED |"):
+                     "- Result: \u274c FAIL", "- Result: FAILED", "- _Result:_ FAIL - it broke", "- Result: `exit 1` FAIL", "**Result:** \u274c **FAIL**", "- Result:\n  FAIL",
+                     "| AC-1 | FAIL |", "| **AC-1** x | **Fail** | log |", "| AC-1 | \u274c FAILED |", "| AC-1 | PASS | FAIL |"):
             with self.subTest(line):
                 self.assertEqual(self._verification(line), ["## Summary does not disclose 1 Result: FAIL item(s)"])
                 self.assertEqual(self._verification(line, "1 PASS, 1 FAIL."), [])
@@ -327,7 +327,11 @@ class TestOtherWaysToWriteAVerdict(unittest.TestCase):
     def test_other_text_is_no_result(self):
         for text in ("- **Result:** PASS", "| AC-1 | PASS |", "| AC-1 | it must FAIL on x |", "| Pass | Fail |\n|---|---|\n| 3 | 0 |", "| test without the guard | FAIL |",
                      "```\nResult: **FAIL**\n| AC-1 | FAIL |\n```", "- Result: failure text is shown, PASS",
-                     "- Check: `grep '| FAIL |'` finds none", "- Results: FAIL is printed", "- Result:\n\n## NOT RUN things"):
+                     "- Check: `grep '| FAIL |'` finds none", "- Results: FAIL is printed", "- Result:\n\n## NOT RUN things",
+                     "- Evidence: a file with `Result: FAIL` is named\n- **Result:** PASS",
+                     "- Check: broke it: `test result: FAILED. 3 passed; 1 failed`\n- Result: PASS",
+                     "test result: FAILED. 3 passed; 1 failed\n- Result: PASS", "- Result: ~~FAIL~~ PASS", "- **Result:** ~~FAIL~~ PASS",
+                     "| AC-1 | FAIL | PASS |", "| AC-1 | NOT RUN | PASS | log |", "- Expected result: fails with a 403\n- Result: PASS"):
             with self.subTest(text):
                 self.assertEqual(self._verification(text), [])
 
@@ -344,7 +348,9 @@ class TestOtherWaysToWriteAVerdict(unittest.TestCase):
                 said = [f"unresolved critical finding heading: {heading}"]
                 self.assertEqual(self._review(heading + "\n\n- Scenario: y"), said)
                 self.assertEqual(self._review(heading + "\n\n- Decision: deferred"), said)
-                self.assertEqual(self._review(heading + "\n\n- Decision: fixed"), [])
+                self.assertEqual(self._review(heading + "\n\n#### Detail\n\n- Decision: fixed" if heading.startswith("### ")
+                                              else heading + "\n\n- Decision: fixed"), [])
+                self.assertEqual(self._review(heading + "\n\n**Decision:** fixed in abc123"), [])
                 self.assertEqual(self._review(heading + " (fixed)"), [])
 
     def test_a_severity_line_makes_a_finding_critical(self):
@@ -352,15 +358,27 @@ class TestOtherWaysToWriteAVerdict(unittest.TestCase):
             with self.subTest(line):
                 self.assertEqual(self._review(f"### x\n\n{line}\n"), ["unresolved critical finding heading: ### x"])
                 self.assertEqual(self._review(f"### x\n\n{line}\n- Decision: fixed\n"), [])
+        for text in ("- Severity: Critical (fixed)", "- Severity: Critical \u2014 fixed in abc123", "Severity: critical / major / minor",
+                     "- Severity: Critical \u2192 Minor (not reachable)", "**Severity:** Critical\n**Decision:** fixed"):
+            with self.subTest(text):
+                self.assertEqual(self._review(f"### x\n\n{text}\n"), [])
+        self.assertEqual(self._review("### x (fixed)\n\n- Severity: Critical\n"), [])
+        self.assertEqual(self._review("- Severity: Critical\n"), [])
+        self.assertEqual(self._review("### Critical: a\n### b\n- Severity: Critical\n#### Critical: c\n"), [
+            f"unresolved critical finding heading: {heading}" for heading in ("### Critical: a", "### b", "#### Critical: c")])
         self.assertEqual(self._review("### x\n\n- Severity: Major\n- y\n\n### z\n\n- Severity: not critical\n"), [])
 
     def test_a_group_of_no_critical_findings(self):
         for text in ("### Critical\n\nNone.", "### Critical findings\n\n- none", "### Critical issues\nNo critical findings.",
-                     "### No critical findings", "### Minor: critical path is slow", "### 2 critical paths are slow"):
+                     "### No critical findings", "### Minor: critical path is slow", "### 2 critical paths are slow", "### Critical\n\nN/A", "### 1. Critical hunks", "### 1. Critical logic: tokens",
+                     "#### Critical paths checked", "### 2. Critical-path coverage"):
             with self.subTest(text):
                 self.assertEqual(self._review(text), [])
         self.assertEqual(len(self._review("### Critical\n\nNone of the input is checked.")), 1)
-        self.assertEqual(len(self._review("### Critical: a\n\nNone.\n")), 1)
+        for text in ("### Critical: a\n\nNone.", "### Critical", "### Critical\n\nNone.\n\n#### C1: a leak\n- Decision: deferred",
+                     "### Critical\n\nNone.\nLater: a leak.", "### Critical\n\nNone.\n- Decision: deferred"):
+            with self.subTest(text):
+                self.assertEqual(self._review(text), ["unresolved critical finding heading: " + text.splitlines()[0]])
 
     def test_a_long_line_is_read_quickly(self):
         with linear_time.quick(3):

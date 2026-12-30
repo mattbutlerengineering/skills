@@ -41,22 +41,27 @@ _ANY_SLOT = re.compile(r"<[^<>]+>")
 _VOID_TAG = re.compile(r"<(?:br|hr|wbr)\s*/?>", re.IGNORECASE)
 _CODE_SPAN = decompose_grade._CODE_SPAN
 _AS_A_ACTOR = re.compile(r"\bAs\s+(?:an?|the)\s+([^,\n.;:]+)", re.IGNORECASE)
-_VERDICT = r"(PASS|FAIL|NOT[ -]RUN)(?:ED|E?S)?\b"
-_RESULT_LINE = re.compile(r"(?<![A-Za-z0-9])Result[*_`]{0,3}:\s{0,20}(?:[^\w|#]|_){0,12}" + _VERDICT, re.IGNORECASE)
-_RESULT_CELL = re.compile(r"[^\w|]{0,8}" + _VERDICT + r"[^\w|]{0,8}", re.IGNORECASE)
+_VERDICT = r"(PASS|FAIL|NOT RUN)\b"
+_RESULT_LINE = re.compile(r"\bResult:\s*" + _VERDICT, re.IGNORECASE)
+# The same as a line of its own, set in marks: `- **Result:** FAIL`.
+_MARKED_VERDICT = r"(?:[^\w\s|~]{1,3}\s?)?[*_`]{0,3}(PASS|FAIL|NOT[ -]RUN)(?:ED)?\b"
+_MARKED_RESULT = re.compile(r"\s*(?:[-*+]\s+)?[*_]{0,3}Result[*_]{0,3}:[*_]{0,3}\s*" + _MARKED_VERDICT, re.IGNORECASE)
+_RESULT_CELL = re.compile(r"\s*" + _MARKED_VERDICT + r"\W{0,8}", re.IGNORECASE)
 # A summary phrase that denies failures; "fail" left after removing these is
 # a disclosure.
 _NO_FAILURES = re.compile(r"(?<![\d.])(?:0|no|zero|without(?: any)?|nothing|none)\s+(?:\w+\s+)?fail\w*", re.IGNORECASE)
 _ZERO_NOT_RUN = re.compile(r"(?<!\d)0 not run\b", re.IGNORECASE)
-# `### Critical: x`, also set in marks or behind a number or a finding's name.
+# `### Critical: x`; and, where a `:` or the like shows that it is the severity,
+# one level lower, set in marks or behind a number or a finding's name.
 _CRITICAL_HEADING = re.compile(
-    r"^#{3,6}\s+(?:(?:finding\s+)?[*\[(]{0,3}[A-Z]{0,2}\d{1,4}[*\])]{0,3}\s?[.:)\u2013\u2014-]\s*|severity:\s*)?"
-    r"[*_`\[(]{0,3}Critical\b(.*)$", re.IGNORECASE)
-_SEVERITY_CRITICAL = re.compile(r"^\s*(?:[-*+]\s+)?[*_]{0,2}Severity[*_]{0,2}:[*_]{0,2}\s*[*_`]{0,2}Critical\b", re.IGNORECASE)
+    r"^(?:###\s+Critical\b|#{3,6}\s+(?:(?:finding\s+)?[*\[(]{0,3}[A-Z]{0,2}\d{1,4}[*\])]{0,3}\s?[.:)\u2013\u2014-]\s*|severity:\s*)?"
+    r"[*_`\[(]{0,3}Critical\b(?=\W*$|[\])*_`]|\s*[:(\u2013\u2014]|\s+-\s))(.*)$", re.IGNORECASE)
+_SEVERITY_CRITICAL = re.compile(
+    r"^\s*(?:[-*+]\s+)?[*_]{0,2}Severity[*_]{0,2}:[*_]{0,2}\s*[*_`]{0,2}Critical\b(?=\W*$|[*_`]{0,2}\s*[(\u2013\u2014;.])", re.IGNORECASE)
 _NO_CRITICAL = re.compile(r"^\W*(?:none|n/a|no critical(?: \w+)?)\W*$", re.IGNORECASE)
 # "(fixed)", "— resolved in abc123": a status, not "must be fixed".
 _RESOLVED_STATUS = re.compile(r"[(\[;,\u2013\u2014-]\s*(?:fixed|resolved|addressed)\b(?!-)", re.IGNORECASE)
-_DECISION_LINE = re.compile(r"^\s*[-*+]\s+\**Decision:?\**:?\s*(.*)$", re.IGNORECASE)
+_DECISION_LINE = re.compile(r"^\s*(?:[-*+]\s+\**Decision:?\**:?|\**Decision(?::\**|\**:))\s*(.*)$", re.IGNORECASE)
 _SIGNAL_STRENGTH = re.compile(r"\bSignal strength:\s*(strong|moderate|weak|unobserved)\b", re.IGNORECASE)
 _DOOR_LINE = re.compile(r"\bDoor:\s*(one-way|two-way)\b", re.IGNORECASE)
 # Where a line sets stop-after: at its start, behind any list, heading or quote
@@ -812,20 +817,21 @@ def next_item(run_dir):
 
 
 def _results(text):
-    """PASS, FAIL or NOT RUN of each `Result:` line and each table cell that
-    holds no more than that in a row naming an AC-n, outside fenced blocks."""
-    body = "\n".join(line for _, line in kp.unfenced(text.splitlines()))
-    found = [match[1] for match in _RESULT_LINE.finditer(body)]
-    for line in body.splitlines():
+    """PASS, FAIL or NOT RUN of each `Result:` line, and of each table row that
+    names an AC-n: its last cell that holds no more than that."""
+    found = [match[1] for match in _RESULT_LINE.finditer(_strip_code(text))]
+    for _, line in kp.unfenced(text.splitlines()):
+        marked = _MARKED_RESULT.match(line)
+        if marked and not _RESULT_LINE.search(_strip_code(line)):
+            found.append(marked[1])
         # In another table FAIL may be what was wanted, as of a planted defect.
         if line.lstrip().startswith("|") and re.search(r"\bAC-\d", line):
-            found += [match[1] for match in map(_RESULT_CELL.fullmatch, line.split("|")) if match]
+            found += [match[1] for match in map(_RESULT_CELL.fullmatch, line.split("|")) if match][-1:]
     return [result.upper().replace("-", " ") for result in found]
 
 
 def _check_verification(rel, text, problems):
-    body = _strip_code(text)
-    results = _results(text)
+    body, results = _strip_code(text), _results(text)
     not_run = results.count("NOT RUN")
     fails = results.count("FAIL")
     not_ver_sec = _section_text(body, "Not verified") or ""
@@ -896,12 +902,12 @@ def _unresolved_criticals(body):
         end = min((ends[n] for n in range(1, level + 1) if n in ends), default=len(lines))
         own, following, ends[level] = lines[at + 1:following], at, at
         match = _CRITICAL_HEADING.match(lines[at])
-        if level < 3 or not (match or any(map(_SEVERITY_CRITICAL.match, own))):
+        if level < 3 or not (match or any(_SEVERITY_CRITICAL.match(line) and not _RESOLVED_STATUS.search(line) for line in own)):
             continue
         title = match[1] if match else lines[at]
-        said = [line for line in own if line.strip()]
+        said = [line for line in lines[at + 1:end] if line.strip()]
         if _RESOLVED_STATUS.search(title) or (
-                match and re.fullmatch(r"\W*(?:(?:findings?|issues?)\W*)?", title, re.I) and said and _NO_CRITICAL.match(said[0])):
+                match and re.fullmatch(r"\W*(?:(?:findings?|issues?)\W*)?", title, re.I) and len(said) == 1 and _NO_CRITICAL.match(said[0])):
             continue
         decisions = [found[1].strip(" *").lower() for found in map(_DECISION_LINE.match, lines[at + 1:end]) if found]
         if not decisions or not all(re.match(r"(?:fixed|resolved|addressed)\b", d) for d in decisions):
