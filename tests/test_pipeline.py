@@ -646,6 +646,55 @@ class TestHeadingsInAnotherForm(unittest.TestCase):
                 pipeline._section_text(text, "Not verified")
 
 
+class TestCriterionWithoutAResult(unittest.TestCase):
+    """A criterion with a check and evidence but no result is not verified."""
+
+    PRD = "---\nstage: prd\n---\n# P\n\n## Success criteria\n\n- **AC-1** WHEN a THEN b\n- **AC-2** WHEN c THEN d\n"
+    FIRST = "### AC-1: a\n\n- Result: PASS\n\n"
+
+    def _said(self, body, prd=PRD):
+        with tempfile.TemporaryDirectory() as tmp:
+            run = Path(tmp) / "docs" / "features" / "f"
+            if prd:
+                write(run / "prd.md", prd)
+            write(run / "verification.md", "---\nstage: verify\n---\n# V\n\n## Summary\n\nAll good.\n\n" + body)
+            return [p.split("verification.md: ")[1] for p in pipeline.check_artifact(run / "verification.md")[0] if "AC-" in p]
+
+    def test_a_criterion_with_no_result_is_named(self):
+        said = ["AC-2 has no result (PASS, FAIL or NOT RUN)"]
+        for body in ("### AC-2: b\n\n- Check: ran it\n- Evidence:\n  ```\n  ok, 3 passed\n  Result: PASS\n  ```\n",
+                     "### AC-2: b\n\n- Check: ran it\n- Evidence: 200 OK\n\n### Extra\n\n- Result: PASS\n",
+                     "### AC-2: b\n\n- Result:\n\n## Not verified\n\nnone\n",
+                     "### AC-2: b\n\n<!-- PASS | FAIL -->\n- Check: x\n", "### AC-2: b\n\n- Check: a compass and a bypass\n", "### AC-2: b\n\n- Check: a metric\n"):
+            with self.subTest(body):
+                self.assertEqual(self._said(self.FIRST + body), said)
+        self.assertEqual(self._said("### AC-1\n\n- Check: x\n\n### AC-2\n\n- Check: x\n"), [said[0].replace("-2", "-1"), said[0]])
+
+    def test_an_outcome_in_any_words_is_a_result(self):
+        table = "## Table\n\n"
+        for body in ("### AC-2: b\n\n#### Outcome\n\nIt **fails** on 3.11.\n", table + "| Criterion | Outcome |\n|---|---|\n| AC-2 | not run |\n",
+                     table + "- AC-2: NOT-RUN, no network\n", "### AC-2: b\n\n- Skipped: no network\n",
+                     "### AC-2: b\n\n- Check: x\n\n## Not verified\n\n- AC-2: needs a phone\n", "### AC-2: b\n\n- Check: x\n\n## Failures\n\n- AC-2: a 500\n",
+                     "### AC-2: b\n\n- Evidence: seen\n\n## Results\n\n| 1 | AC-2 | PASS |\n", "### AC-2: b\n\n- Check: x\n\n## Again\n\n| `AC-2` | \u2714 |\n",
+                     "## Both\n\nFor AC-2 and AC-1:\n\n### Run\n\n- Result: PASS\n", "### AC-2 \u2014 __PASS__\n", "### AC-2: b\n\n- [x] seen\n",
+                     "### AC-2 OK\n", "### AC-2: okay\n", table + "| AC-2 | 12/12 OK |\n", "### AC-2: b\n\n- Result: `fine`\n", "### AC-2: b\n\n- Result: \"fine\"\n",
+                     *(f"### AC-2: b\n\n- {label} as expected\n" for label in ("Result:", "**Verdict**:", "Outcome:", "_Status_:", "**Result:**")),
+                     *(f"{table}| AC-2 | curl | {said} |\n" for said in (
+                         "passed", "passes", "passing", "failed", "failing", "failure", "succeeded", "works", "OK", "yes", "done", "confirmed", "satisfied", "verified", "unverified",
+                         "not verified", "met", "not met", "unmet", "not tested", "not executed", "not checked", "untested", "blocked", "deferred", "partial", "partially", "unknown",
+                         "n/a", "green", "red", "\u2705", "\u274c", "\u2713", "\u2717", "\u2716", "\u2718", "\u2611", "\U0001f7e2", "\U0001f534", "\U0001f7e1"))):
+            with self.subTest(body):
+                self.assertEqual(self._said(self.FIRST + body), [])
+        self.assertEqual(self._said(self.FIRST), ["AC-2 has no evidence"])
+        self.assertEqual(self._said("### AC-2: b\n\n- Check: x\n", prd=None), [])
+
+    def test_a_long_file_is_read_quickly(self):
+        ids = [f"AC-{n}" for n in range(300)]
+        with linear_time.quick(3):
+            for text in ("".join(f"### {cid}\n- x\n" for cid in ids * 60), "# AC-1\n" * 20000, "AC-1 " * 50000, "#" * 100000, "not " * 50000):
+                pipeline._without_result(text, ids)
+
+
 class TestFailedVerificationAtTheGate(unittest.TestCase):
     """`gate` names a criterion that failed before Review or Ship goes on."""
 

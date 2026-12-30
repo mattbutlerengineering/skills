@@ -6,6 +6,7 @@ reap_worktrees.py, and cli.py. Never writes files except `backlog append`
 and `backlog claim`. Stdlib only, portable across any target repo.
 """
 import datetime
+import itertools
 import json
 import os
 import re
@@ -133,6 +134,12 @@ _FILE_STAGE["autorun-brief.md"] = "autorun"
 # Where the evidence of one criterion starts in a verification.md.
 _CRITERION_START = re.compile(r"#{1,6}\s|(?:(?:[-*+]|\d{1,3}[.)])\s{1,4}|\|\s{0,20}(?:\d{1,3}\s{0,20}\|\s{0,20})?)[*_`]{0,3}AC-\d")
 _AC_ID = re.compile(r"\bAC-\d+(?:\.\d+)*")
+# Any word on how a check ended, for a criterion that has no `Result:` line.
+_OUTCOME = re.compile(
+    r"(?<![^\W_])(?:pass(?:e[ds]|ing)?|fail(?:s|ed|ing|ures?)?|succeed(?:s|ed)|works|(?<!\b200 )ok(?:ay)?|yes|done|confirmed|satisfied|(?:un|not )?verified|(?:un|not )?met"
+    r"|not[ -](?:run|tested|executed|checked)|untested|skipped|blocked|deferred|partial(?:ly)?|unknown|n/a|green|red)(?![^\W_])"
+    r"|[\u2705\u274c\u2713\u2717\u2714\u2716\u2718\u2611\U0001f7e2\U0001f534\U0001f7e1]|\[x\]"
+    r"|(?<![^\W_])(?:Result|Verdict|Outcome|Status)[*_]{0,3}:[*_]{0,3}[^\S\n]*[`\"'(]?\w", re.IGNORECASE)
 # A line is about the first AC-n in it and those joined to that one; a later
 # one is only mentioned.
 _FIRST_ACS = re.compile(_AC_ID.pattern + r"(?:[*_`]{0,3}(?:\s?[,/&+]\s?|\sand\s)[*_`]{0,3}AC-\d+(?:\.\d+)*)*")
@@ -1461,6 +1468,28 @@ def _check_traced(path, rel, text, gap, problems):
             problems.append(f"{LABEL}: {rel}: {cid} {gap}")
 
 
+def _without_result(text, ids):
+    """Those of IDS that TEXT names, but in no section that says how any check
+    ended. A section holds its subsections; a code block says nothing."""
+    lines = [line for _, line in kp.unfenced(_uncomment(text).splitlines())]
+    outcomes = list(itertools.accumulate((bool(_OUTCOME.search(line)) for line in lines), initial=0))
+    ends, end_of, settled, named = {}, [0] * len(lines), set(), set()
+    for at in range(len(lines) - 1, -1, -1):
+        level = len(lines[at]) - len(lines[at].lstrip("#")) if re.match(r"#{1,6}\s", lines[at]) else 7
+        end_of[at] = min((ends[n] for n in ends if n <= level), default=len(lines))
+        if level < 7:
+            ends = {**{n: end for n, end in ends.items() if n < level}, level: at}
+    start = 0
+    for at, line in enumerate(lines):
+        if re.match(r"#{1,6}\s", line):
+            start = at
+        here = set(_AC_ID.findall(line))
+        named |= here
+        if outcomes[end_of[start]] > outcomes[start]:
+            settled |= here
+    return [cid for cid in ids if cid in named - settled]
+
+
 def _check_design_criteria(path, rel, section, components, problems):
     """Every AC-n of the sibling prd.md (or defect.md) has a faithful, filled row."""
     source = next((s for s in (path.parent / "prd.md", path.parent / "defect.md") if s.is_file()), None)
@@ -1626,6 +1655,8 @@ def check_artifact(path):
     elif name == "verification.md":
         _check_verification(rel, text, problems)
         _check_traced(p, rel, _uncomment(text), "has no evidence", problems)
+        problems += [f"{LABEL}: {rel}: {cid} has no result (PASS, FAIL or NOT RUN)"
+                     for cid in _without_result(text, _criterion_ids(p))]
     elif name == "breakdown.md":
         accepts = " ".join(decompose_grade.accept_text(row["block"]) or ""
                            for row in kp.breakdown_rows(text.splitlines()))
