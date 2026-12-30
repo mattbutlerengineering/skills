@@ -748,6 +748,30 @@ class TestFailedVerificationAtTheGate(unittest.TestCase):
             self.assertEqual(self._failed(body, "operate"), [])
             self.assertEqual(self._failed(body, "verify"), [])
 
+    def test_a_predecessor_that_cannot_be_read_does_not_pass(self):
+        head = "---\nstage: {}\nrun: feature:f\ndate: 2026-12-20\n---\n"
+        stages = {"idea": "idea.md", "prd": "prd.md", "architect": "architecture.md", "decompose": "breakdown.md",
+                  "verify": "verification.md", "review": "review.md", "ship": "release.md"}
+        with tempfile.TemporaryDirectory() as tmp:
+            run = Path(tmp) / "f"
+            for stage, name in stages.items():
+                write(run / name, head.format(stage + "\nux: not-applicable") + ("- [x] One\n" if stage == "decompose" else ""))
+            self.assertEqual(pipeline.gate(run, "operate")[1], [])
+            for name in ("architecture.md", "verification.md", "review.md"):
+                with self.subTest(name):
+                    whole = (run / name).read_bytes()
+                    (run / name).write_bytes(whole + b"\n### AC-1\n\n- Result: FAIL \xff\n")
+                    for stage in ("ship", "operate"):
+                        found = pipeline.gate(run, stage)[1]
+                        self.assertEqual([p.split(": '")[0] for p in found], [f"pipeline: cannot read {name}"])
+                    self.assertEqual(pipeline.gate(run, "prd")[1], [])
+                    (run / name).write_bytes(whole)
+            write(run / "release.md", head.format("ship\noutcome: released") + "Door: two-way\nBlast radius: x\n")
+            self.assertEqual(pipeline.check_artifact(run / "release.md")[0], [])
+            (run / "verification.md").write_bytes(b"\xff")
+            [problem] = pipeline.check_artifact(run / "release.md")[0]
+            self.assertIn(f"cannot read {(run / 'verification.md').as_posix()}: ", problem)
+
     def test_every_failed_criterion_is_named_once(self):
         [problem] = self._failed("### AC-1: a\n\n- Result: FAIL\n- Result: FAIL\n\n### AC-2: b\n\n- Result: FAIL\n")
         self.assertIn("records FAIL for: AC-1: a; AC-2: b — back", problem)
