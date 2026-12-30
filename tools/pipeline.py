@@ -48,7 +48,7 @@ _RESULT_LINE = re.compile(r"\bResult:\s*" + _VERDICT, re.IGNORECASE)
 _MARKED_VERDICT = r"(?:[^\w\s|~]{1,3}\s?)?[*_`]{0,3}(PASS|FAIL|NOT[ -]RUN)(?:ED)?\b"
 _MARKED_RESULT = re.compile(r"\s*(?:[-*+]\s+)?[*_]{0,3}Result[*_]{0,3}:[*_]{0,3}\s*" + _MARKED_VERDICT, re.IGNORECASE)
 _RESULT_CELL = re.compile(r"\s*" + _MARKED_VERDICT + r"\W{0,8}", re.IGNORECASE)
-_TABLE_RULE = re.compile(r"[\s|:-]*-[\s|:-]*")
+_TABLE_RULE = re.compile(r"(?=[^-]*-)[\s|:-]+")
 _CRITERION_HEADS = {f"{kind}{word}" for kind in ("", "success ", "acceptance ") for word in ("criterion", "criteria")}
 _RESULT_HEADS = ("result", "verdict", "status", "outcome")
 # A `Result:` that says something else of its criterion, alone or before its
@@ -944,7 +944,8 @@ def _results(text):
 
 def _criterion_rows(text):
     """(criterion, PASS, FAIL or NOT RUN) of each table row that names no
-    AC-n, where the table's head has a Criterion and a Result column."""
+    AC-n, where the table's head has a Criterion column and Result columns
+    after it: the last of these that holds a verdict counts."""
     out, before, columns = [], None, None
     for _, line in kp.unfenced(protocol.drop_commented_lines(text.splitlines())):
         if "|" not in line:
@@ -954,12 +955,14 @@ def _criterion_rows(text):
         if _TABLE_RULE.fullmatch(line):
             heads = [cell.strip("*_` ").lower() for cell in before or []]
             about = [n for n, head in enumerate(heads) if head in _CRITERION_HEADS]
-            result = [n for n, head in enumerate(heads) if head.startswith(_RESULT_HEADS)]
-            columns = (about[0], result[0]) if about and result else None
-        elif columns and len(cells) > max(columns) and not re.search(r"\bAC-\d", line):
-            verdict = _RESULT_CELL.fullmatch(cells[columns[1]])
-            if verdict:
-                out.append((cells[columns[0]].strip("*_ "), verdict[1].upper().replace("-", " ")))
+            # `Result | Criteria` counts, and a mutant's FAIL is what was wanted.
+            result = [n for n, head in enumerate(heads) if about and n > about[0] and head.startswith(_RESULT_HEADS)]
+            mutants = any(re.match(r"muta(?:nt|tion)", head) for head in heads)
+            columns = (about[0], result) if result and not mutants else None
+        elif columns and not re.search(r"\bAC-\d", line):
+            verdicts = [match[1] for match in map(_RESULT_CELL.fullmatch, (cells[n] for n in columns[1] if n < len(cells))) if match]
+            if verdicts:
+                out.append((cells[columns[0]].strip("*_ "), verdicts[-1].upper().replace("-", " ")))
         before = cells
     return out
 
