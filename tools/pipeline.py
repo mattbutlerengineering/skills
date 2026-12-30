@@ -82,15 +82,11 @@ _STOP_AFTER_MENTION = re.compile(
     r"|(?:is|was|isn't|are|has|had|may|can|must|should|lines?|settings?|handling)\b))"
     r"|\s*<[^<>`]*>`",
     re.IGNORECASE)
-# The brief's `operate:` line. As a list item or in bold it is read only where
-# neither a bare line nor an Operate heading is: a list of stages has one too.
 _OPERATE_LINE = re.compile(r"^[ \t]*operate:", re.MULTILINE | re.IGNORECASE)
-_OPERATE_MARKED = re.compile(r"^[ \t]*(?:[-*+][ \t]+)?(?:\*\*|__)?operate(?::(?:\*\*|__)|(?:\*\*|__)?:)",
-                             re.MULTILINE | re.IGNORECASE)
-_OPERATE_HEADING = re.compile(r"^#{1,6}[ \t]+operate\b", re.MULTILINE | re.IGNORECASE)
-_OPERATE_END = re.compile(r"\n(?=[ \t]*(?:\n|#|(?:[-*+][ \t]+)?[*_`]*stop-after\b))", re.IGNORECASE)
-_OPERATE_VALUE = re.compile(r"skip(?![\w-])|(?:wait|minimum-signal):|(?:wait|minimum)\s", re.IGNORECASE)
-_OPERATE_SETTING = re.compile(r"\b(?:wait|minimum[- ]signal)\b:?", re.IGNORECASE)
+_OPERATE_END = re.compile(r"\n(?=[ \t]*(?:#|(?:[-*+][ \t]+)?[*_`]*stop-after\b))", re.IGNORECASE)
+_OPERATE_VALUE = re.compile(r"(skip)(?![\w-])|(?:wait|minimum-signal):|(?:wait|minimum)\s", re.IGNORECASE)
+_OPERATE_SETTING = re.compile(r"\b(?:wait|minimum[- ]signal):", re.IGNORECASE)
+_PLACEHOLDER = re.compile(r"\s*<(?!https?:)[^<>\n]*>\s*")
 _BACKLOG_HEADER = (
     "Seed inbox — advisory only, never orientation state; grammar and read"
     " moments in `docs/pipeline-protocol.md` (\"Seed backlog (optional)\","
@@ -1043,21 +1039,22 @@ def _stop_after_stages(text):
 
 
 def _operate_value(text):
-    """What the brief's `operate:` line says, up to a blank line, a heading or stop-after."""
+    """What follows the brief's `operate:`, up to a heading or stop-after."""
     text = "\n".join(line for _, line in kp.unfenced(protocol.drop_commented_lines(text.splitlines())))
     match = _OPERATE_LINE.search(text)
-    if match is None and not _OPERATE_HEADING.search(text):
-        match = _OPERATE_MARKED.search(text)
     return _OPERATE_END.split(text[match.end():].strip(), maxsplit=1)[0] if match else None
 
 
 def _settles_operate(value):
-    """Whether VALUE is skip, or a wait or minimum signal that says which."""
+    """Whether VALUE opens with skip, or with a wait or minimum signal; not
+    when each of those is empty or still its placeholder."""
     plain = re.sub(r"[*_`]", "", value).lstrip("-+ \t")
-    if not _OPERATE_VALUE.match(plain):
-        return False
+    setting = _OPERATE_VALUE.match(plain)
+    if setting is None or setting[1]:
+        return setting is not None
     said = _OPERATE_SETTING.split(plain)[1:]
-    return not said or any(re.sub(r"<[^<>]*>", "", part).strip(" \t\n-+.,;") for part in said)
+    return not said or any(part.strip(" \t\n-+") and not _PLACEHOLDER.fullmatch(part.split("\n", 1)[0])
+                           for part in said)
 
 
 def _check_autorun_brief(path, rel, fm, text, problems):

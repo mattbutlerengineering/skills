@@ -902,8 +902,11 @@ class TestBriefOperate(unittest.TestCase):
                      "operate:\n\n- **wait:** 5 days\n- **minimum-signal:** a report", "operate: wait 7 days",
                      "operate: `wait: 7 days`", "operate: minimum-signal: `uses.json` exists", "operate: wait: a week",
                      "operate:\n  wait:\n  minimum-signal: a report", "operate: minimum signal: one report",
-                     "operate:\n  minimum-signal:\n    one report", "- operate: skip", "- **operate**: wait: 7 days",
-                     "- **Operate:** skip", "* __operate:__ minimum-signal: a report", "---\noperate: skip\n---\n",
+                     "operate:\n  minimum-signal:\n    one report", "operate: skip\nNo users, so there is no minimum signal.",
+                     "operate: skip, no wait", "operate: skip\n- **Release:** no wait:", "operate: minimum-signal:\n\n- one report",
+                     "operate:\n  wait:\n\n    5 days", "operate: minimum-signal: <https://example.com/issues/5>",
+                     "operate:\n  wait: <N days>\n  minimum-signal: a report", "- **operate:** skip",
+                     "- Ship: prepare\n- Operate: the retro, later", "---\noperate: skip\n---\n",
                      "---\noperate: Skip.\n---\n", "No such line."):
             with self.subTest(text=text):
                 self.assertEqual(self.problems("# Brief\n\n" * (text[0] != "-" or text[1] != "-") + text + "\n"), [])
@@ -913,19 +916,16 @@ class TestBriefOperate(unittest.TestCase):
                           ("operate:\n\nLater.\nOr not.", "Later."), ("operate: wait: <N days>", "wait: <N days>"),
                           ("operate:\n  wait: <N days>\n  minimum-signal: <what>", "wait: <N days>"),
                           ("operate: wait:", "wait:"), ("operate: wait:\n- **stop-after:** ship", "wait:"),
-                          ("operate:\n  wait:\n## Next", "wait:"), ("operate:\n- minimum-signal:\n\nMore.", "- minimum-signal:"),
-                          ("- operate: yes, after a week", "yes, after a week"), ("- **operate:** maybe", "maybe"),
-                          ("**Operate**: maybe", "maybe")):
+                          ("operate:\n  wait:\n## Next", "wait:"), ("operate:\n- minimum signal:\n\n## More", "- minimum signal:"),
+                          ("operate: wait: `<N days>`\n\nMore.", "wait: `<N days>`")):
             with self.subTest(text=text):
                 self.assertEqual(self.problems(f"# Brief\n\n{text}\n"), [
                     "operate: must be 'skip', 'wait: <N days>', or 'minimum-signal: <what>'" f" (got {got!r})"])
 
-    def test_a_list_of_stages_beside_the_setting_is_no_second_setting(self):
-        stages = "- Ship: prepare and stop\n- Operate: the retro, later\n"
-        for text in ("## Operate\n\nskip. No retro.\n", "operate: skip\n", "```\n" + stages + "```\n",
-                     "<!--\n- operate: maybe\n-->\n", "- `operate:` is not set\n", "`operate:` maybe\n"):
+    def test_a_quoted_or_commented_line_is_no_setting(self):
+        for text in ("```\noperate: maybe\n```\n", "<!--\noperate: maybe\n-->\n", "`operate:` maybe\n"):
             with self.subTest(text=text):
-                self.assertEqual(self.problems((stages if "perate: s" in text or text[0] == "#" else "") + text), [])
+                self.assertEqual(self.problems(text), [])
 
 
 class TestBacklogWrites(unittest.TestCase):
