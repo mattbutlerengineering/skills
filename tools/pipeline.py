@@ -195,11 +195,22 @@ def _orient_one(root, run_dir):
 
 
 def _unclaimed_backlog(root):
+    """(seeds nobody claimed, what of the backlog was not read as a seed)."""
     path = Path(root) / "docs" / "backlog.md"
     text, problem = cli.read_file(path, "docs/backlog.md", str)
-    if problem or not text:
-        return []
-    return [e for e in protocol.parse_backlog(text) if e["claimed"] is None]
+    if text is None:
+        return [], [problem] if problem else []
+    return ([e for e in protocol.parse_backlog(text) if e["claimed"] is None],
+            [p.removeprefix("backlog: ") for p in protocol.check_backlog(text)])
+
+
+def _print_seeds_not_read(lines):
+    if lines:
+        print(f"{LABEL}: docs/backlog.md is not read as seeds here:")
+        for line in lines[:10]:
+            print(f"  {line}")
+        if len(lines) > 10:
+            print(f"  and {len(lines) - 10} more: `backlog check` shows them all")
 
 
 def orient(root, run_arg=None, awaiting_retro=False):
@@ -220,11 +231,12 @@ def orient(root, run_arg=None, awaiting_retro=False):
             "complete_skipped": 0,
             "awaiting_retro_count": len(awaiting),
             "unclaimed_seeds": [],
+            "seeds_not_read": [],
         }
         if awaiting_retro:
             model["awaiting_retro"] = awaiting
         if entry["complete"]:
-            model["unclaimed_seeds"] = _unclaimed_backlog(repo_root)
+            model["unclaimed_seeds"], model["seeds_not_read"] = _unclaimed_backlog(repo_root)
         return model, []
     if not (root / "docs").is_dir():
         return None, [f"{LABEL}: {root} has no docs/ tree"]
@@ -253,12 +265,14 @@ def orient(root, run_arg=None, awaiting_retro=False):
                 awaiting.append(entry)
         else:
             active.append(entry)
+    seeds, not_read = ([], []) if active else _unclaimed_backlog(root)
     model = {
         "repo": root.name,
         "runs": active,
         "complete_skipped": complete_count,
         "awaiting_retro_count": len(awaiting),
-        "unclaimed_seeds": _unclaimed_backlog(root) if not active else [],
+        "unclaimed_seeds": seeds,
+        "seeds_not_read": not_read,
         "own_documents": [f"docs/{name}" for name in own],
     }
     if awaiting_retro:
@@ -296,6 +310,7 @@ def _print_orient(model):
             print(f"  L{s['line']}: {s['text']} (from: {s['origin']})")
         if len(seeds) > 10:
             print(f"  and {len(seeds) - 10} more: `backlog list` shows them all")
+    _print_seeds_not_read(model["seeds_not_read"])
 
 
 def _re_entry_problems(run_dir):
@@ -417,8 +432,8 @@ def boundary(run_dir, stage, git=None):
 
 
 def _backlog_list(root):
-    seeds = _unclaimed_backlog(root)
-    return {"seeds": seeds}, []
+    seeds, not_read = _unclaimed_backlog(root)
+    return {"seeds": seeds, "not_read": not_read}, []
 
 
 def _backlog_check(root):
@@ -1650,10 +1665,10 @@ def _run(argv):
         if sub == "list":
             root = args[0] if args else cli.project_root("docs")
             model, _ = _backlog_list(root)
-            _emit(model, as_json, lambda m: [
+            _emit(model, as_json, lambda m: ([
                 print(f"L{s['line']}: {s['text']} (from: {s['origin']})")
                 for s in m["seeds"]
-            ] or print(f"{LABEL}: no unclaimed seeds"))
+            ] or print(f"{LABEL}: no unclaimed seeds"), _print_seeds_not_read(m["not_read"])))
             return 0
         if sub == "check":
             root = args[0] if args else cli.project_root("docs")

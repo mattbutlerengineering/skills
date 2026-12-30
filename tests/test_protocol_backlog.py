@@ -80,6 +80,13 @@ class TestCheckBacklog(unittest.TestCase):
             "backlog: line 1: '(claimed: ...)' must follow"
             " '(from: <run-ref>)'"])
 
+    def test_a_seed_behind_another_marker_is_reported(self):
+        for line in ("* a (from: product)", "+ a (from: product)", "1. a (from: product)", "  - a (from: product)",
+                     "- [ ]\ta (from: product)\n-\ta (from: product)", "a (from: product)"):
+            with self.subTest(line):
+                self.assertEqual(protocol.check_backlog(line + "\n")[-1:], [
+                    f"backlog: line {line.count(chr(10)) + 1}: a seed must begin with '- '"])
+
     def test_non_bullet_lines_are_not_held_to_the_grammar(self):
         text = "# header\n\nplain prose, no (from:) marker\n"
         self.assertEqual(protocol.check_backlog(text), [])

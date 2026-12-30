@@ -297,6 +297,53 @@ class TestCriteriaNotRead(unittest.TestCase):
                 self.assertEqual(cli_contract.capture(pipeline.main, ["criteria", tmp])[1], "pipeline: ux_required=False\n" + found)
 
 
+class TestSeedsNotRead(unittest.TestCase):
+    """A seed that breaks the backlog's grammar is not offered: that is said."""
+
+    FROM = " (from: session:2026-12-01)"
+
+    def _say(self, tmp, *args):
+        return cli_contract.capture(pipeline.main, [*args, tmp])
+
+    def test_orient_and_list_name_the_seeds_they_leave_out(self):
+        text = f"Seeds.\n\n- A{self.FROM}\n- B\n* C{self.FROM}\n- D (from: me)\n"
+        said = ("pipeline: docs/backlog.md is not read as seeds here:\n"
+                "  line 4: entry does not match '- <seed text> (from: <run-ref>)'\n"
+                "  line 5: a seed must begin with '- '\n"
+                "  line 6: invalid run-ref 'me'\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            write(Path(tmp) / "docs" / "backlog.md", text)
+            for args in (["orient"], ["backlog", "list"]):
+                with self.subTest(args):
+                    code, out = self._say(tmp, *args)[:2]
+                    self.assertEqual((code, out[out.index("pipeline: docs/backlog.md is"):]), (0, said))
+            self.assertEqual(len(pipeline.orient(tmp)[0]["seeds_not_read"]), 3)
+
+    def test_nothing_is_said_of_a_sound_backlog(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            write(Path(tmp) / "docs" / "backlog.md", f"* not a seed\n\n- A{self.FROM}\n<!--\n- B\n* C{self.FROM}\n-->\n")
+            self.assertNotIn("not read as seeds", self._say(tmp, "orient")[1])
+            self.assertEqual(pipeline.orient(tmp)[0]["seeds_not_read"], [])
+
+    def test_an_active_run_keeps_the_backlog_out(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            write(Path(tmp) / "docs" / "backlog.md", "- B\n")
+            write(Path(tmp) / "docs" / "features" / "x" / "idea.md", "---\nstage: idea\nrun: feature:x\ndate: 2026-12-01\n---\n# X\n")
+            self.assertNotIn("backlog", self._say(tmp, "orient")[1])
+
+    def test_a_backlog_that_cannot_be_read_is_said(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            write(Path(tmp) / "docs" / "backlog.md", "")
+            (Path(tmp) / "docs" / "backlog.md").write_bytes(b"- A\xff\n")
+            self.assertIn("docs/backlog.md", "".join(pipeline.orient(tmp)[0]["seeds_not_read"]))
+
+    def test_only_ten_lines_are_shown(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            write(Path(tmp) / "docs" / "backlog.md", "- B\n" * 12)
+            out = self._say(tmp, "orient")[1]
+        self.assertEqual((out.count("entry does not match"), out.count("  and 2 more: `backlog check` shows them all\n")), (10, 1))
+
+
 class TestOtherWaysToWriteAVerdict(unittest.TestCase):
     """A failed check or a critical finding is read however it is set."""
 
