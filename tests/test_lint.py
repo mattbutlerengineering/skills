@@ -1975,16 +1975,32 @@ class TestProtocolSections(CheckerTreeTest):
             "prd",
             "1. Read only these sections of `../../docs/pipeline-protocol.md`:\n"
             '   "Artifacts are the state" and "Maintenance-run orientation"\n'
-            "   (do not load the whole file).\n"
+            "   (do not load the whole file; read another\n   section when a step names it).\n"
             f'2. Follow the protocol\'s "{lint.IN_FLIGHT_HEADING}" section.\n',
         )
         self.assertEqual(lint.check_protocol_sections(self.root), [])
+
+    def test_a_section_named_later_but_not_on_the_only_list_is_flagged(self):
+        head = ("1. Read only these sections of `../../docs/pipeline-protocol.md`:\n"
+                '   "Artifacts are the state" (do not load the whole file).\n')
+        for later, problems in (
+                ('2. Apply the protocol\'s "Maintenance-run\n   orientation" section, then the protocol\'s "Maintenance-run orientation".\n',
+                 ["skills/prd/SKILL.md names the protocol's 'Maintenance-run orientation' section, but step 1 says to read only others: "
+                  "list it, or say 'read another section when a step names it'"]),
+                ('2. Apply the protocol\'s "Artifacts are the state".\n', []), ("2. Go.\n", []),
+                ('2. Read these sections of `docs/pipeline-protocol.md`: "Maintenance-run\n   orientation".\n'
+                 '3. Apply the protocol\'s "Maintenance-run orientation".\n', [])):
+            with self.subTest(later):
+                self.seed("prd", head + later)
+                self.assertEqual(lint.check_protocol_sections(self.root), problems)
+        self.seed("prd", '2. Apply the protocol\'s "Maintenance-run orientation".\n')
+        self.assertEqual(lint.check_protocol_sections(self.root), [], "no list, so nothing says only")
 
     def test_wrapped_heading_name_is_normalized_and_passes(self):
         self.seed(
             "prd",
             "1. Read only these sections of `../../docs/pipeline-protocol.md`:\n"
-            '   "Artifacts are the\n   state".\n'
+            '   "Artifacts are the\n   state" (read another section when a step names it).\n'
             '2. See the protocol\'s "Maintenance-run\n   orientation" section.\n',
         )
         self.assertEqual(lint.check_protocol_sections(self.root), [])

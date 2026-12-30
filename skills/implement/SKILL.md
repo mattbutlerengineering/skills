@@ -18,7 +18,9 @@ document — the code is the artifact, and progress is the checkboxes.
 
 1. Read only these sections of `../../docs/pipeline-protocol.md`:
    "Runs and run directories", "Soft gating", and
-   "Maintenance-run orientation" (do not load the whole file).
+   "Maintenance-run orientation"
+   (do not load the whole file; read another section when a step names
+   it).
 
 2. **Soft gate.** Predecessor artifact: `breakdown.md` — or, in a
    maintenance run with `re-entry: implement`, `defect.md` with its

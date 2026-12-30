@@ -21,12 +21,20 @@ reviewers).
 
 1. Read only these sections of `../../docs/pipeline-protocol.md`:
    "Runs and run directories", "Soft gating", "Artifact frontmatter",
-   and "Fail-closed roll-up" (do not load the whole file).
+   and "Fail-closed roll-up"
+   (do not load the whole file; read another section when a step names
+   it).
 
 2. **Soft gate.** Predecessor artifact: `verification.md`. Run
    `python3 <this skill's directory>/../../tools/pipeline.py gate <run-dir> review`.
    If missing, apply soft gating — but note that reviewing unverified work inverts the usual
-   order, and say so in the artifact.
+   order, and say so in the artifact. If the gate names a criterion that
+   records FAIL, read its evidence: where a later check in the file passes
+   it, say so in the artifact and go on. Otherwise go back to Implement; go
+   on only when the user says so, and say that in the artifact. That
+   covers the review only: Ship still routes a failure back. To release
+   without a criterion, the user first changes or drops the criterion where
+   it is written, and Verify runs again.
 
 3. **Scope the diff.** Resolve the run's starting revision. Review the
    run's commits plus its staged, unstaged and untracked changes, excluding

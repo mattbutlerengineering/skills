@@ -19,9 +19,11 @@ table says when `implement-queue` fits instead.
 
 1. **Collect the brief — the only interview.** First read only the
    section of `../../docs/pipeline-protocol.md`:
-   "Runs and run directories" (do not load the whole file; relative to
-   this skill's base directory) and apply its run-discovery rule: use (or create) the run
-   directory before writing anything into it. If that directory already
+   "Runs and run directories"
+   (do not load the whole file; read another section when a step names
+   it; relative to this skill's base directory) and apply its
+   run-discovery rule: use (or create) the run directory before writing
+   anything into it. If that directory already
    holds `autorun-brief.md`, this is a resume — confirm only the gaps,
    keep the assumptions already logged, and go to step 2. Otherwise ask
    once, up front:
@@ -80,7 +82,9 @@ table says when `implement-queue` fits instead.
    `python3 <this skill's directory>/../../tools/pipeline.py orient --run <run-dir>`
    to apply the protocol's orientation rules to the run directory fixed in
    step 1, exactly as the `next` router would. The
-   next stage is the first incomplete one; a fresh run starts at Idea.
+   next stage is the first incomplete one; a fresh run starts at Idea. Where
+   `orient` says that a file in `docs/` is counted for this run, settle it
+   as `../next/SKILL.md` step 3 says before dispatching anything.
 
 3. **Dispatch one subagent for the current stage.** Where dispatching a
    fresh agent context isn't supported, run the stage inline instead —

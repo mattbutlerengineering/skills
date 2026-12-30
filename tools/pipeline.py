@@ -6,6 +6,7 @@ reap_worktrees.py, and cli.py. Never writes files except `backlog append`
 and `backlog claim`. Stdlib only, portable across any target repo.
 """
 import datetime
+import itertools
 import json
 import os
 import re
@@ -47,6 +48,9 @@ _RESULT_LINE = re.compile(r"\bResult:\s*" + _VERDICT, re.IGNORECASE)
 _MARKED_VERDICT = r"(?:[^\w\s|~]{1,3}\s?)?[*_`]{0,3}(PASS|FAIL|NOT[ -]RUN)(?:ED)?\b"
 _MARKED_RESULT = re.compile(r"\s*(?:[-*+]\s+)?[*_]{0,3}Result[*_]{0,3}:[*_]{0,3}\s*" + _MARKED_VERDICT, re.IGNORECASE)
 _RESULT_CELL = re.compile(r"\s*" + _MARKED_VERDICT + r"\W{0,8}", re.IGNORECASE)
+_TABLE_RULE = re.compile(r"(?=[^-]*-)[\s|:-]+")
+_CRITERION_HEADS = {f"{kind}{word}" for kind in ("", "success ", "acceptance ") for word in ("criterion", "criteria")}
+_RESULT_HEADS = ("result", "verdict", "status", "outcome")
 # A `Result:` that says something else of its criterion, alone or before its
 # reason; `Result: partial output below` is prose.
 _RESULT_ITEM = re.compile(r"\s*(?:[-*+]\s+)?[*_]{0,3}Result[*_]{0,3}:[*_]{0,3}(.*)$", re.IGNORECASE)
@@ -69,7 +73,20 @@ _CRITICAL_HEADING = re.compile(
     r"[*_`\[(]{0,3}Critical\b(?=\W*$|[\])*_`]|\s*[:(\u2013\u2014]|\s+-\s))(.*)$", re.IGNORECASE)
 _SEVERITY_CRITICAL = re.compile(
     r"^\s*(?:[-*+]\s+)?[*_]{0,2}Severity[*_]{0,2}:[*_]{0,2}\s*[*_`]{0,2}Critical\b(?=\W*$|[*_`]{0,2}\s*[(\u2013\u2014;.])", re.IGNORECASE)
-_NO_CRITICAL = re.compile(r"^\W*(?:none|n/a|no critical(?: \w+)?)\W*$", re.IGNORECASE)
+_NO_CRITICAL = re.compile(r"^\W*(?:none(?: (?:found|identified|remaining))?|0|n/a|no critical(?: \w+){0,2})\W*$", re.IGNORECASE)
+# A critical finding written in another way: as a heading of another level or
+# with an emoji, as a list item, and as a cell of a table's severity column.
+_CRITICAL_ELSEWHERE = re.compile(
+    r"^(?:#{2,6}|[-*+]|\d{1,4}[.)])\s+(?:\[ \]\s+)?[*_]{0,3}(?:[A-Z]{0,2}\d{1,4}[.:)]?\s)?[*_\[(]{0,3}(?:[^\w\s*_\[(]{1,2}\s?[*_\[(]{0,3})?"
+    r"Critical\b(?=\W*$|\s(?:findings?|issues?)\b|[*_\])]{1,4}|\s?[:(\u2013\u2014]|\s-\s)", re.IGNORECASE)
+_CRITICAL_CELL = re.compile(r"[*_]{0,3}(?:[^\w\s*_]{1,2}\s?[*_]{0,3})?Critical\b[*_]{0,3}\s?(?:\(.*)?", re.IGNORECASE)
+_SEVERITY_COLUMN = re.compile(r"\W*(?:severity|rank|priority|level)\W*", re.IGNORECASE)
+_DECISION_COLUMN = re.compile(r"\W*(?:decision|status|state|resolution|outcome|disposition)\W*", re.IGNORECASE)
+_FINDING_FIELD = re.compile(r"[-*+]\s+\W{0,3}(?:Scenario|Standard|Decision)\b", re.IGNORECASE)
+_OPEN_DECISION = re.compile(
+    r"[*_ ]{0,4}(?:(?:still )?(?:open|deferred|unfixed|unresolved|pending|won.?t fix|not (?:yet )?(?:fixed|resolved|addressed))"
+    r"|(?:must|to|should) be (?:fixed|resolved|addressed))\b(?!-)", re.IGNORECASE)
+_DEALT_WITH = re.compile(r"(?<!not )(?<!yet )(?<!be )\b(?:fixed|resolved|addressed|closed|done|merged)\b", re.IGNORECASE)
 # "(fixed)", "— resolved in abc123": a status, not "must be fixed".
 _RESOLVED_STATUS = re.compile(r"[(\[;,\u2013\u2014-]\s*(?:fixed|resolved|addressed)\b(?!-)", re.IGNORECASE)
 _DECISION_LINE = re.compile(r"^\s*(?:[-*+]\s+\**Decision:?\**:?|\**Decision(?::\**|\**:))\s*(.*)$", re.IGNORECASE)
@@ -117,6 +134,18 @@ _MAINT_FILE = dict(protocol.MAINTENANCE_STAGE_ARTIFACTS)
 _FILE_STAGE = {v: k for k, v in protocol.STAGE_ARTIFACTS if k != "implement"}
 _FILE_STAGE["defect.md"] = "capture"
 _FILE_STAGE["autorun-brief.md"] = "autorun"
+# Where the evidence of one criterion starts in a verification.md.
+_CRITERION_START = re.compile(r"#{1,6}\s|(?:(?:[-*+]|\d{1,3}[.)])\s{1,4}|\|\s{0,20}(?:\d{1,3}\s{0,20}\|\s{0,20})?)[*_`]{0,3}AC-\d")
+_AC_ID = re.compile(r"\bAC-\d+(?:\.\d+)*")
+# Any word on how a check ended, for a criterion that has no `Result:` line.
+_OUTCOME = re.compile(
+    r"(?<![^\W_])(?:pass(?:e[ds]|ing)?|fail(?:s|ed|ing|ures?)?|succeed(?:s|ed)|works|(?<!\b200 )ok(?:ay)?|yes|done|confirmed|satisfied|(?:un|not )?verified|(?:un|not )?met"
+    r"|not[ -](?:run|tested|executed|checked)|untested|skipped|blocked|deferred|partial(?:ly)?|unknown|n/a|green|red)(?![^\W_])"
+    r"|[\u2705\u274c\u2713\u2717\u2714\u2716\u2718\u2611\U0001f7e2\U0001f534\U0001f7e1]|\[x\]"
+    r"|(?<![^\W_])(?:Result|Verdict|Outcome|Status)[*_]{0,3}:[*_]{0,3}[^\S\n]*[`\"'(]?\w", re.IGNORECASE)
+# A line is about the first AC-n in it and those joined to that one; a later
+# one is only mentioned.
+_FIRST_ACS = re.compile(_AC_ID.pattern + r"(?:[*_`]{0,3}(?:\s?[,/&+]\s?|\sand\s)[*_`]{0,3}AC-\d+(?:\.\d+)*)*")
 _BULLET = re.compile(r"^\s*[-*+]\s+(.*)$")
 _LIST_ITEM = re.compile(r"^\s*(?:[-*+]|\d+\.)\s+(.*)$")
 
@@ -139,17 +168,23 @@ def _strip_code(text):
     return "\n".join(out)
 
 
+# Before the name of a section: its number, and "What was" ("NOT verified").
+_HEADING_LEAD = re.compile(
+    r"^(?:\d{1,3}(?:\.\d{1,3}){0,3}[.)]?\s+)?(?:what(?:\s+(?:is|was)|['\u2019]s)\s+(?=not\b))?", re.IGNORECASE)
+
+
 def _section_text(text, heading_prefix):
-    """Lines under the first `## <heading_prefix>...` up to the next `## `."""
+    """Lines under the first `## <heading_prefix>...` up to the next `## `. The
+    heading may be numbered, set in marks, or begin with "What was"."""
     lines = text.splitlines()
     target = heading_prefix.lower()
     in_sec = False
     collected = []
     for line in lines:
-        if line.startswith("## "):
+        if line.startswith(("## ", "##\t")):
             if in_sec:
                 break
-            if line[3:].strip().lower().startswith(target):
+            if _HEADING_LEAD.sub("", re.sub(r"[*_`]", "", line[3:]).strip()).lower().startswith(target):
                 in_sec = True
             continue
         if in_sec:
@@ -226,6 +261,7 @@ def _orient_one(root, run_dir):
         "stages": states,
         "progress": {"done": done, "total": total, "file": bpath.name} if total else None,
         "open_not_read": open_not_read(run_dir, nxt),
+        "unmarked": protocol.unmarked_artifacts(run_dir),
         "release": release_info,
     }
 
@@ -279,7 +315,7 @@ def orient(root, run_arg=None, awaiting_retro=False):
     active = []
     awaiting = []
     complete_count = 0
-    closed, own = [], []
+    closed, own, completed_by = [], [], []
     folders = kp.run_dirs(root, closed)
     closed += [(rdir, err) for rdir in folders if (err := kp.refused(rdir, listing=False))]
     problems = [f"{LABEL}: cannot open {folder.relative_to(root).as_posix()}: {err}" for folder, err in closed]
@@ -297,6 +333,7 @@ def orient(root, run_arg=None, awaiting_retro=False):
             continue
         if entry["complete"]:
             complete_count += 1
+            completed_by += protocol.completed_by_unmarked(rdir)
             if entry["retro_pending"]:
                 awaiting.append(entry)
         else:
@@ -310,6 +347,7 @@ def orient(root, run_arg=None, awaiting_retro=False):
         "unclaimed_seeds": seeds,
         "seeds_not_read": not_read,
         "own_documents": [f"docs/{name}" for name in own],
+        "completed_by_unmarked": [f"docs/{name}" for name in completed_by],
     }
     if awaiting_retro:
         model["awaiting_retro"] = awaiting
@@ -337,10 +375,14 @@ def _print_orient(model):
         print(f"{LABEL}: {r['ref']} ({r['dir']}) -> {r['next_stage']}{prog}{rel}")
         for item in r["open_not_read"]:
             print(f"  {open_not_read_line(item)}")
+        for name in r["unmarked"]:
+            print(f"  {r['dir']}/{name} {protocol.UNMARKED}")
     for r in model.get("awaiting_retro", []):
         print(f"{LABEL}: awaiting-retro: {r['ref']} ({r['dir']})")
     for path in model.get("own_documents", []):
         print(f"{LABEL}: {path} {protocol.OWN_DOCUMENT}")
+    for path in model.get("completed_by_unmarked", []):
+        print(f"{LABEL}: {path} {protocol.UNMARKED}")
     seeds = model["unclaimed_seeds"]
     if seeds:
         print(f"{LABEL}: {len(seeds)} unclaimed backlog seed(s):")
@@ -394,17 +436,22 @@ def gate(run_dir, stage):
         if st not in ("done", "skipped"):
             missing.append({"stage": s, "artifact": art, "state": st})
             problems.append(f"{LABEL}: missing predecessor {s} ({art}) for {stage}")
+            continue
+        text, problem = cli.read_file(rdir / art, art, str)
+        if problem:
+            problems.append(f"{LABEL}: {problem}")
         elif s in ("prd", "architect"):
-            art_path = rdir / art
-            if art_path.is_file():
-                text, read_prob = cli.read_file(art_path, art, str)
-                if not read_prob and text is not None:
-                    clar = _NEEDS_CLAR.findall(_strip_code(text))
-                    if clar:
-                        problems.append(
-                            f"{LABEL}: predecessor {s} ({art}) has {len(clar)} unresolved "
-                            "[NEEDS CLARIFICATION] marker(s)"
-                        )
+            clar = _NEEDS_CLAR.findall(_strip_code(text or ""))
+            if clar:
+                problems.append(
+                    f"{LABEL}: predecessor {s} ({art}) has {len(clar)} unresolved "
+                    "[NEEDS CLARIFICATION] marker(s)"
+                )
+        elif s == "verify" and stage in ("review", "ship"):
+            failed = _failed_criteria(text or "")
+            if failed:
+                problems.append(f"{LABEL}: predecessor {s} ({art}) records FAIL for: {'; '.join(failed)} "
+                                "— back to implement")
     return {"run_dir": str(rdir), "stage": stage, "ok": not problems, "missing": missing}, problems
 
 
@@ -895,6 +942,65 @@ def _results(text):
     return [result.upper().replace("-", " ") for result in found]
 
 
+def _criterion_rows(text):
+    """(criterion, PASS, FAIL or NOT RUN) of each table row that names no
+    AC-n, where the table's head has a Criterion column and Result columns
+    after it: the last of these that holds a verdict counts."""
+    out, before, columns = [], None, None
+    for _, line in kp.unfenced(protocol.drop_commented_lines(text.splitlines())):
+        if "|" not in line:
+            before = columns = None
+            continue
+        cells = [cell.strip() for cell in re.split(r"(?<!\\)\|", line.strip().removeprefix("|"))]
+        if _TABLE_RULE.fullmatch(line):
+            heads = [cell.strip("*_` ").lower() for cell in before or []]
+            about = [n for n, head in enumerate(heads) if head in _CRITERION_HEADS]
+            # `Result | Criteria` counts, and a mutant's FAIL is what was wanted.
+            result = [n for n, head in enumerate(heads) if about and n > about[0] and head.startswith(_RESULT_HEADS)]
+            mutants = any(re.search(r"\bmuta(?:nt|tion)", head) for head in heads)
+            columns = (about[0], result) if result and not mutants else None
+        elif columns and not re.search(r"\bAC-\d", line):
+            verdicts = [match[1] for match in map(_RESULT_CELL.fullmatch, (cells[n] for n in columns[1] if n < len(cells))) if match]
+            if verdicts:
+                out.append((cells[columns[0]].strip("*_ "), verdicts[-1].upper().replace("-", " ")))
+        before = cells
+    return out
+
+
+def _failed_criteria(text):
+    """The name of each criterion of TEXT with a FAIL and no PASS elsewhere
+    in it, as a second verification would leave. A criterion is known by its
+    AC-n, else by its heading, below an AC-n's together with that one."""
+    lines = _uncomment(text).splitlines()
+    starts = [(lineno - 1, line) for lineno, line in kp.unfenced(lines) if _CRITERION_START.match(line)]
+    named, parent, depth, failed, passed = "Summary", "", 0, {}, set()
+    for (at, line), (end, _) in zip([(0, "")] + starts, starts + [(len(lines), "")]):
+        first = _FIRST_ACS.search(line)
+        own = _AC_ID.findall(first[0]) if first else []
+        if own or line.startswith("#"):
+            named = re.sub(r"^\d+\s*\|\s*", "", line.strip("#-*+|_ ")).split(" | ")[0].strip("*_` ")
+        if line.startswith("#"):
+            level = len(line) - len(line.lstrip("#"))
+            if own:
+                parent, depth = named, level
+            elif parent and level > depth:
+                named = f"{parent}, {named}"
+            else:
+                parent = ""
+        ids = frozenset(own or [named])
+        results = _results("\n".join(lines[at:end]))
+        if "FAIL" in results:
+            failed.setdefault(ids, named)
+        elif "PASS" in results:
+            passed |= ids
+    for name, result in _criterion_rows(text):
+        if result == "FAIL":
+            failed.setdefault(frozenset([name]), name)
+        elif result == "PASS":
+            passed.add(name)
+    return [name for ids, name in failed.items() if not ids <= passed]
+
+
 def _other_results(text):
     """(line number, line) of each `Result:` that is empty or names a state
     other than PASS, FAIL and NOT RUN; and how many say unknown."""
@@ -914,7 +1020,7 @@ def _other_results(text):
 
 
 def _check_verification(rel, text, problems):
-    body, results = _strip_code(text), _results(text)
+    body, results = _strip_code(text), _results(text) + [result for _, result in _criterion_rows(text)]
     other, unknown = _other_results(text)
     problems += [f"{LABEL}: {rel}:{lineno}: a result is PASS, FAIL or NOT RUN: {line}" for lineno, line in other]
     not_run = results.count("NOT RUN")
@@ -1002,6 +1108,39 @@ def _unresolved_criticals(body):
     return unresolved[::-1]
 
 
+def _open_criticals(lines):
+    """Each critical finding of LINES that _unresolved_criticals does not
+    read, and whose decision says that it is open: a table row, a list item
+    or a heading of another form. Only the decision is read: "open" in the
+    text may be the defect, and there are too many ways to record a fix."""
+    def is_open(said):
+        return _OPEN_DECISION.match(said) and not _DEALT_WITH.search(said)
+
+    header, found = None, []
+    for at, line in enumerate(lines):
+        if line.lstrip().startswith("|"):
+            cells = [cell.strip() for cell in _CELL_SEPARATOR.split(line.strip().strip("|"))]
+            if header is None:
+                header = cells
+            named = list(zip(header, cells))
+            decisions = [cell for name, cell in named if cell and _DECISION_COLUMN.fullmatch(name)]
+            if (any(_SEVERITY_COLUMN.fullmatch(name) and _CRITICAL_CELL.fullmatch(cell) for name, cell in named)
+                    and decisions and is_open(decisions[-1]) and not _DEALT_WITH.search(line)):
+                found.append(line.strip())
+            continue
+        header = None
+        if not _CRITICAL_ELSEWHERE.match(line) or _CRITICAL_HEADING.match(line):
+            continue
+        end, own = at + 1, line.startswith("#")
+        while end < len(lines) and not re.match(r"#{1,6}\s", lines[end]) and (
+                own or not lines[end].strip() or lines[end][0].isspace() or _FINDING_FIELD.match(lines[end])):
+            end += 1
+        decisions = [said[1] for said in map(_DECISION_LINE.match, lines[at + 1:end]) if said]
+        if decisions and is_open(decisions[-1]) and not _RESOLVED_STATUS.search(line):
+            found.append(line.strip())
+    return found
+
+
 def _check_review(rel, fm, text, problems):
     raw_lenses = fm.get("lenses-ran", "")
     lenses_str = str(raw_lenses).lower()
@@ -1016,6 +1155,8 @@ def _check_review(rel, fm, text, problems):
         problems.append(f"{LABEL}: {rel}: missing '## Verdict' section")
     for heading in _unresolved_criticals(body):
         problems.append(f"{LABEL}: {rel}: unresolved critical finding heading: {heading}")
+    problems += [f"{LABEL}: {rel}: open critical finding: {line}"
+                 for line in _open_criticals(body.splitlines())]
 
 
 def _settled(item):
@@ -1037,7 +1178,7 @@ def _open_items(section):
     return [" ".join(item) for item in items]
 
 
-def _check_release(rel, fm, text, problems):
+def _check_release(path, rel, fm, text, problems):
     outcome = fm.get("outcome")
     if outcome is not None and outcome not in protocol.SHIP_OUTCOMES:
         problems.append(f"{LABEL}: {rel}: invalid outcome: {outcome!r} (expected {', '.join(protocol.SHIP_OUTCOMES)})")
@@ -1053,6 +1194,14 @@ def _check_release(rel, fm, text, problems):
             if not _settled(item):
                 problems.append(f"{LABEL}: {rel}: released with a pre-flight item not ticked "
                                 f"(tick it, or write `accepted by <who>` or `n/a` in it): {item}")
+        verified = path.with_name("verification.md")
+        found, problem = cli.read_file(verified, verified.as_posix(), str)
+        if problem:
+            problems.append(f"{LABEL}: {problem}")
+        failed = _failed_criteria(found or "")
+        if failed:
+            problems.append(f"{LABEL}: {rel}: released though verification.md records FAIL for: {'; '.join(failed)} "
+                            "(nobody accepts a red verification: back to implement)")
 
 
 def _is_iso_date(val):
@@ -1359,6 +1508,28 @@ def _check_traced(path, rel, text, gap, problems):
             problems.append(f"{LABEL}: {rel}: {cid} {gap}")
 
 
+def _without_result(text, ids):
+    """Those of IDS that TEXT names, but in no section that says how any check
+    ended. A section holds its subsections; a code block says nothing."""
+    lines = [line for _, line in kp.unfenced(_uncomment(text).splitlines())]
+    outcomes = list(itertools.accumulate((bool(_OUTCOME.search(line)) for line in lines), initial=0))
+    ends, end_of, settled, named = {}, [0] * len(lines), set(), set()
+    for at in range(len(lines) - 1, -1, -1):
+        level = len(lines[at]) - len(lines[at].lstrip("#")) if re.match(r"#{1,6}\s", lines[at]) else 7
+        end_of[at] = min((ends[n] for n in ends if n <= level), default=len(lines))
+        if level < 7:
+            ends = {**{n: end for n, end in ends.items() if n < level}, level: at}
+    start = 0
+    for at, line in enumerate(lines):
+        if re.match(r"#{1,6}\s", line):
+            start = at
+        here = set(_AC_ID.findall(line))
+        named |= here
+        if outcomes[end_of[start]] > outcomes[start]:
+            settled |= here
+    return [cid for cid in ids if cid in named - settled]
+
+
 def _check_design_criteria(path, rel, section, components, problems):
     """Every AC-n of the sibling prd.md (or defect.md) has a faithful, filled row."""
     source = next((s for s in (path.parent / "prd.md", path.parent / "defect.md") if s.is_file()), None)
@@ -1524,6 +1695,8 @@ def check_artifact(path):
     elif name == "verification.md":
         _check_verification(rel, text, problems)
         _check_traced(p, rel, _uncomment(text), "has no evidence", problems)
+        problems += [f"{LABEL}: {rel}: {cid} has no result (PASS, FAIL or NOT RUN)"
+                     for cid in _without_result(text, _criterion_ids(p))]
     elif name == "breakdown.md":
         accepts = " ".join(decompose_grade.accept_text(row["block"]) or ""
                            for row in kp.breakdown_rows(text.splitlines()))
@@ -1532,7 +1705,7 @@ def check_artifact(path):
     elif name == "review.md":
         _check_review(rel, fm, text, problems)
     elif name == "release.md":
-        _check_release(rel, fm, text, problems)
+        _check_release(p, rel, fm, text, problems)
     elif name == "retro.md":
         _check_retro(rel, fm, text, problems)
     return problems, (1 if problems else 0)

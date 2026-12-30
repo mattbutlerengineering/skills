@@ -16,7 +16,9 @@ interviews — it does not draft.
 
 1. Read only these sections of `../../docs/pipeline-protocol.md`:
    "Runs and run directories", "Maintenance-run orientation",
-   "Run scale", and "Artifact frontmatter" (do not load the whole file).
+   "Run scale", and "Artifact frontmatter"
+   (do not load the whole file; read another section when a step names
+   it).
 
 2. **Establish the run.** This is a maintenance run; artifacts live under
    `docs/fixes/<slug>/`. Agree on the slug now. Then pick the variant:

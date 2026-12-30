@@ -14,8 +14,9 @@ the correct stage skill. This skill never produces an artifact itself.
 
 1. Read only these sections of `../../docs/pipeline-protocol.md`:
    "Runs and run directories", "Artifacts are the state", and
-   "Maintenance-run orientation" (do not load the whole file; relative
-   to this skill's base directory).
+   "Maintenance-run orientation"
+   (do not load the whole file; read another section when a step names
+   it; relative to this skill's base directory).
 
 2. **Discover the run.** Run the shipped orientation tool first:
 
@@ -53,7 +54,13 @@ the correct stage skill. This skill never produces an artifact itself.
    not work items). Where `orient` names an open checkbox that it did not
    read as a work item, the next stage is Implement: correct the box
    first. If it is no work item, put its brackets in backticks and run
-   `orient` again. An existing `retro.md` settles the
+   `orient` again. Where it says that a file in `docs/` is counted for
+   this run, ask whether the file is the run's artifact or the project's
+   own document. An artifact gets its `stage:`, `run:` and `date:`; for
+   the project's own document, first move the document to another path,
+   or the run to `docs/features/<slug>/` with `run: feature:<slug>` in
+   its artifacts, because the stage's artifact would overwrite it. With
+   nobody to ask, stop and name the file. An existing `retro.md` settles the
    walk first: populated or predating the line means complete,
    unpopulated means Operate, whatever earlier stage is missing. In a
    feature or maintenance run with no `retro.md`, an existing `summary.md`

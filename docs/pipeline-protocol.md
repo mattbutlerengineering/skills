@@ -211,10 +211,11 @@ and, when it merged, rewrites `outcome: released` and adds
 of what was waited on, and commits the artifact as the stage-boundary
 rule says. A merged write-back still stays `prepared` while a
 pre-flight item in `release.md` is not ticked and says neither
-`accepted by <who>` nor `n/a`: only the user accepts one, so name it and
-stop. A pull request closed unmerged is not a release: the
-outcome stays `prepared` and the run stays at Ship, for a person to
-re-ship or abandon.
+`accepted by <who>` nor `n/a`: only the user accepts one, and
+nobody accepts a red verification (`pipeline.py check-artifact` reports
+a `released` one), so name it and stop. A pull request closed unmerged
+is not a release: the outcome stays `prepared` and the run stays at
+Ship, for a person to re-ship or abandon.
 
 ### Maintenance-run orientation
 
@@ -434,11 +435,13 @@ rule rests on are defined in [CONTEXT.md](../CONTEXT.md) (Claims).
 `pipeline.py check-artifact` checks a part of this for
 `verification.md`: a Summary that does not disclose the results counted
 as FAIL, NOT RUN or UNKNOWN is a problem, and so is a result it can read
-as none of these and not PASS. It reads fixed forms and the Summary's
-words, not whether every criterion has a result, and it does not check a
-`review.md` Verdict for this. The stage writing the artifact holds the
-rest: a `## Summary` names the unknown kind whenever another section
-discloses NOT RUN, and the `review.md` template carries the same rule.
+as none of these and not PASS. A numbered PRD criterion that no section
+naming it gives any outcome for is a problem too. It reads fixed forms
+and the Summary's words, not whether an outcome belongs to the criterion
+beside it, and it does not check a `review.md` Verdict for this. The
+stage writing the artifact holds the rest: a `## Summary` names the
+unknown kind whenever another section discloses NOT RUN, and the
+`review.md` template carries the same rule.
 
 ## When to write an ADR
 

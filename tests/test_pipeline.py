@@ -27,9 +27,7 @@ def write(path, text):
 
 
 def init_git(root):
-    git_repo.init(root, "-b", "main")
-    subprocess.run(["git", "-C", str(root), "config", "user.email", "t@t"], check=True, capture_output=True)
-    subprocess.run(["git", "-C", str(root), "config", "user.name", "t"], check=True, capture_output=True)
+    git_repo.init(root, "-b", "main", user=True)
 
 
 class TestOrientAndGate(unittest.TestCase):
@@ -191,6 +189,57 @@ class TestOrientAndGate(unittest.TestCase):
                 self.assertFalse(named and "add protocol frontmatter" in out, out)
                 self.assertEqual([entry["ref"] for entry in assembly_line.gather(root)[0]["runs"]], refs)
 
+    def test_a_file_that_does_not_say_it_is_of_the_product_run_is_named(self):
+        import doctor
+        own, of_run = "# Architecture\n\nThree services.\n", "---\nstage: {}\nrun: {}\nux: not-applicable\n---\n# X\n"
+        idea, prd = ("docs/idea.md", of_run.format("idea", "product")), ("docs/prd.md", of_run.format("prd", "product"))
+        said = ("docs/architecture.md has no frontmatter at its top with a stage: or a run:, and is counted for this run: "
+                "if it is the project's own document, the run has no artifact for its stage yet")
+        for files, named in (
+                ((idea, prd, ("docs/architecture.md", own)), True),
+                ((idea, prd, ("docs/architecture.md", "\ufeff---\ntitle: Architecture\n---\n" + own)), True),
+                ((idea, prd, ("docs/architecture.md", of_run.format("architect", "product"))), False),
+                ((idea, prd, ("docs/architecture.md", "---\nstage: architect\n")), False),  # its block has no end
+                ((idea, prd), False),
+                ((idea, prd, ("docs/architecture.md", "---\nstage: architect\n---\n" + own)), False),
+                ((idea, prd, ("docs/defect.md", own)), False),  # no stage of a product run
+                ((("docs/features/x/idea.md", of_run.format("idea", "feature:x")), ("docs/features/x/architecture.md", own)), False)):
+            with self.subTest(named=named, files=files[-1]), tempfile.TemporaryDirectory() as td:
+                root = Path(td).resolve()
+                for name, text in files:
+                    write(root / name, text)
+                for flags in ([], ["--run", "docs"] if (root / "docs/idea.md").exists() else []):
+                    out = cli_contract.capture(pipeline.main, ["orient", str(root), *flags])[1]
+                    self.assertEqual(f"\n  {said}\n" in out, named, out)
+                self.assertEqual(pipeline.orient(root)[0]["runs"][0]["unmarked"], ["architecture.md"] if named else [])
+                out = cli_contract.capture(doctor.main, [str(root)])[1]
+                self.assertEqual(f"orient: {said}\n" in out, named, out)
+                self.assertEqual("docs/architecture.md does not say that it is of a run \u2014 add protocol frontmatter if it is "
+                                 "this run's artifact, else move it" in out, named, out)
+                self.assertFalse(named and "docs/architecture.md has no frontmatter block" in out, out)
+        with tempfile.TemporaryDirectory() as td:
+            write(Path(td) / "docs/architecture.md", own)
+            self.assertNotIn("counted for this run", cli_contract.capture(pipeline.main, ["orient", td, "--run", "docs"])[1])
+
+    def test_a_document_that_seems_to_complete_the_product_run_is_named(self):
+        import doctor
+        idea = "---\nstage: idea\nrun: product\n---\n# X\n"
+        for name in ("release.md", "retro.md"):
+            for text, named in (("# Releases\n\nWe tag on Fridays.\n", True), ("---\nstage: ship\nrun: product\n---\n# X\n", False)):
+                with self.subTest(name, named=named), tempfile.TemporaryDirectory() as td:
+                    root = Path(td).resolve()
+                    write(root / "docs/idea.md", idea)
+                    write(root / "docs/architecture.md", "# Architecture\n")
+                    write(root / "docs" / name, text)
+                    said = f"docs/{name} {protocol.UNMARKED}\n"
+                    model = pipeline.orient(root)[0]
+                    self.assertEqual((model["runs"], model["complete_skipped"]), ([], 1))
+                    self.assertEqual(model["completed_by_unmarked"], [f"docs/{name}"] if named else [])
+                    out = cli_contract.capture(pipeline.main, ["orient", str(root)])[1]
+                    self.assertEqual(f"pipeline: {said}" in out, named, out)
+                    out = cli_contract.capture(doctor.main, [str(root)])[1]
+                    self.assertEqual(f"orient: {said}" in out, named, out)
+
     def test_the_protocol_says_when_docs_holds_no_run(self):
         said = " ".join(PROTOCOL_DOC.read_text(encoding="utf-8").split())
         self.assertIn("when no file named like an artifact in `docs/` itself has a `stage:` or a `run:` field in its "
@@ -309,9 +358,11 @@ class TestReleaseRecord(unittest.TestCase):
 
     CALL = "Door: two-way.\nBlast radius: the page.\n"
 
-    def _problems(self, body, outcome="released"):
+    def _problems(self, body, outcome="released", verification=None):
         with tempfile.TemporaryDirectory() as tmp:
             rel = Path(tmp) / "release.md"
+            if verification:
+                write(rel.with_name("verification.md"), "---\nstage: verify\n---\n# V\n\n" + verification)
             write(rel, "---\nstage: ship\nrun: feature:x\ndate: 2026-12-01\n"
                        + (f"outcome: {outcome}\npending-merge: x\n" if outcome else "") + f"---\n# R\n\n{body}")
             return [p.split(": ", 2)[2] for p in pipeline.check_artifact(rel)[0]]
@@ -335,6 +386,17 @@ class TestReleaseRecord(unittest.TestCase):
                 self.assertEqual(self._problems(f"## Pre-flight\n\n{items}\n\n{self.CALL}"), [said + "A"])
         self.assertIn(said + "A, accepted by <who>", self._problems(f"## Pre-flight\n\n- [ ] A, accepted by <who>\n\n{self.CALL}"))
         self.assertEqual(len(self._problems(f"## Pre-flight\n\n- [ ] A, not accepted\n\n- [ ] Accepted risk list\n\n{self.CALL}")), 2)
+
+    def test_a_release_on_a_red_verification(self):
+        red = "### AC-1: opens\n\n- Result: FAIL\n\n### AC-2: closes\n\n- Result: PASS\n"
+        said = "released though verification.md records FAIL for: AC-1: opens (nobody accepts a red verification: back to implement)"
+        for item in ("- [x] Verification green", "- [ ] Verification green: 1 FAIL, accepted by Ada", "- [x] Rollback plan"):
+            with self.subTest(item):
+                body = f"## Pre-flight\n\n{item}\n\n{self.CALL}"
+                self.assertEqual(self._problems(body, verification=red), [said])
+                for outcome in ("prepared", "rolled-back", ""):
+                    self.assertEqual(self._problems(body, outcome, red), [])
+                self.assertEqual(self._problems(body, verification=red + "\n### AC-1: again\n\n- Result: PASS\n"), [])
 
     def test_the_door_and_the_blast_radius(self):
         for text in ("**Door:** two-way\n**Blast radius:** x", "- **Door**: one-way\n- **Blast radius**: x",
@@ -496,12 +558,280 @@ class TestOtherWaysToWriteAVerdict(unittest.TestCase):
             with self.subTest(text):
                 self.assertEqual(self._review(text), ["unresolved critical finding heading: " + text.splitlines()[0]])
 
+    TABLE = "| # | Severity | Finding | Decision |\n|---|---|---|---|\n"
+
+    def test_a_critical_finding_said_to_be_open_in_a_table(self):
+        for row in ("| 1 | Critical | a leak | deferred |", "| 1 | **Critical** | a leak | **Open** |", "| 1 | \U0001f534 critical | a leak | open \u2014 owner decides |",
+                    "| 1 | Critical (new) | a leak | not fixed |", "| 1 | CRITICAL | a leak | to be fixed |", "| 1 | \u26a0\ufe0f **Critical** | a leak | won't fix |", "| 1 | Critical | a \\| b | must be fixed |",
+                    "| 1 | Critical | a leak | not yet resolved |", "| 1 | Critical | a leak | deferred to v2 |", "| 1 | Critical | a leak | Unfixed |"):
+            with self.subTest(row):
+                self.assertEqual(self._review(self.TABLE + "| 0 | Major | b | deferred |\n" + row), [f"open critical finding: {row}"])
+        for head in ("Rank | Issue | Status", "Priority | Issue | State", "Level | Issue | Resolution", "Severity | Issue | Fix | Outcome", "Severity | Disposition"):
+            row = "| Critical |" + " x |" * (head.count("|") - 1) + " open |"
+            with self.subTest(head):
+                self.assertEqual(self._review(f"| {head} |\n|---|---|\n{row}"), [f"open critical finding: {row}"])
+        for text in (self.TABLE + "| 1 | Critical | a leak | **Fixed** in abc123 |", self.TABLE + "| 1 | Critical | a leak | done |",
+                     self.TABLE + "| 1 | Critical | a leak | |", self.TABLE + "| 1 | Critical |", self.TABLE + "| 1 | Major | critical path | deferred |",
+                     "| Severity | Finding | Status | Decision |\n|---|---|---|---|\n| Critical | a leak | open at review | Fixed |",
+                     "| Severity | Finding | Status | Decision |\n|---|---|---|---|\n| Critical | a leak | open | done in abc |",
+                     self.TABLE + "| 1 | Critical | a leak, fixed in abc | open at first |", self.TABLE + "| 1 | Critical | a leak | open; closed in abc |",
+                     "| Severity | Finding | Decision by |\n|---|---|---|\n| Critical | a leak | open |", "| Kind | Finding | Decision |\n|---|---|---|\n| Critical | a leak | open |",
+                     "| Severity | Finding | Fixed? |\n|---|---|---|\n| Critical | a leak | yes |", "| Severity | Meaning |\n|---|---|\n| Critical | open to all |",
+                     "| Severity | Open | Status |\n|---|---|---|\n| Critical | 0 | none |", "| Severity | Finding |\n|---|---|\n| Critical | open |",
+                     self.TABLE + "\n| Critical | Finding | Area | Notes |\n|---|---|---|---|\n| 1 | Critical | x | open |",
+                     "```\n" + self.TABLE + "| 1 | Critical | a leak | open |\n```"):
+            with self.subTest(text):
+                self.assertEqual(self._review(text), [])
+
+    def test_a_critical_finding_in_another_form_with_an_open_decision(self):
+        for line in ("- Critical: a leak", "- **Critical**: open to all", "1. [Critical] a leak", "- **Critical (auth)** \u2014 a leak", "- \U0001f534 **Critical** - a leak",
+                     "- C1 (Critical): a leak", "- [ ] Critical: no auth", "## Critical: a leak", "## Critical", "## Critical findings", "### \U0001f534 Critical: a leak",
+                     "## \U0001f6a8 **Critical** \u2014 a leak", "## [Critical] 3 routes leak", "## C1. Critical: a leak"):
+            said = [f"open critical finding: {line}"]
+            for more in ("\n- Scenario: x\n- Decision: deferred \u2014 no time", "\n- **Decision:** not fixed", "\n- Decision: open\n- Decision: must be fixed"):
+                with self.subTest(line=line, more=more):
+                    self.assertEqual(self._review("none\n\n" + line + more), said)
+            if not line.startswith("#"):
+                self.assertEqual(self._review(line + "\n\n  - Scenario: x\n    goes on\n  - Decision: deferred"), said)
+            for more in ("", "\n- Scenario: x", "\n- Decision: fixed", "\n- Decision: open\n- Decision: fixed", "\n- Decision: deferred, then fixed in abc", "\n- Decision: done",
+                         " (fixed)\n- Decision: deferred until abc", "\n\nNone.", "\n- Note: deferred", "\n\n### Major: b\n\n- Decision: deferred"):
+                with self.subTest(line=line, more=more):
+                    self.assertEqual(self._review("none\n\n" + line + more), [])
+        for text in ("- Critical path: checked\n  - Decision: deferred", "- Major: a critical path\n  - Decision: deferred", "- [x] Critical: a leak\n  - Decision: deferred",
+                     "- Critical: a leak\n- Major: b\n  - Decision: deferred", "- Critical: 1 closed, Major: 2 (deferred)", "- Critical: pending, unresolved promises leak (open)",
+                     "## Critical files read\n\n- Decision: deferred", "- Critical: data loss, must be fixed", "```\n- Critical: a\n  - Decision: deferred\n```"):
+            with self.subTest(text):
+                self.assertEqual(self._review(text), [])
+
+    def test_no_critical_findings_in_more_words(self):
+        for text in ("None found.", "- None identified.", "None remaining", "0", "No critical findings found."):
+            with self.subTest(text):
+                self.assertEqual(self._review("### Critical\n\n" + text), [])
+
     def test_a_long_line_is_read_quickly(self):
         with linear_time.quick(3):
-            for text in ("### " + "[" * 50000, "### " + "1" * 100000, "|" * 50000, "| " + " " * 100000, "Result" + "*" * 100000,
+            for text in ("## Findings\n" + "- Critical: x\n" * 20000, "## Findings\n- Critical" + "(" * 50000, "## Findings\n- " + "*" * 100000,
+                         self.TABLE + "| 1 | Critical | x | open |\n" * 10000, self.TABLE + "| " * 50000, "- " + " " * 100000,
+                         "## Findings\n- Critical: x\n" + "  y\n" * 50000, "- Critical: x\n### a\n" * 20000, "- Critical: " + "(" * 100000, "- Critical: x" + " - " * 40000, "### " + "[" * 50000, "### " + "1" * 100000, "|" * 50000, "| " + " " * 100000, "Result" + "*" * 100000,
                          "Result:" + " " * 100000, "Result:* " * 20000, "### x\n" * 20000, "- Severity" + "*" * 100000):
                 pipeline._results(text)
                 pipeline._unresolved_criticals(text)
+                pipeline._open_criticals(text.splitlines())
+
+
+class TestHeadingsInAnotherForm(unittest.TestCase):
+    """A section is found when its heading has a number, emphasis or "What
+    was" before the name; one that is not found is a check that never runs."""
+
+    HEADINGS = ("## {}", "## **{}**", "## 5. {}", "## 5) {}", "## 2.1 {}", "## __{}__ (today)", "##  {}", "## *3. {}*", "##\t{}")
+
+    def _check(self, name, body):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "docs" / "features" / "f" / f"{name}.md"
+            write(path, body)
+            return "\n".join(pipeline.check_artifact(path)[0])
+
+    def test_what_was_not_verified_has_to_be_disclosed(self):
+        for heading in [form.format(name) for form in self.HEADINGS for name in ("Not verified", "NOT verified")] + [
+                "## What was NOT verified", "## What is NOT verified", "## What's not verified", "## What\u2019s not verified", "## 7. What was **not** verified"]:
+            with self.subTest(heading):
+                text = "---\nstage: verify\n---\n# V\n\n## Summary\n\nAll {}.\n\n" + heading + "\n\n- the macOS path\n\n## Next\n\n- x\n"
+                self.assertIn("## Summary must disclose NOT RUN / unverified items (0 NOT RUN, 1 Not verified)", self._check("verification", text.format("pass")))
+                self.assertNotIn("Summary", self._check("verification", text.format("pass, 1 not verified")))
+        for heading in ("## What was verified", "## Notes: not verified", "### Not verified", "## What we did not verify"):
+            with self.subTest(heading):
+                self.assertNotIn("Summary", self._check("verification", "---\nstage: verify\n---\n# V\n\n## Summary\n\nAll pass.\n\n" + heading + "\n\n- x\n"))
+
+    def test_other_sections(self):
+        for form in self.HEADINGS:
+            with self.subTest(form):
+                self.assertEqual(pipeline._criteria_items("# P\n\n" + form.format("Success criteria") + "\n\n- **AC-1** WHEN a THEN b\n"),
+                                 pipeline._criteria_items("# P\n\n## Success criteria\n\n- **AC-1** WHEN a THEN b\n"))
+                self.assertNotIn("missing '## Verdict'", self._check("review", "---\nstage: review\n---\n# R\n\n" + form.format("Verdict") + "\n\nReady.\n"))
+                self.assertIn("released with a pre-flight item not ticked", self._check(
+                    "release", "---\nstage: ship\noutcome: released\n---\n# R\n\n" + form.format("Pre-flight") + "\n\n- [ ] Tests\n"))
+
+    def test_a_long_heading_is_read_quickly(self):
+        with linear_time.quick(3):
+            for text in ("## " + "*" * 100000, "## " + "1" * 100000, "## " + "1." * 50000, "## " + " " * 100000 + "x", "## what " * 50000, "## x\n" * 100000):
+                pipeline._section_text(text, "Not verified")
+
+
+class TestCriterionWithoutAResult(unittest.TestCase):
+    """A criterion with a check and evidence but no result is not verified."""
+
+    PRD = "---\nstage: prd\n---\n# P\n\n## Success criteria\n\n- **AC-1** WHEN a THEN b\n- **AC-2** WHEN c THEN d\n"
+    FIRST = "### AC-1: a\n\n- Result: PASS\n\n"
+
+    def _said(self, body, prd=PRD):
+        with tempfile.TemporaryDirectory() as tmp:
+            run = Path(tmp) / "docs" / "features" / "f"
+            if prd:
+                write(run / "prd.md", prd)
+            write(run / "verification.md", "---\nstage: verify\n---\n# V\n\n## Summary\n\nAll good.\n\n" + body)
+            return [p.split("verification.md: ")[1] for p in pipeline.check_artifact(run / "verification.md")[0] if "AC-" in p]
+
+    def test_a_criterion_with_no_result_is_named(self):
+        said = ["AC-2 has no result (PASS, FAIL or NOT RUN)"]
+        for body in ("### AC-2: b\n\n- Check: ran it\n- Evidence:\n  ```\n  ok, 3 passed\n  Result: PASS\n  ```\n",
+                     "### AC-2: b\n\n- Check: ran it\n- Evidence: 200 OK\n\n### Extra\n\n- Result: PASS\n",
+                     "### AC-2: b\n\n- Result:\n\n## Not verified\n\nnone\n",
+                     "### AC-2: b\n\n<!-- PASS | FAIL -->\n- Check: x\n", "### AC-2: b\n\n- Check: a compass and a bypass\n", "### AC-2: b\n\n- Check: a metric\n"):
+            with self.subTest(body):
+                self.assertEqual(self._said(self.FIRST + body), said)
+        self.assertEqual(self._said("### AC-1\n\n- Check: x\n\n### AC-2\n\n- Check: x\n"), [said[0].replace("-2", "-1"), said[0]])
+
+    def test_an_outcome_in_any_words_is_a_result(self):
+        table = "## Table\n\n"
+        for body in ("### AC-2: b\n\n#### Outcome\n\nIt **fails** on 3.11.\n", table + "| Criterion | Outcome |\n|---|---|\n| AC-2 | not run |\n",
+                     table + "- AC-2: NOT-RUN, no network\n", "### AC-2: b\n\n- Skipped: no network\n",
+                     "### AC-2: b\n\n- Check: x\n\n## Not verified\n\n- AC-2: needs a phone\n", "### AC-2: b\n\n- Check: x\n\n## Failures\n\n- AC-2: a 500\n",
+                     "### AC-2: b\n\n- Evidence: seen\n\n## Results\n\n| 1 | AC-2 | PASS |\n", "### AC-2: b\n\n- Check: x\n\n## Again\n\n| `AC-2` | \u2714 |\n",
+                     "## Both\n\nFor AC-2 and AC-1:\n\n### Run\n\n- Result: PASS\n", "### AC-2 \u2014 __PASS__\n", "### AC-2: b\n\n- [x] seen\n",
+                     "### AC-2 OK\n", "### AC-2: okay\n", table + "| AC-2 | 12/12 OK |\n", "### AC-2: b\n\n- Result: `fine`\n", "### AC-2: b\n\n- Result: \"fine\"\n",
+                     *(f"### AC-2: b\n\n- {label} as expected\n" for label in ("Result:", "**Verdict**:", "Outcome:", "_Status_:", "**Result:**")),
+                     *(f"{table}| AC-2 | curl | {said} |\n" for said in (
+                         "passed", "passes", "passing", "failed", "failing", "failure", "succeeded", "works", "OK", "yes", "done", "confirmed", "satisfied", "verified", "unverified",
+                         "not verified", "met", "not met", "unmet", "not tested", "not executed", "not checked", "untested", "blocked", "deferred", "partial", "partially", "unknown",
+                         "n/a", "green", "red", "\u2705", "\u274c", "\u2713", "\u2717", "\u2716", "\u2718", "\u2611", "\U0001f7e2", "\U0001f534", "\U0001f7e1"))):
+            with self.subTest(body):
+                self.assertEqual(self._said(self.FIRST + body), [])
+        self.assertEqual(self._said(self.FIRST), ["AC-2 has no evidence"])
+        self.assertEqual(self._said("### AC-2: b\n\n- Check: x\n", prd=None), [])
+
+    def test_a_long_file_is_read_quickly(self):
+        ids = [f"AC-{n}" for n in range(300)]
+        with linear_time.quick(3):
+            for text in ("".join(f"### {cid}\n- x\n" for cid in ids * 60), "# AC-1\n" * 20000, "AC-1 " * 50000, "#" * 100000, "not " * 50000):
+                pipeline._without_result(text, ids)
+
+
+class TestFailedVerificationAtTheGate(unittest.TestCase):
+    """`gate` names a criterion that failed before Review or Ship goes on."""
+
+    def _failed(self, body, stage="ship"):
+        with tempfile.TemporaryDirectory() as tmp:
+            run = Path(tmp) / "docs" / "fixes" / "f"
+            write(run / "defect.md", "---\nstage: capture\nre-entry: implement\n---\n# D\n\n- [x] One\n")
+            write(run / "verification.md", "---\nstage: verify\n---\n# V\n\n## Summary\n\n1 PASS, 1 FAIL.\n\n" + body)
+            write(run / "review.md", "---\nstage: review\n---\n# R\n")
+            write(run / "release.md", "---\nstage: ship\noutcome: released\n---\n# R\n")
+            model, problems = pipeline.gate(run, stage)
+            self.assertEqual(model["ok"], not problems)
+            self.assertEqual(model["missing"], [])
+            return problems
+
+    def test_a_failed_criterion_is_named_at_review_and_ship(self):
+        for body, name in (("### AC-2: it works\n\n- Check: AC-1's test\n- Result: FAIL (why)\n", "AC-2: it works"),
+                           ("### AC-1: a\n\n- Result: PASS\n\n### AC-2: b\n\n- Result: **FAIL**\n", "AC-2: b"),
+                           ("### Accept: it works\n\n- Result: FAIL\n", "Accept: it works"),
+                           ("- AC-2: b\n  - Result: FAIL\n- AC-3: c\n  - Result: PASS\n", "AC-2: b"),
+                           ("| Criterion | Result |\n|---|---|\n| AC-1 | PASS |\n| AC-2 | FAIL |\n", "AC-2"),
+                           ("1. AC-2: b\n   - Result: FAIL\n", "1. AC-2: b"),
+                           ("### AC-2: b\n\n- Result: FAIL, accepted by Matt\n", "AC-2: b"),
+                           ("### AC-2: b\n\n- Result: FAIL\n- Result: PASS\n", "AC-2: b"),
+                           ("### AC-2: b\n\n- Result: FAIL\n\n### AC-3: c, as AC-2 does\n\n- Result: PASS\n", "AC-2: b"),
+                           ("| AC-2 | b | FAIL |\n| AC-3 | builds on AC-2 | PASS |\n", "AC-2"),
+                           ("| 1 | AC-1 | PASS |\n| 2 | AC-2 | FAIL |\n", "AC-2"),
+                           ("### AC-1\n\n#### Result\n\nResult: PASS\n\n### AC-2\n\n#### Result\n\nResult: FAIL\n", "AC-2, Result"),
+                           ("### AC-1\n\n- Result: PASS\n\n### Accept: b\n\n- Result: FAIL\n", "Accept: b"),
+                           ("### **AC-1.2**: b\n\n- Result: FAIL\n\n### AC-1.3\n\n- Result: PASS\n", "AC-1.2**: b"),
+                           ("- **AC-2** b\n  - Result: FAIL\n", "AC-2** b"),
+                           ("Result: FAIL\n", "Summary")):
+            for stage in ("review", "ship"):
+                with self.subTest(body=body, stage=stage):
+                    self.assertEqual(self._failed(body, stage), [
+                        f"pipeline: predecessor verify (verification.md) records FAIL for: {name} "
+                        "— back to implement"])
+            self.assertEqual(self._failed(body, "operate"), [])
+            self.assertEqual(self._failed(body, "verify"), [])
+
+    def test_a_failed_row_of_a_criterion_table_is_named(self):
+        for head, row, name, fail in (
+                ("| # | Criterion | Result | Reason |", "| 2 | {} | {} | why |", "It works", "FAIL"),
+                ("| Criterion | Result on the real batches | Evidence |", "| {} | {} | PASS |", "SC 1: it works", "**FAIL**"),
+                ("Success criterion | Status", "{} | {}", "It `a\\|b` works", "\u274c Failed"),
+                ("| Criterion | Result before | Result after |", "| {} | PASS | {} |", "It works", "FAIL"),
+                ("Criterion | Status | Outcome", "{} | done | {}", "It works", "FAIL"),
+                ("| **Acceptance criteria** | Verdict |", "| **{}** | {} |", "It works", "fail")):
+            table = "\n".join([head, re.sub(r"[^|]+", "---", head), row.format("Other", "PASS")]) + "\n"
+            with self.subTest(head):
+                self.assertEqual(self._failed("## Criteria\n\n" + table + row.format(name, fail) + "\n"), [
+                    f"pipeline: predecessor verify (verification.md) records FAIL for: {name} \u2014 back to implement"])
+                self.assertEqual(self._failed(f"{table}{row.format(name, fail)}\n\n## Again\n\n{table}{row.format(name, 'PASS')}\n"), [])
+        for head, row in (("| # | Mutant | Result |", "| 1 | no guard | FAIL |"), ("| Criterion | Before the fix |", "| It works | FAIL |"),
+                          ("| Result | Criteria |", "| FAIL | 0 |"), ("| Criterion | Result before | Result after |", "| It works | FAIL | PASS |"),
+                          ("| Criterion | Mutant | Result |", "| It works | no guard | FAIL |"), ("| Criterion | Evidence | Result |", "| It works |"),
+                          ("| Criterion | Planted mutant | Result |", "| It works | no guard | FAIL |"),
+                          ("| Criterion | Mutation | Result |", "| It works | no guard | FAIL |"),
+                          ("| Criterion | Result |", "| It works | FAIL before the fix, PASS now |"), ("| Criterion | Result |", "| It works | NOT RUN |")):
+            for text in (f"{head}\n{re.sub('[^|]+', '---', head)}\n{row}\n", f"{head}\n\n{row}\n"):
+                with self.subTest(text):
+                    self.assertEqual(self._failed(text), [])
+        table = "| Criterion | Result |\n|---|---|\n| It works | FAIL |\n"
+        self.assertEqual(self._failed("| Criterion | Result |\n|---|---|\n\n| Mutant | FAIL |\n"), [])
+        self.assertEqual(self._failed("### AC-1\n\n- Result: PASS\n\n| Criterion | Result |\n|---|---|\n| AC-1: a | FAIL |\n"), [])
+        self.assertEqual(self._failed("```\n" + table + "```\n"), [])
+        self.assertEqual(self._failed("<!--\n" + table + "-->\n"), [])
+
+    def test_the_summary_discloses_a_row_of_a_criterion_table(self):
+        for verdict, said in (("FAIL", "## Summary does not disclose 1 Result: FAIL item(s)"), ("PASS", None),
+                              ("NOT RUN", "## Summary must disclose NOT RUN / unverified items (1 NOT RUN, 0 Not verified)")):
+            with self.subTest(verdict), tempfile.TemporaryDirectory() as tmp:
+                path = Path(tmp) / "verification.md"
+                write(path, "---\nstage: verify\nrun: feature:f\ndate: 2026-12-20\n---\n## Summary\n\nAll good.\n\n"
+                            f"## Criteria\n\n| Criterion | Result |\n|---|---|\n| It works | {verdict} |\n")
+                self.assertEqual([p.split("verification.md: ")[1] for p in pipeline.check_artifact(path)[0]], [said] if said else [])
+
+    def test_a_predecessor_that_cannot_be_read_does_not_pass(self):
+        head = "---\nstage: {}\nrun: feature:f\ndate: 2026-12-20\n---\n"
+        stages = {"idea": "idea.md", "prd": "prd.md", "architect": "architecture.md", "decompose": "breakdown.md",
+                  "verify": "verification.md", "review": "review.md", "ship": "release.md"}
+        with tempfile.TemporaryDirectory() as tmp:
+            run = Path(tmp) / "f"
+            for stage, name in stages.items():
+                write(run / name, head.format(stage + "\nux: not-applicable") + ("- [x] One\n" if stage == "decompose" else ""))
+            self.assertEqual(pipeline.gate(run, "operate")[1], [])
+            for name in ("architecture.md", "verification.md", "review.md"):
+                with self.subTest(name):
+                    whole = (run / name).read_bytes()
+                    (run / name).write_bytes(whole + b"\n### AC-1\n\n- Result: FAIL \xff\n")
+                    for stage in ("ship", "operate"):
+                        found = pipeline.gate(run, stage)[1]
+                        self.assertEqual([p.split(": '")[0] for p in found], [f"pipeline: cannot read {name}"])
+                    self.assertEqual(pipeline.gate(run, "prd")[1], [])
+                    (run / name).write_bytes(whole)
+            write(run / "release.md", head.format("ship\noutcome: released") + "Door: two-way\nBlast radius: x\n")
+            self.assertEqual(pipeline.check_artifact(run / "release.md")[0], [])
+            (run / "verification.md").write_bytes(b"\xff")
+            [problem] = pipeline.check_artifact(run / "release.md")[0]
+            self.assertIn(f"cannot read {(run / 'verification.md').as_posix()}: ", problem)
+
+    def test_every_failed_criterion_is_named_once(self):
+        [problem] = self._failed("### AC-1: a\n\n- Result: FAIL\n- Result: FAIL\n\n### AC-2: b\n\n- Result: FAIL\n")
+        self.assertIn("records FAIL for: AC-1: a; AC-2: b — back", problem)
+
+    def test_a_failure_that_no_longer_stands_is_not_named(self):
+        for body in ("### AC-1: a\n\n- Result: PASS\n", "### AC-1: a\n\n- Result: NOT RUN\n",
+                     "### AC-1: a\n\n- Result: FAIL\n\n## Re-verification\n\n### AC-1 again\n\n- Result: PASS\n",
+                     "## Re-verification\n\n### AC-1 again\n\n- Result: PASS\n\n## Prior\n\n### AC-1: a\n\n- Result: FAIL\n",
+                     "### AC-1: a\n\n- Result: FAIL\n\n## Again\n\n| AC-1 | PASS |\n",
+                     "### Accept: a\n\n- Result: FAIL\n\n### Accept: a\n\n- Result: PASS\n",
+                     "### AC-1: a\n\n- Result: FAIL\n\n| 1 | AC-1 | PASS |\n",
+                     "### AC-1: a\n\n- Result: FAIL\n\n## Again\n\n### AC-3, AC-1 and AC-2\n\n- Result: PASS\n",
+                     "### AC-1: a\n\n```\n### AC-9\nResult: FAIL\n```\n- Result: PASS\n", "<!--\n### AC-1\n- Result: FAIL\n-->\n"):
+            with self.subTest(body):
+                self.assertEqual(self._failed(body), [])
+        self.assertNotEqual(self._failed("### AC-1: a\n\n- Result: FAIL\n\n### AC-10: b\n\n- Result: PASS\n"), [])
+        self.assertNotEqual(self._failed("### AC-1, AC-2: a\n\n- Result: FAIL\n\n### AC-1\n\n- Result: PASS\n"), [])
+
+    def test_a_long_file_is_read_quickly(self):
+        for text in ("### AC-1: a\n- Result: FAIL\n" * 20000, "- AC-1\n" * 40000, "# " + " " * 100000 + "x", "- " + "*" * 100000,
+                         "| Criterion | Result |\n|---|---|\n" + "| a | FAIL |\n" * 20000, "| Criterion | Result |\n" * 20000, "|" * 100000,
+                         "| Criterion | Result |\n|" + "-" * 100000 + "x",
+                         "| Criterion | Result |\n|" + "-|" * 50000 + "\n| a |" + " " * 100000, "".join(f"### AC-{n}\n- Result: FAIL\n" for n in range(20000)), "| AC-1 | FAIL |\n" * 20000):
+            with self.subTest(text[:40]), linear_time.quick(3):
+                pipeline._failed_criteria(text)
 
 
 class TestUnreadBoxes(unittest.TestCase):
@@ -1300,8 +1630,10 @@ class TestBoundaryAndBacklog(unittest.TestCase):
             init_git(root)
             rdir = root / "docs" / "features" / "f"
             for stage, name, text, said in (
-                    ("verify", "verification.md", verified.format("PASS"), None),
                     ("verify", "verification.md", verified.format("FAIL"), "## Summary does not disclose 1 Result: FAIL item(s)"),
+                    ("ship", "release.md", release.format("released\n").replace("[ ]", "[x]"),
+                     "released though verification.md records FAIL for: Criteria & evidence (nobody accepts a red verification: back to implement)"),
+                    ("verify", "verification.md", verified.format("PASS"), None),
                     ("review", "review.md", head.format("review", lenses) + "### Critical: a leak\n\n- Decision: open\n\n## Verdict\n\nReady.\n",
                      "unresolved critical finding heading: ### Critical: a leak"),
                     ("ship", "release.md", release.format("released\n"),

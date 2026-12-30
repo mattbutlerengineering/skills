@@ -13,26 +13,33 @@ and the code under test's alike.
 """
 import os
 import subprocess
+from pathlib import Path
 
 QUIET = (("gc.auto", "0"), ("maintenance.auto", "false"),
          ("commit.gpgsign", "false"), ("tag.gpgsign", "false"),
          ("core.hooksPath", os.devnull))
+USER = (("user.email", "t@t"), ("user.name", "t"))
 NO_HOOKS = ("-c", f"core.hooksPath={os.devnull}")
 
 
-def quiet(repo, env=None):
-    """Set each switch of QUIET in the config of `repo`; return it."""
-    for key, value in QUIET:
-        subprocess.run(["git", "-C", str(repo), "config", key, value],
-                       check=True, capture_output=True, env=env)
+def quiet(repo, more=()):
+    """Set each switch of QUIET, and of MORE, in the config of the new
+    `repo`; return it. Written at once: a `git config` for each took
+    longer than most of what the suites test."""
+    folder = Path(repo) / ".git"
+    with open((folder if folder.is_dir() else Path(repo)) / "config", "a", encoding="utf-8") as config:
+        for key, value in (*QUIET, *more):
+            section, name = key.split(".")
+            config.write(f"[{section}]\n\t{name} = {value}\n")
     return repo
 
 
-def init(path, *flags, env=None):
-    """`git init -q <flags> <path>`, made quiet; return `path`."""
+def init(path, *flags, env=None, user=False):
+    """`git init -q <flags> <path>`, made quiet; return `path`. With USER
+    its commits have an author."""
     subprocess.run(["git", "init", "-q", *flags, str(path)], check=True,
                    capture_output=True, env=env)
-    return quiet(path, env)
+    return quiet(path, USER if user else ())
 
 
 def clone(source, path, *flags, env=None):
@@ -40,4 +47,4 @@ def clone(source, path, *flags, env=None):
     A clone already checks out, so its hooks are off from the start."""
     subprocess.run(["git", *NO_HOOKS, "clone", "-q", *flags, str(source), str(path)],
                    check=True, capture_output=True, env=env)
-    return quiet(path, env)
+    return quiet(path)

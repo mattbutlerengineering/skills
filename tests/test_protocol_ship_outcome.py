@@ -201,7 +201,7 @@ class TestProtocolStatesTheOutcome(unittest.TestCase):
 
     def test_an_open_item_holds_a_merged_write_back(self):
         self.assertIn("a merged write-back still stays `prepared` while a pre-flight item in `release.md` is not ticked and says "
-                      "neither `accepted by <who>` nor `n/a`: only the user accepts one", self.body)
+                      "neither `accepted by <who>` nor `n/a`: only the user accepts one, and nobody accepts a red verification", self.body)
 
     def test_it_names_its_three_reciters(self):
         for slug in ("ship", "operate", "next"):
@@ -248,14 +248,28 @@ class TestSkillsRecite(unittest.TestCase):
     def test_a_write_back_closes_the_issue_only_when_it_stays_released(self):
         ship, operate = flat(skill_text("ship")), flat(skill_text("operate"))
         for text, first, last in (
-                (ship[ship.index("this pass is the write-back"):ship.index("otherwise execute the")],
-                 "apply step 7's pre-flight rule and validation", "only if it is still `released`, run step 6's intake bullet"),
+                (ship[ship.index("this pass is the write-back"):ship.index("for a new release, execute the")],
+                 "apply step 7's pre-flight rule and validation", "only if it is still `released` and validation passes, run step 6's intake bullet"),
                 (operate[operate.index("soft gate"):operate.index("let it breathe")],
                  "put `outcome: prepared` back", "only then close the intake issue")):
             with self.subTest(last):
                 self.assertIn(first, text)
                 self.assertIn(last, text)
                 self.assertLess(text.index(first), text.index(last))
+
+    def test_a_write_back_never_releases(self):
+        ship = flat(skill_text("ship"))
+        back = ship[ship.index("this pass is the write-back"):ship.index("for a new release, execute the")]
+        for said in ("this pass is the write-back and releases nothing on its own", "still open: leave `prepared` and name the pull request",
+                     "only when the user, or the brief, now authorizes the release is it a new release",
+                     "closed unmerged: leave `prepared` and name the pull request; the user decides", "only when they say to ship again is it a new release",
+                     "without that answer, go to step 8 and not on to the release below"):
+            with self.subTest(said):
+                self.assertIn(said, back)
+
+    def test_operate_reads_the_section_its_gate_follows(self):
+        text = flat(skill_text("operate"))
+        self.assertIn(HEADING.lower(), text[text.index("read only these sections"):text.index("do not load the whole file")])
 
     def test_ship_asks_who_accepts_an_open_item(self):
         text = flat(skill_text("ship"))
@@ -264,6 +278,18 @@ class TestSkillsRecite(unittest.TestCase):
         self.assertIn("step 7 says what to do with one that does not hold (a red verification routes back instead)",
                       text[text.index("**pre-flight.**"):])
         self.assertIn("never write an acceptance nobody gave", write)
+
+    def test_going_on_with_review_does_not_accept_a_failure_for_release(self):
+        gate = flat(skill_text("review"))
+        gate = gate[gate.index("**soft gate.**"):gate.index("**scope the diff.**")]
+        for said in ("that covers the review only: ship still routes a failure back",
+                     "the user first changes or drops the criterion where it is written, and verify runs again"):
+            self.assertIn(said, gate)
+        ship = flat(skill_text("ship"))
+        self.assertIn("nobody accepts a red verification here: it routes back (step 3), and a write-back stays `prepared`",
+                      ship[ship.index("**write the artifact.**"):ship.index("**hand off.**")])
+        self.assertIn("nobody accepts a red verification: it routes back to implement. for that, or with no user to ask, "
+                      "put `outcome: prepared` back", flat(skill_text("operate")))
 
     def test_autorun_says_what_a_prepared_release_records(self):
         text = flat(skill_text("autorun"))

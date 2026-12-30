@@ -17,7 +17,9 @@ branch.
 
 1. Read only these sections of `../../docs/pipeline-protocol.md`:
    "Runs and run directories", "Soft gating", "Artifact frontmatter",
-   and "The Ship outcome" (do not load the whole file).
+   and "The Ship outcome"
+   (do not load the whole file; read another section when a step names
+   it).
 
 2. **Soft gate.** Predecessor artifact: `review.md` with no unfixed critical
    findings. Run
@@ -31,7 +33,9 @@ branch.
 3. **Pre-flight.** Confirm and record each; step 7 says what to do with
    one that does not hold (a red verification routes back instead),
    before anything is released:
-   - Verification is green (`verification.md` has no unresolved failures).
+   - Verification is green (`verification.md` has no unresolved failures;
+     step 2's `gate` names a criterion that records FAIL, which is resolved
+     only where a later check in the file passes it).
    - No secrets in the diff; required configuration exists in the target
      environment.
    - Migrations/data changes have a tested forward path.
@@ -66,18 +70,29 @@ branch.
    are each one log line, and the release proceeds.
 
 5. **Release.** If `release.md` already records `outcome: prepared`, this
-   pass is the write-back, not a new release: read the pull request
-   `pending-merge:` names and record what it reached, per the protocol's
-   "The Ship outcome" section. If it reached `released`, apply
-   step 7's pre-flight rule and validation. Only if it is still
-   `released`, run step 6's intake bullet (close the intake issue and its
-   duplicates); this pass skips the rest of step 6. Then go to step 8.
-   Otherwise execute the
-   project's release mechanism step by step, recording each
-   command/action and its result as it happens. Version and tag
-   according to the project's convention. Without release authorization
-   — an unattended run's prepare-and-stop default — push the branch,
-   open the pull request, and stop there: the artifact records
+   pass is the write-back and releases nothing on its own: read the pull
+   request `pending-merge:` names and record what it reached, per the
+   protocol's "The Ship outcome" section.
+   - Merged: it reached `released`, so apply step 7's pre-flight rule and
+     validation, and fix what that reports from the run's own record. Only
+     if it is still `released` and validation passes, run step 6's intake
+     bullet (close the intake issue and its duplicates); this pass skips
+     the rest of step 6.
+   - Still open: leave `prepared` and name the pull request in your
+     report. Only when the user, or the brief, now authorizes the release
+     is it a new release, and it uses that pull request. Being asked to
+     continue the run is not that authorization.
+   - Closed unmerged: leave `prepared` and name the pull request; the user
+     decides whether to ship again or abandon the run. Only when they say
+     to ship again is it a new release.
+
+   Without that answer, go to step 8 and not on to the release below.
+
+   For a new release, execute the project's release mechanism step by
+   step, recording each command/action and its result as it happens.
+   Version and tag according to the project's convention. Without release
+   authorization — an unattended run's prepare-and-stop default — push the
+   branch, open the pull request, and stop there: the artifact records
    `outcome: prepared` and `pending-merge: <PR url>`, and the run stays
    at Ship until the merge is written back. For any `fix:` PR, put a
    line starting with `Fixes-PR: #<pr>` (when repairing a prior PR's
@@ -106,8 +121,10 @@ branch.
    `rolled-back`, or `prepared` with its `pending-merge:` — as the
    protocol's "The Ship outcome" section defines them. Tick a pre-flight
    item only when it holds; in a `released` run, one that stays unticked
-   says `accepted by <who>` or `n/a`. Only the user accepts an item, so
-   settle each one before step 5 releases anything: with nobody to ask,
+   says `accepted by <who>` or `n/a`. Nobody accepts a red verification
+   here: it routes back (step 3), and a write-back stays `prepared`.
+   Only the user accepts an item, so settle each one before step 5
+   releases anything: with nobody to ask,
    take step 5's prepare-and-stop path, or leave a write-back `prepared`,
    finish steps 7 and 8, and name the item in your report; never write an
    acceptance nobody gave. Validate with

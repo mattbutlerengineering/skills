@@ -80,37 +80,51 @@ def adr(status, date, title):
 class Repo(unittest.TestCase):
     """One feature run and one maintenance run, four dated commits."""
 
+    @classmethod
+    def setUpClass(cls):
+        """Make the repo once: git takes most of this suite's time."""
+        tmp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(tmp.cleanup)
+        cls.root = Path(tmp.name) / "repo"
+        cls.run_dir = cls.root / "docs" / "features" / "demo"
+        git_repo.init(cls.root)
+        cls.build()
+
     def setUp(self):
+        """A copy of its own for each test."""
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        self.root = Path(tmp.name)
-        git_repo.init(self.root)
-        run = self.root / "docs" / "features" / "demo"
-        self.run_dir = run
+        made, self.root = self.root, Path(tmp.name)
+        self.run_dir = self.root / self.run_dir.relative_to(made)
+        shutil.copytree(made, self.root, symlinks=True, dirs_exist_ok=True)
+
+    @classmethod
+    def build(cls):
+        run = cls.run_dir
         write(run / "idea.md", "---\nstage: idea\n---\n\n# Idea\n")
         write(run / "prd.md", "---\nstage: prd\nid: PRD-0001\n---\n\n# P\n")
-        write(self.root / "docs" / "adr" / "0001-old.md",
+        write(cls.root / "docs" / "adr" / "0001-old.md",
               adr("superseded by ADR-0002", "2025-12-01", "Old"))
-        write(self.root / "docs" / "adr" / "0002-new.md",
+        write(cls.root / "docs" / "adr" / "0002-new.md",
               adr("accepted", "2026-01-02", "New"))
-        write(self.root / "docs" / "fixes" / "bug" / "defect.md",
+        write(cls.root / "docs" / "fixes" / "bug" / "defect.md",
               "# Defect\n\nSee ADR-0002.\n")
-        write(self.root / "docs" / "kb" / "page.md",
+        write(cls.root / "docs" / "kb" / "page.md",
               "---\nsummary: A fact.\nsources: docs/adr/0002-new.md\n"
               "verified: abc\nrelated:\n---\n\n# Page\n")
-        self.a = commit(self.root, "2026-01-01T10:00:00+00:00",
+        cls.a = commit(cls.root, "2026-01-01T10:00:00+00:00",
                         "add idea and prd")
         write(run / "architecture.md",
               "# Arch\n\nPer ADR-0001 and ADR-0002.\n\n```\nADR-0003\n```\n")
         write(run / "breakdown.md",
               "# Breakdown\n\n- [x] **WO-0001** Build it (tracker: #12)\n")
-        self.b = commit(self.root, "2026-01-02T10:00:00+00:00", "design")
+        cls.b = commit(cls.root, "2026-01-02T10:00:00+00:00", "design")
         write(run / "prd.md",
               "---\nstage: prd\nid: PRD-0001\n---\n\n# P\n\nMore.\n")
-        self.c = commit(self.root, "2026-01-04T10:00:00+00:00", "tweak prd")
+        cls.c = commit(cls.root, "2026-01-04T10:00:00+00:00", "tweak prd")
         write(run / "release.md", "# Release\n\nCloses #13\n")
         write(run / "retro.md", "# Retro\n")
-        self.d = commit(self.root, "2026-01-05T10:00:00+00:00", "ship")
+        cls.d = commit(cls.root, "2026-01-05T10:00:00+00:00", "ship")
 
     def trace(self, *argv, run=None, environ=CI):
         out = io.StringIO()
@@ -1050,15 +1064,16 @@ class TestFileView(Repo):
     """Why is this file the way it is (ADR-0150): links from a file to
     decisions, runs and meetings, each with its evidence."""
 
-    def setUp(self):
-        super().setUp()
-        adrs = self.root / "docs" / "adr"
-        write(self.root / "src" / "cache.py", "# Keyed by tenant: ADR-0002\n")
-        write(self.run_dir / "breakdown.md", "# Breakdown\n\nBuilt.\n")
+    @classmethod
+    def build(cls):
+        super().build()
+        adrs = cls.root / "docs" / "adr"
+        write(cls.root / "src" / "cache.py", "# Keyed by tenant: ADR-0002\n")
+        write(cls.run_dir / "breakdown.md", "# Breakdown\n\nBuilt.\n")
         write(adrs / "0003-co.md", adr("accepted", "2026-01-03", "Changed"))
-        write(self.root / "docs" / "fixes" / "bug" / "verification.md",
+        write(cls.root / "docs" / "fixes" / "bug" / "verification.md",
               "# V\n\nRan `src/cache.py`.\n")
-        self.e = commit(self.root, "2026-01-06T10:00:00+00:00",
+        cls.e = commit(cls.root, "2026-01-06T10:00:00+00:00",
                         "add cache\n\nCloses #40, closes #41\nPer ADR-0001.")
         write(adrs / "0004-names.md",
               adr("accepted", "2026-01-07", "Names it").replace(
@@ -1066,7 +1081,7 @@ class TestFileView(Repo):
         write(adrs / "0005-fenced.md",
               adr("accepted", "2026-01-07", "Quotes it").replace(
                   "Body.", "```\ncache.py\n```\nand my_cache.py"))
-        self.f = commit(self.root, "2026-01-07T10:00:00+00:00", "more adrs")
+        cls.f = commit(cls.root, "2026-01-07T10:00:00+00:00", "more adrs")
 
     def test_a_file_lists_its_links_with_the_strongest_evidence_first(self):
         code, out = self.trace("src/cache.py")
@@ -1236,16 +1251,17 @@ class TestFileView(Repo):
 class TestChangeView(Repo):
     """What a pull request's number, as `git blame` shows it, leads to."""
 
-    def setUp(self):
-        super().setUp()
-        write(self.root / "src" / "cache.py", "x = 1\n")
-        write(self.root / "docs" / "adr" / "0003-co.md", adr("accepted", "2026-01-03", "Changed"))
-        write(self.run_dir / "ux.md", "# UX\n")
-        self.e = commit(self.root, "2026-01-06T10:00:00+00:00",
+    @classmethod
+    def build(cls):
+        super().build()
+        write(cls.root / "src" / "cache.py", "x = 1\n")
+        write(cls.root / "docs" / "adr" / "0003-co.md", adr("accepted", "2026-01-03", "Changed"))
+        write(cls.run_dir / "ux.md", "# UX\n")
+        cls.e = commit(cls.root, "2026-01-06T10:00:00+00:00",
                         "add cache (#50)\n\nReads were slow.\nTrade-off: memory.\n\nCloses #40\nPer ADR-0001.\n\n---------\n\nCo-authored-by: T <t@example.com>\nChange-Id: I1")
-        write(self.root / "docs" / "adr" / "0004-later.md", adr("accepted", "2026-01-07", "Later").replace("Body.", "After #50."))
-        write(self.root / "docs" / "meetings" / "2026-01-05-plan.md", "# Plan\n\nAgreed: #50.\n")
-        self.f = commit(self.root, "2026-01-07T10:00:00+00:00", 'Revert "add cache (#50)" (#51)')
+        write(cls.root / "docs" / "adr" / "0004-later.md", adr("accepted", "2026-01-07", "Later").replace("Body.", "After #50."))
+        write(cls.root / "docs" / "meetings" / "2026-01-05-plan.md", "# Plan\n\nAgreed: #50.\n")
+        cls.f = commit(cls.root, "2026-01-07T10:00:00+00:00", 'Revert "add cache (#50)" (#51)')
 
     def test_a_pull_request_shows_its_change_and_why(self):
         gh = FakeGh()
@@ -1474,16 +1490,17 @@ class TestWrongCitations(Repo):
 class TestTopicView(Repo):
     """Words that name no key lead to the keys that hold them."""
 
-    def setUp(self):
-        super().setUp()
-        adrs = self.root / "docs" / "adr"
+    @classmethod
+    def build(cls):
+        super().build()
+        adrs = cls.root / "docs" / "adr"
         write(adrs / "0003-q.md", adr("accepted", "2026-01-03", "Use a merge queue"))
         write(adrs / "0004-two.md", adr("accepted", "2026-01-04", "Other").replace("Body.", "Merge-queue, merge\nqueue."))
         write(adrs / "0005-one.md", adr("accepted", "2026-01-05", "Another").replace("Body.", "The Merge Queues wait."))
         write(adrs / "0006-half.md", adr("accepted", "2026-01-06", "Merge, then queue").replace("Body.", "submerge queue"))
-        write(self.run_dir / "idea.md", "# Idea\n\nA merge queue.\n")
-        write(self.root / "docs" / "meetings" / "2026-01-05-plan.md", "# Merge queue plan\n\nAgreed.\n")
-        self.e = commit(self.root, "2026-01-06T10:00:00+00:00", "turn on the merge queue (#50)")
+        write(cls.run_dir / "idea.md", "# Idea\n\nA merge queue.\n")
+        write(cls.root / "docs" / "meetings" / "2026-01-05-plan.md", "# Merge queue plan\n\nAgreed.\n")
+        cls.e = commit(cls.root, "2026-01-06T10:00:00+00:00", "turn on the merge queue (#50)")
 
     def test_words_lead_to_what_holds_them_titles_first(self):
         gh = FakeGh()
@@ -1728,9 +1745,10 @@ class TestTopicView(Repo):
 
 
 class TestMeetings(Repo):
-    def setUp(self):
-        super().setUp()
-        folder = self.root / "docs" / "meetings"
+    @classmethod
+    def build(cls):
+        super().build()
+        folder = cls.root / "docs" / "meetings"
         write(folder / "2026-01-03-sync.md",
               "# Tenant sync\n\n- Accepted ADR-0002 for feature:demo.\n")
         write(folder / "README.md", "# Meetings\n")

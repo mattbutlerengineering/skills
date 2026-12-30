@@ -15,7 +15,9 @@ verdict.
 
 1. Read only these sections of `../../docs/pipeline-protocol.md`:
    "Runs and run directories", "Soft gating", "Artifact frontmatter",
-   and "Fail-closed roll-up" (do not load the whole file).
+   and "Fail-closed roll-up"
+   (do not load the whole file; read another section when a step names
+   it).
 
 2. **Soft gate.** Predecessor: the run's breakdown with all items checked
    (`breakdown.md`, or every unfenced checkbox in `defect.md` with

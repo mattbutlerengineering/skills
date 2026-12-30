@@ -168,6 +168,27 @@ def _makes(arg):
     return verbs[:1] in (["init"], ["clone"])
 
 
+class TestTheConfigIsWrittenAtOnce(EagerGcCase):
+    """A repo is made hundreds of times in a run, so a child for each
+    switch took longer than what is tested."""
+
+    def test_no_child_but_init_or_clone(self):
+        run = mock.Mock(wraps=subprocess.run)
+        with mock.patch.object(git_repo.subprocess, "run", run):
+            origin = git_repo.init(self.tmp / "o.git", "--bare", user=True)
+            repo = git_repo.clone(origin, self.tmp / "work")
+            git_repo.init(self.tmp / "repo", user=True)
+        self.assertEqual(run.call_count, 3)
+        for path, name in ((origin, "t"), (repo, None), (self.tmp / "repo", "t")):
+            with self.subTest(path.name):
+                got = subprocess.run(["git", "-C", str(path), "config", "--local", "--list"],
+                                     check=True, capture_output=True, text=True).stdout.splitlines()
+                for key, value in git_repo.QUIET:
+                    self.assertEqual(got.count(f"{key.lower()}={value}"), 1, got)
+                self.assertEqual([line for line in got if line.startswith("user.")],
+                                 ["user.email=t@t", "user.name=t"] if name else [])
+
+
 class TestEverySuiteUsesGitRepo(unittest.TestCase):
     def test_no_suite_makes_a_raw_repo(self):
         self.assertEqual(raw_repo_makers(), [])
