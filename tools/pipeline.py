@@ -53,7 +53,10 @@ _RESULT_ITEM = re.compile(r"\s*(?:[-*+]\s+)?[*_]{0,3}Result[*_]{0,3}:[*_]{0,3}(.
 _END_OF_STATE = r"(?=\W*$|[*_`]{0,3}\s{0,3}[(:;,.\u2013\u2014]|\s-\s)"
 _OTHER_STATE = re.compile(
     r"[^\w~]{0,8}(?:(?:skip(?:ped)?|blocked|partial(?:ly)?(?:[ ]pass(?:ed)?)?|pending|todo|tbd|n/a|inconclusive|deferred|un(?:verified|tested)"
-    r"|not[ -](?:tested|verified|checked|done|applicable))" + _END_OF_STATE + r"|PASS[*_`]{0,3}\s{0,3}\|\s{0,3}FAIL\b)", re.IGNORECASE)
+    r"|not[ -](?:tested|verified|checked|done|applicable))" + _END_OF_STATE + r"|PASS[*_`]{0,3}\s{0,3}\|\s{0,3}FAIL\b(?!-))", re.IGNORECASE)
+# A verdict in the list item below an empty `Result:`; "Failed logins are
+# refused" and "Fail-first run" there are none.
+_VERDICT_BELOW = re.compile(r"\s*[-*+]\s+" + _MARKED_VERDICT + r"(?!-)(?:(?-i:(?<=[A-Z]))|" + _END_OF_STATE + ")", re.IGNORECASE)
 _UNKNOWN_STATE = re.compile(r"[^\w~]{0,8}unknown" + _END_OF_STATE, re.IGNORECASE)
 # A summary phrase that denies failures; "fail" left after removing these is
 # a disclosure.
@@ -877,7 +880,12 @@ def _results(text):
     """PASS, FAIL or NOT RUN of each `Result:` line, and of each table row that
     names an AC-n: its last cell that holds no more than that."""
     found = [match[1] for match in _RESULT_LINE.finditer(_strip_code(text))]
-    for _, line in kp.unfenced(text.splitlines()):
+    lines = protocol.drop_commented_lines(text.splitlines())
+    for lineno, line in kp.unfenced(lines):
+        item = _RESULT_ITEM.match(line)
+        if item and not item[1].strip():
+            below = next((ln for ln in lines[lineno:lineno + 2] if ln.strip()), "")
+            found += [match[1] for match in [_VERDICT_BELOW.match(below)] if match]
         marked = _MARKED_RESULT.match(line)
         if marked and not _RESULT_LINE.search(_strip_code(line)):
             found.append(marked[1])
@@ -922,7 +930,9 @@ def _check_verification(rel, text, problems):
     if not_run or extra_not_ver or unknown:
         if (not_run or extra_not_ver) and _ZERO_NOT_RUN.search(summary):
             problems.append(f"{LABEL}: {rel}: ## Summary claims '0 NOT RUN' but {not_run} Result: NOT RUN and {extra_not_ver} Not verified item(s) exist")
-        if "not run" not in sum_low and "not verified" not in sum_low and "unknown" not in sum_low:
+        # Beside an unknown, "0 NOT RUN" discloses nothing.
+        said = _ZERO_NOT_RUN.sub("", sum_low) if unknown else sum_low
+        if "not run" not in said and "not verified" not in said and "unknown" not in said:
             problems.append(f"{LABEL}: {rel}: ## Summary must disclose NOT RUN / unverified items ({not_run} NOT RUN, {extra_not_ver} Not verified{f', {unknown} UNKNOWN' if unknown else ''})")
     if fails > 0 and "fail" not in _NO_FAILURES.sub("", sum_low):
         problems.append(f"{LABEL}: {rel}: ## Summary does not disclose {fails} Result: FAIL item(s)")
