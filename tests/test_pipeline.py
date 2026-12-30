@@ -665,7 +665,7 @@ class TestCriterionWithoutAResult(unittest.TestCase):
         for body in ("### AC-2: b\n\n- Check: ran it\n- Evidence:\n  ```\n  ok, 3 passed\n  Result: PASS\n  ```\n",
                      "### AC-2: b\n\n- Check: ran it\n- Evidence: 200 OK\n\n### Extra\n\n- Result: PASS\n",
                      "### AC-2: b\n\n- Result:\n\n## Not verified\n\nnone\n",
-                     "### AC-2: b\n\n<!-- PASS | FAIL -->\n- Check: x\n", "### AC-2: b\n\n- Check: a compass and a bypass\n"):
+                     "### AC-2: b\n\n<!-- PASS | FAIL -->\n- Check: x\n", "### AC-2: b\n\n- Check: a compass and a bypass\n", "### AC-2: b\n\n- Check: a metric\n"):
             with self.subTest(body):
                 self.assertEqual(self._said(self.FIRST + body), said)
         self.assertEqual(self._said("### AC-1\n\n- Check: x\n\n### AC-2\n\n- Check: x\n"), [said[0].replace("-2", "-1"), said[0]])
@@ -677,6 +677,7 @@ class TestCriterionWithoutAResult(unittest.TestCase):
                      "### AC-2: b\n\n- Check: x\n\n## Not verified\n\n- AC-2: needs a phone\n", "### AC-2: b\n\n- Check: x\n\n## Failures\n\n- AC-2: a 500\n",
                      "### AC-2: b\n\n- Evidence: seen\n\n## Results\n\n| 1 | AC-2 | PASS |\n", "### AC-2: b\n\n- Check: x\n\n## Again\n\n| `AC-2` | \u2714 |\n",
                      "## Both\n\nFor AC-2 and AC-1:\n\n### Run\n\n- Result: PASS\n", "### AC-2 \u2014 __PASS__\n", "### AC-2: b\n\n- [x] seen\n",
+                     "### AC-2 OK\n", "### AC-2: okay\n", table + "| AC-2 | 12/12 OK |\n", "### AC-2: b\n\n- Result: `fine`\n", "### AC-2: b\n\n- Result: \"fine\"\n",
                      *(f"### AC-2: b\n\n- {label} as expected\n" for label in ("Result:", "**Verdict**:", "Outcome:", "_Status_:", "**Result:**")),
                      *(f"{table}| AC-2 | curl | {said} |\n" for said in (
                          "passed", "passes", "passing", "failed", "failing", "failure", "succeeded", "works", "OK", "yes", "done", "confirmed", "satisfied", "verified", "unverified",
