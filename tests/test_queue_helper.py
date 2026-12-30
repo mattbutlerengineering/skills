@@ -818,10 +818,11 @@ class TestQueueHelper(unittest.TestCase):
         for one, other in (("README.md", "README.md"), ("Makefile", "Makefile"),
                            ("a/b.py:12", "a/b.py"), ("./a/b.py", "a/b.py:3-9"),
                            ("a/b.py#L4-L9", "a/b.py"), ("src/pay/", "src/pay/x.py"),
-                           ("src/pay/x.py", "src/"), ("app/[id]/page.tsx", "app/[id]/page.tsx")):
+                           ("src/pay/x.py", "src/"), ("src/pay", "src/pay/x.py"), ("src/pay/x.py", "src/pay"), ("src/pay", "src/pay/"),
+                           ("src/pay/", "src/pay"), ("app/[id]/page.tsx", "app/[id]/page.tsx")):
             with self.subTest(one=one, other=other):
                 self.assertEqual(self._selected(f"`{one}`", f"`{other}`"), [1])
-        for one, other in (("os.path", "os.path"), ("src/pay/", "src/payments/x.py")):
+        for one, other in (("os.path", "os.path"), ("src/pay/", "src/payments/x.py"), ("src/pay", "src/payments/x.py"), ("src/pay", "src/pay.ts")):
             with self.subTest(one=one, other=other):
                 self.assertEqual(self._selected(f"`{one}`", f"`{other}`"), [1, 2])
 
