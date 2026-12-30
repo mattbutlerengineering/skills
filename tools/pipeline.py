@@ -1146,7 +1146,7 @@ def _open_items(section):
     return [" ".join(item) for item in items]
 
 
-def _check_release(rel, fm, text, problems):
+def _check_release(path, rel, fm, text, problems):
     outcome = fm.get("outcome")
     if outcome is not None and outcome not in protocol.SHIP_OUTCOMES:
         problems.append(f"{LABEL}: {rel}: invalid outcome: {outcome!r} (expected {', '.join(protocol.SHIP_OUTCOMES)})")
@@ -1162,6 +1162,10 @@ def _check_release(rel, fm, text, problems):
             if not _settled(item):
                 problems.append(f"{LABEL}: {rel}: released with a pre-flight item not ticked "
                                 f"(tick it, or write `accepted by <who>` or `n/a` in it): {item}")
+        failed = _failed_criteria(cli.read_file(path.with_name("verification.md"), rel, str)[0] or "")
+        if failed:
+            problems.append(f"{LABEL}: {rel}: released though verification.md records FAIL for: {'; '.join(failed)} "
+                            "(nobody accepts a red verification: back to implement)")
 
 
 def _is_iso_date(val):
@@ -1665,7 +1669,7 @@ def check_artifact(path):
     elif name == "review.md":
         _check_review(rel, fm, text, problems)
     elif name == "release.md":
-        _check_release(rel, fm, text, problems)
+        _check_release(p, rel, fm, text, problems)
     elif name == "retro.md":
         _check_retro(rel, fm, text, problems)
     return problems, (1 if problems else 0)
