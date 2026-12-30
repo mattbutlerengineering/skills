@@ -87,8 +87,6 @@ _FILE_STAGE["defect.md"] = "capture"
 _FILE_STAGE["autorun-brief.md"] = "autorun"
 _BULLET = re.compile(r"^\s*[-*+]\s+(.*)$")
 _LIST_ITEM = re.compile(r"^\s*(?:[-*+]|\d+\.)\s+(.*)$")
-_CHECKED = re.compile(r"^\[[ xX]\]\s*")
-_BRACKET_ITEM = re.compile(r"\d+\)\s+(.*)$")
 
 
 def _find_repo_root(path):
@@ -993,37 +991,27 @@ def _criteria_items(text):
 
 
 def _read_criteria(text):
-    """(items, rest) of `## Success criteria`: its list items and the
-    paragraphs that begin with an AC-n of no other item, wrapped lines joined
-    and checkbox dropped; and the other lines there that say something,
-    headings aside. A `2)` within an item of another form ends a bracket."""
+    """(items, rest) of `## Success criteria`: its list items, wrapped lines
+    joined and checkbox dropped; and the other lines there that say
+    something, headings aside."""
     items, rest = [], []
     section = _section_text(_uncomment(text), "Success criteria") or ""
-    lines = [(line, fence, _LIST_ITEM.match(line)) for _, line, fence in kp.fenced(section.splitlines()) if line is not None]
-    texts = [_CHECKED.sub("", match[1]) for line, fence, match in lines if match and fence is None and not line[:1].isspace()]
-    named = {found[1] for found in map(_CRITERION_ID.match, texts) if found}
-    open_item = None  # the form of the item that a line may go on with
-    for line, fence, match in lines:
+    open_item = False
+    for _, line, fence in kp.fenced(section.splitlines()):
+        if line is None:  # the end of a fence that is never closed
+            continue
+        match = _LIST_ITEM.match(line)
         if fence is not None:
             if line.strip() and not line.strip().startswith(("```", "~~~")):
                 rest.append(line.strip())
-            continue
-        form = "list"
-        if not match and open_item != "list" and _BRACKET_ITEM.match(line):
-            match, form = _BRACKET_ITEM.match(line), "bracket"
-        about = _CRITERION_ID.match(line)
-        if about and about[1] not in named:
-            named.add(about[1])
-            items.append(line.strip())
-            open_item = "list"
         elif match and not line[:1].isspace():
-            items.append(_CHECKED.sub("", match[1]).strip())
-            open_item = form
-        elif open_item and line.strip() and not match and not re.match(r"#{1,6}\s", line):
+            items.append(re.sub(r"^\[[ xX]\]\s*", "", match.group(1)).strip())
+            open_item = True
+        elif open_item and line.strip() and not match and not line.startswith("#"):
             items[-1] = f"{items[-1]} {line.strip()}"
         else:
-            open_item = None
-            if line.strip("|-:*_= \t") and not re.match(r"#{1,6}\s", line):
+            open_item = False
+            if line.strip("|-:*_= \t") and not re.match(r"#{1,6}(?:\s|$)", line):
                 rest.append(line.strip())
     return items, rest
 

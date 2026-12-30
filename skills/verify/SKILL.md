@@ -31,9 +31,10 @@ verdict.
    criterion` line is other text of that section: heed each criterion or
    condition it holds. When it finds none at all, read `prd.md` yourself.
    The list is every success criterion from `prd.md`, plus every acceptance
-   criterion from `breakdown.md` not already covered by a PRD criterion. Whenever `prd.md` says `ux: required`, also add the
-   accessibility floor and named blockers from `../polish/SKILL.md` (step 5)
-   as explicit criteria — each verified with quoted evidence (when a
+   criterion from `breakdown.md` not already covered by a PRD criterion.
+   Whenever `prd.md` says `ux: required`, also add the accessibility
+   floor and named blockers from `../polish/SKILL.md` (step 5) as explicit
+   criteria — each verified with quoted evidence (when a
    browser is available, include an axe pass with tags `wcag2a`, `wcag2aa`,
    `wcag21aa`, `wcag22aa`, quoting `violations` and `incomplete`, noting
    that automated WCAG 2.2 coverage is partial) or recorded as a labelled
