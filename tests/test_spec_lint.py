@@ -222,6 +222,33 @@ class TestRequirementEntries(unittest.TestCase):
                     "spec-lint: docs/spec/app/c.md:14: requirement REQ-002"
                     " links no automated test path"])
 
+    def test_an_id_that_is_a_link_is_read(self):
+        for item in ("- [REQ-002](https://x.test/2): b", "- **[REQ-002](x.md)** b", "- [**REQ-002**](x.md) — b", "- [REQ-002] b",
+                     "  - [REQ-002](x.md): b", "### [REQ-002](x.md)", "- [ ] [REQ-002](x.md): b"):
+            with self.subTest(item=item):
+                self.assertEqual(self.check(f"- REQ-001: a — `tests/test_a.py`\n{item}\n"), [
+                    "spec-lint: docs/spec/app/c.md:14: requirement REQ-002 links no automated test path"])
+                self.assertEqual(self.check(f"- REQ-001: a — `tests/test_a.py`\n{item} [t](tests/test_b.py)\n"), [])
+        self.assertEqual(self.check("- REQ-001: a — `tests/test_a.py`\n  - [REQ-9](x.md) holds first\n"), [])
+
+    def test_a_table_row_is_a_requirement(self):
+        head = "| ID | What | Test |\n|---|---|---|\n"
+        for row in ("| REQ-002 | b | {} |", "|**REQ-002**|b|{}|", "| `REQ-002` | b | {} |", "| [REQ-002](x.md) | b | {} |"):
+            for before in ("", "- REQ-001: a — `tests/test_a.py`\n\n"):
+                with self.subTest(row=row, before=before):
+                    line = 15 + before.count("\n")
+                    spec = before + head + row + "\n"
+                    self.assertEqual(self.check(spec.format("`tests/test_b.py`")), [])
+                    self.assertEqual(self.check(spec.format("")), [
+                        f"spec-lint: docs/spec/app/c.md:{line}: requirement REQ-002 links no automated test path"])
+                    self.assertEqual(self.check(spec.format("`tests/gone.py`") + "\nSee `tests/test_b.py`.\n"), [
+                        f"spec-lint: docs/spec/app/c.md:{line}: requirement REQ-002 cites no test that exists: tests/gone.py"])
+
+    def test_a_table_row_of_a_listed_requirement_refers_to_it(self):
+        for item in ("- REQ-001: a", "### REQ-001: a\n", "- Cart\n  - REQ-001: a"):
+            with self.subTest(item=item):
+                self.assertEqual(self.check(f"{item} — `tests/test_a.py`\n\n| ID | Owner |\n|---|---|\n| REQ-001 | Ann |\n"), [])
+
     def test_a_test_cited_in_a_later_paragraph_counts(self):
         for requirement in (
                 "- REQ-001: a\n\n  Test: `tests/test_a.py`\n",
