@@ -1,6 +1,6 @@
 # The gate timeline read and the open queues join human_gates
 
-- Status: accepted (Owner, 2026-10-13)
+- Status: superseded by ADR-0145 (was: accepted (Owner, 2026-10-13))
 - Date: 2026-10-13
 
 Amends ADR-0056's list of what deliberately did NOT move. It resolves

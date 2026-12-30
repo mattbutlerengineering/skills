@@ -1,6 +1,6 @@
 # This repo carries no CODEOWNERS; the stamped one is authored
 
-- Status: accepted
+- Status: superseded by ADR-0145
 - Date: 2026-11-25
 
 Supersedes ADR-0067 in part: the stamped file still names only the

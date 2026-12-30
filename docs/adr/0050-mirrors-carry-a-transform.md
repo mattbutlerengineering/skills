@@ -1,6 +1,6 @@
 # MIRRORS carries a transform: one authority per payload file
 
-- Status: amended by ADR-0067
+- Status: superseded by ADR-0145 (was: amended by ADR-0067)
 - Date: 2026-08-05
 
 ## Context

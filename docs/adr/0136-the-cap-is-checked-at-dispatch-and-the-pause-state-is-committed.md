@@ -1,6 +1,6 @@
 # The cap is checked at dispatch, and the pause state is committed
 
-- Status: accepted
+- Status: superseded by ADR-0145
 - Date: 2026-11-24
 
 The Owner decided both questions in session, taking the recommended

@@ -1,6 +1,6 @@
 # The cost ledger keys a run by its issue when it has no work order
 
-- Status: accepted (Owner, 2026-10-11)
+- Status: superseded by ADR-0145 (was: accepted (Owner, 2026-10-11))
 - Date: 2026-10-10
 
 Amends ADR-0034's ledger `wo` field. The field set, the append-only rule,

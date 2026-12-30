@@ -1,6 +1,6 @@
 # The budget hook and payload charters stay deferred
 
-- Status: accepted
+- Status: superseded by ADR-0145
 - Date: 2026-08-14
 
 ## Context

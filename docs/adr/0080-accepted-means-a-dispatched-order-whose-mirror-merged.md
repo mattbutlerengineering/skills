@@ -1,6 +1,6 @@
 # Accepted means a dispatched order whose mirror merged
 
-- Status: accepted
+- Status: superseded by ADR-0145
 - Date: 2026-10-10
 
 ## Context

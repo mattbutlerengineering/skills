@@ -1,6 +1,6 @@
 # A finished run's retry redoes its bookkeeping, and a launch re-reads its issue
 
-- Status: provisional
+- Status: superseded by ADR-0145 (was: provisional)
 - Date: 2026-10-16
 
 Amends no record. ADR-0034's open outcome vocabulary and #954's per-run

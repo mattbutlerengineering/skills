@@ -1,6 +1,6 @@
 # Inline [NEEDS CLARIFICATION] markers, CI-enforced
 
-- Status: accepted
+- Status: superseded by ADR-0145
 - Date: 2026-09-21
 
 ## Context
