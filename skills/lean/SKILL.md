@@ -97,6 +97,9 @@ upgrade:
     # contention shows up in a profile
 
 A shortcut with no trigger is how "later" becomes "never" (step 5).
+Word the trigger with `when`, `once`, `if`, `until`, `as soon as`,
+`more than` or `above`, or as a bound with a number (`after 10k users`,
+`below 500 rows`): the harvester of step 5 looks for one of these.
 
 **Report in a few lines.** After the code: what was skipped, and what
 would bring it back. If the explanation is longer than the code, the

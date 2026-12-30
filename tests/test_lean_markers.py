@@ -1,6 +1,7 @@
 """Unit tests for tools/lean_markers.py."""
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -11,6 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import cli_contract  # noqa: E402
 import git_repo  # noqa: E402
 import lean_markers  # noqa: E402
+import linear_time  # noqa: E402
 import locked  # noqa: E402
 
 
@@ -117,6 +119,57 @@ class TestLeanMarkers(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertEqual(self.found("a.ts", text),
                                  [(1, "x until y", True)])
+
+    def test_a_marker_is_read_on_any_line_of_a_block(self):
+        for text, line, words in (
+                ("/**\n * Writes one at a time.\n * lean: x\n */\nb()\n", 3, "x"),
+                ("/*\n * lean: x\n * y\n */\n", 2, "x y"),
+                ("/*\n lean: x */ when(b)\n", 2, "x"),
+                ("  {/*\n    lean: x\n  */}\n", 2, "x"),
+                ("<div>\n<!--\n  lean: x\n-->\n", 3, "x"),
+                ("/* a */\n/*\n * lean: x\n */\n", 3, "x"),
+                ("/**\n * lean: x\n *\n * Read when y.\n */\n", 2, "x"),
+                ("/**\n * lean: x\n * @returns null if y\n */\n", 2, "x"),
+                ("/**\r\n * lean: x\r\n */\r\n", 2, "x")):
+            with self.subTest(text=text):
+                self.assertEqual(self.found("a.ts", text), [(line, words, False)])
+
+    def test_each_marker_of_a_block_is_judged_alone(self):
+        self.assertEqual(self.found("a.ts", "/* lean: x\n * lean: y\n * until z\n */\n"),
+                         [(1, "x", False), (2, "y until z", True)])
+
+    def test_a_line_outside_a_block_comment_is_no_marker(self):
+        for text in ("a: 1\nlean: x\n", "/* a */\nlean: x\n", "/*\n a\n*/\n * lean: x\n",
+                     "/* never closed\nlean: x\n", 'g = "src/*"\nlean: x\nh = "*/a"\n',
+                     "- src/*\nlean: x\n- '*/b'\n", "/*\n * so lean: x\n */\n"):
+            with self.subTest(text=text):
+                self.assertEqual(self.found("a.yaml", text), [])
+
+    def test_blocks_are_read_in_linear_time(self):
+        for text in ("/*\n" * 40000, "/*\n * lean: x\n" * 20000, "/*\n" + " * lean: x\n" * 40000 + "*/",
+                     "/*\n * lean: x\n" + " * y\n" * 80000 + "*/", "/* a */" * 30000):
+            with self.subTest(text[:20]), linear_time.quick(2):
+                lean_markers.markers_in(text)
+
+    def test_what_a_trigger_can_say(self):
+        for text in ("move to Redis after 10k users", "fine below 500 rows; then an index", "an index past ~1,000 rows",
+                     "websockets as soon as users complain", "good for under 50 ms", "split it at over 3 teams",
+                     "beyond 2 regions, shard it"):
+            with self.subTest(text=text):
+                self.assertEqual(self.found("a.ts", f"// lean: {text}\n"), [(1, text, True)])
+        for text in ("cleans up after itself", "built on top of v2", "carried over from v1", "one lock under the map",
+                     "goes past the end", "undergoes 3 passes"):
+            with self.subTest(text=text):
+                self.assertEqual(self.found("a.ts", f"// lean: {text}\n"), [(1, text, False)])
+
+    def test_the_skill_says_which_words_are_a_trigger(self):
+        skill = Path(lean_markers.__file__).parents[1] / "skills/lean/SKILL.md"
+        said = re.search(r"Word the trigger with\s(.*?), or", skill.read_text(encoding="utf-8"), re.S)[1]
+        words = re.findall(r"`([^`]+)`", said)
+        self.assertGreater(len(words), 3)
+        for word in words:
+            with self.subTest(word=word):
+                self.assertEqual(self.found("a.ts", f"// lean: x, {word} y\n"), [(1, f"x, {word} y", True)])
 
     def test_an_apostrophe_is_not_a_quote(self):
         for before in ("""raise E("can't open")  # """,
