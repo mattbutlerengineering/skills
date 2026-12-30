@@ -1107,12 +1107,59 @@ class TestBoundaryAndBacklog(unittest.TestCase):
             code, out = cli_contract.capture(pipeline.main, ["boundary", str(rdir), "idea"])
             self.assertEqual(code, 0, out)
             write(rdir / "release.md",
-                  "---\nstage: ship\nrun: feature:f\ndate: 2026-12-20\noutcome: prepared\npending-merge: https://example.com/pr/1\n---\n")
+                  "---\nstage: ship\nrun: feature:f\ndate: 2026-12-20\noutcome: prepared\npending-merge: https://example.com/pr/1\n---\n"
+                  "Door: two-way\n\nBlast radius: the page\n")
             subprocess.run(["git", "-C", str(root), "add", "."], check=True, capture_output=True)
             subprocess.run(["git", "-C", str(root), "commit", "-m", "ship"], check=True, capture_output=True)
             code, out = cli_contract.capture(pipeline.main, ["boundary", str(rdir), "ship", "--json"])
             self.assertEqual(code, 0, out)
             self.assertEqual(json.loads(out)["status"], "prepared")
+
+    def test_boundary_holds_back_an_artifact_that_its_own_check_refuses(self):
+        head = "---\nstage: {}\nrun: feature:f\ndate: 2026-12-20\n{}---\n"
+        verified = head.format("verify", "") + "## Summary\n\nAll criteria pass.\n\n## Criteria & evidence\n\n- Result: {}\n"
+        lenses = "lenses-ran: " + ", ".join(pipeline._REVIEW_LENSES) + "\n"
+        release = head.format("ship", "outcome: {}") + "## Pre-flight\n\n- [ ] Rollback plan\n\nDoor: two-way\nBlast radius: x\n"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            init_git(root)
+            rdir = root / "docs" / "features" / "f"
+            for stage, name, text, said in (
+                    ("verify", "verification.md", verified.format("PASS"), None),
+                    ("verify", "verification.md", verified.format("FAIL"), "## Summary does not disclose 1 Result: FAIL item(s)"),
+                    ("review", "review.md", head.format("review", lenses) + "### Critical: a leak\n\n- Decision: open\n\n## Verdict\n\nReady.\n",
+                     "unresolved critical finding heading: ### Critical: a leak"),
+                    ("ship", "release.md", release.format("released\n"),
+                     "released with a pre-flight item not ticked (tick it, or write `accepted by <who>` or `n/a` in it): Rollback plan"),
+                    ("ship", "release.md", release.format("prepared\npending-merge: x\n"), None),
+                    ("ship", "release.md", release.format("prepared\n"), "outcome: prepared requires pending-merge:"),
+                    ("ship", "release.md", release.format("prepared\npending-merge: x\n").replace("Door: two-way\n", ""),
+                     "missing 'Door: one-way | two-way'"),
+                    ("decompose", "breakdown.md", head.format("decompose", "") + "- [x] One\n1. [x] Two\n",
+                     "7: a checkbox not read as a work item (write `- [x] …`): 1. [x] Two"),
+                    # What a finished item list says was Decompose's to check.
+                    ("implement", "breakdown.md", head.format("decompose", "") + "- [x] One\n1. [x] Two\n", None),
+                    ("implement", "breakdown.md", head.format("decompose", "") + "- [x] One\n1. [ ] Two\n",
+                     "7: an open checkbox not read as a work item (write `- [ ] …`): 1. [ ] Two")):
+                with self.subTest(stage, said=said):
+                    write(rdir / name, text)
+                    subprocess.run(["git", "-C", tmp, "add", "."], check=True, capture_output=True)
+                    subprocess.run(["git", "-C", tmp, "commit", "--allow-empty", "-m", "x"], check=True, capture_output=True)
+                    model, problems = pipeline.boundary(str(rdir), stage)
+                    sep = ":" if said and said.startswith("7") else ": "
+                    self.assertEqual(problems, [f"pipeline: docs/features/f/{name}{sep}{said}"] if said else [])
+                    self.assertEqual(model["ok"], not said)
+
+    def test_boundary_names_every_problem_of_a_captured_defect(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            run = Path(tmp).resolve() / "docs" / "fixes" / "y"
+            init_git(Path(tmp))
+            write(run / "defect.md", "---\nstage: capture\nrun: maintenance:y\nre-entry: implement\n---\n# Y\n")
+            subprocess.run(["git", "-C", tmp, "add", "."], check=True, capture_output=True)
+            subprocess.run(["git", "-C", tmp, "commit", "-m", "x"], check=True, capture_output=True)
+            self.assertEqual(pipeline.boundary(str(run), "capture")[1], [
+                "pipeline: docs/fixes/y/defect.md: frontmatter missing date:",
+                "pipeline: docs/fixes/y/defect.md: re-entry: implement requires at least one unfenced checkbox"])
 
     def test_backlog_append_dedupe_claim_and_check(self):
         with tempfile.TemporaryDirectory() as tmp:

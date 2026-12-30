@@ -104,21 +104,22 @@ table says when `implement-queue` fits instead.
 
 4. **Gate between stages.** When the subagent returns, run
    `python3 <this skill's directory>/../../tools/pipeline.py boundary <run-dir> <stage>`
-   to confirm the stage artifact exists, is complete per the protocol, and is committed on
-   the run's branch (the protocol's "Commit at the stage boundary"
+   to confirm the stage artifact exists, is complete per the protocol,
+   passes its own `check-artifact`, and is committed on the run's branch
+   (the protocol's "Commit at the stage boundary"
    section: `git ls-files --error-unmatch -- <artifact>` succeeds and
    `git status --porcelain --untracked-files=all --ignored -- <artifact>`
    prints nothing)
-   before advancing. An absent, incomplete or uncommitted artifact
-   after dispatch is a failed stage: never advance past it, and name
+   before advancing. An absent, incomplete, refused or uncommitted
+   artifact after dispatch is a failed stage: never advance past it, and name
    the artifact (`<run directory>/<file>`) and what it lacks when
    re-dispatching the stage and in the report. If the same stage fails
    twice in this invocation, stop and report — don't route past a
    broken stage. One exception: a `release.md` with `outcome: prepared`
-   and a `pending-merge:` is ship's terminal state for an unauthorized
-   run (step 5) — the protocol keeps Ship pending until the merge is
-   written back, but that is the intended stop, not a failed stage;
-   never re-dispatch ship for it.
+   and a `pending-merge:` that `boundary` accepts is ship's terminal
+   state for an unauthorized run (step 5) — the protocol keeps Ship
+   pending until the merge is written back, but that is the intended
+   stop, not a failed stage; never re-dispatch ship for it.
 
 5. **Repeat 2–4 through ship** (`release.md`), with ship held to the
    release authorization in the brief. Unless the brief explicitly
