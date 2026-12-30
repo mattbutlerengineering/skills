@@ -331,6 +331,13 @@ class TestSeedsNotRead(unittest.TestCase):
             write(Path(tmp) / "docs" / "features" / "x" / "idea.md", "---\nstage: idea\nrun: feature:x\ndate: 2026-12-01\n---\n# X\n")
             self.assertNotIn("backlog", self._say(tmp, "orient")[1])
 
+    def test_a_complete_run_shows_them_too(self):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(protocol, "next_stage", return_value="complete"):
+            write(Path(tmp) / "docs" / "backlog.md", "- B\n")
+            run = Path(tmp) / "docs" / "features" / "x"
+            write(run / "idea.md", "---\nstage: idea\nrun: feature:x\ndate: 2026-12-01\n---\n# X\n")
+            self.assertEqual(len(pipeline.orient(tmp, str(run))[0]["seeds_not_read"]), 1)
+
     def test_a_backlog_that_cannot_be_read_is_said(self):
         with tempfile.TemporaryDirectory() as tmp:
             write(Path(tmp) / "docs" / "backlog.md", "")
@@ -341,6 +348,8 @@ class TestSeedsNotRead(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             write(Path(tmp) / "docs" / "backlog.md", "- B\n" * 12)
             out = self._say(tmp, "orient")[1]
+            write(Path(tmp) / "docs" / "backlog.md", "- B\n" * 10)
+            self.assertNotIn("more:", self._say(tmp, "orient")[1])
         self.assertEqual((out.count("entry does not match"), out.count("  and 2 more: `backlog check` shows them all\n")), (10, 1))
 
 

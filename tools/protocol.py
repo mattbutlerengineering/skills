@@ -900,7 +900,8 @@ _BACKLOG_RUN_REF = re.compile(
 _BACKLOG_ENTRY = re.compile(
     r"- (?P<text>.+?) \(from: (?P<origin>[^()]+)\)"
     r"(?: \(claimed: (?P<claimed>[^()]+)\))?")
-_SEED_END = re.compile(rf"\S \((?:from|claimed): (?:{_BACKLOG_RUN_REF.pattern})\)\s*$")
+# A list item that ends as a seed does, whatever its marker.
+_SEED_LIKE = re.compile(rf" {{0,3}}(?:[-*+]|\d{{1,9}}[.)])\s+\S.* \((?:from|claimed): (?:{_BACKLOG_RUN_REF.pattern})\)\s*$")
 # A (claimed: ...) inside the seed text: the marker came before (from:).
 _MISORDERED_CLAIM = re.compile(r"\(claimed: [^()]+\)")
 
@@ -935,15 +936,15 @@ def parse_backlog(text):
 
 def check_backlog(text):
     """Problem strings (`backlog: line N: ...`) for every bullet line
-    that breaks the entry grammar, and every other line that ends as a seed
-    does; [] when conformant. Other lines (header, blanks, prose) and
+    that breaks the entry grammar, and every other list item that ends as a
+    seed does; [] when conformant. Other lines (header, blanks, prose) and
     commented-out ones are ignored, and malformed input yields problem
     strings, never exceptions."""
     problems = []
     for number, line in enumerate(
             drop_commented_lines(text.splitlines()), 1):
         if not line.startswith("- "):
-            if _SEED_END.search(line):
+            if _SEED_LIKE.match(line):
                 problems.append(f"backlog: line {number}: a seed must begin with '- '")
             continue
         match = _BACKLOG_ENTRY.fullmatch(line)
