@@ -121,7 +121,8 @@ branch.
    `rolled-back`, or `prepared` with its `pending-merge:` — as the
    protocol's "The Ship outcome" section defines them. Tick a pre-flight
    item only when it holds; in a `released` run, one that stays unticked
-   says `accepted by <who>` or `n/a`. Only the user accepts an item, so
+   says `accepted by <who>` or `n/a`. Nobody accepts a red verification
+   here: it routes back (step 3). Only the user accepts an item, so
    settle each one before step 5 releases anything: with nobody to ask,
    take step 5's prepare-and-stop path, or leave a write-back `prepared`,
    finish steps 7 and 8, and name the item in your report; never write an

@@ -110,8 +110,9 @@ single shared source tree:
     blocks in `skills/*/SKILL.md` (use portable wording: *"clear context or
     start a fresh session"*).
 - **Section-scoped protocol citations** (`check_protocol_sections`): verifies
-  every `docs/pipeline-protocol.md` heading cited by a `SKILL.md` exists and
-  blocks unscoped full-file reads.
+  every `docs/pipeline-protocol.md` heading cited by a `SKILL.md` exists,
+  blocks unscoped full-file reads, and flags a section named outside a
+  skill's read-only list unless the skill allows it.
 
 Note: `docs/pipeline-protocol.md`'s *Harness neutrality* section mentions
 `skill://` only as descriptive prose explaining why the router uses neutral

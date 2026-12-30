@@ -1987,7 +1987,9 @@ class TestProtocolSections(CheckerTreeTest):
                 ('2. Apply the protocol\'s "Maintenance-run\n   orientation" section, then the protocol\'s "Maintenance-run orientation".\n',
                  ["skills/prd/SKILL.md names the protocol's 'Maintenance-run orientation' section, but step 1 says to read only others: "
                   "list it, or say 'read another section when a step names it'"]),
-                ('2. Apply the protocol\'s "Artifacts are the state".\n', []), ("2. Go.\n", [])):
+                ('2. Apply the protocol\'s "Artifacts are the state".\n', []), ("2. Go.\n", []),
+                ('2. Read these sections of `docs/pipeline-protocol.md`: "Maintenance-run\n   orientation".\n'
+                 '3. Apply the protocol\'s "Maintenance-run orientation".\n', [])):
             with self.subTest(later):
                 self.seed("prd", head + later)
                 self.assertEqual(lint.check_protocol_sections(self.root), problems)

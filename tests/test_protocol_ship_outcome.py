@@ -279,6 +279,15 @@ class TestSkillsRecite(unittest.TestCase):
                       text[text.index("**pre-flight.**"):])
         self.assertIn("never write an acceptance nobody gave", write)
 
+    def test_going_on_with_review_does_not_accept_a_failure_for_release(self):
+        gate = flat(skill_text("review"))
+        gate = gate[gate.index("**soft gate.**"):gate.index("**scope the diff.**")]
+        for said in ("that covers the review only: ship still routes a failure back",
+                     "the user first changes or drops the criterion where it is written, and verify runs again"):
+            self.assertIn(said, gate)
+        ship = flat(skill_text("ship"))
+        self.assertIn("nobody accepts a red verification here", ship[ship.index("**write the artifact.**"):ship.index("**hand off.**")])
+
     def test_autorun_says_what_a_prepared_release_records(self):
         text = flat(skill_text("autorun"))
         self.assertIn("`outcome: prepared`", text)
