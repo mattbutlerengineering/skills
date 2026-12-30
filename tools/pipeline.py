@@ -82,7 +82,15 @@ _STOP_AFTER_MENTION = re.compile(
     r"|(?:is|was|isn't|are|has|had|may|can|must|should|lines?|settings?|handling)\b))"
     r"|\s*<[^<>`]*>`",
     re.IGNORECASE)
-_OPERATE_LINE = re.compile(r"^\s*operate:\s*(.*)$", re.MULTILINE | re.IGNORECASE)
+# The brief's `operate:` line. As a list item or in bold it is read only where
+# neither a bare line nor an Operate heading is: a list of stages has one too.
+_OPERATE_LINE = re.compile(r"^[ \t]*operate:", re.MULTILINE | re.IGNORECASE)
+_OPERATE_MARKED = re.compile(r"^[ \t]*(?:[-*+][ \t]+)?(?:\*\*|__)?operate(?::(?:\*\*|__)|(?:\*\*|__)?:)",
+                             re.MULTILINE | re.IGNORECASE)
+_OPERATE_HEADING = re.compile(r"^#{1,6}[ \t]+operate\b", re.MULTILINE | re.IGNORECASE)
+_OPERATE_END = re.compile(r"\n(?=[ \t]*(?:\n|#|(?:[-*+][ \t]+)?[*_`]*stop-after\b))", re.IGNORECASE)
+_OPERATE_VALUE = re.compile(r"skip(?![\w-])|(?:wait|minimum-signal):|(?:wait|minimum)\s", re.IGNORECASE)
+_OPERATE_SETTING = re.compile(r"\b(?:wait|minimum[- ]signal)\b:?", re.IGNORECASE)
 _BACKLOG_HEADER = (
     "Seed inbox — advisory only, never orientation state; grammar and read"
     " moments in `docs/pipeline-protocol.md` (\"Seed backlog (optional)\","
@@ -1034,6 +1042,24 @@ def _stop_after_stages(text):
                 yield stage
 
 
+def _operate_value(text):
+    """What the brief's `operate:` line says, up to a blank line, a heading or stop-after."""
+    text = "\n".join(line for _, line in kp.unfenced(protocol.drop_commented_lines(text.splitlines())))
+    match = _OPERATE_LINE.search(text)
+    if match is None and not _OPERATE_HEADING.search(text):
+        match = _OPERATE_MARKED.search(text)
+    return _OPERATE_END.split(text[match.end():].strip(), maxsplit=1)[0] if match else None
+
+
+def _settles_operate(value):
+    """Whether VALUE is skip, or a wait or minimum signal that says which."""
+    plain = re.sub(r"[*_`]", "", value).lstrip("-+ \t")
+    if not _OPERATE_VALUE.match(plain):
+        return False
+    said = _OPERATE_SETTING.split(plain)[1:]
+    return not said or any(re.sub(r"<[^<>]*>", "", part).strip(" \t\n-+.,;") for part in said)
+
+
 def _check_autorun_brief(path, rel, fm, text, problems):
     rdir = Path(path).parent
     ladder = [s for s, _ in protocol.stage_states(rdir)]
@@ -1047,12 +1073,9 @@ def _check_autorun_brief(path, rel, fm, text, problems):
                         f" ({', '.join(sorted(stops & set(ladder)))})")
     op_val = fm.get("operate") if fm else None
     if op_val is None:
-        m = _OPERATE_LINE.search(_strip_code(text))
-        op_val = m.group(1).strip() if m else None
-    if isinstance(op_val, str) and op_val:
-        low = op_val.lower()
-        if not (low == "skip" or low.startswith(("wait:", "minimum-signal:", "wait ", "minimum "))):
-            problems.append(f"{LABEL}: {rel}: operate: must be 'skip', 'wait: <N days>', or 'minimum-signal: <what>' (got {op_val!r})")
+        op_val = _operate_value(text)
+    if isinstance(op_val, str) and op_val and not _settles_operate(op_val):
+        problems.append(f"{LABEL}: {rel}: operate: must be 'skip', 'wait: <N days>', or 'minimum-signal: <what>' (got {op_val.splitlines()[0]!r})")
 
 
 _ARCH_SECTIONS = ("Approach", "Existing system", "Components",
