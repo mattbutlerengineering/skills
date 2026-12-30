@@ -982,7 +982,11 @@ class TestAResultIsOneOfThree(unittest.TestCase):
         self.assertEqual(self.problems("- Result: UNKNOWN", "3 PASS, 0 FAIL, 0 NOT RUN."), [
             ": ## Summary must disclose NOT RUN / unverified items (0 NOT RUN, 0 Not verified, 1 UNKNOWN)"])
         self.assertEqual(self.problems("- Result: UNKNOWN\n- Result: NOT RUN", "0 FAIL, 1 NOT RUN."), [])
-        self.assertEqual(self.problems("- Result: UNKNOWN", "3 PASS, 0 NOT RUN, 1 unverified."), [])
+        for summary in ("3 PASS, 0 unverified.", "3 PASS. Nothing is left unverified."):
+            for result in ("UNKNOWN", "NOT RUN"):
+                with self.subTest(summary=summary, result=result):
+                    self.assertIn("must disclose", self.problems(f"- Result: {result}", summary)[0])
+        self.assertEqual(len(self.problems("- Result: NOT RUN", "3 PASS, 0 NOT RUN.")), 1)
 
     def test_an_unknown_result_is_disclosed_like_one_not_run(self):
         for line in ("- Result: UNKNOWN", "- **Result:** unknown (no log)"):

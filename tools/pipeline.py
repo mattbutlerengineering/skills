@@ -932,7 +932,7 @@ def _check_verification(rel, text, problems):
             problems.append(f"{LABEL}: {rel}: ## Summary claims '0 NOT RUN' but {not_run} Result: NOT RUN and {extra_not_ver} Not verified item(s) exist")
         # Beside an unknown, "0 NOT RUN" discloses nothing.
         said = _ZERO_NOT_RUN.sub("", sum_low) if unknown else sum_low
-        if "not run" not in said and "not verified" not in said and "unknown" not in said and "unverified" not in said:
+        if "not run" not in said and "not verified" not in said and "unknown" not in said:
             problems.append(f"{LABEL}: {rel}: ## Summary must disclose NOT RUN / unverified items ({not_run} NOT RUN, {extra_not_ver} Not verified{f', {unknown} UNKNOWN' if unknown else ''})")
     if fails > 0 and "fail" not in _NO_FAILURES.sub("", sum_low):
         problems.append(f"{LABEL}: {rel}: ## Summary does not disclose {fails} Result: FAIL item(s)")
