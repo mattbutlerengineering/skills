@@ -26,7 +26,10 @@ reviewers).
 2. **Soft gate.** Predecessor artifact: `verification.md`. Run
    `python3 <this skill's directory>/../../tools/pipeline.py gate <run-dir> review`.
    If missing, apply soft gating — but note that reviewing unverified work inverts the usual
-   order, and say so in the artifact.
+   order, and say so in the artifact. If the gate names a criterion that
+   records FAIL, read its evidence: where a later check in the file passes
+   it, say so in the artifact and go on. Otherwise go back to Implement; go
+   on only when the user says so, and say that in the artifact.
 
 3. **Scope the diff.** Resolve the run's starting revision. Review the
    run's commits plus its staged, unstaged and untracked changes, excluding

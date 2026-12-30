@@ -130,6 +130,12 @@ _MAINT_FILE = dict(protocol.MAINTENANCE_STAGE_ARTIFACTS)
 _FILE_STAGE = {v: k for k, v in protocol.STAGE_ARTIFACTS if k != "implement"}
 _FILE_STAGE["defect.md"] = "capture"
 _FILE_STAGE["autorun-brief.md"] = "autorun"
+# Where the evidence of one criterion starts in a verification.md.
+_CRITERION_START = re.compile(r"#{1,6}\s|(?:(?:[-*+]|\d{1,3}[.)])\s{1,4}|\|\s{0,20}(?:\d{1,3}\s{0,20}\|\s{0,20})?)[*_`]{0,3}AC-\d")
+_AC_ID = re.compile(r"\bAC-\d+(?:\.\d+)*")
+# A line is about the first AC-n in it and those joined to that one; a later
+# one is only mentioned.
+_FIRST_ACS = re.compile(_AC_ID.pattern + r"(?:[*_`]{0,3}(?:\s?[,/&+]\s?|\sand\s)[*_`]{0,3}AC-\d+(?:\.\d+)*)*")
 _BULLET = re.compile(r"^\s*[-*+]\s+(.*)$")
 _LIST_ITEM = re.compile(r"^\s*(?:[-*+]|\d+\.)\s+(.*)$")
 
@@ -425,6 +431,12 @@ def gate(run_dir, stage):
                             f"{LABEL}: predecessor {s} ({art}) has {len(clar)} unresolved "
                             "[NEEDS CLARIFICATION] marker(s)"
                         )
+        elif s == "verify" and stage in ("review", "ship"):
+            text, read_prob = cli.read_file(rdir / art, art, str)
+            failed = [] if read_prob or text is None else _failed_criteria(text)
+            if failed:
+                problems.append(f"{LABEL}: predecessor {s} ({art}) records FAIL for: {'; '.join(failed)} "
+                                "— back to implement")
     return {"run_dir": str(rdir), "stage": stage, "ok": not problems, "missing": missing}, problems
 
 
@@ -913,6 +925,35 @@ def _results(text):
         if line.lstrip().startswith("|") and re.search(r"\bAC-\d", line):
             found += [match[1] for match in map(_RESULT_CELL.fullmatch, line.split("|")) if match][-1:]
     return [result.upper().replace("-", " ") for result in found]
+
+
+def _failed_criteria(text):
+    """The name of each criterion of TEXT with a FAIL and no PASS elsewhere
+    in it, as a second verification would leave. A criterion is known by its
+    AC-n, else by its heading, below an AC-n's together with that one."""
+    lines = _uncomment(text).splitlines()
+    starts = [(lineno - 1, line) for lineno, line in kp.unfenced(lines) if _CRITERION_START.match(line)]
+    named, parent, depth, failed, passed = "Summary", "", 0, {}, set()
+    for (at, line), (end, _) in zip([(0, "")] + starts, starts + [(len(lines), "")]):
+        first = _FIRST_ACS.search(line)
+        own = _AC_ID.findall(first[0]) if first else []
+        if own or line.startswith("#"):
+            named = re.sub(r"^\d+\s*\|\s*", "", line.strip("#-*+|_ ")).split(" | ")[0].strip("*_` ")
+        if line.startswith("#"):
+            level = len(line) - len(line.lstrip("#"))
+            if own:
+                parent, depth = named, level
+            elif parent and level > depth:
+                named = f"{parent}, {named}"
+            else:
+                parent = ""
+        ids = frozenset(own or [named])
+        results = _results("\n".join(lines[at:end]))
+        if "FAIL" in results:
+            failed.setdefault(ids, named)
+        elif "PASS" in results:
+            passed |= ids
+    return [name for ids, name in failed.items() if not ids <= passed]
 
 
 def _other_results(text):

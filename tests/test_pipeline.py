@@ -608,6 +608,71 @@ class TestOtherWaysToWriteAVerdict(unittest.TestCase):
                 pipeline._open_criticals(text.splitlines())
 
 
+class TestFailedVerificationAtTheGate(unittest.TestCase):
+    """`gate` names a criterion that failed before Review or Ship goes on."""
+
+    def _failed(self, body, stage="ship"):
+        with tempfile.TemporaryDirectory() as tmp:
+            run = Path(tmp) / "docs" / "fixes" / "f"
+            write(run / "defect.md", "---\nstage: capture\nre-entry: implement\n---\n# D\n\n- [x] One\n")
+            write(run / "verification.md", "---\nstage: verify\n---\n# V\n\n## Summary\n\n1 PASS, 1 FAIL.\n\n" + body)
+            write(run / "review.md", "---\nstage: review\n---\n# R\n")
+            write(run / "release.md", "---\nstage: ship\noutcome: released\n---\n# R\n")
+            model, problems = pipeline.gate(run, stage)
+            self.assertEqual(model["ok"], not problems)
+            self.assertEqual(model["missing"], [])
+            return problems
+
+    def test_a_failed_criterion_is_named_at_review_and_ship(self):
+        for body, name in (("### AC-2: it works\n\n- Check: AC-1's test\n- Result: FAIL (why)\n", "AC-2: it works"),
+                           ("### AC-1: a\n\n- Result: PASS\n\n### AC-2: b\n\n- Result: **FAIL**\n", "AC-2: b"),
+                           ("### Accept: it works\n\n- Result: FAIL\n", "Accept: it works"),
+                           ("- AC-2: b\n  - Result: FAIL\n- AC-3: c\n  - Result: PASS\n", "AC-2: b"),
+                           ("| Criterion | Result |\n|---|---|\n| AC-1 | PASS |\n| AC-2 | FAIL |\n", "AC-2"),
+                           ("1. AC-2: b\n   - Result: FAIL\n", "1. AC-2: b"),
+                           ("### AC-2: b\n\n- Result: FAIL, accepted by Matt\n", "AC-2: b"),
+                           ("### AC-2: b\n\n- Result: FAIL\n- Result: PASS\n", "AC-2: b"),
+                           ("### AC-2: b\n\n- Result: FAIL\n\n### AC-3: c, as AC-2 does\n\n- Result: PASS\n", "AC-2: b"),
+                           ("| AC-2 | b | FAIL |\n| AC-3 | builds on AC-2 | PASS |\n", "AC-2"),
+                           ("| 1 | AC-1 | PASS |\n| 2 | AC-2 | FAIL |\n", "AC-2"),
+                           ("### AC-1\n\n#### Result\n\nResult: PASS\n\n### AC-2\n\n#### Result\n\nResult: FAIL\n", "AC-2, Result"),
+                           ("### AC-1\n\n- Result: PASS\n\n### Accept: b\n\n- Result: FAIL\n", "Accept: b"),
+                           ("### **AC-1.2**: b\n\n- Result: FAIL\n\n### AC-1.3\n\n- Result: PASS\n", "AC-1.2**: b"),
+                           ("- **AC-2** b\n  - Result: FAIL\n", "AC-2** b"),
+                           ("Result: FAIL\n", "Summary")):
+            for stage in ("review", "ship"):
+                with self.subTest(body=body, stage=stage):
+                    self.assertEqual(self._failed(body, stage), [
+                        f"pipeline: predecessor verify (verification.md) records FAIL for: {name} "
+                        "— back to implement"])
+            self.assertEqual(self._failed(body, "operate"), [])
+            self.assertEqual(self._failed(body, "verify"), [])
+
+    def test_every_failed_criterion_is_named_once(self):
+        [problem] = self._failed("### AC-1: a\n\n- Result: FAIL\n- Result: FAIL\n\n### AC-2: b\n\n- Result: FAIL\n")
+        self.assertIn("records FAIL for: AC-1: a; AC-2: b — back", problem)
+
+    def test_a_failure_that_no_longer_stands_is_not_named(self):
+        for body in ("### AC-1: a\n\n- Result: PASS\n", "### AC-1: a\n\n- Result: NOT RUN\n",
+                     "### AC-1: a\n\n- Result: FAIL\n\n## Re-verification\n\n### AC-1 again\n\n- Result: PASS\n",
+                     "## Re-verification\n\n### AC-1 again\n\n- Result: PASS\n\n## Prior\n\n### AC-1: a\n\n- Result: FAIL\n",
+                     "### AC-1: a\n\n- Result: FAIL\n\n## Again\n\n| AC-1 | PASS |\n",
+                     "### Accept: a\n\n- Result: FAIL\n\n### Accept: a\n\n- Result: PASS\n",
+                     "### AC-1: a\n\n- Result: FAIL\n\n| 1 | AC-1 | PASS |\n",
+                     "### AC-1: a\n\n- Result: FAIL\n\n## Again\n\n### AC-3, AC-1 and AC-2\n\n- Result: PASS\n",
+                     "### AC-1: a\n\n```\n### AC-9\nResult: FAIL\n```\n- Result: PASS\n", "<!--\n### AC-1\n- Result: FAIL\n-->\n"):
+            with self.subTest(body):
+                self.assertEqual(self._failed(body), [])
+        self.assertNotEqual(self._failed("### AC-1: a\n\n- Result: FAIL\n\n### AC-10: b\n\n- Result: PASS\n"), [])
+        self.assertNotEqual(self._failed("### AC-1, AC-2: a\n\n- Result: FAIL\n\n### AC-1\n\n- Result: PASS\n"), [])
+
+    def test_a_long_file_is_read_quickly(self):
+        with linear_time.quick(3):
+            for text in ("### AC-1: a\n- Result: FAIL\n" * 20000, "- AC-1\n" * 40000, "# " + " " * 100000 + "x", "- " + "*" * 100000,
+                         "".join(f"### AC-{n}\n- Result: FAIL\n" for n in range(20000)), "| AC-1 | FAIL |\n" * 20000):
+                pipeline._failed_criteria(text)
+
+
 class TestUnreadBoxes(unittest.TestCase):
     """A work item whose checkbox is mistyped is not counted: the tools say so."""
 

@@ -31,7 +31,9 @@ branch.
 3. **Pre-flight.** Confirm and record each; step 7 says what to do with
    one that does not hold (a red verification routes back instead),
    before anything is released:
-   - Verification is green (`verification.md` has no unresolved failures).
+   - Verification is green (`verification.md` has no unresolved failures;
+     step 2's `gate` names a criterion that records FAIL, which is resolved
+     only where a later check in the file passes it).
    - No secrets in the diff; required configuration exists in the target
      environment.
    - Migrations/data changes have a tested forward path.
