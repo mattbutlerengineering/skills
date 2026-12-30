@@ -748,6 +748,35 @@ class TestFailedVerificationAtTheGate(unittest.TestCase):
             self.assertEqual(self._failed(body, "operate"), [])
             self.assertEqual(self._failed(body, "verify"), [])
 
+    def test_a_failed_row_of_a_criterion_table_is_named(self):
+        for head, row, name, fail in (
+                ("| # | Criterion | Result | Reason |", "| 2 | {} | {} | why |", "It works", "FAIL"),
+                ("| Criterion | Result on the real batches | Evidence |", "| {} | {} | PASS |", "SC 1: it works", "**FAIL**"),
+                ("Success criterion | Status", "{} | {}", "It `a\\|b` works", "\u274c Failed"),
+                ("| **Acceptance criteria** | Verdict |", "| **{}** | {} |", "It works", "fail")):
+            table = "\n".join([head, re.sub(r"[^|]+", "---", head), row.format("Other", "PASS")]) + "\n"
+            with self.subTest(head):
+                self.assertEqual(self._failed("## Criteria\n\n" + table + row.format(name, fail) + "\n"), [
+                    f"pipeline: predecessor verify (verification.md) records FAIL for: {name} \u2014 back to implement"])
+                self.assertEqual(self._failed(f"{table}{row.format(name, fail)}\n\n## Again\n\n{table}{row.format(name, 'PASS')}\n"), [])
+        for head, row in (("| # | Mutant | Result |", "| 1 | no guard | FAIL |"), ("| Criterion | Before the fix |", "| It works | FAIL |"),
+                          ("| Criterion | Result |", "| It works | FAIL before the fix, PASS now |"), ("| Criterion | Result |", "| It works | NOT RUN |")):
+            for text in (f"{head}\n{re.sub('[^|]+', '---', head)}\n{row}\n", f"{head}\n\n{row}\n"):
+                with self.subTest(text):
+                    self.assertEqual(self._failed(text), [])
+        table = "| Criterion | Result |\n|---|---|\n| It works | FAIL |\n"
+        self.assertEqual(self._failed("```\n" + table + "```\n"), [])
+        self.assertEqual(self._failed("<!--\n" + table + "-->\n"), [])
+
+    def test_the_summary_discloses_a_row_of_a_criterion_table(self):
+        for verdict, said in (("FAIL", "## Summary does not disclose 1 Result: FAIL item(s)"), ("PASS", None),
+                              ("NOT RUN", "## Summary must disclose NOT RUN / unverified items (1 NOT RUN, 0 Not verified)")):
+            with self.subTest(verdict), tempfile.TemporaryDirectory() as tmp:
+                path = Path(tmp) / "verification.md"
+                write(path, "---\nstage: verify\nrun: feature:f\ndate: 2026-12-20\n---\n## Summary\n\nAll good.\n\n"
+                            f"## Criteria\n\n| Criterion | Result |\n|---|---|\n| It works | {verdict} |\n")
+                self.assertEqual([p.split("verification.md: ")[1] for p in pipeline.check_artifact(path)[0]], [said] if said else [])
+
     def test_a_predecessor_that_cannot_be_read_does_not_pass(self):
         head = "---\nstage: {}\nrun: feature:f\ndate: 2026-12-20\n---\n"
         stages = {"idea": "idea.md", "prd": "prd.md", "architect": "architecture.md", "decompose": "breakdown.md",
@@ -793,7 +822,8 @@ class TestFailedVerificationAtTheGate(unittest.TestCase):
     def test_a_long_file_is_read_quickly(self):
         with linear_time.quick(3):
             for text in ("### AC-1: a\n- Result: FAIL\n" * 20000, "- AC-1\n" * 40000, "# " + " " * 100000 + "x", "- " + "*" * 100000,
-                         "".join(f"### AC-{n}\n- Result: FAIL\n" for n in range(20000)), "| AC-1 | FAIL |\n" * 20000):
+                         "| Criterion | Result |\n|---|---|\n" + "| a | FAIL |\n" * 20000, "| Criterion | Result |\n" * 20000, "|" * 100000,
+                         "| Criterion | Result |\n|" + "-|" * 50000 + "\n| a |" + " " * 100000, "".join(f"### AC-{n}\n- Result: FAIL\n" for n in range(20000)), "| AC-1 | FAIL |\n" * 20000):
                 pipeline._failed_criteria(text)
 
 
