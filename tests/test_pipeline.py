@@ -311,7 +311,7 @@ class TestUnreadBoxes(unittest.TestCase):
 
     def test_an_open_item_with_a_mistyped_box_is_said(self):
         for line in ("- [] Two", "- [ ]Two", "- [  ] Two", "1. [ ] Two", "2) [ ] Two", "### [ ] Two",
-                     "### 2. [ ] Two", "[ ] Two", "- **[ ] Two**", "  - [] Two", "- [\u00a0] Two"):
+                     "### 2. [ ] Two", "[ ] Two", "- **[ ] Two**", "  - [] Two", "- [\u00a0] Two", "-[ ] Two", "1.[] Two", "+  [] Two", "* []"):
             with self.subTest(line), tempfile.TemporaryDirectory() as tmp:
                 said, gate, checked = self._run(tmp, line + "\n")
                 self.assertEqual(said, "pipeline: breakdown.md: 1/1 checked\n"
@@ -328,12 +328,14 @@ class TestUnreadBoxes(unittest.TestCase):
                 self.assertEqual(said, "pipeline: breakdown.md: 1/1 checked (complete)\n"
                                        f"  not read as a work item L8: {line}\n")
                 self.assertEqual((gate, len(checked)), ([], 1))
+                self.assertIn("(write `- [x] …`)", checked[0])
+                self.assertEqual(pipeline.next_item(tmp)[0]["not_read"], [{"line": 8, "text": line, "done": True}])
 
     def test_other_brackets_are_no_box(self):
         with tempfile.TemporaryDirectory() as tmp:
             self.assertEqual(self._run(tmp, (
                 "- [x](a.md) is a link\n- [x][1] too\n[x]: a.md\n- [-] Dropped\n- a [ ] b\n- `[ ]` is a box\n"
-                "- [y] z\n\n```\n1. [ ] Two\n```\n<!--\n1. [ ] Two\n-->\n<!-- 1. [ ] Two -->\n- [ ](a.md)\n")),
+                "- [y] z\n  [] is the answer\n\n    []\n\n- []string holds it\n[ ] = open, [x] = done\n- [ ]: open\n\n```\n1. [ ] Two\n```\n<!--\n1. [ ] Two\n-->\n<!-- 1. [ ] Two -->\n- [ ](a.md)\n")),
                 ("pipeline: breakdown.md: 1/1 checked (complete)\n", [], []))
 
     def test_the_items_of_a_defect_are_read_too(self):
@@ -343,6 +345,8 @@ class TestUnreadBoxes(unittest.TestCase):
             self.assertIn("  not read as a work item L8: - [] Two\n", cli_contract.capture(pipeline.main, ["next-item", str(run)])[1])
             self.assertTrue([p for p in pipeline.gate(run, "verify")[1] if "defect.md:8:" in p])
             self.assertTrue([p for p in pipeline.check_artifact(run / "defect.md")[0] if "defect.md:8:" in p])
+            write(run / "defect.md", "---\nstage: capture\nre-entry: architect\n---\n## Reproduction\n\n- [] Two\n")
+            self.assertFalse([p for p in pipeline.check_artifact(run / "defect.md")[0] if "defect.md:7:" in p])
 
     def test_a_long_line_is_read_quickly(self):
         with linear_time.quick(2):

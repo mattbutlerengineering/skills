@@ -713,8 +713,10 @@ def _item_names(title, label):
 
 
 # A box of a work item that protocol's grammar does not count: another marker
-# or none, no space after it, or none or two within it.
-_BOX = re.compile(r"[ \t]*(?:(?:[-*+]|\d{1,9}[.)]|#{1,6})[ \t]+){0,3}\*{0,2}\[\s{0,3}([xX]?)\s{0,3}\](?![(\[:])")
+# or none, no space beside it, or none or two within it. `[]` that begins a
+# line, or that has text right after it, is code or output, and `[ ] =` a legend.
+_BOX = re.compile(r"[ \t]*(?!\[\])(?:(?:[-*+]|\d{1,9}[.)]|#{1,6})[ \t]*){0,3}\*{0,2}\[\s{0,3}([xX]?)\s{0,3}\]"
+                  r"(?![(\[:]|\s*=)(?:(?<!\[\])|(?!\S))")
 
 
 def _unread_boxes(text):
@@ -729,8 +731,9 @@ def _unread_boxes(text):
 
 
 def _check_boxes(rel, text, problems):
-    for lineno, line, _ in _unread_boxes(text):
-        problems.append(f"{LABEL}: {rel}:{lineno}: a checkbox not read as a work item (write `- [ ] …`): {line}")
+    for lineno, line, open_ in _unread_boxes(text):
+        box = "[ ]" if open_ else "[x]"
+        problems.append(f"{LABEL}: {rel}:{lineno}: a checkbox not read as a work item (write `- {box} …`): {line}")
 
 
 def next_item(run_dir):
