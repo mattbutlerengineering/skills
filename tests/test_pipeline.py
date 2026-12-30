@@ -888,6 +888,48 @@ class TestStopAfter(unittest.TestCase):
                 self.assertEqual(self.problems(text + "\n"), [])
 
 
+class TestOrientNamesAnOpenItemItDidNotCount(unittest.TestCase):
+    ITEMS = "---\nstage: decompose\n---\n# Work\n\n- [x] One\n1. [ ] Two\n- [x]Three\n"
+
+    def orient(self, files, *flags):
+        with tempfile.TemporaryDirectory() as tmp:
+            for name, text in files.items():
+                write(Path(tmp) / "docs" / name, text)
+            code, out = cli_contract.capture(pipeline.main, ["orient", tmp, *flags])
+            self.assertEqual(code, 0, out)
+            return out
+
+    def feature(self, items, *more):
+        return {f"features/x/{name}": text for name, text in (
+            ("idea.md", "---\nstage: idea\n---\n"), ("prd.md", "---\nstage: prd\nux: not-applicable\n---\n"),
+            ("architecture.md", "---\nstage: architect\n---\n"), ("breakdown.md", items), *more)}
+
+    def test_a_run_past_implement_names_it(self):
+        note = ("  breakdown.md:7: an open checkbox not read as a work item, so Implement is not finished"
+                " (write `- [ ] \u2026`): 1. [ ] Two\n")
+        verified = ("verification.md", "---\nstage: verify\n---\n")
+        for more, stage in ((), "verify"), ((verified,), "review"):
+            with self.subTest(stage):
+                files = self.feature(self.ITEMS, *more)
+                self.assertEqual(self.orient(files), "pipeline: feature:x (docs/features/x) -> "
+                                 f"{stage} [1/1 in breakdown.md]\n{note}")
+                self.assertEqual(json.loads(self.orient(files, "--json"))["runs"][0]["open_not_read"],
+                                 [{"file": "breakdown.md", "line": 7, "text": "1. [ ] Two"}])
+
+    def test_a_maintenance_run_reads_its_own_list(self):
+        out = self.orient({"fixes/y/defect.md": "---\nstage: capture\nre-entry: implement\n---\n- [x] One\n1. [ ] Two\n"})
+        self.assertIn("-> verify [1/1 in defect.md]\n  defect.md:6: an open checkbox", out)
+
+    def test_nothing_is_said_where_nothing_is_missed(self):
+        released = [(name, f"---\nstage: {stage}\n{more}---\n") for name, stage, more in (
+            ("verification.md", "verify", ""), ("review.md", "review", ""), ("release.md", "ship", "outcome: released\n"))]
+        for name, files in (("every item counted", self.feature("- [x] One\n- [x]Two\n```\n1. [ ] Three\n```\n")),
+                            ("still at implement", self.feature(self.ITEMS.replace("[x] One", "[ ] One"))),
+                            ("released", self.feature(self.ITEMS, *released))):
+            with self.subTest(name):
+                self.assertNotIn("not read", self.orient(files))
+
+
 class TestBriefOperate(unittest.TestCase):
     def problems(self, text):
         with tempfile.TemporaryDirectory() as tmp:
