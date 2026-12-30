@@ -199,6 +199,10 @@ class TestProtocolStatesTheOutcome(unittest.TestCase):
         self.assertIn("`gh api repos/{owner}/{repo}/pulls/<n> "
                       "--jq '{merged,merged_at}'`", self.body)
 
+    def test_an_open_item_holds_a_merged_write_back(self):
+        self.assertIn("a merged write-back still stays `prepared` while a pre-flight item in `release.md` is not ticked and says "
+                      "neither `accepted by <who>` nor `n/a`: only the user accepts one", self.body)
+
     def test_it_names_its_three_reciters(self):
         for slug in ("ship", "operate", "next"):
             with self.subTest(skill=slug):
