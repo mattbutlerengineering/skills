@@ -547,12 +547,65 @@ class TestOtherWaysToWriteAVerdict(unittest.TestCase):
             with self.subTest(text):
                 self.assertEqual(self._review(text), ["unresolved critical finding heading: " + text.splitlines()[0]])
 
+    TABLE = "| # | Severity | Finding | Decision |\n|---|---|---|---|\n"
+
+    def test_a_critical_finding_said_to_be_open_in_a_table(self):
+        for row in ("| 1 | Critical | a leak | deferred |", "| 1 | **Critical** | a leak | **Open** |", "| 1 | \U0001f534 critical | a leak | open \u2014 owner decides |",
+                    "| 1 | Critical (new) | a leak | not fixed |", "| 1 | CRITICAL | a leak | to be fixed |", "| 1 | \u26a0\ufe0f **Critical** | a leak | won't fix |", "| 1 | Critical | a \\| b | must be fixed |",
+                    "| 1 | Critical | a leak | not yet resolved |", "| 1 | Critical | a leak | deferred to v2 |", "| 1 | Critical | a leak | Unfixed |"):
+            with self.subTest(row):
+                self.assertEqual(self._review(self.TABLE + "| 0 | Major | b | deferred |\n" + row), [f"open critical finding: {row}"])
+        for head in ("Rank | Issue | Status", "Priority | Issue | State", "Level | Issue | Resolution", "Severity | Issue | Fix | Outcome", "Severity | Disposition"):
+            row = "| Critical |" + " x |" * (head.count("|") - 1) + " open |"
+            with self.subTest(head):
+                self.assertEqual(self._review(f"| {head} |\n|---|---|\n{row}"), [f"open critical finding: {row}"])
+        for text in (self.TABLE + "| 1 | Critical | a leak | **Fixed** in abc123 |", self.TABLE + "| 1 | Critical | a leak | done |",
+                     self.TABLE + "| 1 | Critical | a leak | |", self.TABLE + "| 1 | Critical |", self.TABLE + "| 1 | Major | critical path | deferred |",
+                     "| Severity | Finding | Status | Decision |\n|---|---|---|---|\n| Critical | a leak | open at review | Fixed |",
+                     "| Severity | Finding | Status | Decision |\n|---|---|---|---|\n| Critical | a leak | open | done in abc |",
+                     self.TABLE + "| 1 | Critical | a leak, fixed in abc | open at first |", self.TABLE + "| 1 | Critical | a leak | open; closed in abc |",
+                     "| Severity | Finding | Decision by |\n|---|---|---|\n| Critical | a leak | open |", "| Kind | Finding | Decision |\n|---|---|---|\n| Critical | a leak | open |",
+                     "| Severity | Finding | Fixed? |\n|---|---|---|\n| Critical | a leak | yes |", "| Severity | Meaning |\n|---|---|\n| Critical | open to all |",
+                     "| Severity | Open | Status |\n|---|---|---|\n| Critical | 0 | none |", "| Severity | Finding |\n|---|---|\n| Critical | open |",
+                     self.TABLE + "\n| Critical | Finding | Area | Notes |\n|---|---|---|---|\n| 1 | Critical | x | open |",
+                     "```\n" + self.TABLE + "| 1 | Critical | a leak | open |\n```"):
+            with self.subTest(text):
+                self.assertEqual(self._review(text), [])
+
+    def test_a_critical_finding_in_another_form_with_an_open_decision(self):
+        for line in ("- Critical: a leak", "- **Critical**: open to all", "1. [Critical] a leak", "- **Critical (auth)** \u2014 a leak", "- \U0001f534 **Critical** - a leak",
+                     "- C1 (Critical): a leak", "- [ ] Critical: no auth", "## Critical: a leak", "## Critical", "## Critical findings", "### \U0001f534 Critical: a leak",
+                     "## \U0001f6a8 **Critical** \u2014 a leak", "## [Critical] 3 routes leak", "## C1. Critical: a leak"):
+            said = [f"open critical finding: {line}"]
+            for more in ("\n- Scenario: x\n- Decision: deferred \u2014 no time", "\n- **Decision:** not fixed", "\n- Decision: open\n- Decision: must be fixed"):
+                with self.subTest(line=line, more=more):
+                    self.assertEqual(self._review("none\n\n" + line + more), said)
+            if not line.startswith("#"):
+                self.assertEqual(self._review(line + "\n\n  - Scenario: x\n    goes on\n  - Decision: deferred"), said)
+            for more in ("", "\n- Scenario: x", "\n- Decision: fixed", "\n- Decision: open\n- Decision: fixed", "\n- Decision: deferred, then fixed in abc", "\n- Decision: done",
+                         " (fixed)\n- Decision: deferred until abc", "\n\nNone.", "\n- Note: deferred", "\n\n### Major: b\n\n- Decision: deferred"):
+                with self.subTest(line=line, more=more):
+                    self.assertEqual(self._review("none\n\n" + line + more), [])
+        for text in ("- Critical path: checked\n  - Decision: deferred", "- Major: a critical path\n  - Decision: deferred", "- [x] Critical: a leak\n  - Decision: deferred",
+                     "- Critical: a leak\n- Major: b\n  - Decision: deferred", "- Critical: 1 closed, Major: 2 (deferred)", "- Critical: pending, unresolved promises leak (open)",
+                     "## Critical files read\n\n- Decision: deferred", "- Critical: data loss, must be fixed", "```\n- Critical: a\n  - Decision: deferred\n```"):
+            with self.subTest(text):
+                self.assertEqual(self._review(text), [])
+
+    def test_no_critical_findings_in_more_words(self):
+        for text in ("None found.", "- None identified.", "None remaining", "0", "No critical findings found."):
+            with self.subTest(text):
+                self.assertEqual(self._review("### Critical\n\n" + text), [])
+
     def test_a_long_line_is_read_quickly(self):
         with linear_time.quick(3):
-            for text in ("### " + "[" * 50000, "### " + "1" * 100000, "|" * 50000, "| " + " " * 100000, "Result" + "*" * 100000,
+            for text in ("## Findings\n" + "- Critical: x\n" * 20000, "## Findings\n- Critical" + "(" * 50000, "## Findings\n- " + "*" * 100000,
+                         self.TABLE + "| 1 | Critical | x | open |\n" * 10000, self.TABLE + "| " * 50000, "- " + " " * 100000,
+                         "## Findings\n- Critical: x\n" + "  y\n" * 50000, "- Critical: x\n### a\n" * 20000, "- Critical: " + "(" * 100000, "- Critical: x" + " - " * 40000, "### " + "[" * 50000, "### " + "1" * 100000, "|" * 50000, "| " + " " * 100000, "Result" + "*" * 100000,
                          "Result:" + " " * 100000, "Result:* " * 20000, "### x\n" * 20000, "- Severity" + "*" * 100000):
                 pipeline._results(text)
                 pipeline._unresolved_criticals(text)
+                pipeline._open_criticals(text.splitlines())
 
 
 class TestUnreadBoxes(unittest.TestCase):
