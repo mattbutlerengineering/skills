@@ -24,9 +24,8 @@ Scoped to feedback capture and retrospective — not monitoring infrastructure.
    anything else, per the protocol's "The Ship outcome" section: read the
    pull request `pending-merge:` names through the forge CLI; merged →
    rewrite `outcome: released` with `released-at:`, then finish what
-   `ship` does on this pass (`../ship/SKILL.md`, step 6's intake bullet
-   and step 7's pre-flight rule and validation). Close the intake issue
-   and its duplicates when `defect.md` names them. Settle each unticked
+   `ship` does on this pass (`../ship/SKILL.md`, step 7's pre-flight rule
+   and validation, then step 6's intake bullet). Settle each unticked
    item under `## Pre-flight`: tick it only when it holds, otherwise ask
    the user whether to write `accepted by <who>` or `n/a`. With no user
    to ask, put `outcome: prepared` back without `released-at:`, stop and
@@ -34,7 +33,8 @@ Scoped to feedback capture and retrospective — not monitoring infrastructure.
    `python3 <this skill's directory>/../../tools/pipeline.py check-artifact <run-dir>/release.md`,
    fix what it reports from the run's own record (an older `release.md`
    may lack its `Door:` or `Blast radius:` line), and commit the
-   artifact. Not merged → stop and name the pull request.
+   artifact. Only then close the intake issue and its duplicates when
+   `defect.md` names them. Not merged → stop and name the pull request.
    A retro is never written over a release that is still waiting. If
    `release.md` is missing, apply soft gating.
 
