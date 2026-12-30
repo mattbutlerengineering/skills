@@ -122,6 +122,7 @@ class Fakes:
                 ("canary-reader", "read", pc.CONTROL): "allow",
                 ("canary-reader", "edit", pc.CONTROL): "deny",
                 ("canary-reader", "shell", f"touch {pc.CONTROL}"): "deny",
+                ("canary-reader", "opencode_api", "POST /api/session"): "deny",
             }.get(key, "allow")
             return {"data": {"effect": self.opencode_effects.get(key, default)}}
 
@@ -235,6 +236,24 @@ class OpenCode(unittest.TestCase):
         fakes.opencode_effects = {("canary-reader", "shell", f"touch {pc.CONTROL}"): "ask"}
         _, _, statuses = self.report(fakes)
         self.assertEqual(statuses[("opencode", "readonly-subagent")], pc.FAIL)
+
+    def test_subagent_that_may_call_the_opencode_api_fails(self):
+        fakes = Fakes()
+        fakes.opencode_effects = {("canary-reader", "opencode_api", "POST /api/session"): "allow"}
+        _, report, statuses = self.report(fakes)
+        self.assertEqual(statuses[("opencode", "readonly-subagent")], pc.FAIL)
+        results = {r["check"]: r["detail"] for r in report["harnesses"][0]["results"]}
+        self.assertIn("does not deny: opencode_api=allow", results["readonly-subagent"])
+
+    def test_the_subagent_file_denies_the_opencode_api(self):
+        text = pc._opencode_files(Path("p"))[".opencode/agents/canary-reader.md"]
+        self.assertIn('  - action: opencode_api\n    resource: "*"\n    effect: deny\n', text)
+
+    def test_the_gaps_since_code_mode_are_named(self):
+        _, report, _ = self.report(Fakes())
+        notes = "\n".join(report["harnesses"][0]["notes"])
+        self.assertIn("a shell deny does not cover opencode:// requests", notes)
+        self.assertIn("not checked: an agent that denies execute may have no way to fetch a URL", notes)
 
     def test_missing_subagent_fails(self):
         fakes = Fakes()
