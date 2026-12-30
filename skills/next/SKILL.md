@@ -25,7 +25,8 @@ the correct stage skill. This skill never produces an artifact itself.
    complete runs (including shipped runs awaiting a post-launch retro),
    computes each run's `next_stage`, checkbox progress,
    and `prepared` release URL, and lists unclaimed seeds from
-   `docs/backlog.md` when no run is active. Pass `--awaiting-retro`
+   `docs/backlog.md` when no run is active, then its lines that are
+   `not read as seeds`: show those to the user too. Pass `--awaiting-retro`
    when the user asks which shipped runs still have no `retro.md`. Stop and surface any problem
    it reports rather than guessing. If no run
    exists at all, the next stage is Idea (ask product or feature first) —

@@ -2196,6 +2196,13 @@ class TestBacklog(CheckerTreeTest):
             ["backlog: line 2: entry does not match "
              "'- <seed text> (from: <run-ref>)'"])
 
+    def test_a_byte_order_mark_is_no_part_of_the_first_seed(self):
+        (self.root / "docs").mkdir(exist_ok=True)
+        (self.root / "docs" / "backlog.md").write_text("\ufeff- a (from: product)\n", encoding="utf-8")
+        self.assertEqual(lint.check_backlog(self.root), [])
+        (self.root / "docs" / "backlog.md").write_text("\ufeff- a\n", encoding="utf-8")
+        self.assertEqual(len(lint.check_backlog(self.root)), 1)
+
     def test_conformant_backlog_yields_no_problems(self):
         (self.root / "docs" / "backlog.md").write_text(
             "advisory header\n\n"
