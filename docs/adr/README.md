@@ -116,7 +116,7 @@ the canonical vocabulary.
 | [0093](0093-every-plugin-eval-case-carries-its-skill-tag.md) | Every plugin-eval case carries its skill directory as a tag | accepted (Owner, 2026-10-14) |
 | [0094](0094-parse-run-reads-every-artifact-through-the-guarded-read.md) | parse_run reads every run artifact and the ADR index through the guarded read | accepted (Owner, 2026-10-14) |
 | [0095](0095-the-plugin-version-moves-only-in-a-release-pr-or-at-a-conductor-merge.md) | The plugin version moves only in a release PR or at a Conductor merge | accepted (Owner, 2026-10-15) |
-| [0096](0096-this-repo-opts-in-to-implement-queue-auto-merge-with-a-docs-fast-path.md) | This repo opts in to implement-queue auto-merge, with a docs fast path | amended by ADR-0121 (the gate paths and fast-path rule; accepted by the Owner 2026-10-15) |
+| [0096](0096-this-repo-opts-in-to-implement-queue-auto-merge-with-a-docs-fast-path.md) | This repo opts in to implement-queue auto-merge, with a docs fast path | amended by ADR-0153 (the fast-path rule; earlier by ADR-0121, the gate paths and fast-path rule; accepted by the Owner 2026-10-15) |
 | [0097](0097-fast-path-joins-the-root-only-importers-of-cli.md) | fast_path joins the root-only importers of cli.py | provisional |
 | [0098](0098-the-reviewer-credential-never-meets-pr-code.md) | The reviewer's credential never meets the pull request's code | superseded by ADR-0145 (was: amended by ADR-0138 (check's second output, judged; provisional)) |
 | [0099](0099-a-stamp-may-be-tools-only-and-its-manifest-says-so.md) | A stamp may be tools-only, and its manifest says so | superseded by ADR-0145 (was: provisional) |
@@ -141,7 +141,7 @@ the canonical vocabulary.
 | [0118](0118-protocol-owns-where-frontmatter-ends.md) | protocol.py owns where frontmatter ends, and a fence line may carry trailing whitespace | provisional |
 | [0119](0119-a-reply-voice-ships-as-a-utility-skill-with-an-opt-in-output-style.md) | A reply voice ships as a utility skill with an opt-in output style, never forced | provisional |
 | [0120](0120-skills-cli-installs-from-a-generated-branch.md) | The skills CLI installs every skill from a generated npx branch | provisional |
-| [0121](0121-the-fast-path-gates-the-docs-agents-obey.md) | The fast path gates the docs agents obey | amended by ADR-0122 (the run directories' survey: the autorun brief is a gate path; provisional) |
+| [0121](0121-the-fast-path-gates-the-docs-agents-obey.md) | The fast path gates the docs agents obey | amended by ADR-0153 (decision 3, the `docs/` low-risk prefix; earlier by ADR-0122, the run directories' survey: the autorun brief is a gate path; provisional) |
 | [0122](0122-the-fast-path-gates-the-autorun-brief.md) | The fast path gates the autorun brief | provisional |
 | [0123](0123-the-orchestrator-derives-the-reviewer-verdict-from-the-score.md) | The orchestrator derives the reviewer verdict from the score | provisional |
 | [0124](0124-the-assembly-line-page-bundles-three-js.md) | The assembly-line page bundles three.js | accepted |
@@ -173,3 +173,4 @@ the canonical vocabulary.
 | [0150](0150-trace-answers-for-a-file-and-reads-meeting-records.md) | Trace answers for a file, and reads meeting records | amended by ADR-0152 |
 | [0151](0151-ci-refuses-a-changed-eval-record.md) | CI refuses a changed eval record, again | accepted (Owner, 2026-12-27) |
 | [0152](0152-an-adr-number-traces-the-decision.md) | An ADR number traces the decision | accepted (Owner, 2026-12-29) |
+| [0153](0153-the-fast-path-reviews-what-instructs-or-runs-under-docs.md) | The fast path reviews what instructs or runs under docs/ | provisional |

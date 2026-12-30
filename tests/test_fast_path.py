@@ -85,6 +85,24 @@ class TestClassification(unittest.TestCase):
                             "docs/factory-notes.md"])
         self.assertEqual((code, out), (0, "fast-path: low-risk\n"))
 
+    def test_a_file_that_instructs_an_agent_or_runs_is_review(self):
+        for path in ("docs/CLAUDE.md", "docs/features/x/claude.local.md", "docs/AGENTS.md", "docs/AGENTS.override.md",
+                     "docs/kb/GEMINI.md", "docs/x/SKILL.md", "docs/copilot-instructions.md", "docs/.claude/settings.json",
+                     "docs/x/.cursor/rules/a.md", "docs/.mcp.json", "docs/.cursorrules", "docs/x/package.json",
+                     "docs/hooks/hooks.json", "docs/plugin.json", "docs/build.py", "docs/launches/x/make-voice.sh",
+                     "docs/launches/x/demo.tape", "docs/site/index.html", "docs/conf.yaml", "docs/Makefile"):
+            with self.subTest(path=path):
+                code, out, _ = run(["docs/kb/a.md", path])
+                self.assertEqual((code, out), (1, f"fast-path: review ({path})\n"))
+                # An independent review is enough: no human gate.
+                self.assertEqual(fast_path.gate_verdict([path]), "clear")
+
+    def test_prose_data_and_media_stay_low_risk(self):
+        paths = ["docs/kb/a.md", "docs/a.MD", "docs/notes.txt", "docs/launch-demo.json", "docs/x.jsonl", "docs/x.csv",
+                 "docs/assets/a.svg", "docs/a.png", "docs/a.jpeg", "docs/launch.mp4", "docs/claude-notes.md",
+                 "docs/skill.txt.md", "docs/agents/list.md"]
+        self.assertEqual(run(paths)[:2], (0, "fast-path: low-risk\n"))
+
     def test_an_autorun_brief_at_any_depth_is_review(self):
         """Issue #1146: a resume obeys the brief (release authorization,
         `operate:`, `stop-after:`), so editing one is not low-risk."""

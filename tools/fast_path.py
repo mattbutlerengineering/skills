@@ -5,8 +5,9 @@ every gate path? (faster-sdlc #909)
 --no-renames <base>...<head>` (a rename counts as both its source and
 its destination) and prints one line:
 
-- `fast-path: low-risk`, exit 0 — every changed path is under `docs/`
-  and none is a gate path. Under `merge: auto` that classification is
+- `fast-path: low-risk`, exit 0 — every changed path is prose, data or
+  media under `docs/`, and none is a gate path or a file that instructs
+  an agent (ADR-0153). Under `merge: auto` that classification is
   the review for a PR no specialist reviewer matches (ADR-0088).
 - `fast-path: review (<first non-matching path>)`, exit 1 — anything
   else, and an empty diff.
@@ -51,6 +52,14 @@ GATE_FILES = (".claude-plugin/plugin.json", ".claude-plugin/marketplace.json",
               ".agents/plugins/marketplace.json", "docs/pipeline-protocol.md",
               "docs/standards.json")
 LOW_RISK_PREFIX = "docs/"
+# ADR-0153: under docs/, only these kinds of file go unreviewed, and not
+# under a name that a harness or a package manager obeys, in any case, nor
+# in a dot folder (`docs/.claude/`). They need a review, not a human.
+LOW_RISK_SUFFIXES = (".md", ".txt", ".json", ".jsonl", ".csv", ".svg", ".png", ".jpg",
+                     ".jpeg", ".gif", ".webp", ".mp4", ".webm", ".pdf")
+OBEYED_NAMES = ("claude.md", "claude.local.md", "agents.md", "agents.override.md",
+                "gemini.md", "skill.md", "copilot-instructions.md", "package.json",
+                "plugin.json", "marketplace.json", "hooks.json")
 USAGE = ("usage: python3 tools/fast_path.py <base> <head>\n"
          "  classifies `git diff --name-only --no-renames"
          " <base>...<head>`: exit 0 low-risk, 1 review, 2 git failed\n"
@@ -65,6 +74,14 @@ def is_gate_path(path):
             or path.rsplit("/", 1)[-1] in GATE_NAMES)
 
 
+def is_low_risk(path):
+    """Whether PATH may change with no review: inert, under docs/."""
+    name = path.rsplit("/", 1)[-1].lower()
+    return (path.startswith(LOW_RISK_PREFIX) and not is_gate_path(path)
+            and name.endswith(LOW_RISK_SUFFIXES) and name not in OBEYED_NAMES
+            and "/." not in path)
+
+
 def gate_globs():
     """The gate list in the queue profile's `gate_paths` spelling."""
     return ([f"{prefix}**" for prefix in GATE_PREFIXES]
@@ -73,13 +90,13 @@ def gate_globs():
 
 
 def classify(paths):
-    """"low-risk" or ("review", reason): the first path that is not a
-    docs path clear of the gate paths, or "empty diff" when there is
+    """"low-risk" or ("review", reason): the first path that is not
+    low-risk by itself, or "empty diff" when there is
     none to judge."""
     if not paths:
         return "review", "empty diff"
     for path in paths:
-        if not path.startswith(LOW_RISK_PREFIX) or is_gate_path(path):
+        if not is_low_risk(path):
             return "review", path
     return "low-risk"
 
