@@ -3,11 +3,12 @@
 
 Walks the source files git does not ignore (or the filesystem if not a git
 repo), collects `lean:` comments opened by `#`, `//`, `/*`, `--` or `<!--`,
-on a line of their own or after code, and flags markers missing a trigger
-or upgrade condition. A file or folder that cannot be opened is a problem.
-Stdlib only.
+on a line of their own or after code, or on a line of their own inside a
+block comment, and flags markers missing a trigger or upgrade condition. A
+file or folder that cannot be opened is a problem. Stdlib only.
 """
 import codecs
+import itertools
 import json
 import os
 import re
@@ -36,9 +37,13 @@ _WIDE = (("utf-32", (codecs.BOM_UTF32_LE, codecs.BOM_UTF32_BE)),
          ("utf-16", (codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)))
 _BLOCK_END = {"/*": "*/", "<!--": "-->"}
 _BLANK = " \t\x0c\ufeff"
+# A block comment that opens its line, and a marker on a later line of it.
+_OPENS = re.compile(r"[ \t\x0c\ufeff{]*(/\*|<!--)")
+_INSIDE = re.compile(r"[ \t]*(?:\*+[ \t]*)?lean:\s*(.*)$", re.IGNORECASE)
 _TRIGGER_WORDS = re.compile(
     r"\b(upgrade|when|once|if|until|replace|swap|limit|cap|ceiling|revisit"
-    r"|trigger|exceeds|above|more than)\b|(?<![-=])>",
+    r"|trigger|exceeds|above|more than|as soon as)\b|(?<![-=])>"
+    r"|\b(?:after|past|beyond|over|below|under) ~?\d",
     re.IGNORECASE,
 )
 
@@ -92,16 +97,45 @@ def _text_of(path):
     return text.replace("\r\n", "\n").replace("\r", "\n")
 
 
+def _inside_parts(lines, idx, body, left):
+    """The words of the marker on line IDX of a block comment, from BODY to a
+    blank line, a `@tag`, the next marker, or LEFT characters on, the end."""
+    parts = [lines[idx][body:left]]
+    while left > len(lines[idx]):
+        left -= len(lines[idx]) + 1
+        idx += 1
+        words = lines[idx][:left].strip(_BLANK).lstrip("*").strip()
+        if not words or words[0] == "@" or _INSIDE.match(lines[idx]):
+            break
+        parts.append(words)
+    return parts
+
+
 def markers_in(text):
     """[(line number, text, has_trigger)] for each `lean:` comment in TEXT.
-    A block comment runs to its end. A line comment runs on through the
-    comment lines below it, at the same column when it follows code."""
+    A block comment that opens with one runs to its end, or to the next marker
+    in it. A marker further down runs to the end of its paragraph. A line
+    comment runs on through the comment lines below it, at the same column
+    when it follows code."""
     lines = text.split("\n")
     found = []
     offset = 0
+    block_end = 0  # where the block comment around this line ends
+    unclosed = set()
     for idx, line in enumerate(lines):
         start, offset = offset, offset + len(line) + 1
+        opens = _OPENS.match(line) if start >= block_end else None
+        if opens and opens[1] not in unclosed:
+            block_end = text.find(_BLOCK_END[opens[1]], start + opens.end())
+            if block_end == -1:
+                unclosed.add(opens[1])
         if "lean:" not in line.lower():
+            continue
+        inside = _INSIDE.match(line) if start < block_end else None
+        if inside:
+            parts = _inside_parts(lines, idx, inside.start(1), block_end - start)
+            full = " ".join(filter(None, (part.strip() for part in parts)))
+            found.append((idx + 1, full, bool(_TRIGGER_WORDS.search(full))))
             continue
         match = _MARKER.search(
             _STRING.sub(lambda string: "\0" * len(string[0]), line))
@@ -111,9 +145,9 @@ def markers_in(text):
         end = _BLOCK_END.get(opener[:2] if opener[0] == "/" else opener)
         if end:
             close = text.find(end, start + body)
+            first, *more = text[start + body:close].split("\n") if close != -1 else [line[body:]]
             parts = [part.strip().lstrip("*") for part in
-                     text[start + body:close].split("\n")] \
-                if close != -1 else [line[body:]]
+                     [first, *itertools.takewhile(lambda part: not _INSIDE.match(part), more)]]
         else:
             parts = [line[body:]]
             after_code = line[:column].strip(_BLANK)
