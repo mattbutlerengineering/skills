@@ -158,17 +158,23 @@ def _strip_code(text):
     return "\n".join(out)
 
 
+# Before the name of a section: its number, and "What was" ("NOT verified").
+_HEADING_LEAD = re.compile(
+    r"^(?:\d{1,3}(?:\.\d{1,3}){0,3}[.)]?\s+)?(?:what(?:\s+(?:is|was)|['\u2019]s)\s+(?=not\b))?", re.IGNORECASE)
+
+
 def _section_text(text, heading_prefix):
-    """Lines under the first `## <heading_prefix>...` up to the next `## `."""
+    """Lines under the first `## <heading_prefix>...` up to the next `## `. The
+    heading may be numbered, set in marks, or begin with "What was"."""
     lines = text.splitlines()
     target = heading_prefix.lower()
     in_sec = False
     collected = []
     for line in lines:
-        if line.startswith("## "):
+        if line.startswith(("## ", "##\t")):
             if in_sec:
                 break
-            if line[3:].strip().lower().startswith(target):
+            if _HEADING_LEAD.sub("", re.sub(r"[*_`]", "", line[3:]).strip()).lower().startswith(target):
                 in_sec = True
             continue
         if in_sec:

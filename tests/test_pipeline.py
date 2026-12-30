@@ -608,6 +608,44 @@ class TestOtherWaysToWriteAVerdict(unittest.TestCase):
                 pipeline._open_criticals(text.splitlines())
 
 
+class TestHeadingsInAnotherForm(unittest.TestCase):
+    """A section is found when its heading has a number, emphasis or "What
+    was" before the name; one that is not found is a check that never runs."""
+
+    HEADINGS = ("## {}", "## **{}**", "## 5. {}", "## 5) {}", "## 2.1 {}", "## __{}__ (today)", "##  {}", "## *3. {}*", "##\t{}")
+
+    def _check(self, name, body):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "docs" / "features" / "f" / f"{name}.md"
+            write(path, body)
+            return "\n".join(pipeline.check_artifact(path)[0])
+
+    def test_what_was_not_verified_has_to_be_disclosed(self):
+        for heading in [form.format(name) for form in self.HEADINGS for name in ("Not verified", "NOT verified")] + [
+                "## What was NOT verified", "## What is NOT verified", "## What's not verified", "## What\u2019s not verified", "## 7. What was **not** verified"]:
+            with self.subTest(heading):
+                text = "---\nstage: verify\n---\n# V\n\n## Summary\n\nAll {}.\n\n" + heading + "\n\n- the macOS path\n\n## Next\n\n- x\n"
+                self.assertIn("## Summary must disclose NOT RUN / unverified items (0 NOT RUN, 1 Not verified)", self._check("verification", text.format("pass")))
+                self.assertNotIn("Summary", self._check("verification", text.format("pass, 1 not verified")))
+        for heading in ("## What was verified", "## Notes: not verified", "### Not verified", "## What we did not verify"):
+            with self.subTest(heading):
+                self.assertNotIn("Summary", self._check("verification", "---\nstage: verify\n---\n# V\n\n## Summary\n\nAll pass.\n\n" + heading + "\n\n- x\n"))
+
+    def test_other_sections(self):
+        for form in self.HEADINGS:
+            with self.subTest(form):
+                self.assertEqual(pipeline._criteria_items("# P\n\n" + form.format("Success criteria") + "\n\n- **AC-1** WHEN a THEN b\n"),
+                                 pipeline._criteria_items("# P\n\n## Success criteria\n\n- **AC-1** WHEN a THEN b\n"))
+                self.assertNotIn("missing '## Verdict'", self._check("review", "---\nstage: review\n---\n# R\n\n" + form.format("Verdict") + "\n\nReady.\n"))
+                self.assertIn("released with a pre-flight item not ticked", self._check(
+                    "release", "---\nstage: ship\noutcome: released\n---\n# R\n\n" + form.format("Pre-flight") + "\n\n- [ ] Tests\n"))
+
+    def test_a_long_heading_is_read_quickly(self):
+        with linear_time.quick(3):
+            for text in ("## " + "*" * 100000, "## " + "1" * 100000, "## " + "1." * 50000, "## " + " " * 100000 + "x", "## what " * 50000, "## x\n" * 100000):
+                pipeline._section_text(text, "Not verified")
+
+
 class TestFailedVerificationAtTheGate(unittest.TestCase):
     """`gate` names a criterion that failed before Review or Ship goes on."""
 
