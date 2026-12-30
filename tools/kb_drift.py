@@ -256,7 +256,8 @@ class Disk:
                 or any(name + ext in self.names() for ext in ("", *md_claims.BUILT_BY_MAKE)))
 
     def folder(self, base, name):
-        """The folder of the repo that `cd NAME` leads to from BASE, or None."""
+        """The folder of the repo that `cd NAME` leads to from BASE, in the root when
+        that is relative, or None."""
         root = os.path.abspath(self.root)
         path = os.path.normpath(os.path.join(root, base, name))
         inside = path == root or path.startswith(root + os.sep)
@@ -419,6 +420,7 @@ class _Folders:
 
     def __init__(self, disk):
         self.disk, self.found = disk, []
+        self.now = ""
         self.level = self.moved = 0
 
     def read(self, line, in_fence):
@@ -427,14 +429,15 @@ class _Folders:
         if heading:
             self.level = len(line.split()[0])
             if self.moved < 2 or self.level <= self.moved:
-                self.found = []
+                self.found, self.now = [], ""
         for text in [line] if in_fence else SPAN.findall(line):
             for _, name in CD.findall(text):
                 if not self.found:
                     self.moved = self.level
-                bases = [self.disk.root, *self.found]
-                for folder in [self.disk.folder(base, name) for base in bases]:
-                    if folder and folder not in self.found:
+                folder = self.disk.folder(self.now, name) or self.disk.folder("", name)
+                if folder:
+                    self.now = folder
+                    if folder not in self.found:
                         self.found.append(folder)
 
 

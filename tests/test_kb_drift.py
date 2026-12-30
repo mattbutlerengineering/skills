@@ -7,6 +7,7 @@ import contextlib
 import io
 import json
 import os
+import shutil
 import sys
 import tempfile
 import unittest
@@ -94,11 +95,34 @@ class TestAPathAfterCd(Tree):
             with self.subTest(text=text):
                 self.assertEqual(self.missing(text), [(line, "scripts/seed.py")])
 
+    def test_the_root_may_be_relative(self):
+        self.file("CLAUDE.md", "`cd web && python scripts/seed.py`\n")
+        self.addCleanup(os.chdir, os.getcwd())
+        for folder, root in ((self.root, "."), (self.root.parent, self.root.name), (self.root / "web", "..")):
+            with self.subTest(root):
+                os.chdir(folder)
+                self.assertEqual(kb_drift.drift(root), [])
+
+    def test_each_folder_gone_to_holds(self):
+        for text in ("```\n(cd web && python scripts/seed.py)\n```\n",
+                     "```\ncd web\n# load it\npython scripts/seed.py\n```\n",
+                     "```\ncd web\ncd ../src\npython scripts/seed.py\n```\n"):
+            with self.subTest(text=text):
+                self.assertEqual(self.missing(text), [])
+
+    def test_a_second_cd_starts_where_the_first_went(self):
+        self.file("api/scripts/other.py", "")
+        self.assertEqual(self.missing("```\ncd web\ncd api\npython scripts/other.py\n```\n"), [(4, "scripts/other.py")])
+        self.assertEqual(self.missing("```\ncd web/scripts\ncd api\npython scripts/other.py\n```\n"), [])
+
     def test_a_folder_outside_the_repo_says_nothing(self):
         with tempfile.TemporaryDirectory() as other:
             write(Path(other) / "scripts" / "gone.py", "")
             inside = os.path.relpath(other, self.root)
-            for folder in (other, inside):
+            beside = self.root.parent / f"{self.root.name}-old"
+            write(beside / "scripts" / "gone.py", "")
+            self.addCleanup(shutil.rmtree, beside)
+            for folder in (other, inside, f"../{beside.name}"):
                 with self.subTest(folder):
                     self.assertEqual(self.missing(f"`cd {folder} && python scripts/gone.py`\n"),
                                      [(1, "scripts/gone.py")])
