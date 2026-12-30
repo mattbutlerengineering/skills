@@ -68,7 +68,8 @@ branch.
    `pending-merge:` names and record what it reached, per the protocol's
    "The Ship outcome" section. If it reached `released`, run step 6's
    intake bullet (close the intake issue and its duplicates) — this pass
-   skips the rest of step 6 — then go to step 8. Otherwise execute the
+   skips the rest of step 6 — then apply step 7's pre-flight rule and
+   validation, and go to step 8. Otherwise execute the
    project's release mechanism step by step, recording each
    command/action and its result as it happens. Version and tag
    according to the project's convention. Without release authorization
@@ -100,7 +101,9 @@ branch.
    into the run directory as `release.md` with protocol frontmatter,
    including the `outcome:` the release actually reached — `released`,
    `rolled-back`, or `prepared` with its `pending-merge:` — as the
-   protocol's "The Ship outcome" section defines them. Validate with
+   protocol's "The Ship outcome" section defines them. Tick a pre-flight
+   item only when it holds; in a `released` run, one that stays unticked
+   says `accepted by <who>` or `n/a`. Validate with
    `python3 <this skill's directory>/../../tools/pipeline.py check-artifact <run-dir>/release.md`.
 
 8. **Hand off.** Delivery is complete once `outcome:` is `released` or

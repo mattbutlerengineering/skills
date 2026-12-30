@@ -63,7 +63,12 @@ _NO_CRITICAL = re.compile(r"^\W*(?:none|n/a|no critical(?: \w+)?)\W*$", re.IGNOR
 _RESOLVED_STATUS = re.compile(r"[(\[;,\u2013\u2014-]\s*(?:fixed|resolved|addressed)\b(?!-)", re.IGNORECASE)
 _DECISION_LINE = re.compile(r"^\s*(?:[-*+]\s+\**Decision:?\**:?|\**Decision(?::\**|\**:))\s*(.*)$", re.IGNORECASE)
 _SIGNAL_STRENGTH = re.compile(r"\bSignal strength:\s*(strong|moderate|weak|unobserved)\b", re.IGNORECASE)
-_DOOR_LINE = re.compile(r"\bDoor:\s*(one-way|two-way)\b", re.IGNORECASE)
+# One of the two: `one-way or two-way` is no choice.
+_DOOR_LINE = re.compile(r"(?<![A-Za-z0-9])Door[*_]{0,2}:[*_]{0,2}\s*[*_]{0,2}(?:one|two)-way\b"
+                        r"(?![ \t*_]*(?:\\?\||/|or\b)[ \t*_]*(?:one|two)-way\b)", re.IGNORECASE)
+_BLAST_RADIUS = re.compile(r"blast radius[*_]{0,2}:", re.IGNORECASE)
+_OPEN_BOX = re.compile(r"\s*[-*+]\s+\[ \]\s+(.*)")
+_SETTLED = re.compile(r"\baccepted\s{1,3}by\b[\s:\"'\u201c\u2018\[(@]{0,8}\w|\bn/a\b", re.IGNORECASE)
 # Where a line sets stop-after: at its start, behind any list, heading or quote
 # marker and emphasis; after punctuation; or as the first cell of a table.
 _STOP_AFTER = re.compile(
@@ -946,6 +951,25 @@ def _check_review(rel, fm, text, problems):
         problems.append(f"{LABEL}: {rel}: unresolved critical finding heading: {heading}")
 
 
+def _settled(item):
+    """True when ITEM says who accepted it as it is, or that it is n/a."""
+    return bool(_SETTLED.search(re.sub(r"[*_`]", "", item)))
+
+
+def _open_items(section):
+    """The text of each `- [ ]` item, its wrapped lines joined."""
+    items, open_item = [], False
+    for _, line in kp.unfenced(section.splitlines()):
+        box = _OPEN_BOX.match(line)
+        if box:
+            items.append([box[1].strip()])
+        elif open_item and line.strip() and not re.match(r"\s*(?:[-*+]|\d+[.)]|#{1,6})\s", line):
+            items[-1].append(line.strip())
+            continue
+        open_item = bool(box)
+    return [" ".join(item) for item in items]
+
+
 def _check_release(rel, fm, text, problems):
     outcome = fm.get("outcome")
     if outcome is not None and outcome not in protocol.SHIP_OUTCOMES:
@@ -955,8 +979,13 @@ def _check_release(rel, fm, text, problems):
     body = _strip_code(text)
     if not _DOOR_LINE.search(body):
         problems.append(f"{LABEL}: {rel}: missing 'Door: one-way | two-way'")
-    if "blast radius:" not in body.lower():
+    if not _BLAST_RADIUS.search(body):
         problems.append(f"{LABEL}: {rel}: missing 'Blast radius:'")
+    if outcome == "released":
+        for item in _open_items(_section_text(_uncomment(text), "Pre-flight") or ""):
+            if not _settled(item):
+                problems.append(f"{LABEL}: {rel}: released with a pre-flight item not ticked "
+                                f"(tick it, or write `accepted by <who>` or `n/a` in it): {item}")
 
 
 def _is_iso_date(val):
