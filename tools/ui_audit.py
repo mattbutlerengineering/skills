@@ -180,6 +180,15 @@ def _tags(text, opens=_TAG_OPEN):
             yield m.start(), m.group(1).lower(), text[m.start():end], "".join(attrs)
 
 
+# An event as HTML and React, Vue and Alpine, Svelte 4, or Angular writes it.
+# With one of these modifiers, or in a template with no value, a click makes
+# no control.
+_ON = r"(?:on-?|@|(?:v-|x-)?on:|\()"
+_CLICK = (rf"onclick|{_ON}click(?![\w.|]*[.|](?:self|outside|away|window|document)\b)(?:[.|]\w+)*\)?(?=\s*=)")
+_OPERABLE = (rf"{_ON}key(?:down|up|press)(?:[.|][\w-]+)*\)?|(?:(?:v-|x-)?(?:bind)?:|\[(?:attr\.)?)?(?:role|tabindex)\]?"
+             r"|(?:v-on|x-bind)(?=\s*=)")
+
+
 def _has_attr(attrs, names):
     return re.search(rf"(?<![\w-])(?:{names})(?=[\s=/>])", attrs, re.IGNORECASE) is not None
 
@@ -564,8 +573,7 @@ def scan_polish(root, paths, unread=None):
             for offset, name, tag, attrs in _tags(text):
                 line = _line_of(text, offset)
                 if name in ("div", "span"):
-                    if (_has_attr(attrs, "onclick") and _lacks_attr(
-                            attrs, "role|tabindex|onkeydown|onkeyup|onkeypress")):
+                    if _has_attr(attrs, _CLICK) and _lacks_attr(attrs, _OPERABLE):
                         findings.append({"file": rel, "line": line,
                                          "rule": "clickable-non-interactive", "wcag": "2.1.1",
                                          "detail": "click handler on div/span without role, tabindex, or key handler"})
