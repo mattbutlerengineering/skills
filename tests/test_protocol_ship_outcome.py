@@ -245,6 +245,18 @@ class TestSkillsRecite(unittest.TestCase):
             with self.subTest(said):
                 self.assertIn(said, gate)
 
+    def test_a_write_back_closes_the_issue_only_when_it_stays_released(self):
+        ship, operate = flat(skill_text("ship")), flat(skill_text("operate"))
+        for text, first, last in (
+                (ship[ship.index("this pass is the write-back"):ship.index("otherwise execute the")],
+                 "apply step 7's pre-flight rule and validation", "only if it is still `released`, run step 6's intake bullet"),
+                (operate[operate.index("soft gate"):operate.index("let it breathe")],
+                 "put `outcome: prepared` back", "only then close the intake issue")):
+            with self.subTest(last):
+                self.assertIn(first, text)
+                self.assertIn(last, text)
+                self.assertLess(text.index(first), text.index(last))
+
     def test_ship_asks_who_accepts_an_open_item(self):
         text = flat(skill_text("ship"))
         write = text[text.index("**write the artifact.**"):text.index("**hand off.**")]
