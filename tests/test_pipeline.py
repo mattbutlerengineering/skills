@@ -191,6 +191,50 @@ class TestOrientAndGate(unittest.TestCase):
                 self.assertFalse(named and "add protocol frontmatter" in out, out)
                 self.assertEqual([entry["ref"] for entry in assembly_line.gather(root)[0]["runs"]], refs)
 
+    def test_a_file_that_does_not_say_it_is_of_the_product_run_is_named(self):
+        import doctor
+        own, of_run = "# Architecture\n\nThree services.\n", "---\nstage: {}\nrun: {}\nux: not-applicable\n---\n# X\n"
+        idea, prd = ("docs/idea.md", of_run.format("idea", "product")), ("docs/prd.md", of_run.format("prd", "product"))
+        said = ("docs/architecture.md has no frontmatter at its top with a stage: or a run:, and is counted for this run: "
+                "if it is the project's own document, its stage is still to do")
+        for files, named in (
+                ((idea, prd, ("docs/architecture.md", own)), True),
+                ((idea, prd, ("docs/architecture.md", "\ufeff---\ntitle: Architecture\n---\n" + own)), True),
+                ((idea, prd, ("docs/architecture.md", of_run.format("architect", "product"))), False),
+                ((idea, prd, ("docs/architecture.md", "---\nstage: architect\n")), False),  # its block has no end
+                ((idea, prd), False),
+                ((("docs/features/x/idea.md", of_run.format("idea", "feature:x")), ("docs/features/x/architecture.md", own)), False)):
+            with self.subTest(named=named, files=files[-1]), tempfile.TemporaryDirectory() as td:
+                root = Path(td).resolve()
+                for name, text in files:
+                    write(root / name, text)
+                for flags in ([], ["--run", "docs"] if (root / "docs/idea.md").exists() else []):
+                    out = cli_contract.capture(pipeline.main, ["orient", str(root), *flags])[1]
+                    self.assertEqual(f"\n  {said}\n" in out, named, out)
+                self.assertEqual(pipeline.orient(root)[0]["runs"][0]["unmarked"], ["architecture.md"] if named else [])
+                out = cli_contract.capture(doctor.main, [str(root)])[1]
+                self.assertEqual(f"orient: {said}\n" in out, named, out)
+                self.assertEqual("docs/architecture.md does not say that it is of a run \u2014 add protocol frontmatter if it is "
+                                 "this run's artifact, else move it" in out, named, out)
+
+    def test_a_document_that_seems_to_complete_the_product_run_is_named(self):
+        import doctor
+        idea = "---\nstage: idea\nrun: product\n---\n# X\n"
+        for name in ("release.md", "retro.md"):
+            for text, named in (("# Releases\n\nWe tag on Fridays.\n", True), ("---\nstage: ship\nrun: product\n---\n# X\n", False)):
+                with self.subTest(name, named=named), tempfile.TemporaryDirectory() as td:
+                    root = Path(td).resolve()
+                    write(root / "docs/idea.md", idea)
+                    write(root / "docs" / name, text)
+                    said = f"docs/{name} {protocol.UNMARKED}\n"
+                    model = pipeline.orient(root)[0]
+                    self.assertEqual((model["runs"], model["complete_skipped"]), ([], 1))
+                    self.assertEqual(model["completed_by_unmarked"], [f"docs/{name}"] if named else [])
+                    out = cli_contract.capture(pipeline.main, ["orient", str(root)])[1]
+                    self.assertEqual(f"pipeline: {said}" in out, named, out)
+                    out = cli_contract.capture(doctor.main, [str(root)])[1]
+                    self.assertEqual(f"orient: {said}" in out, named, out)
+
     def test_the_protocol_says_when_docs_holds_no_run(self):
         said = " ".join(PROTOCOL_DOC.read_text(encoding="utf-8").split())
         self.assertIn("when no file named like an artifact in `docs/` itself has a `stage:` or a `run:` field in its "

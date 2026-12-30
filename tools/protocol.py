@@ -692,24 +692,50 @@ def _compacted(run_dir):
             and (run_dir / COMPACTED_SUMMARY).is_file())
 
 
+def _says_no_run(path):
+    """Whether the file at PATH does not say that it is of a run. Every
+    artifact starts with frontmatter; a block without an end, or a file
+    that cannot be read, may be one."""
+    try:
+        text = path.read_text(encoding="utf-8-sig")
+    except (OSError, UnicodeDecodeError):
+        return False
+    fields = parse_frontmatter(text)
+    return not (fields is None and _FENCE.match(text.partition("\n")[0]) or {"stage", "run"} & set(fields or ()))
+
+
+def _unmarked_in_docs(run_dir):
+    """(the artifact names in docs/ itself, those of files that do not say
+    they are of a run); none for the folder of a feature or a fix."""
+    run_dir = Path(run_dir)
+    if run_dir.name != "docs" or run_dir.parent.name in ("features", "fixes") and run_dir.parent.parent.name == "docs":
+        return [], []
+    names = [name for name in RUN_ARTIFACTS if (run_dir / name).is_file()]
+    return names, [name for name in names if _says_no_run(run_dir / name)]
+
+
 def own_documents(run_dir):
     """The names of the files in RUN_DIR that are named like artifacts but
     are the project's own documents: those in docs/ itself, when none of
-    them says that it is of a run. Every artifact starts with frontmatter;
-    a block without an end, or a file that cannot be read, may be one."""
-    run_dir = Path(run_dir)
-    if run_dir.name != "docs" or run_dir.parent.name in ("features", "fixes") and run_dir.parent.parent.name == "docs":
-        return []
-    names = [name for name in RUN_ARTIFACTS if (run_dir / name).is_file()]
-    for name in names:
-        try:
-            text = (run_dir / name).read_text(encoding="utf-8-sig")
-        except (OSError, UnicodeDecodeError):
-            return []
-        fields = parse_frontmatter(text)
-        if fields is None and _FENCE.match(text.partition("\n")[0]) or {"stage", "run"} & set(fields or ()):
-            return []
-    return names
+    them says that it is of a run."""
+    names, unmarked = _unmarked_in_docs(run_dir)
+    return names if names == unmarked else []
+
+
+def unmarked_artifacts(run_dir):
+    """The names of the files that count for the product run though they do
+    not say so: each may be the project's own document."""
+    names, unmarked = _unmarked_in_docs(run_dir)
+    return unmarked if names != unmarked else []
+
+
+def completed_by_unmarked(run_dir):
+    """Those of them that make a run count as complete by themselves."""
+    return [name for name in unmarked_artifacts(run_dir) if name in ("release.md", "retro.md")]
+
+
+UNMARKED = ("has no frontmatter at its top with a stage: or a run:, and is counted for this run:"
+            " if it is the project's own document, its stage is still to do")
 
 
 OWN_DOCUMENT = "has no frontmatter at its top with a stage: or a run: — taken for the project's own document, not for a run"

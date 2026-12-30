@@ -226,6 +226,7 @@ def _orient_one(root, run_dir):
         "stages": states,
         "progress": {"done": done, "total": total, "file": bpath.name} if total else None,
         "open_not_read": open_not_read(run_dir, nxt),
+        "unmarked": protocol.unmarked_artifacts(run_dir),
         "release": release_info,
     }
 
@@ -279,7 +280,7 @@ def orient(root, run_arg=None, awaiting_retro=False):
     active = []
     awaiting = []
     complete_count = 0
-    closed, own = [], []
+    closed, own, completed_by = [], [], []
     folders = kp.run_dirs(root, closed)
     closed += [(rdir, err) for rdir in folders if (err := kp.refused(rdir, listing=False))]
     problems = [f"{LABEL}: cannot open {folder.relative_to(root).as_posix()}: {err}" for folder, err in closed]
@@ -297,6 +298,7 @@ def orient(root, run_arg=None, awaiting_retro=False):
             continue
         if entry["complete"]:
             complete_count += 1
+            completed_by += protocol.completed_by_unmarked(rdir)
             if entry["retro_pending"]:
                 awaiting.append(entry)
         else:
@@ -310,6 +312,7 @@ def orient(root, run_arg=None, awaiting_retro=False):
         "unclaimed_seeds": seeds,
         "seeds_not_read": not_read,
         "own_documents": [f"docs/{name}" for name in own],
+        "completed_by_unmarked": [f"docs/{name}" for name in completed_by],
     }
     if awaiting_retro:
         model["awaiting_retro"] = awaiting
@@ -337,10 +340,14 @@ def _print_orient(model):
         print(f"{LABEL}: {r['ref']} ({r['dir']}) -> {r['next_stage']}{prog}{rel}")
         for item in r["open_not_read"]:
             print(f"  {open_not_read_line(item)}")
+        for name in r["unmarked"]:
+            print(f"  {r['dir']}/{name} {protocol.UNMARKED}")
     for r in model.get("awaiting_retro", []):
         print(f"{LABEL}: awaiting-retro: {r['ref']} ({r['dir']})")
     for path in model.get("own_documents", []):
         print(f"{LABEL}: {path} {protocol.OWN_DOCUMENT}")
+    for path in model.get("completed_by_unmarked", []):
+        print(f"{LABEL}: {path} {protocol.UNMARKED}")
     seeds = model["unclaimed_seeds"]
     if seeds:
         print(f"{LABEL}: {len(seeds)} unclaimed backlog seed(s):")
