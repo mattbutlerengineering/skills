@@ -8,7 +8,10 @@ Three shapes are mined:
 
 - **arcs**: a check (a Bash command) fails, files are edited, and the
   same check later passes in the same session. A failure followed by a
-  pass with no edit between is a flake or a retry, never an arc.
+  pass with no edit between is a flake or a retry, never an arc. Another
+  Bash command that writes a file (`sed -i`, `cat > file`, a script) is
+  an edit too, as far as `shell_edits` can tell, and one command may
+  hold both: `sed -i ... && make check` is a run of `make check`.
 - **recurring errors**: the same tool error, digits and shas
   normalized, seen two or more times across the scanned transcripts.
 - **human turns**: in a top-level transcript, a human turn that
@@ -37,7 +40,8 @@ adapt practices from anthropics/knowledge-work-plugins (Apache-2.0).
 
 The tool only reads. It prints candidates as JSON for the skill to turn
 into proposals a human promotes; nothing is written anywhere. Transcript
-text is untrusted data, and the excerpts it prints are capped.
+text is untrusted data, and the excerpts it prints are capped. A key of
+a known form, and a password in its usual place, is printed as its kind.
 
 Transcripts live in `<projects dir>/<slug>/`, where the projects dir is
 `$CLAUDE_CONFIG_DIR/projects` or `~/.claude/projects`, and the slug is
@@ -54,6 +58,8 @@ parent of git's common dir) first, so the same transcripts are found.
 No flag scans the newest top-level session; --days N scans every
 transcript, subagents included, modified in the last N days.
 """
+import functools
+import itertools
 import json
 import os
 import re
@@ -62,11 +68,27 @@ from pathlib import Path
 
 import cli
 import protocol
+import review_preflight
 
 LABEL = "harvest"
 SLUG_LIMIT = 200
 EXCERPT = 160
 RECURRING = 2
+# What of a line is searched for secrets; the longest is far shorter.
+SEARCHED = 5000
+# A secret without a form of its own, after what names it: the password of a
+# URL or of curl's `-u`, a header, a variable, an option or a field. It holds a
+# digit, or it may be a word; `$NAME` and `read(...)` are no secrets.
+_NAMED = (r"""(?:(?:password|passwd|secret|token|(?:api|access|secret)[_-]?key)\\?["']?(?:=|:[ ]?)"""
+          r"""|--(?:[a-z]{1,20}-){0,3}(?:password|secret|token|key)[ ]|\bBearer[ ])""")
+_NO_CODE = r"(?![\w.]{1,80}[(\[])"
+# One pass each, the names first: what one pattern keeps, another may hide.
+NAMED_SECRETS = tuple(re.compile(pattern, re.IGNORECASE) for pattern in (
+    rf"""({_NAMED}\\?["'])(?=[^"'\n]{{0,60}}\d)[^\s"'$,)][^"'\n]{{5,}}""",
+    rf"""({_NAMED}){_NO_CODE}(?=[^\s&]{{0,60}}\d)[^\s"'`$&\\][^\s"'&]{{5,}}""",
+    r"""(?<=://)([^\s:/@'"]{0,80}:)[^\s/@'"]{1,200}(?=@)""",
+    r"""(\bAuthorization["']?:[ ]?["']?(?:Basic|Bearer|Token|ApiKey)[ ])(?!token=)[^\s"'$][^\s"']{5,}""",
+    r"""(\bcurl\b[^\n]{0,200}?[ ](?:-[a-z]{0,5}u[ ]?|--user[ =])["']?[^\s:"']{1,80}:)[^\s"'$][^\s"']*"""))
 EDIT_TOOLS = ("Edit", "Write", "MultiEdit", "NotebookEdit")
 EXIT_LINE = re.compile(r"^Exit code (\d+)$")
 FAIL_LINE = re.compile(r"error|fail|traceback|problem\(s\)|not found|"
@@ -77,13 +99,16 @@ NOT_ERRORS = ("The user doesn't want to proceed", "[Request interrupted",
 QUESTION_TOOL = "AskUserQuestion"
 # A human turn whose opening words push back on what the agent just did.
 CORRECTION = re.compile(
-    r"^(no|nope|don'?t|do not|stop|wait|actually|wrong|that'?s (not|wrong)"
+    r"^(?:please\W+)?"
+    r"(no|nope|don'?t|do not|stop|wait|actually|wrong|that'?s (not|wrong)"
     r"|not that|instead|undo|revert|why did you"
     r"|you (should|shouldn'?t|didn'?t|forgot)|never|double[- ]check)\b")
 # Replies that only say "carry on": an answer to nothing worth keeping.
 APPROVALS = frozenset((
     "yes", "y", "ok", "okay", "go ahead", "sure", "do it", "continue",
     "proceed", "lgtm", "sounds good", "yep", "please do"))
+# Says neither no nor yes; what follows it may.
+NO_PROBLEM = re.compile(r"\bno (?:problem|worries)\b\W*")
 # A reply made only of these words is an approval too ("yes, go ahead").
 APPROVAL_WORDS = frozenset(word for phrase in APPROVALS
                            for word in phrase.split()) | frozenset((
@@ -123,6 +148,27 @@ DIGITS = re.compile(r"\d+")
 # A Claude Code worktree's name, the part of a path that differs per run.
 WORKTREE = re.compile(r"\bagent-[0-9a-f]{7,40}\b")
 SUMMARY_TOP = 10
+HEREDOC_NUMBER = re.compile(r"<<\x00(\d{1,9})")
+HEREDOC = re.compile(r"(?<!<)<<(-?)[ \t]{0,9}(?:\\|(['\"]))?([A-Za-z_][\w.-]{0,40})(?(2)\2)")
+# A redirection, an end of a simple command, or a word with its quotes.
+SHELL_TOKEN = re.compile(r"""[ \t\r]+|(?P<redirect>\d?(?:<<<|<<|<[&>]?|>>|>[&|]?)|&>>?)|(?P<end>[;&|()\n])
+    |(?P<word>(?:[^\s;&|()<>"'\\]|\\.|'[^']*'|"(?:[^"\\]|\\.)*")+)""", re.VERBOSE | re.DOTALL)
+QUOTED = re.compile(r"""'([^']*)'|"((?:[^"\\]|\\.)*)"|\\(.)""", re.DOTALL)
+# What may stand before the program of a simple command.
+BEFORE_PROGRAM = frozenset(("do", "then", "else", "{", "!", "sudo", "time", "command"))
+# What says nothing of a command when it also edits a file.
+NO_CHECK = frozenset(("cd", "echo", "printf", "set", "export", "true", "}"))
+# Not `perl -Mstrict`.
+IN_PLACE = re.compile(r"-(?![MI])[A-Za-z0-9]{0,9}i|--in-place\b")
+SCRIPT_OPTION = re.compile(r"(-[A-Za-z0-9]{0,9}e|--expression|-f|--file)(?:$|=)|-[ef]")
+MAC_IN_PLACE = re.compile(r"-[A-Za-z0-9]{0,9}i")
+MAC_SUFFIX = re.compile(r"(?:\.\w{1,8})?")
+SCRIPT_RUNNER = re.compile(r"(?:python[\d.]*|node|ruby)$")
+SCRIPT_WRITES = re.compile(r"\bwrite_(?:text|bytes)\(|\b(?:write|append)FileSync\(|\bFile\.write\("
+                           r"|\bopen\((?:[^()\n]{0,200},[ ]?)?(?:mode=)?['\"][wax]b?\+?['\"]")
+# A path that a script gives to a name or a call, not one it looks for.
+SCRIPT_PATH = re.compile(r"(?:=[ ]?|\b(?:open|Path|(?:write|append)FileSync|File\.write)\()['\"]([\w./-]{1,200}\.[A-Za-z]\w{0,7})['\"]")
+NOT_KEPT = ("/dev/", "/tmp/", "/var/", "/private/")
 
 
 def slug(path):
@@ -197,12 +243,21 @@ def select(dirs, days, session, now):
     return sorted(top, key=lambda p: p.stat().st_mtime)[-1:]
 
 
+def cut(text, limit=EXCERPT):
+    """The first LIMIT characters of a line, no secret among them."""
+    text = text[:SEARCHED]
+    for pattern in NAMED_SECRETS:
+        text = pattern.sub(r"\1[secret]", text)
+    return review_preflight.shown(text, limit)
+
+
 def _command_words(command):
     """(words, code) of command's first segment that is not a `cd`: its
     words without env assignments, and, when the segment opens code of
     its own, all of command from there on, else ""; (None, "") when every
-    segment is one."""
-    command = command.replace("\\\n", " ")
+    segment is one. A segment that only writes a file is passed over, unless
+    nothing comes after it."""
+    command = _edits(command, "")[2]
     at = 0
     while at < len(command):
         lead = LEAD.match(command, at)
@@ -230,12 +285,12 @@ def unworktree(text):
 
 def check_key(command):
     """A command's identity across retries: its first segment that is
-    not a `cd`, without env assignments, cut to three words, its
-    worktree name normalized."""
+    not a `cd` or an edit before it, without env assignments, cut to
+    three words, its worktree name normalized."""
     words, _ = _command_words(command)
     if words is None:
-        return unworktree(command.strip()[:EXCERPT])
-    return unworktree(" ".join(words[:3]))
+        return cut(unworktree(command.strip()))
+    return cut(unworktree(" ".join(words[:3])), SEARCHED)
 
 
 def same_check(command):
@@ -251,7 +306,7 @@ def example(command):
     segment check_key picks, capped, so the failing argument shows."""
     words, _ = _command_words(command)
     text = " ".join(words) if words else " ".join(command.split())
-    return unworktree(text)[:EXCERPT]
+    return cut(unworktree(text))
 
 
 def _text(content):
@@ -277,7 +332,7 @@ def excerpt(text):
              if line.strip() and not EXIT_LINE.match(line.strip())]
     pick = next((line for line in lines if FAIL_LINE.search(line)),
                 lines[0] if lines else "")
-    return pick[:EXCERPT]
+    return cut(pick)
 
 
 def _relative(path, cwd):
@@ -287,9 +342,150 @@ def _relative(path, cwd):
         return str(path)
 
 
+def _without_heredocs(command):
+    """(command with the number of its body in place of each heredoc's name,
+    [(the heredoc's name as it was, the lines of its body)])."""
+    kept, bodies, open_ = [], [], []
+
+    def number(found):
+        open_.append((len(bodies), found[1], found[3]))
+        bodies.append((found[0], []))
+        return f"<<\x00{len(bodies) - 1}"
+    at = 0
+    for line in command.split("\n"):
+        if at < len(open_):
+            body, tabs, end = open_[at]
+            bodies[body][1].append(line)
+            at += (line.lstrip("\t") if tabs else line) == end
+            continue
+        kept.append(HEREDOC.sub(number, line))
+    return "\n".join(kept), bodies
+
+
+def _with_heredocs(command, bodies):
+    """What _without_heredocs took from COMMAND put back."""
+    out = []
+    for line in command.split("\n"):
+        numbers = dict.fromkeys(int(n) for n in HEREDOC_NUMBER.findall(line) if int(n) < len(bodies))
+        out.append(HEREDOC_NUMBER.sub(lambda m: bodies[int(m[1])][0] if int(m[1]) in numbers else m[0], line))
+        out += [one for n in numbers for one in bodies[n][1]]
+    return "\n".join(out)
+
+
+def _unquoted(word):
+    return QUOTED.sub(lambda m: m[1] or (m[2] or "").replace('\\"', '"') or m[3] or "", word)
+
+
+def _commands(command):
+    """(words, [(redirection, target)], ends, at) for each simple command: ends
+    is the character after it, at where that ends. None when a quote is left
+    open."""
+    found, words, redirects, redirect, at = [], [], [], None, 0
+    while at < len(command):
+        token = SHELL_TOKEN.match(command, at)
+        if command[at] == "#" and (at == 0 or command[at - 1] in " \t\n;&|()"):
+            line = command.find("\n", at)
+            at = line if line >= 0 else len(command)
+            continue
+        if not token:
+            return None
+        at = token.end()
+        if token["redirect"]:
+            redirect = token["redirect"]
+        elif token["word"]:
+            word = _unquoted(token["word"])
+            if redirect:
+                redirects.append((redirect, word))
+            else:
+                words.append(word)
+            redirect = None
+        elif token["end"]:
+            found.append((words, redirects, token["end"], at))
+            words, redirects, redirect = [], [], None
+    return [*found, (words, redirects, "", at)]
+
+
+def _in_place_files(args):
+    """The files among the arguments of a `sed` or `perl` that edits them."""
+    files, script, skip = [], False, False
+    for n, arg in enumerate(args):
+        option = SCRIPT_OPTION.match(arg)
+        if skip:
+            skip = False
+        elif option:
+            script, skip = True, option[1] == arg
+        elif n and n + 1 < len(args) and MAC_IN_PLACE.fullmatch(args[n - 1]) and MAC_SUFFIX.fullmatch(arg):
+            continue
+        elif not arg.startswith("-"):
+            files.append(arg)
+    return files if script else files[1:]
+
+
+def _written(words, redirects, bodies):
+    """The files that one simple command writes."""
+    if not words:
+        return []
+    program, args = words[0].rsplit("/", 1)[-1], words[1:]
+    if program in ("sed", "perl") and any(IN_PLACE.match(arg) for arg in args):
+        return _in_place_files(args)
+    if program == "tee":
+        return [arg for arg in args if not arg.startswith("-")]
+    if program in ("cat", "echo", "printf"):
+        return [target for redirect, target in redirects if redirect.lstrip("1&") in (">", ">>", ">|")]
+    if SCRIPT_RUNNER.match(program):
+        numbers = [int(target[1:]) for redirect, target in redirects if redirect == "<<" and re.fullmatch(r"\x00\d{1,9}", target)]
+        codes = ["\n".join(bodies[n][1]) for n in numbers if n < len(bodies)]
+        return [path for code in (*codes, *args) if SCRIPT_WRITES.search(code) for path in SCRIPT_PATH.findall(code)]
+    return []
+
+
+@functools.lru_cache(maxsize=4)  # one command is asked about several times
+def _edits(command, cwd):
+    """(files, before, rest): the files that a Bash command writes, those it
+    writes before it goes on to something else, and that rest of it, which is
+    all of COMMAND when it does nothing else, or nothing before."""
+    command = command.replace("\\\n", " ")
+    kept, bodies = _without_heredocs(command)
+    found, folder, outer, seen, before, rest = {}, cwd, [], set(), [], 0
+    leading, start = True, 0
+    for words, redirects, end, at in _commands(kept) or ():
+        words = list(itertools.dropwhile(lambda word: word in BEFORE_PROGRAM or ENV_ASSIGN.match(word), words))
+        if words[:1] == ["cd"]:
+            to = words[1] if len(words) > 1 else "-"
+            known = folder is not None and len(folder) < 400 and not re.match(r"[-~]|.*[$`*?{]", to)
+            folder = os.path.join(folder, to) if known else None
+        written = dict.fromkeys(_written(words, redirects, bodies))
+        if leading and words and words[0] not in NO_CHECK and not written:
+            leading, before, rest = False, list(found), start if rest else 0
+        for path in written:
+            if not path or (folder, path) in seen or re.search(r"[$`*?{\n]|^~", path) or folder is None and not path.startswith("/"):
+                continue
+            seen.add((folder, path))
+            path = _relative(os.path.normpath(os.path.join(folder or "", path)), cwd)
+            if not path.startswith(NOT_KEPT) and cut(path, SEARCHED) == path:
+                found[path] = True
+        if leading and written:
+            rest = at
+        start = at
+        if end == "(":  # a `cd` in a subshell ends with it
+            outer.append(folder)
+        elif end == ")" and outer:
+            folder = outer.pop()
+    if leading or not rest:
+        return list(found), [], command
+    return list(found), before, _with_heredocs(kept[rest:], bodies)
+
+
+def shell_edits(command, cwd):
+    """The files that a Bash command writes, as far as its text shows them:
+    not through a variable, `cp`, `patch` or a tool it calls, and none in a
+    scratch folder, unless the repository is there."""
+    return list(_edits(command, cwd)[0])
+
+
 def events(records):
     """(kind, detail) per tool call in transcript order: ("bash", dict)
-    with check, same, failed, failure, at, session; ("edit", path);
+    with check, same, failed, command, cwd, failure, at, session; ("edit", path);
     ("error", dict) with tool, error, example, session."""
     uses = {}
     for record in records:
@@ -301,7 +497,7 @@ def events(records):
             if not isinstance(item, dict):
                 continue
             if item.get("type") == "tool_use":
-                uses[item.get("id")] = (item.get("name"),
+                uses[item.get("id")] = (item.get("name", ""),
                                         item.get("input") or {}, record)
                 if item.get("name") in EDIT_TOOLS:
                     inputs = item.get("input") or {}
@@ -317,7 +513,7 @@ def events(records):
 def _result(use, item, record):
     if use is None:
         return
-    name, inputs, _ = use
+    name, inputs, call = use
     text = _text(item.get("content"))
     failed = _failed(item, text) and not text.startswith(NOT_ERRORS)
     session = record.get("sessionId", "")
@@ -329,6 +525,7 @@ def _result(use, item, record):
     if command:
         yield "bash", {"check": check_key(command),
                        "same": same_check(command), "failed": failed,
+                       "command": command, "cwd": call.get("cwd", ""),
                        "failure": excerpt(text) if failed else "",
                        "at": record.get("timestamp", ""),
                        "session": session}
@@ -336,8 +533,15 @@ def _result(use, item, record):
 
 def arcs(stream):
     """Failed -> edited -> passed arcs, one per check that recovered."""
-    found, open_ = [], {}
+    found, open_, failed = [], {}, {}
     for kind, detail in stream:
+        # What the command writes before the check; a command that failed and
+        # is run again is a retry.
+        if kind == "bash" and detail["same"] in open_ and detail["command"] not in failed[detail["same"]]:
+            pending = open_[detail["same"]]
+            for path in _edits(detail["command"], detail["cwd"])[1]:
+                if path not in pending["fixed_by"]:
+                    pending["fixed_by"].append(path)
         if kind == "edit":
             for pending in open_.values():
                 if detail not in pending["fixed_by"]:
@@ -348,11 +552,20 @@ def arcs(stream):
                 "fixed_by": [], "attempts": 0,
                 "session": detail["session"], "failed_at": detail["at"]})
             pending["attempts"] += 1
+            failed.setdefault(detail["same"], set()).add(detail["command"])
         elif kind == "bash" and detail["same"] in open_:
             pending = open_.pop(detail["same"])
+            del failed[detail["same"]]
             if pending["fixed_by"]:
                 found.append({**pending, "fixed_by": sorted(
                     pending["fixed_by"]), "passed_at": detail["at"]})
+        # What a check writes itself did not fix it.
+        others = [pending for same, pending in open_.items()
+                  if kind == "bash" and same != detail["same"]]
+        for path in shell_edits(detail["command"], detail["cwd"]) if others else ():
+            for pending in others:
+                if path not in pending["fixed_by"]:
+                    pending["fixed_by"].append(path)
     return found
 
 
@@ -384,7 +597,7 @@ def _line(text):
 
 
 def _clip(text):
-    return " ".join(text.split())[:EXCERPT]
+    return cut(" ".join(text.split()))
 
 
 def _action(item, cwd):
@@ -406,7 +619,9 @@ def _action(item, cwd):
 def _human_kind(text, agent):
     """(kind, signal) for a human text turn after the agent turn, or
     None when it is neither a correction nor an answer."""
-    lowered = text.strip().lower()
+    # Phones and macOS type a curly apostrophe.
+    lowered = re.sub("[\u2019\u02bc]", "'", text.strip().lower())
+    lowered = NO_PROBLEM.sub("", lowered)
     if CORRECTION.match(lowered):
         return "correction", "correction-wording"
     reply = " ".join(PUNCT.sub("", lowered).split())
@@ -456,7 +671,7 @@ def human_turns(records):
             for item in items:
                 if item.get("type") == "text" and _line(item.get("text", "")):
                     said = _line(item["text"])
-                    agent = {"excerpt": said[:EXCERPT],
+                    agent = {"excerpt": cut(said),
                              "question": said.endswith("?")}
                 elif item.get("type") == "tool_use":
                     said = _action(item, record.get("cwd", ""))
@@ -491,6 +706,29 @@ def human_turns(records):
     return found
 
 
+def _typed(record):
+    """record without the fields read here that have another type than
+    they should, so that one odd record does not end the harvest."""
+    def keep(holder, kind, *fields):
+        for field in fields:
+            if not isinstance(holder.get(field, kind()), kind):
+                del holder[field]
+
+    def items(holder):
+        content = holder.get("content")
+        return [item for item in content if isinstance(item, dict)] if isinstance(content, list) else []
+
+    keep(record, str, "sessionId", "cwd", "timestamp")
+    keep(record, dict, "message")
+    for item in items(record.get("message", {})):
+        keep(item, str, "id", "tool_use_id", "name", "text")
+        keep(item, dict, "input")
+        keep(item.get("input", {}), str, "command", "file_path", "notebook_path")
+        for part in items(item):
+            keep(part, str, "text")
+    return record
+
+
 def _records(text):
     records, skipped = [], 0
     for _, record, err in cli.json_lines(text):
@@ -498,7 +736,7 @@ def _records(text):
             skipped += 1
             continue
         if isinstance(record, dict):
-            records.append(record)
+            records.append(_typed(record))
         else:
             skipped += 1
     return records, skipped

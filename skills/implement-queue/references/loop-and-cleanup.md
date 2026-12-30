@@ -104,8 +104,10 @@ worktrees (or when authoring a repo's `reap` hook):
     verifies `<tip>` is preserved on the closed PR's pull ref (whether
     the PR was abandoned or superseded by another PR), so unpushed local
     commits made after the PR closed are never discarded.
-- **Removal.** On a pass, run `git worktree remove <path>` (never
-  `--force`), then, if the worktree had a branch other than `main`,
+- **Removal.** On a pass, read `git worktree list --porcelain -z` once
+  more: keep the worktree when its record is no longer the one that was
+  checked, because a commit made meanwhile would go with the branch.
+  Then run `git worktree remove <path>` (never `--force`), and then, if the worktree had a branch other than `main`,
   `git branch -D -- <branch>` (`--` prevents a branch name starting with
   `-` from parsing as an option; `-D` is needed because squash-merged
   and closed-unmerged tips are off `refs/remotes/origin/main`, and is

@@ -41,17 +41,42 @@ _ANY_SLOT = re.compile(r"<[^<>]+>")
 _VOID_TAG = re.compile(r"<(?:br|hr|wbr)\s*/?>", re.IGNORECASE)
 _CODE_SPAN = decompose_grade._CODE_SPAN
 _AS_A_ACTOR = re.compile(r"\bAs\s+(?:an?|the)\s+([^,\n.;:]+)", re.IGNORECASE)
-_RESULT_LINE = re.compile(r"\bResult:\s*(PASS|FAIL|NOT RUN)\b", re.IGNORECASE)
+_VERDICT = r"(PASS|FAIL|NOT RUN)\b"
+_RESULT_LINE = re.compile(r"\bResult:\s*" + _VERDICT, re.IGNORECASE)
+# The same as a line of its own, set in marks: `- **Result:** FAIL`.
+_MARKED_VERDICT = r"(?:[^\w\s|~]{1,3}\s?)?[*_`]{0,3}(PASS|FAIL|NOT[ -]RUN)(?:ED)?\b"
+_MARKED_RESULT = re.compile(r"\s*(?:[-*+]\s+)?[*_]{0,3}Result[*_]{0,3}:[*_]{0,3}\s*" + _MARKED_VERDICT, re.IGNORECASE)
+_RESULT_CELL = re.compile(r"\s*" + _MARKED_VERDICT + r"\W{0,8}", re.IGNORECASE)
+# A `Result:` that says something else of its criterion, alone or before its
+# reason; `Result: partial output below` is prose.
+_RESULT_ITEM = re.compile(r"\s*(?:[-*+]\s+)?[*_]{0,3}Result[*_]{0,3}:[*_]{0,3}(.*)$", re.IGNORECASE)
+_END_OF_STATE = r"(?=\W*$|[*_`]{0,3}\s{0,3}[(:;,.\u2013\u2014]|\s-\s)"
+_OTHER_STATE = re.compile(
+    r"[^\w~]{0,8}(?:(?:skip(?:ped)?|blocked|partial(?:ly)?(?:[ ]pass(?:ed)?)?|pending|todo|tbd|n/a|inconclusive|deferred|un(?:verified|tested)"
+    r"|not[ -](?:tested|verified|checked|done|applicable))" + _END_OF_STATE + r"|PASS[*_`]{0,3}\s{0,3}\|\s{0,3}FAIL\b)", re.IGNORECASE)
+_UNKNOWN_STATE = re.compile(r"[^\w~]{0,8}unknown" + _END_OF_STATE, re.IGNORECASE)
 # A summary phrase that denies failures; "fail" left after removing these is
 # a disclosure.
 _NO_FAILURES = re.compile(r"(?<![\d.])(?:0|no|zero|without(?: any)?|nothing|none)\s+(?:\w+\s+)?fail\w*", re.IGNORECASE)
 _ZERO_NOT_RUN = re.compile(r"(?<!\d)0 not run\b", re.IGNORECASE)
-_CRITICAL_HEADING = re.compile(r"^###\s+Critical\b(.*)$", re.IGNORECASE)
+# `### Critical: x`; and, where a `:` or the like shows that it is the severity,
+# one level lower, set in marks or behind a number or a finding's name.
+_CRITICAL_HEADING = re.compile(
+    r"^(?:###\s+Critical\b|#{3,6}\s+(?:(?:finding\s+)?[*\[(]{0,3}[A-Z]{0,2}\d{1,4}[*\])]{0,3}\s?[.:)\u2013\u2014-]\s*|severity:\s*)?"
+    r"[*_`\[(]{0,3}Critical\b(?=\W*$|[\])*_`]|\s*[:(\u2013\u2014]|\s+-\s))(.*)$", re.IGNORECASE)
+_SEVERITY_CRITICAL = re.compile(
+    r"^\s*(?:[-*+]\s+)?[*_]{0,2}Severity[*_]{0,2}:[*_]{0,2}\s*[*_`]{0,2}Critical\b(?=\W*$|[*_`]{0,2}\s*[(\u2013\u2014;.])", re.IGNORECASE)
+_NO_CRITICAL = re.compile(r"^\W*(?:none|n/a|no critical(?: \w+)?)\W*$", re.IGNORECASE)
 # "(fixed)", "— resolved in abc123": a status, not "must be fixed".
 _RESOLVED_STATUS = re.compile(r"[(\[;,\u2013\u2014-]\s*(?:fixed|resolved|addressed)\b(?!-)", re.IGNORECASE)
-_DECISION_LINE = re.compile(r"^\s*[-*+]\s+\**Decision:?\**:?\s*(.*)$", re.IGNORECASE)
+_DECISION_LINE = re.compile(r"^\s*(?:[-*+]\s+\**Decision:?\**:?|\**Decision(?::\**|\**:))\s*(.*)$", re.IGNORECASE)
 _SIGNAL_STRENGTH = re.compile(r"\bSignal strength:\s*(strong|moderate|weak|unobserved)\b", re.IGNORECASE)
-_DOOR_LINE = re.compile(r"\bDoor:\s*(one-way|two-way)\b", re.IGNORECASE)
+# One of the two: `one-way or two-way` is no choice.
+_DOOR_LINE = re.compile(r"(?<![A-Za-z0-9])Door[*_]{0,2}:[*_]{0,2}\s*[*_]{0,2}(?:one|two)-way\b"
+                        r"(?![ \t*_]*(?:\\?\||/|or\b)[ \t*_]*(?:one|two)-way\b)", re.IGNORECASE)
+_BLAST_RADIUS = re.compile(r"blast radius[*_]{0,2}:", re.IGNORECASE)
+_OPEN_BOX = re.compile(r"\s*[-*+]\s+\[ \]\s+(.*)")
+_SETTLED = re.compile(r"\baccepted\s{1,3}by\b[\s:\"'\u201c\u2018\[(@]{0,8}\w|\bn/a\b", re.IGNORECASE)
 # Where a line sets stop-after: at its start, behind any list, heading or quote
 # marker and emphasis; after punctuation; or as the first cell of a table.
 _STOP_AFTER = re.compile(
@@ -65,7 +90,11 @@ _STOP_AFTER_MENTION = re.compile(
     r"|(?:is|was|isn't|are|has|had|may|can|must|should|lines?|settings?|handling)\b))"
     r"|\s*<[^<>`]*>`",
     re.IGNORECASE)
-_OPERATE_LINE = re.compile(r"^\s*operate:\s*(.*)$", re.MULTILINE | re.IGNORECASE)
+_OPERATE_LINE = re.compile(r"^[ \t]*operate:", re.MULTILINE | re.IGNORECASE)
+_OPERATE_END = re.compile(r"\n(?=[ \t]*(?:#{1,6}[ \t]|(?:[-*+][ \t]+)?[*_`]*stop-after\b))", re.IGNORECASE)
+_OPERATE_VALUE = re.compile(r"(skip(?![\w-])|(?:wait|minimum)[ \t](?!signal:))|(?:wait|minimum[- ]signal):", re.IGNORECASE)
+_OPERATE_SETTING = re.compile(r"\b(?:wait|minimum[- ]signal):", re.IGNORECASE)
+_PLACEHOLDER = re.compile(r"\s*<(?!https?:)[^<>\n]*>\s*")
 _BACKLOG_HEADER = (
     "Seed inbox — advisory only, never orientation state; grammar and read"
     " moments in `docs/pipeline-protocol.md` (\"Seed backlog (optional)\","
@@ -151,6 +180,21 @@ def _unreadable_near(args):
     return [problem for real, shown in folders.items() for problem in _unreadable(real, shown)]
 
 
+def open_not_read(run_dir, stage):
+    """The open checkboxes that RUN_DIR's work item count left out, when
+    STAGE, its next one, takes the items for done."""
+    if stage not in ("verify", "review", "ship"):  # at Implement, next-item names them
+        return []
+    path = protocol.breakdown_path(run_dir)
+    text = cli.read_file(path, path.name, str)[0]
+    return [{"file": path.name, "line": n, "text": line} for n, line, open_ in _unread_boxes(text or "") if open_]
+
+
+def open_not_read_line(item):
+    return (f"{item['file']}:{item['line']}: an open checkbox not read as a work item,"
+            f" so Implement is not finished (write `- [ ] …`): {item['text']}")
+
+
 def _orient_one(root, run_dir):
     run_dir = Path(run_dir).resolve()
     root = Path(root).resolve()
@@ -178,16 +222,28 @@ def _orient_one(root, run_dir):
         "compacted": protocol._compacted(run_dir) and not (run_dir / "retro.md").is_file(),
         "stages": states,
         "progress": {"done": done, "total": total, "file": bpath.name} if total else None,
+        "open_not_read": open_not_read(run_dir, nxt),
         "release": release_info,
     }
 
 
 def _unclaimed_backlog(root):
+    """(seeds nobody claimed, what of the backlog was not read as a seed)."""
     path = Path(root) / "docs" / "backlog.md"
     text, problem = cli.read_file(path, "docs/backlog.md", str)
-    if problem or not text:
-        return []
-    return [e for e in protocol.parse_backlog(text) if e["claimed"] is None]
+    if text is None:
+        return [], [problem] if problem else []
+    return ([e for e in protocol.parse_backlog(text) if e["claimed"] is None],
+            [p.removeprefix("backlog: ") for p in protocol.check_backlog(text)])
+
+
+def _print_seeds_not_read(lines):
+    if lines:
+        print(f"{LABEL}: docs/backlog.md is not read as seeds here:")
+        for line in lines[:10]:
+            print(f"  {line}")
+        if len(lines) > 10:
+            print(f"  and {len(lines) - 10} more: `backlog check` shows them all")
 
 
 def orient(root, run_arg=None, awaiting_retro=False):
@@ -208,29 +264,29 @@ def orient(root, run_arg=None, awaiting_retro=False):
             "complete_skipped": 0,
             "awaiting_retro_count": len(awaiting),
             "unclaimed_seeds": [],
+            "seeds_not_read": [],
         }
         if awaiting_retro:
             model["awaiting_retro"] = awaiting
         if entry["complete"]:
-            model["unclaimed_seeds"] = _unclaimed_backlog(repo_root)
+            model["unclaimed_seeds"], model["seeds_not_read"] = _unclaimed_backlog(repo_root)
         return model, []
     if not (root / "docs").is_dir():
         return None, [f"{LABEL}: {root} has no docs/ tree"]
     active = []
     awaiting = []
     complete_count = 0
-    closed = []
+    closed, own = [], []
     folders = kp.run_dirs(root, closed)
     closed += [(rdir, err) for rdir in folders if (err := kp.refused(rdir, listing=False))]
     problems = [f"{LABEL}: cannot open {folder.relative_to(root).as_posix()}: {err}" for folder, err in closed]
     for rdir in folders:
         if any(folder == rdir for folder, _ in closed):
             continue
-        has_artifact = any((rdir / name).is_file() for name in protocol.RUN_ARTIFACTS)
-        is_compacted = protocol._compacted(rdir)
-        if not has_artifact and not is_compacted:
-            continue
         try:
+            if not protocol.holds_run(rdir) and not protocol._compacted(rdir):
+                own += protocol.own_documents(rdir)
+                continue
             entry = _orient_one(root, rdir)
         except (OSError, UnicodeDecodeError, ValueError) as err:
             shown = rdir.relative_to(root).as_posix()
@@ -242,12 +298,15 @@ def orient(root, run_arg=None, awaiting_retro=False):
                 awaiting.append(entry)
         else:
             active.append(entry)
+    seeds, not_read = ([], []) if active else _unclaimed_backlog(root)
     model = {
         "repo": root.name,
         "runs": active,
         "complete_skipped": complete_count,
         "awaiting_retro_count": len(awaiting),
-        "unclaimed_seeds": _unclaimed_backlog(root) if not active else [],
+        "unclaimed_seeds": seeds,
+        "seeds_not_read": not_read,
+        "own_documents": [f"docs/{name}" for name in own],
     }
     if awaiting_retro:
         model["awaiting_retro"] = awaiting
@@ -273,8 +332,12 @@ def _print_orient(model):
             pm = r["release"].get("pending_merge") or "(no URL)"
             rel = f" (prepared, pending-merge: {pm})"
         print(f"{LABEL}: {r['ref']} ({r['dir']}) -> {r['next_stage']}{prog}{rel}")
+        for item in r["open_not_read"]:
+            print(f"  {open_not_read_line(item)}")
     for r in model.get("awaiting_retro", []):
         print(f"{LABEL}: awaiting-retro: {r['ref']} ({r['dir']})")
+    for path in model.get("own_documents", []):
+        print(f"{LABEL}: {path} {protocol.OWN_DOCUMENT}")
     seeds = model["unclaimed_seeds"]
     if seeds:
         print(f"{LABEL}: {len(seeds)} unclaimed backlog seed(s):")
@@ -282,6 +345,7 @@ def _print_orient(model):
             print(f"  L{s['line']}: {s['text']} (from: {s['origin']})")
         if len(seeds) > 10:
             print(f"  and {len(seeds) - 10} more: `backlog list` shows them all")
+    _print_seeds_not_read(model["seeds_not_read"])
 
 
 def _re_entry_problems(run_dir):
@@ -322,6 +386,8 @@ def gate(run_dir, stage):
         if s == stage:
             break
         art = _run_artifact_name(rdir, s) or s
+        if s == "implement" and (rdir / art).is_file():
+            problems += _open_unread(rdir / art, art)
         if st not in ("done", "skipped"):
             missing.append({"stage": s, "artifact": art, "state": st})
             problems.append(f"{LABEL}: missing predecessor {s} ({art}) for {stage}")
@@ -357,7 +423,8 @@ def _git_clean_artifact(repo_root, rel_artifact, git=None):
 
 
 def boundary(run_dir, stage, git=None):
-    """(model, problems): stage-boundary completion + git commit verification."""
+    """(model, problems): stage-boundary completion, the artifact's own
+    check (check_artifact) and git commit verification."""
     rdir = Path(run_dir).resolve()
     if not rdir.is_dir():
         return None, [f"{LABEL}: run directory {run_dir} does not exist"]
@@ -379,14 +446,16 @@ def boundary(run_dir, stage, git=None):
     if stage == "ship":
         fm = protocol.read_frontmatter(art_path) or {}
         if fm.get("outcome") == "prepared":
-            if not fm.get("pending-merge"):
-                problems.append(f"{LABEL}: {rel_art} has outcome: prepared without pending-merge:")
-            else:
+            if fm.get("pending-merge"):  # check_artifact asks for one
                 status_word = "prepared"
         elif st not in ("done", "skipped"):
             problems.append(f"{LABEL}: {rel_art} is not complete (state: {st})")
     elif st not in ("done", "skipped"):
         problems.append(f"{LABEL}: {rel_art} is not complete (state: {st})")
+    if stage == "implement":  # its artifact is the code; Decompose wrote this one
+        problems += _open_unread(art_path, rel_art)
+    else:
+        problems += [p.replace(art_path.as_posix(), rel_art, 1) for p in check_artifact(art_path)[0]]
     ok_git, git_probs = _git_clean_artifact(repo_root, rel_art, git=git)
     if not ok_git:
         problems.extend(git_probs)
@@ -399,8 +468,8 @@ def boundary(run_dir, stage, git=None):
 
 
 def _backlog_list(root):
-    seeds = _unclaimed_backlog(root)
-    return {"seeds": seeds}, []
+    seeds, not_read = _unclaimed_backlog(root)
+    return {"seeds": seeds, "not_read": not_read}, []
 
 
 def _backlog_check(root):
@@ -414,7 +483,8 @@ def _backlog_check(root):
 
 
 def _read_backlog(path):
-    """(text, problem), line endings kept, so a write changes no other line."""
+    """(text, problem), line endings and a byte order mark kept, so a write
+    changes no other line."""
     _text, problem = cli.read_file(path, "docs/backlog.md", str)
     return (None, problem) if problem else (path.read_bytes().decode("utf-8"), None)
 
@@ -444,7 +514,7 @@ def _backlog_append(root, origin, text, dedupe=False):
         existing = _BACKLOG_HEADER
     # Every line counts here: a commented-out seed was dropped on purpose.
     if dedupe and any(line == entry or line.startswith(f"{entry} (claimed: ")
-                      for line in existing.splitlines()):
+                      for line in existing.removeprefix("\ufeff").splitlines()):
         return []
     eol = (re.findall(r"\r?\n", existing) or ["\n"])[-1]
     sep = "" if (not existing or existing.endswith("\n")) else eol
@@ -466,7 +536,7 @@ def _backlog_claim(root, line_no, by_ref):
     text, problem = _read_backlog(path)
     if problem:
         return [f"{LABEL}: {problem}"]
-    entries = {e["line"]: e for e in protocol.parse_backlog(text)}
+    entries = {e["line"]: e for e in protocol.parse_backlog(text.removeprefix("\ufeff"))}
     entry = entries.get(line_no)
     if entry is None:
         return [f"{LABEL}: line {line_no} is not a valid backlog entry"]
@@ -489,24 +559,27 @@ _RUN_DIRS = ("docs/features", "docs/fixes")
 def _branch_run_paths(git, root, base, branch):
     """Run-artifact paths BRANCH changes since it left BASE. A shallow clone
     or unrelated history has no merge base, so `...` fails there: compare
-    the two tips instead, which can over-report but never hides a run."""
+    the two tips instead, which can over-report but never hides a run, not
+    even one that git takes for a run of BASE under a new name."""
     args = ["-C", str(root), "diff", "--name-only", "-z"]
     try:
         out = git([*args, f"{base}...{branch}", "--", *_RUN_DIRS]).stdout
     except cli.CLI_FAILURES:
-        out = git([*args, "--diff-filter=AM", base, branch, "--", *_RUN_DIRS]).stdout
+        out = git([*args, "--no-renames", "--diff-filter=AM", base, branch, "--", *_RUN_DIRS]).stdout
     return [p for p in out.split("\0") if p]
 
 
 def _worktree_runs(git, path, base):
-    """Run directories (`docs/features/<slug>`) a worktree has uncommitted
-    work in, or commits BASE lacks: every worktree also holds the merged
-    runs, which are not in flight."""
+    """Run directories (`docs/features/<slug>`) that the project at PATH in a
+    worktree has uncommitted work in, or commits BASE lacks: every worktree
+    also holds the merged runs, which are not in flight."""
     status = git(["-C", str(path), "status", "--porcelain", "-z", "-uall",
                   "--no-renames", "--", *_RUN_DIRS]).stdout
     paths = [entry[3:] for entry in status.split("\0") if entry]
     if base is not None:
         paths += _branch_run_paths(git, path, base, "HEAD")
+    place = cli.place(path, git)
+    paths = [p.removeprefix(place) for p in paths]
     return sorted({"/".join(p.split("/")[:3]) for p in paths if p.count("/") >= 3})
 
 
@@ -571,13 +644,15 @@ def in_flight(root, base=None, git=None, gh=None):
         except cli.CLI_FAILURES as err:
             result["branches_status"] = f"unavailable: {cli.detail(err)}"
     try:
+        place = cli.place(root, git)
         wt_out = git(["-C", str(root), "worktree", "list", "--porcelain", "-z"]).stdout
         for wt in reap_worktrees.parse_worktrees(wt_out):
             wt_path = Path(wt["path"])
-            if wt_path.resolve() == root or wt["head"] is None or not wt_path.is_dir():
-                continue  # this checkout, a bare repo, or a prunable leftover
+            project = wt_path / place
+            if project.resolve() == root or wt["head"] is None or not project.is_dir():
+                continue  # this checkout, a bare repo, a prunable leftover, or one without this project
             try:
-                runs = _worktree_runs(git, wt_path, base)
+                runs = _worktree_runs(git, project, base)
             except cli.CLI_FAILURES as err:
                 result["worktrees_status"] = f"unavailable: {wt_path}: {cli.detail(err)}"
                 continue
@@ -700,6 +775,36 @@ def _item_names(title, label):
         name, name.strip(" .*"), decompose_grade.clause_text(name)) if n)
 
 
+# A box of a work item that protocol's grammar does not count: another marker
+# or none, no space beside it, or none or two within it. `[]` that begins a
+# line, or that has text right after it, is code or output, and `[ ] =` a legend.
+_BOX = re.compile(r"[ \t]*(?!\[\])(?:(?:[-*+]|\d{1,9}[.)]|#{1,6})[ \t]*){0,3}\*{0,2}\[\s{0,3}([xX]?)\s{0,3}\]"
+                  r"(?![(\[:]|\s*=)(?:(?<!\[\])|(?!\S))")
+
+
+def _unread_boxes(text):
+    """(line number, line, open) of each checkbox in TEXT that is not
+    counted as a work item, though it looks like one."""
+    out = []
+    for lineno, line in kp.unfenced(kp.drop_commented_lines(text.splitlines())):
+        box = _BOX.match(line)
+        if box and not protocol.checkboxes(line + "\n"):
+            out.append((lineno, line.strip(), not box[1]))
+    return out
+
+
+def _open_unread(path, shown):
+    text = cli.read_file(path, shown, str)[0]
+    return [f"{LABEL}: {shown}:{lineno}: an open checkbox not read as a work item (write `- [ ] …`): {line}"
+            for lineno, line, open_ in _unread_boxes(text or "") if open_]
+
+
+def _check_boxes(rel, text, problems):
+    for lineno, line, open_ in _unread_boxes(text):
+        box = "[ ]" if open_ else "[x]"
+        problems.append(f"{LABEL}: {rel}:{lineno}: a checkbox not read as a work item (write `- {box} …`): {line}")
+
+
 def next_item(run_dir):
     """(model, problems): checked/total and ready unblocked work items."""
     rdir = Path(run_dir).resolve()
@@ -756,19 +861,54 @@ def next_item(run_dir):
             ready.append(item)
         item["unmet_blockers"] = unmet
     done_count, total_count = protocol.checkbox_progress(bpath)
+    unread = _unread_boxes(text)
     return {
         "file": bpath.name,
         "done": done_count,
         "total": total_count,
-        "complete": total_count > 0 and done_count == total_count,
+        "complete": total_count > 0 and done_count == total_count and not any(open_ for *_, open_ in unread),
+        "not_read": [{"line": lineno, "text": line, "done": not open_} for lineno, line, open_ in unread],
         "ready": ready,
         "open": [i for i in items if not i["done"]],
     }, []
 
 
+def _results(text):
+    """PASS, FAIL or NOT RUN of each `Result:` line, and of each table row that
+    names an AC-n: its last cell that holds no more than that."""
+    found = [match[1] for match in _RESULT_LINE.finditer(_strip_code(text))]
+    for _, line in kp.unfenced(text.splitlines()):
+        marked = _MARKED_RESULT.match(line)
+        if marked and not _RESULT_LINE.search(_strip_code(line)):
+            found.append(marked[1])
+        # In another table FAIL may be what was wanted, as of a planted defect.
+        if line.lstrip().startswith("|") and re.search(r"\bAC-\d", line):
+            found += [match[1] for match in map(_RESULT_CELL.fullmatch, line.split("|")) if match][-1:]
+    return [result.upper().replace("-", " ") for result in found]
+
+
+def _other_results(text):
+    """(line number, line) of each `Result:` that is empty or names a state
+    other than PASS, FAIL and NOT RUN; and how many say unknown."""
+    lines, other, unknown = text.splitlines(), [], 0
+    for lineno, line in kp.unfenced(protocol.drop_commented_lines(lines)):
+        item = _RESULT_ITEM.match(line)
+        if not item:
+            continue
+        empty = not item[1].strip()
+        # The verdict may stand on the next line, or be quoted there.
+        below = next((n for n in range(lineno, len(lines)) if lines[n].strip()), None) if empty else None
+        if _OTHER_STATE.match(item[1]) or empty and (below is None or re.match(
+                r"#{1,6}\s|[-*+]\s(?!\s*" + _MARKED_VERDICT + ")", lines[below], re.IGNORECASE)):
+            other.append((lineno, line.strip()))
+        unknown += bool(_UNKNOWN_STATE.match(item[1]))
+    return other, unknown
+
+
 def _check_verification(rel, text, problems):
-    body = _strip_code(text)
-    results = [m.group(1).upper() for m in _RESULT_LINE.finditer(body)]
+    body, results = _strip_code(text), _results(text)
+    other, unknown = _other_results(text)
+    problems += [f"{LABEL}: {rel}:{lineno}: a result is PASS, FAIL or NOT RUN: {line}" for lineno, line in other]
     not_run = results.count("NOT RUN")
     fails = results.count("FAIL")
     not_ver_sec = _section_text(body, "Not verified") or ""
@@ -779,11 +919,11 @@ def _check_verification(rel, text, problems):
         problems.append(f"{LABEL}: {rel}: missing '## Summary' section")
         return
     sum_low = summary.lower()
-    if (not_run > 0 or extra_not_ver > 0):
-        if _ZERO_NOT_RUN.search(summary):
+    if not_run or extra_not_ver or unknown:
+        if (not_run or extra_not_ver) and _ZERO_NOT_RUN.search(summary):
             problems.append(f"{LABEL}: {rel}: ## Summary claims '0 NOT RUN' but {not_run} Result: NOT RUN and {extra_not_ver} Not verified item(s) exist")
         if "not run" not in sum_low and "not verified" not in sum_low and "unknown" not in sum_low:
-            problems.append(f"{LABEL}: {rel}: ## Summary must disclose NOT RUN / unverified items ({not_run} NOT RUN, {extra_not_ver} Not verified)")
+            problems.append(f"{LABEL}: {rel}: ## Summary must disclose NOT RUN / unverified items ({not_run} NOT RUN, {extra_not_ver} Not verified{f', {unknown} UNKNOWN' if unknown else ''})")
     if fails > 0 and "fail" not in _NO_FAILURES.sub("", sum_low):
         problems.append(f"{LABEL}: {rel}: ## Summary does not disclose {fails} Result: FAIL item(s)")
 
@@ -824,25 +964,32 @@ def _check_defect(rel, fm, text, problems):
 
 
 def _unresolved_criticals(body):
-    """The `### Critical` headings whose finding is not recorded as fixed: by
-    a status in the heading, or by the template's `- Decision:` line(s)."""
+    """The headings of critical findings, called so there or by a `Severity:`
+    line below, that are not recorded as fixed: by a status in the heading,
+    or by the template's `- Decision:` line(s). `### Critical` with `None.`
+    below it is no finding."""
     lines = body.splitlines()
-    unresolved = []
-    for at, line in enumerate(lines):
-        match = _CRITICAL_HEADING.match(line)
-        if not match or _RESOLVED_STATUS.search(match.group(1)):
+    levels = [len(match[0]) if (match := re.match(r"#{1,6}(?=\s)", line)) else 0 for line in lines]
+    unresolved, following = [], len(lines)
+    ends = {}  # by level, where the section of a heading there ends
+    for at in range(len(lines) - 1, -1, -1):
+        level = levels[at]
+        if not level:
             continue
-        decisions = []
-        for below in lines[at + 1:]:
-            if re.match(r"^#{1,3}\s", below):
-                break
-            decision = _DECISION_LINE.match(below)
-            if decision:
-                decisions.append(decision.group(1).strip(" *").lower())
-        if not decisions or not all(
-                re.match(r"(?:fixed|resolved|addressed)\b", d) for d in decisions):
-            unresolved.append(line.strip())
-    return unresolved
+        end = min((ends[n] for n in range(1, level + 1) if n in ends), default=len(lines))
+        own, following, ends[level] = lines[at + 1:following], at, at
+        match = _CRITICAL_HEADING.match(lines[at])
+        if level < 3 or not (match or any(_SEVERITY_CRITICAL.match(line) and not _RESOLVED_STATUS.search(line) for line in own)):
+            continue
+        title = match[1] if match else lines[at]
+        said = [line for line in lines[at + 1:end] if line.strip()]
+        if _RESOLVED_STATUS.search(title) or (
+                match and re.fullmatch(r"\W*(?:(?:findings?|issues?)\W*)?", title, re.I) and len(said) == 1 and _NO_CRITICAL.match(said[0])):
+            continue
+        decisions = [found[1].strip(" *").lower() for found in map(_DECISION_LINE.match, lines[at + 1:end]) if found]
+        if not decisions or not all(re.match(r"(?:fixed|resolved|addressed)\b", d) for d in decisions):
+            unresolved.append(lines[at].strip())
+    return unresolved[::-1]
 
 
 def _check_review(rel, fm, text, problems):
@@ -861,6 +1008,25 @@ def _check_review(rel, fm, text, problems):
         problems.append(f"{LABEL}: {rel}: unresolved critical finding heading: {heading}")
 
 
+def _settled(item):
+    """True when ITEM says who accepted it as it is, or that it is n/a."""
+    return bool(_SETTLED.search(re.sub(r"[*_`]", "", item)))
+
+
+def _open_items(section):
+    """The text of each `- [ ]` item, its wrapped lines joined."""
+    items, open_item = [], False
+    for _, line in kp.unfenced(section.splitlines()):
+        box = _OPEN_BOX.match(line)
+        if box:
+            items.append([box[1].strip()])
+        elif open_item and line.strip() and not re.match(r"\s*(?:[-*+]|\d+[.)]|#{1,6})\s", line):
+            items[-1].append(line.strip())
+            continue
+        open_item = bool(box)
+    return [" ".join(item) for item in items]
+
+
 def _check_release(rel, fm, text, problems):
     outcome = fm.get("outcome")
     if outcome is not None and outcome not in protocol.SHIP_OUTCOMES:
@@ -870,8 +1036,13 @@ def _check_release(rel, fm, text, problems):
     body = _strip_code(text)
     if not _DOOR_LINE.search(body):
         problems.append(f"{LABEL}: {rel}: missing 'Door: one-way | two-way'")
-    if "blast radius:" not in body.lower():
+    if not _BLAST_RADIUS.search(body):
         problems.append(f"{LABEL}: {rel}: missing 'Blast radius:'")
+    if outcome == "released":
+        for item in _open_items(_section_text(_uncomment(text), "Pre-flight") or ""):
+            if not _settled(item):
+                problems.append(f"{LABEL}: {rel}: released with a pre-flight item not ticked "
+                                f"(tick it, or write `accepted by <who>` or `n/a` in it): {item}")
 
 
 def _is_iso_date(val):
@@ -913,6 +1084,25 @@ def _stop_after_stages(text):
                 yield stage
 
 
+def _operate_value(text):
+    """What follows the brief's `operate:`, up to a heading or stop-after."""
+    text = "\n".join(line for _, line in kp.unfenced(protocol.drop_commented_lines(text.splitlines())))
+    match = _OPERATE_LINE.search(text)
+    return _OPERATE_END.split(text[match.end():].strip(), maxsplit=1)[0] if match else None
+
+
+def _settles_operate(value):
+    """Whether VALUE opens with skip, or with a wait or minimum signal; not
+    when each `wait:` and `minimum-signal:` is empty or its placeholder."""
+    plain = re.sub(r"[*_`]", "", value).lstrip("-+ \t")
+    setting = _OPERATE_VALUE.match(plain)
+    if setting is None or setting[1]:
+        return setting is not None
+    said = _OPERATE_SETTING.split(plain)[1:]
+    return any(part.strip(" \t\n-+") and not _PLACEHOLDER.fullmatch(part.split("\n", 1)[0])
+               for part in said)
+
+
 def _check_autorun_brief(path, rel, fm, text, problems):
     rdir = Path(path).parent
     ladder = [s for s, _ in protocol.stage_states(rdir)]
@@ -926,12 +1116,9 @@ def _check_autorun_brief(path, rel, fm, text, problems):
                         f" ({', '.join(sorted(stops & set(ladder)))})")
     op_val = fm.get("operate") if fm else None
     if op_val is None:
-        m = _OPERATE_LINE.search(_strip_code(text))
-        op_val = m.group(1).strip() if m else None
-    if isinstance(op_val, str) and op_val:
-        low = op_val.lower()
-        if not (low == "skip" or low.startswith(("wait:", "minimum-signal:", "wait ", "minimum "))):
-            problems.append(f"{LABEL}: {rel}: operate: must be 'skip', 'wait: <N days>', or 'minimum-signal: <what>' (got {op_val!r})")
+        op_val = _operate_value(text)
+    if isinstance(op_val, str) and op_val and not _settles_operate(op_val):
+        problems.append(f"{LABEL}: {rel}: operate: must be 'skip', 'wait: <N days>', or 'minimum-signal: <what>' (got {op_val.splitlines()[0]!r})")
 
 
 _ARCH_SECTIONS = ("Approach", "Existing system", "Components",
@@ -979,20 +1166,33 @@ _CITED_TOKEN = re.compile(r"^(\S+?):\d+(?:-\d+)?$")
 
 
 def _criteria_items(text):
-    """`## Success criteria` list items, wrapped lines joined, checkbox dropped."""
-    items = []
+    return _read_criteria(text)[0]
+
+
+def _read_criteria(text):
+    """(items, rest) of `## Success criteria`: its list items, wrapped lines
+    joined and checkbox dropped; and the other lines there that say
+    something, headings aside."""
+    items, rest = [], []
     section = _section_text(_uncomment(text), "Success criteria") or ""
     open_item = False
-    for _, line in kp.unfenced(section.splitlines()):
+    for _, line, fence in kp.fenced(section.splitlines()):
+        if line is None:  # the end of a fence that is never closed
+            continue
         match = _LIST_ITEM.match(line)
-        if match and not line[:1].isspace():
+        if fence is not None:
+            if line.strip() and not line.strip().startswith(("```", "~~~")):
+                rest.append(line.strip())
+        elif match and not line[:1].isspace():
             items.append(re.sub(r"^\[[ xX]\]\s*", "", match.group(1)).strip())
             open_item = True
         elif open_item and line.strip() and not match and not line.startswith("#"):
             items[-1] = f"{items[-1]} {line.strip()}"
         else:
             open_item = False
-    return items
+            if line.strip("|-:*_= \t") and not re.match(r"#{1,6}(?:\s|$)", line):
+                rest.append(line.strip())
+    return items, rest
 
 
 def _check_criteria_format(rel, text, problems):
@@ -1307,6 +1507,8 @@ def check_artifact(path):
         _check_prd(rel, fm, text, problems)
     elif name == "defect.md":
         _check_defect(rel, fm, text, problems)
+        if fm.get("re-entry") == "implement":
+            _check_boxes(rel, text, problems)
     elif name == "architecture.md":
         _check_architecture(p, rel, fm, text, problems)
     elif name == "verification.md":
@@ -1316,6 +1518,7 @@ def check_artifact(path):
         accepts = " ".join(decompose_grade.accept_text(row["block"]) or ""
                            for row in kp.breakdown_rows(text.splitlines()))
         _check_traced(p, rel, accepts, "is on no Accept line", problems)
+        _check_boxes(rel, text, problems)
     elif name == "review.md":
         _check_review(rel, fm, text, problems)
     elif name == "release.md":
@@ -1338,7 +1541,7 @@ def criteria(run_dir):
             problems.append(f"{LABEL}: {problem}")
         return text
 
-    prd_criteria = []
+    prd_criteria, not_read = [], []
     ux_required = False
     prd = rdir / "prd.md"
     defect = rdir / "defect.md"
@@ -1347,7 +1550,7 @@ def criteria(run_dir):
         if text:
             fm = protocol.parse_frontmatter(text) or {}
             ux_required = fm.get("ux") == "required"
-            prd_criteria.extend(_criteria_items(text))
+            prd_criteria, not_read = _read_criteria(text)
     elif defect.is_file():
         text = read(defect)
         if text:
@@ -1373,6 +1576,7 @@ def criteria(run_dir):
         "run_dir": str(rdir),
         "ux_required": ux_required,
         "success_criteria": prd_criteria,
+        "not_read": not_read,
         "accept_criteria": accept_items,
     }, []
 
@@ -1563,10 +1767,10 @@ def _run(argv):
         if sub == "list":
             root = args[0] if args else cli.project_root("docs")
             model, _ = _backlog_list(root)
-            _emit(model, as_json, lambda m: [
+            _emit(model, as_json, lambda m: ([
                 print(f"L{s['line']}: {s['text']} (from: {s['origin']})")
                 for s in m["seeds"]
-            ] or print(f"{LABEL}: no unclaimed seeds"))
+            ] or print(f"{LABEL}: no unclaimed seeds"), _print_seeds_not_read(m["not_read"])))
             return 0
         if sub == "check":
             root = args[0] if args else cli.project_root("docs")
@@ -1648,6 +1852,7 @@ def _run(argv):
             [print(f"  READY L{i['line']}: {i['title']}"
                    + (f" (tracker: {i['tracker']})" if i["tracker"] else ""))
              for i in m["ready"]],
+            [print(f"  not read as a work item L{i['line']}: {i['text']}") for i in m["not_read"]],
         ))
         return 0
 
@@ -1675,6 +1880,9 @@ def _run(argv):
         _emit(model, as_json, lambda m: (
             print(f"{LABEL}: ux_required={m['ux_required']}"),
             [print(f"  success: {c}") for c in m["success_criteria"]],
+            [print(f"  not read as a criterion: {line}") for line in m["not_read"]],
+            m["success_criteria"] or m["not_read"] or not (Path(rest[0]) / "prd.md").is_file()
+            or print("  no success criterion found under `## Success criteria` in prd.md"),
             [print(f"  accept [{a['item']}]: {a['accept']}") for a in m["accept_criteria"]],
         ))
         return 0

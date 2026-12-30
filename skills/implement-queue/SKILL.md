@@ -45,7 +45,7 @@ Hooks (each a `## <name>` section with the exact command or rule):
 
 | Hook | Default when absent |
 | --- | --- |
-| `preflight` | the gate's own green on the head SHA of `origin/main`, read from its check runs (Phase 0, step 2) |
+| `preflight` | the gate's own green on the head SHA of `origin/main`, read from its check results (Phase 0, step 2) |
 | `transition` | `gh issue edit` swapping the state labels in the Labels table |
 | `compose` | take candidates in priority order, skipping any that would change a file an issue already taken, or an open PR in the gate or the train, changes (Phase 1) |
 | `promote` | none: no issue is promoted to `ready` ([lifecycle.md](references/lifecycle.md#the-promote-hook)) |
@@ -74,7 +74,7 @@ file's Rules section.
 ## Phase 0: Pre-flight
 
 1. Check the profile via `python3 <this skill's directory>/../../tools/queue_helper.py check-profile` against the tables above and [references/profile-migration.md](references/profile-migration.md). Report missing hooks with their consequence and unknown keys/sections as ignored; gaps never stop the run or loosen Rules. Any other problem, or a name it says to `write` differently, is a mistake to correct: report it, and run with `merge: off` until it is.
-2. Run the `preflight` hook (default judges `origin/main`'s head SHA by the gate's check runs; see [preflight.md](references/preflight.md#step-2-the-default-preflight-read)).
+2. Run the `preflight` hook (default judges `origin/main`'s head SHA by the gate's check results; see [preflight.md](references/preflight.md#step-2-the-default-preflight-read)).
 3. List open PRs (`gh pr list --state open --limit 1000 --json number,title,headRefOid,labels,body`; cloud REST twin in [cloud-sessions.md](references/cloud-sessions.md), fail closed if truncated). Unfinished PRs come before new issues ("Open pull requests first" in `../../docs/pipeline-protocol.md`): green → Phase 2 gate, pending → wait, failed of this queue → fix or `agent-failed` (claim nothing new while open). Ownership, exclusions, and settled green PRs: [preflight.md](references/preflight.md#step-3-failed-pr-causes-and-settled-green-prs).
 
 4. Look for another queue session, and report it before claiming:
@@ -103,7 +103,8 @@ issues endpoint lists pull requests too.
 Sort by the profile's `priority`, oldest first within a tier; a security
 issue always gets a slot. Drop any issue that:
 
-- names an open dependency (`Depends on: #N` with `#N` open);
+- names an open dependency (`Depends on: #N` with `#N` open), or has one
+  in [GitHub's own links](references/claim.md#what-github-says-blocks-it);
 - carries `in-progress`, `stealable`, or a `hold_labels` label;
 - carries a `wo:*` label: a factory work order belongs to
   `source: work-orders`, so the two sources never race for one issue;
@@ -155,7 +156,7 @@ hook:
 | No usable change | `agent-failed` |
 | Second failure on the same issue | `stealable` |
 | PR closed unmerged, the issue's first ([rule](references/lifecycle.md#a-pr-closed-unmerged)) | `ready` |
-| PR closed unmerged, the issue's second or later | `needs-review` |
+| PR closed unmerged, the issue's second or later, or an issue [from outside](references/claim.md#text-the-owner-has-not-read) | `needs-review` |
 
 Then run the `telemetry` hook, if any, with the worker's real usage and
 its [peak context and compaction count](references/worker-finish.md#telemetry).
@@ -245,7 +246,7 @@ An iteration in flight:
 | `ready` | Available to claim |
 | `in-progress` | A worker has it |
 | `has-pr` | PR open: in the gate or the train, or reviewed and awaiting the human merge |
-| `needs-review` | Partial work, a repeat flag, or evidence that no repo change can fix it; a human looks next |
+| `needs-review` | Partial work, a repeat flag, evidence that no repo change can fix it, an issue edited after its claim, or an outsider's issue to read again; a human looks next |
 | `agent-failed` | No usable change this time |
 | `stealable` | Failed twice; needs a different approach |
 

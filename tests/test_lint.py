@@ -265,6 +265,20 @@ class TestUnreadableDocs(CheckerTreeTest):
             ["cannot read README.md",
              f"cannot read {skill.relative_to(self.root).as_posix()}"])
 
+    def test_a_link_to_nothing_or_a_folder_named_like_a_doc_is_reported(self):
+        # Emacs marks a file with unsaved edits by the first of these.
+        skill = sorted((self.root / "skills").glob("*/SKILL.md"))[0].parent
+        for name in (".#SKILL.md", "gone.md", "references/gone.md"):
+            with self.subTest(name=name):
+                link = skill / name
+                link.parent.mkdir(exist_ok=True)
+                link.symlink_to("me@host.1")
+                self.assertEqual(lint.lint(self.root), [f"cannot read {link.relative_to(self.root).as_posix()}: not a file"])
+                link.unlink()
+                link.mkdir()
+                self.assertEqual(lint.lint(self.root), [f"cannot read {link.relative_to(self.root).as_posix()}: not a file"])
+                link.rmdir()
+
 
 class TestCleanTree(CheckerTreeTest):
     def test_every_checker_reports_zero_problems(self):
@@ -2181,6 +2195,13 @@ class TestBacklog(CheckerTreeTest):
             lint.check_backlog(self.root),
             ["backlog: line 2: entry does not match "
              "'- <seed text> (from: <run-ref>)'"])
+
+    def test_a_byte_order_mark_is_no_part_of_the_first_seed(self):
+        (self.root / "docs").mkdir(exist_ok=True)
+        (self.root / "docs" / "backlog.md").write_text("\ufeff- a (from: product)\n", encoding="utf-8")
+        self.assertEqual(lint.check_backlog(self.root), [])
+        (self.root / "docs" / "backlog.md").write_text("\ufeff- a\n", encoding="utf-8")
+        self.assertEqual(len(lint.check_backlog(self.root)), 1)
 
     def test_conformant_backlog_yields_no_problems(self):
         (self.root / "docs" / "backlog.md").write_text(

@@ -180,25 +180,33 @@ def _glob_files(root, patterns):
         items.extend(
             p.relative_to(root).as_posix()
             for p in sorted(root.glob(pat))
-            if os.path.isfile(p)  # is_file() raises in a folder that cannot be opened
+            if not p.name.startswith("._")  # macOS metadata
+            and os.path.isfile(p)  # is_file() raises in a folder that cannot be opened
         )
     return sorted(set(items))
 
 
+def _edges(root, git):
+    return cli.shallow_edges(root, lambda args: git(args).stdout)
+
+
 def _top_churn(root, git):
     """The files under ROOT that its last commits changed most, of those git
-    still tracks: [{"path", "commits"}]. A merge names no file of its own."""
-    log_out = git(["-C", str(root), "log", "-n", str(CHURN_COMMITS), "--no-merges", "--no-show-signature",
-                   "--name-only", "--relative", "-z", "--format=", "--", "."]).stdout
+    still tracks: [{"path", "commits"}]. A merge names no file of its own,
+    and what the edge of a shallow clone changed cannot be known."""
+    edges = [f"^{sha}" for sha in _edges(root, git)]
+    log_out = git(["-C", str(root), "log", "--ignore-missing", "-n", str(CHURN_COMMITS), "--no-merges", "--no-show-signature",
+                   "--name-only", "--relative", "-z", "--format=", "HEAD", *edges, "--", "."]).stdout
     tracked = set(git(["-C", str(root), "ls-files", "-z"]).stdout.split("\0"))
     counter = Counter(name for name in log_out.split("\0") if name and name in tracked)
     return [{"path": os.fsencode(p).decode("utf-8", "replace"), "commits": c} for p, c in counter.most_common(10)]
 
 
 def _recon(root, git):
-    info = {"root": str(root.resolve()), "head": None, "top_churn": [], "unclaimed_seeds": 0}
+    info = {"root": str(root.resolve()), "head": None, "shallow": False, "top_churn": [], "unclaimed_seeds": 0}
     try:
         info["head"] = git(["-C", str(root), "rev-parse", "--short", "HEAD"]).stdout.strip()
+        info["shallow"] = bool(_edges(root, git))
         info["top_churn"] = _top_churn(root, git)
     except cli.CLI_FAILURES:
         pass
@@ -1060,6 +1068,8 @@ def main(argv):
           f"mcp=[{', '.join(ct['configured_mcp'])}]{skills_part}")
     if r["top_churn"]:
         print(f"{LABEL}: top churn: " + ", ".join(f"{c['path']} ({c['commits']})" for c in r["top_churn"][:5]))
+    if r["shallow"]:
+        print(f"{LABEL}: top churn: the clone is shallow, so older commits are not counted (git fetch --unshallow)")
     return cli.report(LABEL, problems)
 
 

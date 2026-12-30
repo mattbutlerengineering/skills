@@ -69,6 +69,7 @@ class TestAutomateScan(cli_contract.ReportContract,
         readme = ("We make sure it works and make it fast.\n\n"
                   "Run `make lint`, `make -j 4 test V=2`, `make -C sub all` or `make <target>`.\n\n"
                   "```sh\n# make nothing\ncd x && make deps  # make sure\n$ make gone\n```\n")
+        self.assertEqual(self._problems({"Makefile": "\ufeffcheck:\n\techo\n", "README.md": "`make check`\n"}), [])
         self.assertEqual(self._problems({"Makefile": makefile, "README.md": readme}), [
             "automate-scan: README.md names 'make gone' which is not a target in Makefile"])
         for extra in ("include more.mk\n", "%.o: %.c\n\ttrue\n"):
@@ -726,6 +727,26 @@ class TestTopChurn(unittest.TestCase):
             self.commit("web/b.py")
         with mock.patch.object(automate_scan, "CHURN_COMMITS", 2):
             self.assertEqual(self.churn("api"), {"a.py": 1})
+
+    def test_the_edge_of_a_shallow_clone_changed_nothing(self):
+        for name in ("a.py", "b.py", "a.py"):
+            self.commit(name)
+        whole = self.root
+        for depth, churn in ((1, {}), (2, {"a.py": 1}), (3, {"a.py": 1, "b.py": 1}), (4, {"a.py": 2, "b.py": 1})):
+            with self.subTest(depth=depth), tempfile.TemporaryDirectory() as tmp:
+                self.root = git_repo.clone(whole.as_uri(), Path(tmp) / "c", "--depth", str(depth))
+                self.assertEqual(self.churn(), churn)
+                self.assertEqual("top churn: the clone is shallow, so older commits are not counted (git fetch --unshallow)"
+                                 in cli_contract.capture(automate_scan.main, [str(self.root)])[1], depth < 4)
+
+    def test_a_shallow_list_that_names_a_missing_commit(self):
+        for name in ("a.py", "b.py", "a.py"):
+            self.commit(name)
+        with tempfile.TemporaryDirectory() as tmp:
+            self.root = git_repo.clone(self.root.as_uri(), Path(tmp) / "c", "--depth", "2")
+            with open(self.root / ".git" / "shallow", "a") as out:
+                out.write("12345678" * 5 + "\n")
+            self.assertEqual(self.churn(), {"a.py": 1})
 
     def test_a_merge_does_not_use_up_a_commit(self):
         self.commit("a.py")

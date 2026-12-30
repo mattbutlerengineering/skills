@@ -14,15 +14,18 @@ import re
 import stat
 import sys
 from collections import Counter
-from pathlib import Path
+from itertools import combinations
+from pathlib import Path, PurePosixPath
 
 import cli
+import lean_markers
 
 LABEL = "ui-audit"
 USAGE = (f"{LABEL}: usage: python3 tools/ui_audit.py --mode <polish|patterns|writing>"
          " [root] [paths...] [--glossary <path>] [--json]")
 
-_IGNORE_DIRS = {".git", "node_modules", "dist", "build", "vendor", "__pycache__", ".venv", ".next", "out"}
+_IGNORE_DIRS = {".git", "node_modules", "dist", "build", "vendor", "__pycache__", ".venv", ".next", "out",
+                lean_markers.OWN_COPY}
 _UI_SUFFIXES = {
     ".html", ".htm", ".tsx", ".jsx", ".vue", ".svelte", ".astro",
     ".css", ".scss", ".sass", ".less", ".erb", ".hbs", ".ejs",
@@ -30,8 +33,9 @@ _UI_SUFFIXES = {
 }
 _CODE_SUFFIXES = _UI_SUFFIXES | {".ts", ".js", ".mjs", ".cjs"}
 _I18N_SUFFIXES = {".json", ".po", ".pot", ".arb", ".strings", ".ftl"}
+_CATALOGUE_PATHS = ("i18n", "locale", "lang", "messages", "strings")  # what a .json catalogue has in its path
 
-_OUTLINE_NONE = re.compile(r"outline\s*:\s*(?:none|0)\b", re.IGNORECASE)
+_OUTLINE_NONE = re.compile(r"(?<![\w$@-])outline\s*:\s*(?:none|0)\b", re.IGNORECASE)
 # An unterminated tag is given up after this many characters.
 _TAG_LIMIT = 5000
 _TAG_OPEN = re.compile(r"<(div|span|button|img|input|meta)(?=[\s/>])", re.IGNORECASE)
@@ -121,9 +125,12 @@ _JSON_STRING = re.compile(r'''"(?:[^"\\]|\\.)*"(\s*:)?''')
 # first in both, so what looks like one inside them stays.
 _JSON_COMMENT = re.compile(r'''"(?:[^"\\\n]|\\.)*"?|//[^\r\n]*|/\*.*?(?:\*/|\Z)''', re.DOTALL)
 _JSON_COMMA = re.compile(r'''"(?:[^"\\\n]|\\.)*"?|[{\[:,]\s*,|,(?=\s*[}\]])''', re.DOTALL)
-_STRINGS_ENTRY = re.compile(r'''(?:^|(?<=;))[ \t]*(?:"((?:\\.|[^"\\])*)"|([\w.-]+))\s*=\s*"((?:\\.|[^"\\])*)"\s*;''', re.M)
-_PO_LINE = re.compile(r'''(?:(msgid|msgid_plural|msgstr|msgctxt)(?:\[\d+\])?\s+)?"((?:\\.|[^"\\])*)"\s*$''')
-_FTL_LINE = re.compile(r"(-?[A-Za-z][\w-]*)\s*=\s*(.*)|\s+(?:\.([\w-]+)\s*=\s*|\*?\[[^\]]*\]\s*)?(.*)")
+_STRINGS_ENTRY = re.compile(r'''(?:^|(?<=;))[ \t]*(?:"((?:\\.|[^"\\])*)"|([\w.-]+))\s*=\s*(?:"((?:\\.|[^"\\])*)"|([\w.$:-]+))\s*;''', re.M)
+_PO_LINE = re.compile(r'''(?:(msgid|msgid_plural|msgstr|msgctxt)\s*(?:\[\d+\]\s*)?)?"((?:\\.|[^"\\])*)"\s*$''')
+_FTL_LINE = re.compile(r"(-?[A-Za-z][\w-]*)\s*=\s*(.*)|(?:\s+|(?=[.{}]|\*?\[[^\[]))(?:\.([\w-]+)\s*=\s*|\*?\[[^\]]*\]\s*)?(.*)")
+# FreeMarker templates are named .ftl too; `${ $n }` is Fluent.
+_FREEMARKER = re.compile(r"</?[#@]|\[/?[#@][A-Za-z]|\$\{(?!\s*[$\"-])|^<[!A-Za-z]", re.M)
+_CATALOGUE_FOLDER = re.compile(r"i18n|l10n|locale|lang|messages|strings", re.I)
 _BACKTICK_PATH_RE = re.compile(r"`([A-Za-z0-9_./-]+\.[A-Za-z0-9]+)`")
 _DATED_RE = re.compile(r"\b\d{4}-\d{2}-\d{2}\b")
 
@@ -243,15 +250,57 @@ def _selectors(text):
     return parts
 
 
+_FEW = r"\s*-?(?:1?\d(?:\.\d+)?|\.\d+)(?:px)?\s*"
+# Declarations that change only how a thing looks that was there already: a
+# partial opacity, and a move of a few pixels or a little scaling, too.
+_REPAINTS = re.compile(
+    r"(?:-(?:webkit|moz|ms|o)-)?(?:(?:(?:background|border|outline|text-decoration|transition)(?:-[a-z-]+)?|color|fill|stroke|cursor|box-shadow|text-shadow"
+    r"|(?:backdrop-)?filter)\s*:(?!.*\b(?:url|image-set|cross-fade)\()|opacity\s*:\s*(?:0?\.[1-9]\d*|[1-9]\d(?:\.\d+)?%)\s*(?:!|\Z)"
+    r"|transform\s*:(?:\s*(?:translate(?:[XY]|3d)?\((?=[^()]*[1-9])" + _FEW + "(?:," + _FEW + r"){0,2}\)"
+    r"|rotate\([^()]*\)|scale\((?:0?\.9\d*|1\.[01]\d*)\)))+\s*(?:!|\Z))",
+    re.IGNORECASE | re.DOTALL)
+# What hides a thing until such a declaration brings it back.
+_CLEAR = (r"(?:transparent|none)\b|#(?:[\da-f]{3}0|[\da-f]{6}00)\b"
+          r"|(?:(?:rgb|hsl)a?\([^(),;{}]*,[^(),;{}]*,[^(),;{}]*,|(?:rgb|hsl)a\([^,;{}]{1,200},"  # Sass: `rgba(#fff, 0)`
+          r"|[a-z]{3,5}\([^/;{}]{1,200}/)\s*(?:0?\.)?0+%?\s*\)")
+_HIDES = tuple((name, re.compile(rf"(?<![\w-])(?:-webkit-)?{name}\s*:\s*(?:{value})", re.IGNORECASE)) for name, value in (
+    ("opacity", r"0?\.0|\d(?:\.\d+)?%|0+(?:\.0*)?%?\s*(?:[;}!]|\Z)"),
+    ("color", _CLEAR), ("fill", _CLEAR), ("stroke", _CLEAR),
+    ("filter", r"[^;{}]{0,200}\b(?:blur|opacity)\("),
+    ("transform", r"[^;{}]{0,200}(?:scale[XY]?\(\s*(?:0[.0]*|\.0+)\s*[,)]|\b1\d\d%|rotate[XY]\()")))
+_PAINT = re.compile(r"(?<![\w-])(color|background(?:-color)?)\s*:\s*([^;{}!]+)", re.IGNORECASE)
+
+
+def _hidden(css):
+    """The properties by which CSS hides something: `color` and the background
+    too when a rule gives them the same colour."""
+    hidden = {name for name, hides in _HIDES if hides.search(css)}
+    for block in re.split(r"[{}]", css):
+        paints = {name.lower()[:5]: value.strip().lower() for name, value in _PAINT.findall(block)}
+        if "color" in paints and paints["color"] == paints.get("backg"):
+            hidden |= {"color", "background", "background-color"}
+    return hidden
+
+
+def _repaints(declaration, hidden):
+    """True for no declaration, or one that shows nothing new. HIDDEN has the
+    properties by which the file hides something."""
+    declaration = declaration.strip()
+    return not declaration or (declaration.split(":")[0].strip().lower().removeprefix("-webkit-") not in hidden
+                               and bool(_REPAINTS.match(declaration)))
+
+
 def _css_rules(css):
-    """[(offset, selector, full, body)] for each rule. FULL is the selector
-    with the one around it, as Sass and nested CSS have it, and BODY its own
-    declarations without those of the rules inside it."""
+    """[(offset, selector, full, body, shows)] for each rule. FULL is the
+    selector with the one around it, as Sass and nested CSS have it, BODY its
+    own declarations without those of the rules inside it, and SHOWS whether
+    any of these does more than repaint."""
     shown = _CSS_ASIDE.sub(lambda m: m[1] or re.sub(r"[^\n]", " ", m[0]), css)
     # Braces that open no rule: in a string, an address, an interpolation.
     hide = str.maketrans("{};", "\1\2\3")
     css = _CSS_ASIDE.sub(lambda m: m[0].translate(hide), shown)
     css = re.sub(r"[#@$]\{[^{}]*\}", lambda m: m[0].translate(hide), css)
+    hidden = _hidden(css)
     rules, stack, at = [], [], 0
     for m in re.finditer(r"[{};]", css):
         piece, start, at = css[at:m.start()], at, m.end()
@@ -268,14 +317,32 @@ def _css_rules(css):
                 full = own.replace("&", parent, 20)
             else:
                 full = own if own != selector else f"{parent} {own}".strip()
-            stack.append((start + len(piece) - len(piece.lstrip("` \t\r\n\f")), selector, full, []))
+            stack.append((start + len(piece) - len(piece.lstrip("` \t\r\n\f")), selector, full, [], []))
         elif stack:
             stack[-1][3].append(piece)
             if m[0] == "}":
-                offset, selector, full, body = stack.pop()
+                offset, selector, full, body, inner = stack.pop()
+                shows = any(inner) or not all(_repaints(piece, hidden) for piece in body)
+                if stack:
+                    stack[-1][4].append(shows)
                 selector = " ".join(shown[offset:offset + len(selector)].split())
-                rules.append((offset, selector, full, ";".join(body)))
+                rules.append((offset, selector, full, ";".join(body), shows))
     return sorted(rules)
+
+
+# One element that is both, not `:is(:disabled, .b):hover` or `.b\:disabled`.
+_DISABLED = re.compile(r"\[disabled(?:=[^\[\]]*)?\]|(?<!\\):disabled(?![\w-])", re.IGNORECASE)
+_LINK = re.compile(r"(?<![\w.#\[-])(?:a|summary)(?![\w-])", re.IGNORECASE)
+_HOVER = re.compile(r"(?<!\\):hover(?![\w-])", re.IGNORECASE)
+
+
+def _hovers_disabled(selector):
+    """Whether each :hover of SELECTOR is on a disabled control. `disabled`
+    does nothing on a link or a summary, so one that names either is not."""
+    if "disabled" not in selector.lower() or _LINK.search(selector):
+        return False
+    hovered = [part for part in re.split(r"[\s>+~(),]", _NOT.sub("", selector)) if _HOVER.search(part)]
+    return bool(hovered) and all(map(_DISABLED.search, hovered))
 
 
 def _states(selector, state):
@@ -285,6 +352,87 @@ def _states(selector, state):
     marked = (_PLAIN_PSEUDO.sub("", re.sub(rf"(?<!\\):{state}[\w-]*", "§", _NOT.sub("", part), flags=re.I))
               for part in _selectors(selector))
     return {re.sub("§+", "§", " ".join(part.split())) for part in marked if "§" in part}
+
+
+_NO_OUTLINE = re.compile(r"\s*outline\s*:\s*(?:none|0)(?![\w.])", re.IGNORECASE)
+# A property with a value that can be seen, or a mixin or utility named for it.
+_SHOWS_FOCUS = re.compile(
+    r"\s*(?!(?:outline|border)\s*:\s*(?:none|0(?:px|r?em)?)(?:[\s!]|\Z))"
+    r"(?:outline|box-shadow|border|background|stroke|text-decoration)(?:-(?!offset|collapse|spacing|size|clip|repeat|[a-z-]*radius)[a-z-]+)?\s*:"
+    r"\s*(?!(?:none|0(?:px)?|transparent|inherit|initial|unset|\d+(?:px)?\s+solid\s+transparent)"
+    r"(?:\s+(?:none|0(?:px)?|transparent|solid|auto))*\s*(?:!|\Z))\S"
+    r"|\s*@(?:include|extend|apply)\b(?![^;(]*outline-none)[^;(]*(?:focus|ring|outline|shadow|border)", re.IGNORECASE)
+_GROUP = re.compile(r"\s*\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)\s*")
+_NAME = re.compile(r"[.#]?(?:[\w-]|\\.|[\x01-\x03])+|\[[^\[\]]*\]")
+
+
+def _elements(part):
+    """[the names in it] for each step of one selector, as `.a > b.c` has two:
+    {.a} and {b, .c}. What stands in brackets is one step."""
+    steps, depth = [""], 0
+    for piece in re.split(r"([()\[\]]|[\s>+~]+)", part[-500:]):
+        depth += (piece in ("(", "[")) - (piece in (")", "]"))
+        if depth <= 0 and piece and not piece.strip(" \t\r\n\f>+~"):
+            steps.append("")
+        else:
+            steps[-1] += piece
+    return [frozenset(_NAME.findall(step)) for step in steps if step]
+
+
+def _focus_shown(rules):
+    """(the elements some rule gives a focus style, those that get one when
+    the focus is inside them), each as the names in its selector. An empty one
+    is a rule for any element, and so is one that names no class or id."""
+    own, inside = set(), set()
+    for _, _, full, body, _ in rules:
+        if ":focus" not in full.lower() or not any(map(_SHOWS_FOCUS.match, body.split(";"))):
+            continue
+        for part in _states(full, "focus"):
+            part = re.sub(r":(?:is|where|host)(?=\()", "", part)
+            has = re.search(r":has\([^()]*§", part)
+            within = has or re.search(r":focus-within", full, re.I)
+            # `.a:focus + .b` shows the focus of .a, on .b.
+            for around in [part[:has.start()] if has else part.split("§")[0]] if within else [
+                    part.replace("§", ""), re.match(r"[^§]*§[^\s>+~]*", part)[0].replace("§", "")]:
+                for each in _selectors(around.strip()[1:-1]) if _GROUP.fullmatch(around) else [around]:
+                    steps = _elements(each)
+                    names = steps[-1] if steps else frozenset()
+                    (inside if within else own).add(names if within or any(n[0] in ".#" for n in names) else frozenset())
+    return own, inside
+
+
+def _is_shown(part, shown):
+    """Whether a rule in SHOWN is for the element of the selector PART."""
+    own, inside = shown
+
+    def covers(names, those):
+        few = sorted(names)[:6]  # more names than that, and only a rule for one of them, or for all, counts
+        return any(frozenset(some) in those for size in range(len(few) + 1) for some in combinations(few, size)) or (
+            names in those or any(frozenset((name,)) in those for name in names))
+    steps = _elements(_PLAIN_PSEUDO.sub("", _NOT.sub("", part))) or [frozenset()]  # `:focus` is for any element
+    return covers(steps[-1], own) or any(names and covers(names, inside) for names in steps)
+
+
+def _unseen(selector, full, body, shown):
+    """Whether a rule takes the outline away where nothing else shows the
+    focus. One for a pointer (`:hover`), for an element that only a script
+    can focus, or for a focus that needs no ring, takes nothing away."""
+    declarations = body.split(";")
+    if not any(map(_NO_OUTLINE.match, declarations)):
+        return False
+    shows = [each for each in declarations if _SHOWS_FOCUS.match(each)]
+    if any(each.strip().lower().startswith("outline") for each in shows):
+        return False
+    for part in _selectors(full):
+        plain = _NOT.sub("", part)
+        last = re.split(r"[\s>+~]+", plain.strip())[-1]
+        focused = re.search(r"(?<!\\):focus", plain, re.I)
+        if (re.search(r":not\(\s*:focus-visible\s*\)", part, re.I) or focused and shows
+                or re.search(r"\[tabindex=[\"']?-1", last, re.I)
+                or not focused and re.search(r"(?<!\\):(?:hover|active)\b", last, re.I) or _is_shown(part, shown)):
+            continue
+        return True
+    return False
 
 
 def _labels(text):
@@ -344,8 +492,16 @@ def _collect_files(root, extra_paths, suffixes, unread):
         for dp, dns, fns in os.walk(t, onerror=locked) if is_dir else ():
             dns[:] = sorted(d for d in dns if d not in _IGNORE_DIRS)
             files += [Path(dp) / fn for fn in fns if Path(fn).suffix.lower() in suffixes
+                      and not fn.startswith("._")  # macOS metadata
                       and (extra_paths or not fn.lower().endswith(".min.css"))]
     return sorted(files)
+
+
+def _nothing_read(mode, paths, suffixes, unread, only=""):
+    """Say that the scan found no file of its own kind, which is no clean one."""
+    if not unread:  # else a file or folder that cannot be read is why
+        unread.append(f"nothing was checked: no file in {', '.join(map(str, paths)) or 'the root'} is of a kind"
+                      f" that {mode} mode reads ({', '.join(sorted(suffixes))}{only})")
 
 
 def _read(path, shown, unread):
@@ -376,16 +532,23 @@ def scan_polish(root, paths, unread=None):
     root = Path(root).resolve()
     unread = [] if unread is None else unread
     findings = []
-    for path in _collect_files(root, paths, _UI_SUFFIXES, unread):
+    files = _collect_files(root, paths, _UI_SUFFIXES, unread)
+    if not files:
+        _nothing_read("polish", paths, _UI_SUFFIXES, unread)
+    for path in files:
         rel = _shown(root, path)
         text = _read(path, rel, unread)
         if not text:
             continue
         text = _without_comments(text)
         is_css = path.suffix.lower() in {".css", ".scss", ".sass", ".less"}
-        has_focus_vis = ":focus-visible" in text
-        if not has_focus_vis:
-            for m in _OUTLINE_NONE.finditer(text):
+        css = text if is_css else _css_of(text) if "<style" in text.lower() else ""
+        rules = _css_rules(css)
+        # What is no rule: an attribute, a script's string, the indented syntax.
+        loose = "" if is_css and rules else text if not rules else "".join(
+            kept if kept == "\n" or styled.isspace() else " " for kept, styled in zip(text, css.ljust(len(text))))
+        if ":focus-visible" not in text:
+            for m in _OUTLINE_NONE.finditer(loose):
                 findings.append({"file": rel, "line": _line_of(text, m.start()),
                                  "rule": "outline-removed", "wcag": "2.4.7",
                                  "detail": "outline removed without :focus-visible"})
@@ -429,15 +592,22 @@ def scan_polish(root, paths, unread=None):
                         findings.append({"file": rel, "line": line,
                                          "rule": "placeholder-only-input", "wcag": "3.3.2",
                                          "detail": "<input> uses placeholder without label/id/aria-label"})
-        if is_css or "<style" in text.lower():
-            rules = _css_rules(text if is_css else _css_of(text))
-            focused = {part for _, _, full, _ in rules for part in _states(full, "focus")}
-            for offset, sel, full, body in rules:
-                if (re.search(":hover", sel, re.I) and ":focus" not in sel
-                        and not re.match(r"@(?!at-root|nest\b|\{)", sel) and _states(full, "hover") - focused):
+        if css:
+            shown = _focus_shown(rules)
+            focused = {part for _, _, full, *_ in rules for part in _states(full, "focus")}
+            for offset, sel, full, body, shows in rules:
+                # A disabled control cannot take the focus.
+                if (shows and re.search(":hover", sel, re.I) and ":focus" not in sel
+                        and not re.match(r"@(?!at-root|nest\b|\{)", sel)
+                        and _states(",".join(part for part in _selectors(full)
+                                             if not _hovers_disabled(part)), "hover") - focused):
                     findings.append({"file": rel, "line": _line_of(text, offset),
                                      "rule": "hover-without-focus", "wcag": "1.4.13",
                                      "detail": f"selector '{sel[:50]}' styles :hover without :focus"})
+                if _unseen(sel, full, body, shown):
+                    findings.append({"file": rel, "line": _line_of(text, offset),
+                                     "rule": "outline-removed", "wcag": "2.4.7",
+                                     "detail": f"selector '{sel[:50]}' removes the outline, and nothing else shows the focus"})
                 if _clips_text(body):
                     findings.append({"file": rel, "line": _line_of(text, offset),
                                      "rule": "fixed-height-clipped", "wcag": "1.4.4",
@@ -454,7 +624,8 @@ def scan_patterns(root, paths, unread=None):
     root = Path(root).resolve()
     unread = [] if unread is None else unread
     counts = {cat: Counter() for cat in _PATTERN_PROBES}
-    for path in _collect_files(root, paths, _CODE_SUFFIXES, unread):
+    files = _collect_files(root, paths, _CODE_SUFFIXES, unread)
+    for path in files:
         rel = _shown(root, path)
         text = _read(path, rel, unread)
         for cat, probes in _PATTERN_PROBES.items():
@@ -465,6 +636,8 @@ def scan_patterns(root, paths, unread=None):
     doc_problems = []
     ux_doc = root / "docs" / "ux-patterns.md"
     text = _read(ux_doc, "docs/ux-patterns.md", unread)
+    if not files and not text:
+        _nothing_read("patterns", paths, _CODE_SUFFIXES, unread)
     for m in _BACKTICK_PATH_RE.finditer(text):
         cand = m.group(1)
         if "/" in cand and not cand.startswith(("http", "<", "docs/ux-patterns.md")):
@@ -576,15 +749,20 @@ def _json_catalogue(text, is_arb, rel, unread):
             yield line, key, value
 
 
-def _po_catalogue(text, rel):
-    """Each translation; the source text of an entry without one only in an
+_ENGLISH = re.compile(r"(?:^|[/_.-])en[/_.-]")
+
+
+def _po_catalogue(text, rel, odd):
+    """Each translation, with the lines that cannot be read in ODD; the source text of an entry without one only in an
     English file or one with no translation at all, or every language would
     repeat it."""
     entries, field = [], None
     for lineno, line in enumerate(text.split("\n"), 1):
         m = _PO_LINE.match(line.strip())
         if not m:
-            field = None
+            if line.strip() and not re.match(r"\s*(?:#|domain\b)", line):
+                field = None
+                odd.append((lineno, line))
             continue
         if m[1]:
             if not entries or m[1] == "msgctxt" or (m[1] == "msgid" and "msgid" in entries[-1]):
@@ -593,9 +771,11 @@ def _po_catalogue(text, rel):
             field.append([lineno, ""])
         if field:
             field[-1][1] += m[2]
+        else:
+            odd.append((lineno, line))
     # An empty msgid holds the file's header.
     entries = [e for e in entries if e.get("msgid", [[0, ""]])[0][1]]
-    is_source = re.search(r"(?:^|[/_.-])en[/_.-]", rel) or not any(
+    is_source = _ENGLISH.search(rel) or not any(
         value for e in entries for _, value in e.get("msgstr", []))
     for entry in entries:
         told = [t for t in entry.get("msgstr", []) if t[1]]
@@ -604,12 +784,38 @@ def _po_catalogue(text, rel):
             yield lineno, _unescape(entry["msgid"][0][1]), _unescape(value)
 
 
-def _ftl_catalogue(text):
-    """Each line of text under its message, `message.attribute` or variant."""
+def _po_folder(rel):
+    """The folder that holds every language of the .po or .pot file at REL:
+    `l` for `l/de/LC_MESSAGES/x.po`, `l/de.po` and `l/x.pot`."""
+    folder = PurePosixPath(rel).parent
+    return folder.parent.parent if folder.name == "LC_MESSAGES" else folder
+
+
+def _one_language(inventory):
+    """INVENTORY with a .po message that has the same text in many languages
+    of a folder only once: in the template, else in English, else the first."""
+    def rank(rel):
+        return not rel.lower().endswith(".pot"), not _ENGLISH.search(rel)
+
+    kept = {}
+    for item in inventory:
+        if item["file"].lower().endswith((".po", ".pot")):
+            same = (_po_folder(item["file"]), item["key"], item["text"])
+            item["same"] = same
+            if same not in kept or rank(item["file"]) < rank(kept[same]):
+                kept[same] = item["file"]
+    return [item for item in inventory if kept.get(item.pop("same", None), item["file"]) == item["file"]]
+
+
+def _ftl_catalogue(text, odd):
+    """Each line of text under its message, `message.attribute` or variant,
+    with the lines that cannot be read in ODD."""
     message = key = ""
     for lineno, line in enumerate(text.split("\n"), 1):
         m = _FTL_LINE.fullmatch(line.rstrip())
         if not m:
+            if line.strip() and not re.match(r"#{1,3}(?:\s|$)|[$)]", line):
+                odd.append((lineno, line))
             continue
         if m[1]:
             message = key = m[1]
@@ -620,18 +826,39 @@ def _ftl_catalogue(text):
             yield lineno, key, value
 
 
+def _strings_catalogue(text, odd):
+    """Each entry, with the lines that hold anything else in ODD."""
+    text = _without_comments(text)
+    for m in _STRINGS_ENTRY.finditer(text):
+        yield _line_of(text, m.start(3 if m[4] is None else 4)), _unescape(m[1] or m[2] or ""), _unescape(m[3] or m[4] or "")
+    left = re.sub(r"//.*", "", _STRINGS_ENTRY.sub(lambda m: "\n" * m[0].count("\n"), text))
+    shown = text.split("\n")
+    odd.extend((n, shown[n - 1]) for n, line in enumerate(left.split("\n"), 1) if line.strip(" \t\r\f\v;"))
+
+
 def _catalogue(suffix, text, rel, unread):
     """(line, key, text) for each message in the i18n catalogue at REL. JSON
-    that does not parse is a problem in UNREAD."""
+    that does not parse is a problem in UNREAD, and so is a line of another
+    catalogue that cannot be read."""
     if suffix in (".json", ".arb"):
-        return _json_catalogue(text, suffix == ".arb", rel, unread)
+        yield from _json_catalogue(text, suffix == ".arb", rel, unread)
+        return
+    odd = []
     if suffix in (".po", ".pot"):
-        return _po_catalogue(text, rel)
-    if suffix == ".ftl":
-        return _ftl_catalogue(text)
-    text = _without_comments(text)
-    return ((_line_of(text, m.start(3)), _unescape(m[1] or m[2] or ""), _unescape(m[3]))
-            for m in _STRINGS_ENTRY.finditer(text))
+        yield from _po_catalogue(text, rel, odd)
+        judged = "msgid" in text  # .Po is a list of dependencies too, made by automake
+    elif suffix == ".ftl":
+        found = list(_ftl_catalogue(text, odd))
+        yield from found
+        judged = found and _CATALOGUE_FOLDER.search(rel) and not _FREEMARKER.search(text)
+    else:
+        yield from _strings_catalogue(text, odd)
+        judged = True
+    if odd and judged:
+        line, shown = odd[0]
+        shown = "".join(c if c.isprintable() else ascii(c)[1:-1] for c in shown.strip())[:60]
+        unread.append(f"{rel}:{line}: this line of the catalogue cannot be read, so its text is not checked: {shown}"
+                      + (f" (and {len(odd) - 1} more)" if len(odd) > 1 else ""))
 
 
 def scan_writing(root, paths, glossary_path=None, unread=None):
@@ -641,13 +868,15 @@ def scan_writing(root, paths, glossary_path=None, unread=None):
     glossary = _parse_glossary(gpath, str(glossary_path or "docs/ux-patterns.md"), unread)
     inventory = []
     findings = []
+    found = False
     for path in _collect_files(root, paths, _CODE_SUFFIXES | _I18N_SUFFIXES, unread):
         rel = _shown(root, path)
         if path.name in ("package.json", "package-lock.json", "tsconfig.json"):
             continue
         suffix = path.suffix.lower()
-        if suffix == ".json" and not any(seg in rel.lower() for seg in ("i18n", "locale", "locales", "lang", "messages", "strings")):
+        if suffix == ".json" and not any(seg in rel.lower() for seg in _CATALOGUE_PATHS):
             continue
+        found = True
         text = _read(path, rel, unread)
         if not text:
             continue
@@ -672,6 +901,10 @@ def scan_writing(root, paths, glossary_path=None, unread=None):
                 findings.append({"file": rel, "line": _line_of(text, m.start()),
                                  "rule": "concat-count", "wcag": "-",
                                  "detail": "concatenated count string breaks word order in translation"})
+    if not found:
+        _nothing_read("writing", paths, _CODE_SUFFIXES | _I18N_SUFFIXES, unread,
+                      f"; .json only where the path has {', '.join(_CATALOGUE_PATHS[:-1])} or {_CATALOGUE_PATHS[-1]} in it")
+    inventory = _one_language(inventory)
     for item in inventory:
         s = item["text"]
         if item["kind"] == "alt" and _ALT_FILENAME_RE.search(s):

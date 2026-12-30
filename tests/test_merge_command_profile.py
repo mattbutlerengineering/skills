@@ -31,6 +31,28 @@ def hook(name):
     return flat(body.split("\n## ", 1)[0])
 
 
+class TestTheRestReadsSeeEveryCheck(unittest.TestCase):
+    """`gh pr checks` lists check runs and commit statuses. The REST twin
+    is two reads: with the first alone, a red status merged as green."""
+    CHECKS = "commits/<{}>/check-runs --paginate"
+    STATUSES = "commits/<{}>/status --paginate"
+
+    def test_ci_status_reads_both_kinds(self):
+        text = flat(CLOUD.read_text(encoding="utf-8"))
+        twin = text.split("- `ci-status`:", 1)[1].split(" - `changed-files`", 1)[0]
+        self.assertIn(self.CHECKS.format("head-sha"), twin)
+        self.assertIn(self.STATUSES.format("head-sha"), twin)
+        self.assertIn("`total_count` 0", twin)
+        self.assertIn("`method: get_status`", twin)
+
+    def test_a_required_check_may_be_a_status(self):
+        for name in ("preflight.md", "cloud-sessions.md"):
+            with self.subTest(name):
+                text = flat((CLOUD.parent / name).read_text(encoding="utf-8"))
+                self.assertIn(self.CHECKS.format("sha"), text)
+                self.assertIn(self.STATUSES.format("sha"), text)
+
+
 class TestMergeWaitsForAGreenCheck(unittest.TestCase):
     def test_the_rest_twin_runs_only_once_ci_status_is_green(self):
         text = hook("merge-command")

@@ -13,6 +13,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tests"))
 sys.path.insert(0, str(ROOT / "tools"))
 
+import linear_time  # noqa: E402
 import spec_lint  # noqa: E402
 import locked  # noqa: E402
 
@@ -117,6 +118,38 @@ class TestRequirementEntries(unittest.TestCase):
             with self.subTest(cited=cited):
                 self.assertEqual(self.check(f"- REQ-001: a — {cited}\n"), [])
 
+    def test_the_test_files_of_other_stacks_are_tests(self):
+        paths = (
+            "accounts/tests.py", "src/parser/tests.rs", "test.js", "test-login.sh", "src/login-test.js", "src/login-spec.ts",
+            "cypress/e2e/login.cy.ts", "src/login.cy.tsx", "e2e/login.ts", "src/login.e2e.ts", "src/app.e2e-spec.ts", "src/a.test-d.ts",
+            "src/LoginTest.php", "src/LoginTests.java", "src/APITest.java", "src/LoginIT.java", "src/LoginIT.kt", "src/LoginTests.cs", "src/login_test/a.go", "src/load-test/a.py", "engines/a/spec/x.rb", "src/tests_login.cpp", "src/LoginSpec.scala", "App.Tests/Login.cs",
+            "AppUITests/Login.swift", "Tests/Login.swift", "app/src/androidTest/java/Login.kt", "integration-tests/login.ts",
+            "features/login.feature", "test_cases/login.bats", "t/basic.t", "spec/requests/login.rb", "__specs__/login.ts")
+        for path in paths:
+            with self.subTest(path=path), tempfile.TemporaryDirectory() as tmp:
+                spec = VALID_SPEC.replace("tests/test_availability.py", path).replace("tests/availability_test.py", path)
+                write(Path(tmp) / "docs/spec/app/c.md", spec)
+                self.assertEqual(spec_lint.check_specs(tmp), [
+                    f"spec-lint: docs/spec/app/c.md:{line}: requirement {req} cites no test that exists: {path}"
+                    for line, req in ((13, "REQ-001"), (14, "REQ-AVAIL-02"))])
+                write(Path(tmp) / path, "")
+                self.assertEqual(spec_lint.check_specs(tmp), [])
+
+    def test_a_file_whose_name_only_holds_the_word_is_no_test(self):
+        for path in ("src/contest.py", "docs/latest.md", "src/testing.ts", "src/attest.go", "latest/a.py", "docs/spec/app/a.md",
+                     "specs/001/spec.md", "src/ApiSpec.json", "docs/api-spec.yaml", "docs/test-plan.md", "docs/load-test.md",
+                     ".github/workflows/test.yml", ".github/workflows/test-e2e.yml", "test-results.json", "tsconfig.e2e.json", "e2e/README.md",
+                     "tests.availability", "test.each", "my-test.com", "i18n.t", "flags.feature", "api/speed-test/run", "spec/fixtures/a.json", "src/UNIT.java", "src/features/login.ts", "src/spec.ts"):
+            with self.subTest(path=path):
+                self.assertEqual(self.check(f"- REQ-001: a — `{path}`\n"), [
+                    "spec-lint: docs/spec/app/c.md:13: requirement REQ-001 links no automated test path"])
+
+    def test_a_long_path_is_read_in_no_time(self):
+        with linear_time.quick(2):
+            for part in ("spec/", "a-", "aTest", "a/tests", "a.", "t/"):
+                for end in ("!", "!.py", "!.rb", "!.t"):
+                    spec_lint._test_path(part * 20000 + end)
+
     def test_a_dangling_symlink_is_no_test(self):
         with tempfile.TemporaryDirectory() as tmp:
             (Path(tmp) / "test_x.py").symlink_to("nowhere.py")
@@ -220,6 +253,30 @@ class TestCheckSpecs(unittest.TestCase):
             write(Path(tmp) / "docs/spec", "not a dir\n")
             problems = spec_lint.check_specs(tmp)
         self.assertEqual(problems, ["spec-lint: docs/spec is not a directory"])
+
+    def test_files_left_by_the_system_or_an_editor_are_no_specs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            write_tests(tmp)
+            spec = Path(tmp) / "docs/spec"
+            write(spec / "hospitality/availability.md", VALID_SPEC)
+            for name in (".DS_Store", "hospitality/.DS_Store", "hospitality/._availability.md",
+                         "hospitality/.availability.md.swp", "hospitality/availability.md~",
+                         "hospitality/#availability.md#", ".obsidian/app.json", ".obsidian/plugins/x/README.md"):
+                write(spec / name, "x\n")
+            (spec / "hospitality/.#availability.md").symlink_to("me@host.123:1")
+            self.assertEqual(spec_lint.check_specs(tmp), [])
+            write(spec / "hospitality/notes.txt", "x\n")
+            self.assertEqual(spec_lint.check_specs(tmp),
+                             ["spec-lint: docs/spec/hospitality/notes.txt: expected .md capability spec"])
+
+    def test_a_tilde_or_hash_elsewhere_in_a_name_is_judged(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / ".worktrees/x"
+            names = ["#a.md", "a#.md", "a.md#", "a~b.md", "~a.md"]
+            for name in names:
+                write(root / "docs/spec/shop" / name, VALID_SPEC)
+            problems = spec_lint.check_specs(root)
+        self.assertEqual([p.split(": ")[1] for p in problems], [f"docs/spec/shop/{name}" for name in sorted(names)])
 
     def test_valid_spec_passes(self):
         with tempfile.TemporaryDirectory() as tmp:

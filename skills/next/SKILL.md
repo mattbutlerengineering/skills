@@ -25,7 +25,8 @@ the correct stage skill. This skill never produces an artifact itself.
    complete runs (including shipped runs awaiting a post-launch retro),
    computes each run's `next_stage`, checkbox progress,
    and `prepared` release URL, and lists unclaimed seeds from
-   `docs/backlog.md` when no run is active. Pass `--awaiting-retro`
+   `docs/backlog.md` when no run is active, then its lines that are
+   `not read as seeds`: show those to the user too. Pass `--awaiting-retro`
    when the user asks which shipped runs still have no `retro.md`. Stop and surface any problem
    it reports rather than guessing. If no run
    exists at all, the next stage is Idea (ask product or feature first) —
@@ -49,7 +50,10 @@ the correct stage skill. This skill never produces an artifact itself.
    field predates the line and is complete; the protocol's "The Operate
    population" section), and the Implement checkbox rule
    (boxes inside a fenced code block, or not followed by whitespace, are
-   not work items). An existing `retro.md` settles the
+   not work items). Where `orient` names an open checkbox that it did not
+   read as a work item, the next stage is Implement: correct the box
+   first. If it is no work item, put its brackets in backticks and run
+   `orient` again. An existing `retro.md` settles the
    walk first: populated or predating the line means complete,
    unpopulated means Operate, whatever earlier stage is missing. In a
    feature or maintenance run with no `retro.md`, an existing `summary.md`

@@ -165,7 +165,7 @@ def _check_runs(repo_root, all_runs, problems):
         problems.append(f"DOCTOR [tier 0]: cannot open {parent.relative_to(repo_root).as_posix()}: {err} — make the folder readable")
     if not rdirs and not unlisted:
         return ["orient: greenfield repo (no active runs) -> idea"], 0
-    orient_lines = []
+    orient_lines, notes = [], []
     skipped, unread = 0, bool(unlisted)
     for rdir in rdirs:
         try:
@@ -175,8 +175,8 @@ def _check_runs(repo_root, all_runs, problems):
             unread = True
             continue
         try:
-            has_artifact = any((rdir / name).is_file() for name in protocol.RUN_ARTIFACTS)
-            if not has_artifact and not protocol._compacted(rdir):
+            notes += [f"orient: docs/{name} {protocol.OWN_DOCUMENT}" for name in protocol.own_documents(rdir)]
+            if not protocol.holds_run(rdir) and not protocol._compacted(rdir):
                 continue
             nxt = protocol.next_stage(rdir)
         except (OSError, UnicodeDecodeError) as err:
@@ -189,6 +189,7 @@ def _check_runs(repo_root, all_runs, problems):
             continue
         rel = rdir.relative_to(repo_root).as_posix()
         orient_lines.append(f"orient: {rel} -> {nxt}")
+        orient_lines += [f"orient: {rel}/{pipeline.open_not_read_line(item)}" for item in pipeline.open_not_read(rdir, nxt)]
         # A symlinked run's artifacts name the directory it points at.
         ref = None if rdir.is_symlink() else protocol.run_ref(repo_root, rdir)
         for name in protocol.RUN_ARTIFACTS:
@@ -201,7 +202,7 @@ def _check_runs(repo_root, all_runs, problems):
                     problems.append(f"DOCTOR [tier 0]: cannot read {rel}/{name}: {err} — fix file encoding")
     if not orient_lines:
         orient_lines.append("orient: no active runs that can be read" if unread else "orient: no active runs -> idea")
-    return orient_lines, skipped
+    return orient_lines + notes, skipped
 
 
 def _check_typed_ids(repo_root, problems):

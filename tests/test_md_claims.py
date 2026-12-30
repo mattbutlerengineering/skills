@@ -13,14 +13,15 @@ import io
 import json
 import sys
 import tempfile
-import time
 import unittest
 from pathlib import Path
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools"))
+sys.path.insert(0, str(ROOT / "tests"))
 
+import linear_time  # noqa: E402
 import md_claims  # noqa: E402
 
 FENCE = "```"
@@ -54,6 +55,49 @@ class LinkClaims(Tree):
         self.assertEqual(self.check(), [
             "md-claims: README.md:1: link target 'docs/setup.md' does not"
             " exist"])
+
+    def test_a_link_from_the_root_of_the_docs_passes(self):
+        write(self.root / "docs" / "use" / "a.md", "[b](/use/b.md#x) [c](/c.md) [d](/docs/use/b.md)\n[e](/b.md)[f](/use/c.md)\n")
+        write(self.root / "docs" / "use" / "b.md", "[c](/c.md)")
+        write(self.root / "c.md", "[b](/use/b.md)")
+        self.assertEqual(self.check(), ["md-claims: c.md:1: link target '/use/b.md' does not exist",
+                                        "md-claims: docs/use/a.md:2: link target '/use/c.md' does not exist"])
+
+    def test_a_link_from_a_doc_named_in_full_stays_in_the_root(self):
+        write(self.root / "docs" / "a.md", f"[a]({self.root}/docs/a.md) [b](/docs/a.md)\n")
+        named = str(self.root / "docs" / "a.md")
+        self.assertEqual(self.check([named]), [f"md-claims: {named}:1: link target '{self.root}/docs/a.md' does not exist"])
+        write(self.root / "in" / "b.md", "[a](/docs/a.md) [b](/in/b.md)\n")
+        self.assertEqual(md_claims.check(self.root / "in", ["../docs/a.md", "b.md"]), [
+            f"md-claims: ../docs/a.md:1: link target '{self.root}/docs/a.md' does not exist",
+            "md-claims: ../docs/a.md:1: link target '/docs/a.md' does not exist",
+            "md-claims: b.md:1: link target '/docs/a.md' does not exist",
+            "md-claims: b.md:1: link target '/in/b.md' does not exist"])
+
+    def test_a_missing_link_is_named_beside_a_folder_that_cannot_be_entered(self):
+        self.readme("[a](nope.md) [b](label) [c](docs/)\n")
+        write(self.root / "a.md", "(label)=\n")
+        write(self.root / "locked" / "y.md", "(nope.md)=\n")
+        real = Path.is_file
+
+        def is_file(path, **kwargs):  # as before Python 3.14
+            if path.name == "y.md":
+                raise PermissionError(13, "Permission denied", str(path))
+            return real(path, **kwargs)
+        with mock.patch.object(Path, "is_file", is_file):
+            self.assertEqual(self.check(), [f"md-claims: README.md:1: link target {name!r} does not exist" for name in ("nope.md", "docs/")])
+
+    def test_a_relative_link_is_read_from_its_own_folder_only(self):
+        write(self.root / "docs" / "use" / "a.md", "[b](b.md)\n")
+        write(self.root / "docs" / "b.md", "")
+        self.assertEqual(self.check(), ["md-claims: docs/use/a.md:1: link target 'b.md' does not exist"])
+
+    def test_a_link_to_a_sphinx_label_passes(self):
+        write(self.root / "docs" / "a.md", "(labels/exit-code)=\n## Exit code\n\n  (Two words)=\n\nSee (none)= here.\n")
+        write(self.root / "docs" / "b.rst", ".. _from-rst:\n\nText\n\n.. _`Quoted One`:\n\n.. _site: https://x.io\n")
+        self.readme("[a](labels/exit-code) [b](<two words>) [c](from-rst) [d](<quoted one>)\n[e](labels/exit) [f](none) [g](site)\n")
+        self.assertEqual(self.check(), [f"md-claims: README.md:2: link target {name!r} does not exist"
+                                        for name in ("labels/exit", "none", "site")])
 
     def test_present_links_urls_and_anchors_pass(self):
         write(self.root / "docs" / "setup.md", "# Setup\n")
@@ -222,9 +266,8 @@ class CommandClaims(Tree):
     def test_a_long_word_before_the_arguments_is_read_quickly(self):
         write(self.root / "run.sh", "--foo\n" + ("x" * 900 + '; echo "$@"\n') * 200)
         self.readme(shell("bash run.sh --slow"))
-        started = time.monotonic()
-        self.assertEqual(len(self.check()), 1)
-        self.assertLess(time.monotonic() - started, 5)
+        with linear_time.quick(5):
+            self.assertEqual(len(self.check()), 1)
 
     def test_a_message_helper_does_not_pass_arguments_on(self):
         for helper in ('die() { echo "$*" >&2; exit 1; }',
@@ -299,9 +342,8 @@ class CommandClaims(Tree):
     def test_many_variables_in_a_target_are_quick(self):
         write(self.root / "Makefile", "".join(f"$(V{n})" for n in range(16)) + "x:\n")
         self.readme(shell("make " + "a" * 24))
-        started = time.perf_counter()
-        self.assertEqual(len(self.check()), 1)
-        self.assertLess(time.perf_counter() - started, 5)
+        with linear_time.quick(5):
+            self.assertEqual(len(self.check()), 1)
 
     def test_a_root_with_odd_characters_is_still_checked(self):
         for name in ("My Project", "repo[1]", "proj~1"):
@@ -511,6 +553,19 @@ class Scope(Tree):
         with contextlib.redirect_stdout(out):
             self.assertEqual(md_claims.main(["check", str(self.root)]), 0)
         self.assertEqual(out.getvalue(), "md-claims: 0 problem(s) across 13 doc(s), 7 record(s) left out\n")
+
+    def test_a_changelog_is_a_record(self):
+        for name in ("CHANGELOG.md", "CHANGES.md", "History.md", "NEWS.md", "RELEASE_NOTES.md", "docs/release-notes.md", "docs/changelog/1.0.md"):
+            write(self.root / name, "Removed `src/old.py`.\n")
+        living = ("RELEASING.md", "docs/changes-to-make.md", "docs/releases.md", "docs/history-api.md")
+        for name in living:
+            write(self.root / name, "Edit `src/old.py`.\n")
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(md_claims.main(["check", str(self.root)]), 1)
+        self.assertEqual(out.getvalue().splitlines(), [f"md-claims: {name}:1: path 'src/old.py' does not exist" for name in sorted(living)]
+                         + ["md-claims: 4 problem(s) across 4 doc(s), 7 record(s) left out"])
+        self.assertEqual(len(self.check(["CHANGELOG.md"])), 1)
 
     def test_a_record_that_is_named_is_read(self):
         write(self.root / "docs/features/login/prd.md", self.RUN.format("prd"))

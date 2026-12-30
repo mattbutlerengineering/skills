@@ -1,6 +1,6 @@
 # A derived trace view joins the knowledge owners over time
 
-- Status: amended by ADR-0150
+- Status: amended by ADR-0152 (and earlier by ADR-0150)
 - Date: 2026-10-14
 
 The Owner chose this on 2026-10-14, in session ("Accept, build

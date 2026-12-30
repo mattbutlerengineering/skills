@@ -232,6 +232,23 @@ class TestSkillsRecite(unittest.TestCase):
         self.assertIn("never written over a release that is still waiting",
                       gate)
 
+    def test_a_write_back_by_operate_settles_what_ship_would(self):
+        text = flat(skill_text("operate"))
+        gate = text[text.index("soft gate"):text.index("let it breathe")]
+        for said in ("close the intake issue", "`## pre-flight`", "put `outcome: prepared` back without `released-at:`, stop",
+                     "never write an acceptance nobody gave",
+                     "check-artifact <run-dir>/release.md"):
+            with self.subTest(said):
+                self.assertIn(said, gate)
+
+    def test_ship_asks_who_accepts_an_open_item(self):
+        text = flat(skill_text("ship"))
+        write = text[text.index("**write the artifact.**"):text.index("**hand off.**")]
+        self.assertIn("only the user accepts an item, so settle each one before step 5 releases anything", write)
+        self.assertIn("step 7 says what to do with one that does not hold (a red verification routes back instead)",
+                      text[text.index("**pre-flight.**"):])
+        self.assertIn("never write an acceptance nobody gave", write)
+
     def test_autorun_says_what_a_prepared_release_records(self):
         text = flat(skill_text("autorun"))
         self.assertIn("`outcome: prepared`", text)

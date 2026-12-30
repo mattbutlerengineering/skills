@@ -23,6 +23,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools"))
 sys.path.insert(0, str(ROOT / "tests"))
 
+import linear_time  # noqa: E402
 import git_repo  # noqa: E402
 import kb  # noqa: E402
 import kb_harvest  # noqa: E402
@@ -149,7 +150,7 @@ class TestLocate(Tree):
 def real_git(cwd, *args):
     subprocess.run(
         ["git", "-c", "user.email=t@example.com", "-c", "user.name=Tester",
-         "-c", "commit.gpgsign=false", *args], cwd=cwd, check=True,
+         "-c", "commit.gpgsign=false", *git_repo.NO_HOOKS, *args], cwd=cwd, check=True,
         capture_output=True, text=True)
 
 
@@ -295,6 +296,116 @@ class TestMine(Tree):
         result, _ = self.harvest()
         self.assertEqual(result["arcs"], [])
 
+    def test_a_file_that_a_shell_command_edits_is_a_fix(self):
+        for command, files in (
+                ("sed -i 's/a;b/c d/' src/a.py", ["src/a.py"]),
+                ("sed -i -e 's/a/b/' -e 's/c/d/' src/a.py b.py", ["b.py", "src/a.py"]),
+                ("sed -Ei.bak 's/a/b/' src/a.py", ["src/a.py"]),
+                ("sed --in-place 's/a/b/' src/a.py", ["src/a.py"]),
+                ("sed -i '' 's/a/b/' src/a.py", ["src/a.py"]),
+                ("perl -pi -e 's/a/b/' src/a.py", ["src/a.py"]),
+                ("cat > src/a.py <<'E'\nx = 1 > 0\nsed -i s/a/b/ no.py\nE", ["src/a.py"]),
+                ("cat <<E >> 'my notes.md'\nx\nE\necho done", ["my notes.md"]),
+                ("echo x >> .gitignore && git status", [".gitignore"]),
+                ("printf 'a' > a.txt 2>/dev/null", ["a.txt"]),
+                ("echo x | tee -a a.txt >/dev/null", ["a.txt"]),
+                ("cd /work/acme.app/sub && sed -i s/a/b/ a.py", ["sub/a.py"]),
+                (f"sed -i s/a/b/ {REPO}/src/a.py; ls", ["src/a.py"]),
+                ("LC_ALL=C sed -i s/a/b/ a.py", ["a.py"]),
+                ("python3 - <<'E'\np = 'src/a.py'; s = open(p).read()\nopen(p, 'w').write(s.replace('b.py', ''))\nE", ["src/a.py"]),
+                ("python3 -c \"from pathlib import Path; Path('a.py').write_text('')\"", ["a.py"]),
+                ("node -e \"fs.writeFileSync('a.js', '')\"", ["a.js"]),
+                ("sed -i s/a/b/ src/a.py 2>/dev/null", ["src/a.py"]), ("sed -i s/a/b/ a.py > /dev/null 2>&1", ["a.py"]),
+                ("sed -i s/a/b/ src/a.py # rename a", ["src/a.py"]), ("sed -i .bak 's/a/b/' a.py", ["a.py"]), ("sed -i -e's/a/b/' a.py", ["a.py"]),
+                ("sed -i --expression=s/a/b/ a.py b.py", ["a.py", "b.py"]), ("sed -i -f x.sed a.py", ["a.py"]), ("/usr/bin/sed -i s/a/b/ ../acme.app/a.py", ["a.py"]),
+                ("sed -i \\\n s/a/b/ a.py a.py", ["a.py"]), ("perl -0pi -e 's/a/b/' a.py", ["a.py"]), ("perl -i -pe 's/a/b/' a.py", ["a.py"]),
+                ("python3 -c \"\nopen('a.py', 'w').write('')\n\"", ["a.py"]), ("python3 -c \"open('a.py', mode='a')\"", ["a.py"]),
+                ("echo '\n(c) x > b' >> a.txt", ["a.txt"]), ("echo 2 > version", ["version"]), ("echo x >| a.txt", ["a.txt"]), ("echo x &> a.txt", ["a.txt"]),
+                ("(cd sub && make); sed -i s/a/b/ a.py", ["a.py"]), ("X=$(cd sub && pwd); echo x > a.py", ["a.py"]), ("(cd sub && sed -i s/a/b/ a.py)", ["sub/a.py"]),
+                ("for x in 1; do sed -i s/a/b/ a.py; done", ["a.py"]), ("cat > a.txt <<-E\n\tx\n\tE\necho x > b.txt", ["a.txt", "b.txt"]),
+                ("cat > a.txt <<A; cat > b.txt <<B\nx\nA\ny\nB\necho x > c.txt", ["a.txt", "b.txt", "c.txt"]), ("cat > a.txt <<\\E-1\necho > b.txt\nE-1", ["a.txt"]),
+                ("cat > a.txt <<E\n  E\necho x > b.txt\nE", ["a.txt"]),
+                ("git commit -m \"$(cat <<'E'\nit's\nE\n)\" && python3 - <<'E'\nPath('a.py').write_text('1')\nE", ["a.py"]),
+                ("{ cd sub; echo x > a.txt; }", ["sub/a.txt"]), ("CDPATH= cd sub && echo x > a.txt", ["sub/a.txt"]), ("cd sub; (cd b); echo x > a.txt", ["sub/a.txt"]),
+                ("sed -Ei '' 's/a/b/' a.py", ["a.py"]), ("sed -e s/a/b/ -i .env", [".env"]), ("sudo tee a.txt <b.txt", ["a.txt"]),
+                ("echo x &>> a.txt", ["a.txt"]), ("echo x 1> a#b.txt", ["a#b.txt"]), ("echo x > a\\ b.txt", ["a b.txt"]),
+                ("python3 -c \"open('a.bin', 'wb')\"", ["a.bin"]), ("python3 -c \"Path('a.bin').write_bytes(b)\"", ["a.bin"]),
+                ("node -e \"fs.appendFileSync('a.js', x)\"", ["a.js"]), ("ruby -e \"File.write('a.rb', x)\"", ["a.rb"]),
+                # Nothing of the repository is edited.
+                ("for d in a b; do cd $d; sed -i s/a/b/ a.py; cd -; done", []), ("cd p/* && echo x > a.txt", []), ("cd {a,b} && echo x > a.txt", []),
+                ("cd `x` && echo x > a.txt", []), ("echo x > {a,b}.txt", []), ("echo x > src/token=abc123def", []), ("perl -Ilib -ne 1 a.py", []),
+                ("sed -i s/a/b/ /tmp/x.txt 2>/dev/null", []), ("ls | tee /tmp/a.log 2>/dev/null", []), ("perl -Mstrict -ne 'print' a.py", []), ("perl -MList::Util=sum -ne 1 a.py", []),
+                ("sed -i s/a/b/ src/*.py", []), ("echo x > `date`", []), ("echo x > ~/a.txt", []), ("cd - && echo x > a.txt", []), ("cd && echo x > a.txt", []), ("echo x >&2", []),
+                ("echo x > /var/a", []), ("echo x > /private/tmp/a", []), ("python3 - <<'E'\nv = '1.2.3'; open(p, 'w')\nE", []), ("echo x > a?token=hunter22222x", []),
+                ("sed -i .bak 's/OLD/password=hunter22x/' $F", []), ("# sed -i s/a/b/ a.py", []),
+                ("sed -n 1,5p src/a.py", []), ("sed 's/a/b/' src/a.py > /tmp/a.py", []), ("cat src/a.py", []), ("cat a.py > /dev/null", []),
+                ("echo x > /tmp/a.txt", []), ("echo x > $OUT/a.txt", []), ("echo 'a > b.py'", []), ("ls > a.txt", []), ("echo a 2>b.txt", []),
+                ("python3 - <<'E'\nprint(open('a.py').read())\nE", []), ("git commit -m 'sed -i a b.py'", []), ("echo it's > a.txt", []),
+                ("cat <<E\nsed -i s/a/b/ a.py", []), ("sed -i", []), ("tee", []), ("echo >", []), ("cd $X && sed -i s/a/b/", [])):
+            with self.subTest(command=command):
+                self.save(Session().bash("make check", "Exit code 2\nboom", error=True).bash(command).bash("make check", "ok"))
+                self.assertEqual([arc["fixed_by"] for arc in self.harvest()[0]["arcs"]], [files] if files else [])
+
+    def test_a_repository_in_a_scratch_folder_is_no_scratch_file(self):
+        for command in ("sed -i s/a/b/ src/a.py", "cat > /tmp/repo/src/a.py <<E\nE"):
+            self.assertEqual(kb_harvest.shell_edits(command, "/tmp/repo"), ["src/a.py"])
+
+    def test_a_check_behind_an_edit_in_one_command_is_that_check(self):
+        edit, heredoc = "sed -i s/a/b/ a.py", "cat > b.py <<'E'\nmake it; x\nE\n"
+        for first, then, files in (
+                ("make check", f"{edit} && make check", ["a.py"]), ("make check", f"{edit}; make check | tail -3", ["a.py"]), ("make check", heredoc + "make check", ["b.py"]),
+                (f"{edit} && make check", f"{edit}; {heredoc}cd sub && CI=1 make check", ["a.py", "b.py"]),
+                ("cd /work/acme.app && make check", f"cd /work/acme.app\n{edit}\nmake check\necho x > c.txt", ["a.py"]),
+                ("make check", "python3 - <<'E'\np = 'a.py'; open(p, 'w')\nE\nmake check", ["a.py"]),
+                ("python3 - <<'E'\nimport a\nE", f"{edit}\npython3 - <<'E'\nimport a\nE", ["a.py"]),
+                ('node -e "f(\'it\')"', f'{heredoc}node -e "f(\'it\')"', ["b.py"]),
+                ("make check", "(cd sub && sed -i s/a/b/ a.py); make check", ["sub/a.py"]), ("make check", "echo a; sed -i s/a/b/ a.py; echo b; make check", ["a.py"]),
+                ("make check", "{ echo x > a.py; } && make check", ["a.py"]), ("make check", "echo x > a.py # it's\n\nmake check", ["a.py"]),
+                ("make check", "echo x > a.py; set -e; make check", ["a.py"]), ("make check", "sed -i s/a/b/ a.py || true; make check", ["a.py"]),
+                ("make check", "printf a; export A=1; sed -i s/a/b/ a.py; make check", ["a.py"]), ("make check", "echo x | tee a.py; make check", ["a.py"]),
+                # Another check, or nothing was edited before it.
+                ("make check", "for x in 1; do sed -i s/a/b/ a.py; done; make check", None), ("make check", "echo a; make check", None),
+                ("make check", f"{edit} && make lint", None), ("make check", f"make check && {edit}", None), ("make check", "sed -n 1p a.py; make check", None),
+                (f"{edit} && make check", "make check", None), ("python3 - <<'E'\nimport a\nE", f"{edit}\npython3 - <<'E'\nimport b\nE", None)):
+            with self.subTest(first=first, then=then):
+                self.save(Session().bash(first, "Exit code 2\nboom", error=True).bash(then, "ok"))
+                self.assertEqual([arc["fixed_by"] for arc in self.harvest()[0]["arcs"]], [files] if files else [])
+
+    def test_the_same_command_again_is_a_retry(self):
+        for command in ("sed -i s/a/b/ a.py && make check", "cat > a.py <<'E'\nx\nE\npython3 a.py"):
+            with self.subTest(command=command):
+                self.save(Session().bash(command, "Exit code 2\nboom", error=True).bash(command, "ok"))
+                self.assertEqual(self.harvest()[0]["arcs"], [])
+
+    def test_an_edit_before_a_check_that_fails_again_counts(self):
+        again = "sed -i s/a/b/ b.py && make check"
+        for last, files in (("make check", ["b.py"]), ("sed -i s/a/b/ a.py && make check", ["a.py", "b.py"]), (again, ["b.py"])):
+            with self.subTest(last=last):
+                self.save(Session().bash("make check", "Exit code 2\nboom", error=True).bash(again, "Exit code 2\nboom", error=True).bash(last, "ok"))
+                arc, = self.harvest()[0]["arcs"]
+                self.assertEqual((arc["fixed_by"], arc["attempts"]), (files, 2))
+
+    def test_a_command_that_only_edits_keeps_its_name(self):
+        for command in ("sed -i s/a/b/ a.py", "cd x && sed -i s/a/b/ a.py", "sed -i s/a/b/ a.py; echo x > b.txt", "sed -i s/a/b/ 'a.py"):
+            self.assertEqual(kb_harvest.check_key(command), "sed -i s/a/b/")
+
+    def test_a_check_is_not_fixed_by_its_own_edit(self):
+        script = "python3 - <<'E'\nopen('out.txt', 'w').write('')\nE"
+        self.save(Session().bash(script, "Exit code 1\nboom", error=True).bash(script, "ok"))
+        self.assertEqual(self.harvest()[0]["arcs"], [])
+        # An edit after the check has passed is no fix of it either.
+        self.save(Session().bash("make check", "Exit code 1\nboom", error=True).bash("make check; sed -i s/a/b/ a.py", "ok").bash("make check", "ok"))
+        self.assertEqual(self.harvest()[0]["arcs"], [])
+
+    def test_shell_edits_are_read_in_linear_time(self):
+        for text in ("echo" + " > a" * 20_000, "sed -i" + " -e x" * 20_000, "cd a; echo > b;" * 5_000, "a\\" * 30_000, "echo '" * 10_001, "(" * 50_000, "# " * 30_000, "<<E " * 15_000,
+                     "sed -i " * 10_000, "<<E\n" * 10_000, "sed -i 's/a/b/' a.py; " * 2_500, "echo > a.py\n" * 5_000, "echo x > a.py; cat " + "<<E " * 10_000, "python3 -c '" + "open(" * 20_000 + "'",
+                     "python3 -c \"x='a.py';" + "write_text(" * 10_000 + "='a" * 10_000 + '"'):
+            with self.subTest(text[:12]), linear_time.quick(1):
+                kb_harvest.shell_edits(text, "/work")
+            with self.subTest(text[:12], same_check=True), linear_time.quick(1):
+                kb_harvest.same_check(text)
+
     def test_repeated_failures_count_as_attempts(self):
         self.save(Session()
                   .bash("make check", "Exit code 2\nlint: 3 problem(s)",
@@ -378,10 +489,9 @@ class TestMine(Tree):
     def test_hostile_commands_are_read_quickly(self):
         for text in ("A=$()", "A=", "$(", "A=$(", '"', "A='", "# ", "; ", "(", "A=(()", "cd;", "cd ;", "sh -c ", "sh -", "pwd\n"):
             with self.subTest(text):
-                start = time.monotonic()
-                kb_harvest.check_key(text * 20000)
-                kb_harvest.check_key("A=" + text * 20000 + '"')
-                self.assertLess(time.monotonic() - start, 2)
+                with linear_time.quick(2):
+                    kb_harvest.check_key(text * 20000)
+                    kb_harvest.check_key("A=" + text * 20000 + '"')
 
     def test_another_script_that_passes_is_not_the_check_that_failed(self):
         for first, other in (("python3 - <<'E'\nimport a\nE", "python3 - <<'E'\nimport b\nE"),
@@ -410,6 +520,38 @@ class TestMine(Tree):
             with self.subTest(first=first, then=then):
                 self.save(Session().bash(first, "Exit code 1\nboom", error=True).edit(f"{REPO}/a.py").bash(then, "ok"))
                 self.assertEqual([a["check"] for a in self.harvest()[0]["arcs"]], [kb_harvest.check_key(then)])
+
+    def test_a_field_of_another_type_hides_no_other_record(self):
+        good = (Talk("s2").human("go").bash("make check", "Exit code 1\nerror: x", error=True).edit(f"{REPO}/a.py").bash("make check")
+                .human("No, stop"))
+        self.save(good, age_days=1)
+        wanted = self.harvest(days=7)[0]
+        whole = [json.loads(line) for line in Talk().say("a?").bash("x", [{"type": "text", "text": "Exit code 1\nerror: x"}], error=True)
+                 .edit("a").human([{"type": "text", "text": "go"}]).lines]
+
+        def places(value, at=()):
+            yield at
+            for key in value if isinstance(value, dict) else range(len(value)) if isinstance(value, list) else ():
+                yield from places(value[key], (*at, key))
+
+        for at in places(whole):
+            for bad in (None, 5, "", [], {}, ["a", None], {"a": 1}):
+                records = json.loads(json.dumps(whole))
+                holder = records
+                for key in at[:-1]:
+                    holder = holder[key]
+                if at:
+                    holder[at[-1]] = bad
+                with self.subTest(at=at, bad=bad):
+                    broken = Talk()
+                    broken.lines = [json.dumps(record) for record in records]
+                    self.save(broken, age_days=1)
+                    result, problems = self.harvest(days=7)
+                    self.assertEqual(problems, [])
+                    self.assertEqual([arc for arc in result["arcs"] if arc["session"] == "s2"], wanted["arcs"])
+                    self.assertEqual([turn for turn in result["human_turns"] if turn["session"] == "s2"], wanted["human_turns"])
+                    json.dumps(result)
+                    kb_harvest.summary(result)
 
     def test_malformed_lines_are_counted_not_fatal(self):
         path = self.save(Session().bash("ls", "a"))
@@ -462,6 +604,24 @@ class TestHumanTurns(Tree):
             "human": "No, don't run make check here; use run_tests.py.",
             "agent": "Bash: make check",
             "session": "s1", "at": talk.at(3)}])
+
+    def test_a_correction_typed_with_a_curly_apostrophe_or_please(self):
+        for words in ("Don\u2019t do that.", "That\u2019s wrong.", "you shouldn\u02bct edit it", "Please don\u2019t touch it.",
+                      "please, stop", "Please revert that.", "No, problems remain.", "No.\nProblem: it fails.", "no problems found is wrong",
+                      "No worries, revert it.", "No problem, don't push yet."):
+            with self.subTest(words=words):
+                turn, = self.turns(Talk().human("start").say("Done.").human(words))
+                self.assertEqual((turn["kind"], turn["human"]), ("correction", words.replace("\n", " ")))
+
+    def test_no_problem_corrects_nothing(self):
+        for words in ("No problem, go ahead", "no worries!", "No problem. Thanks", "No problem", "ok no problem"):
+            for said in ("Done.", "Shall I push now?"):
+                with self.subTest(words=words, said=said):
+                    self.assertEqual(self.turns(Talk().human("start").say(said).human(words)), [])
+        for words in ("No problem, but keep the old flag.", "Thanks, no.", "ok, no", "problem"):
+            with self.subTest(words=words):
+                turn, = self.turns(Talk().human("start").say("Shall I push now?").human(words))
+                self.assertEqual((turn["kind"], turn["human"]), ("answer", words))
 
     def test_an_edit_is_named_by_its_path(self):
         talk = (Talk().human("tidy it").edit(f"{REPO}/src/a.py")
@@ -649,6 +809,84 @@ def memory_file(name, description="A lesson.", kind="project",
 
 
 PAGES = ("cross-pr-merge-hazards", "manifest-regen", "pr-body-contract")
+
+
+class TestSecrets(Tree):
+    """A transcript holds what was typed, keys too; a harvest is read by
+    others."""
+
+    KEY = "ghp_" + "a1B2c3D4e5F6" * 3
+    SHOWN = "[GitHub token]"
+
+    def test_a_token_is_hidden_wherever_it_is_printed(self):
+        key, folder = self.KEY, self.dir / "memory"
+        for sid in ("s1", "s2"):
+            self.save(Talk(sid).human("go").bash(f"deploy --with {key} --now", f"Exit code 1\nerror: bad key {key}", error=True)
+                      .edit(f"{REPO}/a.py").bash(f"deploy --with {key} --now")
+                      .human(f"No, use {key} there").tool("AskUserQuestion", {"questions": [{"question": f"Is {key} right?"}]}, f'"a"="use {key}"')
+                      .say(f"Shall I use {key}?").human(f"the old one, {key}").bash(f"export A={key}").human(f"Don't export {key}"), age_days=1)
+        folder.mkdir()
+        (folder / "a.md").write_text(memory_file("A", f"The key is {key}."), encoding="utf-8")
+        result, problems = self.harvest(days=7, memory=True)
+        text = json.dumps(result)
+        self.assertEqual(problems, [])
+        self.assertNotIn(key[:12], text)
+        error, = result["recurring_errors"]
+        self.assertEqual((error["error"], error["example"]), (f"error: bad key {self.SHOWN}", f"deploy --with {self.SHOWN} --now"))
+        self.assertEqual({(arc["check"], arc["failure"]) for arc in result["arcs"]}, {(f"deploy --with {self.SHOWN}", f"error: bad key {self.SHOWN}")})
+        self.assertEqual([(t["human"], t["agent"]) for t in result["human_turns"][:3]],
+                         [(f"No, use {self.SHOWN} there", f"Bash: deploy --with {self.SHOWN}"), (f"the old one, {self.SHOWN}", f"Shall I use {self.SHOWN}?"),
+                          (f"Don't export {self.SHOWN}", f"Bash: export A={self.SHOWN}")])
+        self.assertEqual((result["question_answers"][0]["human"], result["question_answers"][0]["agent"]),
+                         (f'use {self.SHOWN}"', f"AskUserQuestion: Is {self.SHOWN} right?"))
+        self.assertEqual(result["memory"]["candidates"][0]["description"], f"The key is {self.SHOWN}.")
+
+    def test_a_token_that_the_cap_cuts_is_hidden(self):
+        for before in range(kb_harvest.EXCERPT - 45, kb_harvest.EXCERPT + 5):
+            with self.subTest(before=before):
+                self.assertNotIn("ghp_", kb_harvest.cut("x" * (before - 1) + " " + self.KEY))
+
+    def test_a_password_is_known_by_its_place(self):
+        for text, shown in (
+                ("psql postgres://me:hunter2@db/app", "psql postgres://me:[secret]@db/app"),
+                ("curl -H 'Authorization: Bearer abc.def-123' x", "curl -H 'Authorization: Bearer [secret]' x"),
+                ("API_TOKEN=abcd1234efgh make", "API_TOKEN=[secret] make"),
+                ('DB_PASSWORD="abcd 1234" make', 'DB_PASSWORD="[secret]" make'),
+                ("tool --password=s3cr3t-enough", "tool --password=[secret]"),
+                ("tool --api-token s3cr3t-enough --now", "tool --api-token [secret] --now"),
+                ("tool --password 's3cr3t enough' --now", "tool --password '[secret]' --now"),
+                ("AWS_SECRET_ACCESS_KEY=abc/123+def456 make", "AWS_SECRET_ACCESS_KEY=[secret] make"),
+                ("-H 'X-Api-Key: abc123def456' x", "-H 'X-Api-Key: [secret]' x"),
+                ("Authorization: Basic dXNlcjpwYXNzMQ==", "Authorization: Basic [secret]"),
+                ('{"password": "hunter2222", "a": 1}', '{"password": "[secret]", "a": 1}'),
+                ("https://a.b/?token=abcd1234&c=1", "https://a.b/?token=[secret]&c=1"),
+                ("curl -u me:hunter2 https://a.b", "curl -u me:[secret] https://a.b"),
+                ("curl -u 'me:hunter2' https://a.b", "curl -u 'me:[secret]' https://a.b"),
+                ("curl -sSu me:hunter2 https://a.b", "curl -sSu me:[secret] https://a.b"),
+                ("curl --user me:hunter2 https://a.b", "curl --user me:[secret] https://a.b"),
+                # What stands before one secret may hold another.
+                ("curl -d 'a=b&password=hunter2222' -u me:hunter2 x", "curl -d 'a=b&password=[secret]' -u me:[secret] x"),
+                ("curl -H 'X-Api-Key: abc123def456' -u me:hunter2 x", "curl -H 'X-Api-Key: [secret]' -u me:[secret] x"),
+                ("curl -H 'Authorization: Bearer abc.def-123' -u me:hunter2", "curl -H 'Authorization: Bearer [secret]' -u me:[secret]"),
+                ("curl -x http://a:pass99@proxy:80 -u me:hunter2", "curl -x http://a:[secret]@proxy:80 -u me:[secret]"),
+                ('Authorization: Token token="abc12345"', 'Authorization: Token token="[secret]"'),
+                ("a bearer abc123def", "a bearer [secret]"),
+                ("passwd=hunter2222", "passwd=[secret]"),
+                ('grep -n "secret=" a1.py --password "hunter2222"', 'grep -n "secret=" a1.py --password "[secret]"'),
+                ("Authorization: ApiKey abcdefgh", "Authorization: ApiKey [secret]"),
+                ("curl --user=me:hunter2 x", "curl --user=me:[secret] x"),
+                (r'curl -d "{\"password\": \"hunter2222\"}"', r'curl -d "{\"password\": \"[secret]"}"'),
+                *((text, text) for text in ("API_TOKEN=$TOKEN make", "Unexpected token = at 12", "max_tokens=1000", "http://localhost:3000/a@b", "KEY=", 'grep -rn "token=" src/auth2.py', 'print("token:", tok1234)', 'rg "Bearer " src/v2/client.ts "x"', 'f("token:")(tok1234)',
+                                            "error: authorization: access denied", "Authorization: user cannot read", "password=hunter", 'password="hunter"', "api_key=os.environ['KEY_1234']", "token = parse(text1234)", "curl -u me https://a.b", "docker run -u 1000:1000 x",
+                                            "git push -u origin a:b", "token count: 12345678", "python3 -u a.py x:y", "TOKEN=$(cat a1234567)",
+                                            "git clone git@github.com:a/b", "PASSWORD=${A_1} make", "the bearer of news"))):
+            with self.subTest(text=text):
+                self.assertEqual(kb_harvest.cut(text), shown)
+
+    def test_a_long_line_is_cut_quickly(self):
+        for text in ("://a:" * 100_000, "Bearer " * 100_000, "TOKEN=" * 100_000, "--a-" * 100_000, " -u a" * 100_000, "secret_" * 100_000, "x" * 500_000, "-----BEGIN " * 50_000):
+            with self.subTest(text=text[:10]), linear_time.quick(1):
+                kb_harvest.cut(text)
 
 
 class TestMemory(Tree):

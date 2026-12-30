@@ -1363,6 +1363,10 @@ BROWSER_BOARD = {
 MARKS = [1000, 1000, 4100, 8300, 12000]
 
 
+# What ffprobe measures of a recording of MARKS: a second past the outro.
+LENGTH = "13.4\n"
+
+
 def node_writes(marks=MARKS):
     def answer(args, input):
         work = Path(args[2])
@@ -1468,7 +1472,7 @@ class TestRecordBrowser(CwdMixin, WorkdirMixin, unittest.TestCase):
 
     def test_the_driver_runs_from_a_scratch_dir_under_the_cwd(self):
         seen = []
-        runners = FakeRunners({"node": [node_records(seen, node_writes())]})
+        runners = FakeRunners({"node": [node_records(seen, node_writes())], "ffprobe": [LENGTH]})
         result, problems = self.record(runners)
         self.assertEqual(problems, [])
         self.assertEqual(runners.calls[0][2][1:],
@@ -1524,12 +1528,13 @@ class TestRecordBrowser(CwdMixin, WorkdirMixin, unittest.TestCase):
                                           runners)
 
     def test_the_driver_the_node_run_and_the_measured_offsets(self):
-        runners = FakeRunners({"node": [node_writes()]})
+        runners = FakeRunners({"node": [node_writes()], "ffprobe": [LENGTH]})
         result, problems = self.record(runners)
         self.assertEqual(problems, [])
         self.assertEqual(result, (self.work / "raw.webm",
                                   [0.0, 3.1, 7.3, 11.0]))
-        [(binary, timeout, args, stdin)] = runners.calls
+        [(binary, timeout, args, stdin), measured] = runners.calls
+        self.assertEqual((measured[0], measured[2][-1]), ("ffprobe", str(self.work / "raw.webm")))
         self.assertEqual((binary, timeout, args[1:], stdin),
                          ("node", launch_demo.RECORD_TIMEOUT,
                           [self.AGAINST, str(self.work)], None))
@@ -1543,7 +1548,7 @@ class TestRecordBrowser(CwdMixin, WorkdirMixin, unittest.TestCase):
             for part in text:
                 self.assertIn(part, page)
         script = (self.work / "demo.mjs").read_text(encoding="utf-8")
-        for needle in ('import { chromium } from "playwright"', "recordVideo",
+        for needle in ('{ chromium } = createRequire(import.meta.url)("playwright")', "recordVideo",
                        "width: 1280", "height: 720", "process.argv[2]",
                        "process.argv[3]", "title.html", "outro.html",
                        "Date.now()", "marks.json", "addInitScript",
@@ -1570,6 +1575,23 @@ class TestRecordBrowser(CwdMixin, WorkdirMixin, unittest.TestCase):
             "launch-demo: browser recorder failed: marks.json has 3 marks"
             " for 4 scenes"]))
 
+    def test_a_recording_without_its_start_is_a_problem(self):
+        # Playwright can miss the first card: all after it is seen too early.
+        for seconds, lost in (("9.6\n", "9.6"), ("11.9\n", "11.9"), ("12.1\n", None), ("12.5\n", None)):
+            with self.subTest(seconds=seconds):
+                result, problems = self.record(FakeRunners({"node": [node_writes()], "ffprobe": [seconds]}))
+                self.assertEqual(problems, [f"launch-demo: browser recorder failed: the recording is {lost} s long"
+                                            " where its scenes took 12.5 s, so its start is missing; run render again"] if lost else [])
+                self.assertEqual(result is None, bool(lost))
+
+    def test_a_recording_that_cannot_be_measured_is_a_problem(self):
+        self.assertEqual(self.record(FakeRunners({"node": [node_writes()], "ffprobe": ["N/A\n"]})), (None, [
+            "launch-demo: browser recorder failed: ffprobe answered 'N/A'"]))
+
+    def test_a_card_never_stands_still(self):
+        # Playwright records a page when it is drawn, and a still one is drawn once.
+        self.assertRegex(launch_demo.drivers.card("a", "b"), r"animation: pulse [^;]* infinite;[^<]*@keyframes pulse \{")
+
 
 class TestRenderBrowser(CwdMixin, RenderMixin, unittest.TestCase):
     AGAINST = "http://127.0.0.1:8765"
@@ -1586,7 +1608,7 @@ class TestRenderBrowser(CwdMixin, RenderMixin, unittest.TestCase):
                                                        encoding="utf-8")
         script = produced_script()
         script["ffprobe"] = ["2.0\n", "3.0\n", "1.0\n", "1.0\n",
-                             PROBE_LINES]
+                             LENGTH, PROBE_LINES]
         # The probe resolves playwright through node first; the
         # recorder's run is the second node answer.
         self.runners = FakeRunners({**script, "node": ["", node_writes()]})
@@ -1615,7 +1637,7 @@ class TestRenderBrowser(CwdMixin, RenderMixin, unittest.TestCase):
                                             "launch.mp4", "storyboard.json"])
         self.assertEqual(self.runners.binaries(), [
             "node", "say", "ffprobe", "say", "ffprobe", "say", "ffprobe",
-            "say", "ffprobe", "node", "ffmpeg", "ffprobe"])
+            "say", "ffprobe", "node", "ffprobe", "ffmpeg", "ffprobe"])
         ffmpeg = [call for call in self.runners.calls
                   if call[0] == "ffmpeg"][0]
         self.assertIn(str(self.scratch / "raw.webm"), ffmpeg[2])
@@ -1658,6 +1680,80 @@ class TestCheckLeg(unittest.TestCase):
             self.assertEqual(code, 1, out)
             self.assertIn("no frontmatter block", out)
             self.assertIn("missing heading '## What it is'", out)
+
+    PARTS = {"What it is": "A tool that prints ok.", "What it does": "It prints ok fast.", "How it helps": "Less guesswork."}
+    BOARD = {"title": "Demo", "tagline": "Fast ok.", "intro": "A tool that prints ok.",
+             "outro": "Less guesswork.", "steps": [{"say": "It prints ok fast.", "do": ["echo ok"]}]}
+
+    def check(self, body, video="launch.mp4", board=BOARD):
+        """The problems `check` prints on a launch.md with BODY."""
+        with tempfile.TemporaryDirectory() as tmp:
+            slug_dir = Path(tmp) / "docs" / "launches" / "demo"
+            slug_dir.mkdir(parents=True)
+            (slug_dir / "launch.md").write_text(f"---\nlaunch: demo\ndate: 2026-12-20\nvideo: {video}\n---\n\n{body}", encoding="utf-8")
+            if board is not None:
+                (slug_dir / "storyboard.json").write_text(json.dumps(board), encoding="utf-8")
+            code, out = cli_contract.capture(launch_demo.main, ["check", "demo"], root=Path(tmp))
+            *lines, last = out.splitlines()
+            self.assertEqual((code, last), (int(lines != ["OK"]), f"launch-demo: {len(lines) if code else 0} problem(s)"), out)
+            return [line.removeprefix("launch-demo: docs/launches/demo/launch.md ") for line in lines if line != "OK"]
+
+    def copy(self, **changed):
+        return "\n\n".join(changed.get(name.split()[-1], f"## {name}\n\n{text}") for name, text in self.PARTS.items()) + "\n"
+
+    def test_a_required_heading_is_a_heading_of_its_own(self):
+        missing = ["missing heading '## What it does'"]
+        text = "It prints ok fast."
+        for does, expected in (
+                (f"### What it does\n\n{text}", missing), (f"{text}\n\nSee ## What it does", missing),
+                (f"{text}\n\n```\n## What it does\nx\n```", missing), (f"{text}\n\n<!--\n## What it does\nx\n-->", missing),
+                (f"## What it doesn't do\n\n{text}", missing), (f"## What it does-not\n\n{text}", missing),
+                (f"##  What it does ##\n{text}", []), (f"## What it does: ok\n\n{text}", []), (f"## What it does \n\n{text}", [])):
+            with self.subTest(does):
+                self.assertEqual(self.check(self.copy(does=does)), expected)
+
+    def test_a_section_without_text_is_a_problem(self):
+        text = "It prints ok fast."
+        for before, does, expected in (
+                (text, "## What it does", True), (text, "## What it does\n\n<!-- to do -->", True), (text, "## What it does\n\n### Fast\n", True),
+                (text, "## What it does\n\n<!--\nto do\n-->", True), (text, "## What it does\n\n# Big\n\nMore.", True),
+                ("", f"## What it does\n\n<!-- to\ndo --> Fast. {text}", False), ("", f"## What it does\n\n{text}\n\n## What it does\n", False),
+                ("", f"## What it does\n\n### Fast\n\n{text}", False), ("", f"## What it does\n\n## What it does\n\n{text}", False),
+                (text, "## What it does\n\n```\n# ok\n```", False), (text, "## What it does\n\n![ok](ok.png)", False)):
+            with self.subTest(does):
+                self.assertEqual(self.check(f"{before}\n\n" + self.copy(does=does)), ["has no text under '## What it does'"] if expected else [])
+        self.assertEqual(self.check(self.copy(helps="## How it helps\n"), video="none — no tool", board=None), ["has no text under '## How it helps'"])
+        self.assertEqual(self.check(self.copy(does=f"## What it does\n\n<!-- a --> {text}"), video="none", board=None), [])
+
+    def test_a_copy_without_a_video_needs_no_storyboard(self):
+        none = "none — no happy-path source (looked at: ux.md)"
+        self.assertEqual(self.check(self.copy(), video=none, board=None), [])
+        for video in ("none", "None", "none.", "none. No tool.", "none, no tool"):
+            self.assertEqual(self.check(self.copy(), video=video, board=None), [], video)
+        self.assertEqual(self.check(self.copy(does=""), video=none, board=None), ["missing heading '## What it does'"])
+        self.assertEqual(self.check(self.copy(), video=none, board={**self.BOARD, "intro": "Made up."}), ["launch-demo: storyboard intro is not a sentence of launch.md"])
+
+    def test_a_missing_storyboard_does_not_hide_problems_of_the_copy(self):
+        gone = "launch-demo: missing docs/launches/demo/storyboard.json"
+        for video in ("launch.mp4", "nonesuch.mp4", "none.mp4", "none-2.mp4", "none/a.mp4"):
+            self.assertEqual(self.check(self.copy(), video=video, board=None), [gone])
+        self.assertEqual(self.check(self.copy(does=""), board=None), [gone, "missing heading '## What it does'"])
+
+    def test_a_file_that_is_there_but_cannot_be_read_is_a_problem_without_a_video_too(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            slug_dir = Path(tmp) / "docs" / "launches" / "demo"
+            slug_dir.mkdir(parents=True)
+            board, copy = slug_dir / "storyboard.json", slug_dir / "launch.md"
+            self.assertEqual(launch_demo.check_copy(tmp, "demo"), [f"launch-demo: missing docs/launches/demo/{name}" for name in ("launch.md", "storyboard.json")])
+            copy.write_text(f"---\nlaunch: demo\ndate: 2026-12-20\nvideo: none\n---\n\n{self.copy()}", encoding="utf-8")
+            self.assertEqual(launch_demo.check_copy(tmp, "demo"), [])
+            board.symlink_to("gone.json")
+            self.assertEqual(len(launch_demo.check_copy(tmp, "demo")), 1)
+            board.unlink()
+            board.write_text("{", encoding="utf-8")
+            problems = launch_demo.check_copy(tmp, "demo")
+            self.assertEqual(len(problems), 1)
+            self.assertIn("storyboard.json", problems[0])
 
 
 if __name__ == "__main__":

@@ -30,10 +30,12 @@ document — the code is the artifact, and progress is the checkboxes.
 
 3. **Pick the next item.** Run
    `python3 <this skill's directory>/../../tools/pipeline.py next-item <run-dir>`
-   to list checked/total progress and unblocked items. Honor the user's
-   requested scope and blockers; otherwise take the first unchecked item
-   whose blockers are all checked. Ask only if the order changes a
-   user-visible decision.
+   to list checked/total progress and unblocked items. First rewrite
+   each line it calls `not read as a work item` as a `- [ ]` item (`- [x]`
+   when done), or put its brackets in backticks when it is no work item.
+   Honor the user's requested scope and blockers; otherwise take the first
+   unchecked item whose blockers are all checked. Ask only if the order
+   changes a user-visible decision.
 
 4. **Per item, test-first:**
    - Take one observable behavior at a time. Use the fastest existing

@@ -692,6 +692,34 @@ def _compacted(run_dir):
             and (run_dir / COMPACTED_SUMMARY).is_file())
 
 
+def own_documents(run_dir):
+    """The names of the files in RUN_DIR that are named like artifacts but
+    are the project's own documents: those in docs/ itself, when none of
+    them says that it is of a run. Every artifact starts with frontmatter;
+    a block without an end, or a file that cannot be read, may be one."""
+    run_dir = Path(run_dir)
+    if run_dir.name != "docs" or run_dir.parent.name in ("features", "fixes") and run_dir.parent.parent.name == "docs":
+        return []
+    names = [name for name in RUN_ARTIFACTS if (run_dir / name).is_file()]
+    for name in names:
+        try:
+            text = (run_dir / name).read_text(encoding="utf-8-sig")
+        except (OSError, UnicodeDecodeError):
+            return []
+        fields = parse_frontmatter(text)
+        if fields is None and _FENCE.match(text.partition("\n")[0]) or {"stage", "run"} & set(fields or ()):
+            return []
+    return names
+
+
+OWN_DOCUMENT = "has no frontmatter at its top with a stage: or a run: — taken for the project's own document, not for a run"
+
+
+def holds_run(run_dir):
+    """Whether RUN_DIR holds an artifact of a run."""
+    return any((run_dir / name).is_file() for name in RUN_ARTIFACTS) and not own_documents(run_dir)
+
+
 def _re_entry_architect(run_dir):
     """Re-entry depth is decided at capture time and recorded in
     defect.md frontmatter (re-entry: implement | architect). Only an
@@ -872,6 +900,8 @@ _BACKLOG_RUN_REF = re.compile(
 _BACKLOG_ENTRY = re.compile(
     r"- (?P<text>.+?) \(from: (?P<origin>[^()]+)\)"
     r"(?: \(claimed: (?P<claimed>[^()]+)\))?")
+# A list item that ends as a seed does, whatever its marker.
+_SEED_LIKE = re.compile(rf" {{0,3}}(?:[-*+]|\d{{1,9}}[.)])\s+\S.* \((?:from|claimed): (?:{_BACKLOG_RUN_REF.pattern})\)\s*$")
 # A (claimed: ...) inside the seed text: the marker came before (from:).
 _MISORDERED_CLAIM = re.compile(r"\(claimed: [^()]+\)")
 
@@ -906,13 +936,16 @@ def parse_backlog(text):
 
 def check_backlog(text):
     """Problem strings (`backlog: line N: ...`) for every bullet line
-    that breaks the entry grammar; [] when conformant. Non-bullet lines
-    (header, blanks, prose) and commented-out ones are ignored, and malformed input yields
-    problem strings, never exceptions."""
+    that breaks the entry grammar, and every other list item that ends as a
+    seed does; [] when conformant. Other lines (header, blanks, prose) and
+    commented-out ones are ignored, and malformed input yields problem
+    strings, never exceptions."""
     problems = []
     for number, line in enumerate(
             drop_commented_lines(text.splitlines()), 1):
         if not line.startswith("- "):
+            if _SEED_LIKE.match(line):
+                problems.append(f"backlog: line {number}: a seed must begin with '- '")
             continue
         match = _BACKLOG_ENTRY.fullmatch(line)
         if not match:

@@ -335,6 +335,9 @@ class Children(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.dir = Path(temp.name).resolve()
         self.pidfile = self.dir / "pid"
+        # A shell starts a background job with SIGINT ignored, nohup with SIGHUP.
+        for signum, handler in ((signal.SIGINT, signal.default_int_handler), (signal.SIGHUP, signal.SIG_DFL), (signal.SIGTERM, signal.SIG_DFL)):
+            self.addCleanup(signal.signal, signum, signal.signal(signum, handler))
 
     def script(self, name, body):
         path = self.dir / name
@@ -378,6 +381,80 @@ if sys.argv[1] == "serve":
                 self.assertEqual(canary.wait(timeout=60), 128 + signum)
                 self.wait_for(lambda: not self.alive(server))
                 self.assertEqual(list(tree.iterdir()), [])
+
+    def test_a_signal_that_was_ignored_from_the_start_stays_ignored(self):
+        """`nohup` ignores SIGHUP, so that the tool outlives its terminal."""
+        go = self.dir / "go"
+        self.script("opencode", f"""import os, sys, time
+if sys.argv[1] == "serve":
+    open({str(self.pidfile)!r}, "w").write(str(os.getpid()))
+    while not os.path.exists({str(go)!r}):
+        time.sleep(0.02)
+""")
+        env = {**os.environ, "PATH": f"{self.dir}{os.pathsep}{os.environ['PATH']}"}
+        signal.signal(signal.SIGHUP, signal.SIG_IGN)  # setUp puts it back
+        canary = subprocess.Popen([sys.executable, str(Path(pc.__file__)), "--harness", "opencode"], env=env,
+                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding="utf-8")
+        self.addCleanup(canary.communicate)
+        self.addCleanup(canary.kill)
+        self.read_pid()
+        canary.send_signal(signal.SIGHUP)
+        time.sleep(0.2)
+        go.touch()
+        out, err = canary.communicate(timeout=60)
+        self.assertEqual(canary.returncode, 0, err)
+        self.assertIn("did not report a loopback address", out)  # the whole report
+
+    def test_a_signal_while_a_child_starts_does_not_leave_it_running(self):
+        """Popen may not have returned when the child already runs."""
+        sleeper = self.script("sleeper", "import time\ntime.sleep(60)\n")
+        env = {**os.environ, "HOME": str(self.dir)}
+        started = []
+
+        class Interrupted(subprocess.Popen):
+            def __init__(self, *args, **kwargs):
+                super().__init__(*args, **kwargs)
+                started.append(self)
+                os.kill(os.getpid(), signum)
+
+        def serve():
+            with pc._opencode_server(sleeper, self.dir, env):
+                self.fail("the server gave no address")
+
+        signals = (signal.SIGTERM, signal.SIGHUP, signal.SIGINT)
+        for signum in signals:
+            for start in (lambda: pc._run([sleeper], self.dir, env), serve):
+                with self.subTest(signal=signum.name, start=start):
+                    before = [signal.getsignal(s) for s in signals]
+                    with mock.patch.object(pc.subprocess, "Popen", Interrupted), \
+                            self.assertRaises((pc._Signalled, KeyboardInterrupt)) as raised, pc._signals_raise():
+                        start()
+                    child = started.pop()
+                    self.addCleanup(child.wait)
+                    self.addCleanup(child.kill)
+                    self.assertEqual(getattr(raised.exception, "signum", signal.SIGINT), signum)
+                    self.assertEqual(child.returncode, -signal.SIGKILL)
+                    self.assertEqual([signal.getsignal(s) for s in signals], before)
+
+    def test_a_signal_while_a_child_fails_to_start_is_not_lost(self):
+        broken = self.script("broken", "")
+        Path(broken).write_text("#!/no/such/interpreter\n", encoding="utf-8")
+        popen = subprocess.Popen
+        signals = (signal.SIGTERM, signal.SIGHUP, signal.SIGINT)
+
+        def interrupted(*args, **kwargs):
+            os.kill(os.getpid(), signum)
+            return popen(*args, **kwargs)
+
+        for signum in signals:
+            with self.subTest(signal=signum.name):
+                before = [signal.getsignal(s) for s in signals]
+                with mock.patch.object(pc.subprocess, "Popen", interrupted), \
+                        self.assertRaises((pc._Signalled, KeyboardInterrupt)), pc._signals_raise():
+                    pc._run([broken], self.dir, dict(os.environ))
+                self.assertEqual([signal.getsignal(s) for s in signals], before)
+        with self.assertRaises(OSError):
+            pc._run([broken], self.dir, dict(os.environ))
 
     def test_a_timeout_kills_the_whole_process_group(self):
         parent = self.script("slow", f"""import subprocess, sys, time

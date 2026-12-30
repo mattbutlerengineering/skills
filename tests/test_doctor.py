@@ -92,6 +92,19 @@ class TestDoctor(cli_contract.ReportContract,
             for part in ("orient: docs/fixes/bug -> ", "Bad_Name", "backlog"):
                 self.assertIn(part, whole)
 
+    def test_an_open_item_that_was_not_counted_is_named(self):
+        head = "---\nstage: capture\nrun: maintenance:bug\ndate: 2026-12-20\nre-entry: implement\n---\n"
+        note = "orient: docs/fixes/bug/defect.md:9: an open checkbox not read as a work item"
+        with tempfile.TemporaryDirectory() as tmp:
+            write(Path(tmp) / "docs/fixes/zed/defect.md", head.replace(":bug", ":zed") + "\n- [ ] One\n")
+            for box, stage in (("x", "verify"), (" ", "implement")):
+                with self.subTest(stage):
+                    write(Path(tmp) / "docs/fixes/bug/defect.md", f"{head}\n- [{box}] One\n1. [ ] Two\n")
+                    code, out = cli_contract.capture(doctor.main, [tmp, "--plugin-root", str(ROOT)])
+                    self.assertEqual(code, 0, out)
+                    (self.assertIn if box == "x" else self.assertNotIn)(
+                        f"orient: docs/fixes/bug -> {stage}\n{note}", out)
+
     def test_a_repo_whose_folders_all_open_has_no_active_run(self):
         with tempfile.TemporaryDirectory() as tmp:
             (Path(tmp) / "docs").mkdir()

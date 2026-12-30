@@ -324,6 +324,28 @@ def _nested_in(inner, outer):
         parent = up
 
 
+def _listed(runner, cwd):
+    """(the worktrees `git worktree list` gives, None) or (None, why)."""
+    args = ["git", "-C", cwd, "worktree", "list", "--porcelain", "-z"]
+    proc, why = _try(runner, args)
+    if why or proc.returncode != 0:
+        return None, "cannot list worktrees: " + (why or _failed(args, proc))
+    return parse_worktrees(proc.stdout), None
+
+
+def _still_as_judged(runner, repo, wt):
+    """judge()'s triple for whether `wt` is as it was listed. The tests take
+    seconds a worktree and judge the listed tip, so a commit made meanwhile
+    would go with the branch."""
+    trees, why = _listed(runner, repo)
+    if why:
+        return False, why, True
+    real = os.path.realpath(wt["path"])
+    same = wt in trees and not any(
+        _nested_in(os.path.realpath(w["path"]), real) for w in trees)
+    return same, "" if same else "changed since it was listed", False
+
+
 def reap(apply, runner=run, cwd=None, size=dir_size, which=shutil.which,
          out=print, fetch=True):
     """Returns (problems, freed_bytes, candidates, kept). Prints one line
@@ -337,12 +359,9 @@ def reap(apply, runner=run, cwd=None, size=dir_size, which=shutil.which,
             return [f"{LABEL}: git fetch origin --prune failed, nothing "
                     "removed: "
                     + (why or _failed(["git", "fetch"], proc))], 0, 0, 0
-    args = ["git", "-C", cwd, "worktree", "list", "--porcelain", "-z"]
-    proc, why = _try(runner, args)
-    if why or proc.returncode != 0:
-        return [f"{LABEL}: cannot list worktrees: "
-                + (why or _failed(args, proc))], 0, 0, 0
-    trees = parse_worktrees(proc.stdout)
+    trees, why = _listed(runner, cwd)
+    if why:
+        return [f"{LABEL}: {why}"], 0, 0, 0
     if not trees:
         return [f"{LABEL}: no worktrees listed"], 0, 0, 0
     repo = trees[0]["path"]
@@ -376,13 +395,15 @@ def reap(apply, runner=run, cwd=None, size=dir_size, which=shutil.which,
             out(f"{LABEL}: keep {shown(path)} (locked)")
             continue
         ok, reason, is_problem = judge(runner, repo, wt, which, fetch)
+        nbytes = size(path) if ok else 0
+        if ok and apply:
+            ok, reason, is_problem = _still_as_judged(runner, repo, wt)
         if not ok:
             kept += 1
             out(f"{LABEL}: keep {shown(path)} ({reason})")
             if is_problem:
                 problems.append(f"{LABEL}: {shown(path)}: {reason}")
             continue
-        nbytes = size(path)
         candidates += 1
         if not apply:
             freed += nbytes

@@ -11,6 +11,7 @@ import contextlib
 import io
 import json
 import socket
+import os
 import subprocess
 import sys
 import tempfile
@@ -505,6 +506,32 @@ class TestAge(Tree):
         self.assertEqual(direct, expected)
 
 
+class TestHiddenFiles(Tree):
+    """macOS, editors and Obsidian leave hidden files beside the pages."""
+
+    def test_they_are_no_pages(self):
+        write(self.root / "docs/kb/.trash/old.md", page())
+        (self.root / "docs/kb/._tenant-cache.md").write_bytes(b"\0\5\x16\7\0\2\0\0Mac OS X\xff")
+        os.symlink("me@host.123:1", self.root / "docs/kb/.#tenant-cache.md")
+        write(self.root / "docs/kb/notes/.trash/old.md", page())
+        self.kb_page("tenant-cache")
+        self.assertEqual(run_main(["index", str(self.root)]), (0, "kb: 0 problem(s)\n"))
+        self.assertEqual(self.lint(), [])
+        self.assertEqual([p["slug"] for p in kb.pages(self.root)], ["tenant-cache"])
+
+    def test_a_project_in_a_hidden_folder_is_checked(self):
+        root = self.root / ".worktrees/x"
+        write(root / "docs/kb/notes/old.md", page())
+        self.assertIn("kb: docs/kb/notes/old.md is in a subdirectory", "\n".join(kb.lint(root, git=lambda args: "")))
+
+    def test_a_page_cannot_relate_to_one(self):
+        write(self.root / "docs/kb/.draft.md", page())
+        self.kb_page("tenant-cache", related=".draft")
+        run_main(["index", str(self.root)])
+        self.assertEqual(len(self.lint()), 1)
+        self.assertIn(".draft", self.lint()[0])
+
+
 class TestPageShapes(Tree):
     """The rubric's new page shapes are guidance, not lint rules: each
     lints clean, and so does a page without it (PRD 15, 17, 22, 24)."""
@@ -636,6 +663,33 @@ class TestStale(unittest.TestCase):
         self.assertEqual(kb.lint(self.root), [
             "kb: docs/kb/api/auth.md is in a subdirectory, which the index"
             " does not read — move it to docs/kb/"])
+
+    def test_a_page_whose_name_the_index_does_not_match_is_reported(self):
+        self.indexed(sources="src/a.py", verified=self.sha)
+        folder = self.root / "docs" / "kb"
+        for name in ("auth.MD", "cache.markdown", "api/deploy.Markdown"):
+            write(folder / name, page())
+        # Notes, hidden files and other kinds are no pages.
+        for name, text in (("notes.markdown", "# Notes\n"), (".old.MD", page()), ("page.txt", page()), ("page.md.bak", page())):
+            write(folder / name, text)
+        self.assertEqual(kb.lint(self.root), [
+            "kb: docs/kb/auth.MD does not end in .md, so the index does not read it — rename it to docs/kb/auth.md",
+            "kb: docs/kb/cache.markdown does not end in .md, so the index does not read it — rename it to docs/kb/cache.md",
+            "kb: docs/kb/api/deploy.Markdown is in a subdirectory, which the index does not read — move it to docs/kb/deploy.md"])
+
+    def test_what_cannot_be_read_in_a_subdirectory_is_reported(self):
+        self.indexed(sources="src/a.py", verified=self.sha)
+        folder = self.root / "docs" / "kb"
+        write(folder / "shut" / "auth.md", page())
+        write(folder / "api" / "deploy.md", page())
+        (folder / "api" / "deploy.md").write_bytes(b"\xff" + page().encode())
+        (folder / "api" / "folder.md").mkdir()
+        problems = kb.lint(self.root)
+        self.assertEqual(len(problems), 2, problems)
+        self.assertTrue(problems[0].startswith("kb: docs/kb/api/deploy.md cannot be read: 'utf-8' codec"), problems)
+        for silent, lock in locked.both(folder / "shut"):
+            with self.subTest(silent=silent), lock:
+                self.assertIn(f"kb: docs/kb/shut cannot be read: [Errno 13] Permission denied: '{folder / 'shut'}", "\n".join(kb.lint(self.root)))
 
     def test_sources_with_spaces_and_non_ascii_keep_their_names(self):
         # Issue #1882: split() broke "my notes.md" in two and git
@@ -806,6 +860,11 @@ class TestMain(Tree):
             stats["index_bytes"],
             len(kb.render_index(kb.pages(self.root)).encode("utf-8")))
         self.assertEqual(stats["page_lines"], {"cache": 10})
+
+    def test_a_flag_is_never_read_as_the_root(self):
+        for verb in ("index", "lint", "stats"):
+            code, out = run_main([verb, "--json"])
+            self.assertEqual((code, out.splitlines()[0]), (2, "usage: python3 tools/kb.py index|lint|stats|drift [root]"))
 
     def test_usage(self):
         code, out = run_main(["frobnicate"])

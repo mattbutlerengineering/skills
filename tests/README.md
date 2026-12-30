@@ -30,10 +30,12 @@
 - `frontmatter_shapes.py` — the one shape table for where a file's
   frontmatter ends (ADR-0118)
 - `git_repo.py` — the one way a suite makes a real temp git repo
-  (init/clone with auto-gc and auto-maintenance off, #874)
+  (init/clone with auto-gc and auto-maintenance off, #874, and without the
+  signatures and hooks of the machine)
 - `harness_contract.py` — RunEvalContract mixin for the run_eval twins
 - `linear_time.py` — pins a linear-time claim by growth (best of
   repeats at N and 4N), never a wall-clock bound (#1794)
+- `review_repo.py` — the temp repo of the review_preflight suites
 - `timings.json` — each suite's last recorded wall time, which
   `run_tests.py` schedules longest-first from, after every module with
   no entry here (an unrecorded module runs first); rewritten by

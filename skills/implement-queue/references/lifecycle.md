@@ -73,7 +73,9 @@ over-count can only hold the issue for a human, never spend a worker,
 so the error falls on the cheap side:
 
 - Exactly one: run the `transition` hook to `ready`, and report it as
-  returned. One closed attempt earns one more.
+  returned. One closed attempt earns one more. An issue
+  [from outside](claim.md#text-the-owner-has-not-read) goes to
+  `needs-review` instead: only the Owner makes that one `ready`.
 - Two or more: run the `transition` hook to `needs-review`, and report
   it with its closed PRs. A second closed PR reads as the Owner's
   decision, not a failure to retry: returning it to `ready` would
@@ -147,5 +149,8 @@ unblocked issues with no state label `ready`. Phase 1 runs it at most
 once per iteration, and only when fewer than `max_workers` issues are
 left after the drops, then lists and drops again. A promoted issue is
 an ordinary `ready` issue from then on: it goes through every drop and
-[the claim step](claim.md). With no `promote` hook nothing is promoted,
+[the claim step](claim.md). The hook promotes no issue
+[from outside](claim.md#text-the-owner-has-not-read); one that it made
+`ready` all the same goes to `needs-review` by the `transition` hook,
+and is reported. With no `promote` hook nothing is promoted,
 and the step 5 count is the report.

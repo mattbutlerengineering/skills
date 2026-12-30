@@ -1433,7 +1433,7 @@ def check_backlog(root):
         text = path.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError) as err:
         return [f"backlog: docs/backlog.md is unreadable: {err}"]
-    return protocol.check_backlog(text)
+    return protocol.check_backlog(text.removeprefix("\ufeff"))
 
 
 def check_ledger_links(root):
@@ -1656,6 +1656,8 @@ def unreadable_docs(root):
                                        str)
                 if problem:
                     problems.append(problem)
+            else:
+                problems.append(f"cannot read {path.relative_to(root).as_posix()}: not a file")
     return problems
 
 

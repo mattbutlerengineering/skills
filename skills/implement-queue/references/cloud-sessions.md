@@ -20,7 +20,9 @@ tools were retired):
 
 - `preflight`: REST `gh api repos/{owner}/{repo}/commits/<sha>/check-runs --paginate`
   (Phase 0, step 2; with a `required_check`, a name or a list of names,
-  every named check must be present and `completed` with `success`),
+  every named check must be present and `completed` with `success`; one
+  with no check run may be a commit status, read with
+  `gh api repos/{owner}/{repo}/commits/<sha>/status --paginate`),
   with `<sha>` from
   `gh api repos/{owner}/{repo}/branches/main --jq .commit.sha` and the
   push-run read as `gh api 'repos/{owner}/{repo}/actions/runs?head_sha=<sha>&event=push'`;
@@ -71,9 +73,23 @@ tools were retired):
   `issue_read` with `method: get_labels`, then `issue_write` with
   `method: update` and `labels` set to the full resulting set, never
   only the label added.
-- `ci-status`: REST `gh api repos/{owner}/{repo}/commits/<head-sha>/check-runs --paginate`,
+- `ci-status`: REST `gh api repos/{owner}/{repo}/commits/<head-sha>/check-runs --paginate`
+  **and** `gh api repos/{owner}/{repo}/commits/<head-sha>/status --paginate`,
   with `<head-sha>` from `gh api repos/{owner}/{repo}/pulls/<N> --jq .head.sha`.
-  MCP (only if present): `pull_request_read` with `method: get_check_runs`.
+  The second holds the commit statuses, through which some CI services
+  report instead of check runs; `gh pr checks` lists both kinds. Judge
+  them with the tool, never by eye: pipe what both print, one after the
+  other, to
+  `python3 <this skill's directory>/../../tools/queue_helper.py ci-status <head-sha>`,
+  with one `--required '<name>'` for each `required_check` name. Only exit
+  0, `ci-status: green`, is green. Exit 1 names what is red, pending or
+  missing (`nothing succeeded`: every check was skipped or neutral); exit 2 says what
+  could not be read, and one more read may help. A `cancelled` check run is
+  red; a `skipped` or `neutral` one is neither red nor a success. The
+  top-level `state` of the second read decides nothing: it is `pending`
+  at `total_count` 0 too, when no service reports there. MCP (only if present):
+  `pull_request_read` with `method: get_check_runs` and with
+  `method: get_status`.
 - `changed-files`: REST (already the default)
   `gh api repos/{owner}/{repo}/pulls/<N>/files --paginate` (every
   `filename` plus every `previous_filename`, checked against

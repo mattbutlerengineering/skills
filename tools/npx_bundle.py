@@ -26,8 +26,8 @@ import sys
 from pathlib import Path
 
 from cli import CLI_FAILURES, report, runner
+from lean_markers import OWN_COPY as RUNTIME
 
-RUNTIME = "idea-to-prod-runtime"
 LABEL = "npx-bundle"
 NOTE_HEADING = "## Installed by the skills CLI"
 

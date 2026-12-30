@@ -390,7 +390,7 @@ class TestActiveRuns(unittest.TestCase):
             for rel in ("docs/idea.md", "docs/features/a/idea.md",
                         "docs/fixes/z/idea.md"):
                 (root / rel).parent.mkdir(parents=True, exist_ok=True)
-                (root / rel).write_text("x", encoding="utf-8")
+                (root / rel).write_text("---\nstage: idea\n---\n", encoding="utf-8")
             features = root / "docs/features"
             features.chmod(0)
             try:
@@ -990,6 +990,14 @@ class TestAdrRecord(unittest.TestCase):
                           record["title"], record["lines"]),
                          ("0062", "active", "X",
                           ["# X", "", "- Status: accepted"]))
+
+    def test_an_adr_keeps_its_title_behind_a_byte_order_mark(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            adr_dir = Path(tmp) / "docs" / "adr"
+            adr_dir.mkdir(parents=True)
+            (adr_dir / "0062.md").write_text("# X\n\n- Status: accepted\n", encoding="utf-8-sig")
+            [record], _problems = knowledge_plane.adr_records(Path(tmp))
+        self.assertEqual((record["title"], record["standing"]), ("X", "active"))
 
 
 class TestDeclaredStatusFallback(unittest.TestCase):

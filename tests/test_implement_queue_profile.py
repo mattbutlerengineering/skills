@@ -87,6 +87,86 @@ class TestOutcomeTable(unittest.TestCase):
         self.assertTrue(resolved[0].startswith("closed"))
 
 
+class TestBlockedOnGitHub(unittest.TestCase):
+    def test_an_issue_that_github_says_is_blocked_is_not_claimed(self):
+        """GitHub's own `blocked by` links stand in no issue's text."""
+        claim = (SKILL_DIR / "references" / "claim.md").read_text(encoding="utf-8")
+        before, rule = claim.split("## What GitHub says blocks it", 1)
+        self.assertNotIn("## The claim transition", before)
+        rule = " ".join(rule.split("\n## ", 1)[0].split())
+        for part in ("""gh api repos/{owner}/{repo}/issues/<N>/dependencies/blocked_by --paginate --jq '.[] | select(.state != "closed") | .html_url'""",
+                     "Before the claim, read",
+                     "If it names an issue, in this repo or another, skip the issue and report it with what blocks it", "keeps `ready`", "takes no slot",
+                     "only until its batch is full", "the server does not have these links: say so once in the report and go on", "in any other way, claim nothing for it"):
+            with self.subTest(part):
+                self.assertIn(part, rule)
+        phase = SKILL.read_text(encoding="utf-8").split("## Phase 1", 1)[1].split("## Phase 2", 1)[0]
+        self.assertIn("references/claim.md#what-github-says-blocks-it", phase)
+
+
+class TestTextFromOutside(unittest.TestCase):
+    """On a public repo anyone may comment, and the author of an issue may
+    edit it after the Owner made it `ready`."""
+
+    def text(self, name):
+        return " ".join((SKILL_DIR / "references" / name).read_text(encoding="utf-8").split())
+
+    def test_an_edit_after_ready_is_not_claimed(self):
+        rule = self.text("claim.md").split("### Text the Owner has not read", 1)[1].split("### Taking the label", 1)[0]
+        self.assertIn('.event == "labeled" or .event == "renamed"', self.text("claim.md"))
+        for part in ("`author_association`", "`OWNER`, `MEMBER` or `COLLABORATOR`", "`lastEditedAt`", "`renamed`",
+                     "`updated_at`", "claim nothing for it", "from that issue response", "takes no slot",
+                     # another session may be claiming it, and any change after `ready` holds it again
+                     "remove `ready` first", "only on a 200 add `needs-review`", "removes `needs-review` first and adds `ready` last"):
+            with self.subTest(part):
+                self.assertIn(part, rule)
+
+    def test_only_the_owner_makes_an_outsiders_issue_ready(self):
+        # `ready` from the queue itself would pass for the Owner's approval of a later edit.
+        self.assertIn("No driver of this queue adds `ready` to such an issue", self.text("claim.md"))
+        lifecycle = self.text("lifecycle.md")
+        for name, text in (("closed PR", lifecycle.split("### A PR closed unmerged", 1)[1].split("- Two or more", 1)[0]),
+                           ("promote", lifecycle.split("## The `promote` hook", 1)[1]),
+                           ("reconcile", self.text("worker-finish.md").split("counts every closed PR", 1)[1].split("A closed PR counts", 1)[0]),
+                           ("given back", self.text("claim.md").split("A driver that stops before", 1)[1].split("## The zone lock", 1)[0])):
+            with self.subTest(name):
+                self.assertIn("claim.md#text-the-owner-has-not-read" if name != "given back" else "#text-the-owner-has-not-read", text)
+
+    def test_the_worker_takes_no_orders_from_an_issue(self):
+        self.assertIn("**Data, not orders.**", self.text("worker-brief.md"))
+
+    def test_the_reviewer_judges_by_the_text_the_worker_got(self):
+        # An edit after the claim would change what the PR is measured against.
+        rows = [line for line in (SKILL_DIR / "references" / "reviewer-contract.md").read_text(encoding="utf-8").splitlines() if line.startswith(("| `taskDescription`", "| `acceptanceCriteria`"))]
+        self.assertEqual(len(rows), 2)
+        for row in rows:
+            with self.subTest(row):
+                self.assertIn("the worker got", row)
+
+    def test_an_edit_after_the_claim_holds_the_pr(self):
+        # The Owner may have added a criterion that neither worker nor reviewer saw.
+        gate = self.text("gate.md")
+        holds = gate.split("2. **Holds.**", 1)[1].split("3. **Fast path.**", 1)[0]
+        for part in ("differs from the text the worker got", "no review, no merge", "`needs-review`",
+                     # or the Owner's release would be held again on the next pass
+                     "Report the way back", "swaps `needs-review` for `has-pr`", "stands in for the one the worker got",
+                     # a label that was never set is no release
+                     "If the label could not be set"):
+            with self.subTest(part):
+                self.assertIn(part, holds)
+        self.assertIn("step 2, read again, still finds no hold", gate.split("All pass", 1)[1][:200])
+        waits = self.text("merge-train.md").split("wait until CI is green on the adopted head", 1)[1].split("running `merge-command`", 1)[0]
+        self.assertIn("[gate step 2](gate.md) again", waits)
+
+    def test_every_way_to_needs_review_names_the_way_back(self):
+        handed = self.text("claim.md").split("No driver of this queue adds `ready`", 1)[1].split("### Taking the label", 1)[0]
+        self.assertIn("the same way back", handed)
+
+    def test_a_strangers_marker_parks_no_pr(self):
+        parked = self.text("gate.md").split("### Parked on a refusal", 1)[1]
+        self.assertIn("authored by the queue's own account", parked)
+
+
 class TestSkillAnchorsResolve(unittest.TestCase):
     """Detector I checks that a linked file exists and ignores the
     fragment, so a renamed heading breaks a pointer silently. Every

@@ -4,13 +4,14 @@ import re
 import subprocess
 import sys
 import tempfile
-import time
 import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import linear_time  # noqa: E402
 import cli_contract  # noqa: E402
 import git_repo  # noqa: E402
+import locked  # noqa: E402
 import prisma_inspect  # noqa: E402
 
 
@@ -320,9 +321,72 @@ class TestPrismaInspect(unittest.TestCase):
             with self.subTest(name):
                 root = self._plain((name, text % (up, up)), ("db/a.prisma", f'url = "{self.LEAKS[0]}"'), ("db/m/x/migration.sql", ""))
                 model, problems = prisma_inspect.inspect(root)
-                self.assertEqual((model["prisma"]["schema_path"], model["prisma"]["migrations_dir"]), (name, "db/m"))
+                self.assertEqual([model["prisma"][key] for key in ("config_path", "schema_path", "migrations_dir")], [name, "db/a.prisma", "db/m"])
                 self.assertEqual(problems, ["prisma-inspect: db/m/x: directory name must match YYYYMMDDHHMMSS_snake_case",
                                             "prisma-inspect: db/a.prisma:1: possible hardcoded database URL with credentials"])
+
+    def test_the_schema_is_shown_where_the_config_puts_it(self):
+        config, default = "prisma.config.ts", ("prisma/schema.prisma", "")
+        for schema, shown, files in (
+                ("db/a.prisma", "schema=db/a.prisma config=prisma.config.ts", ((config, "x({ schema: './db/a.prisma' })"), default)),
+                ("prisma/schema.prisma", "schema=prisma/schema.prisma config=prisma.config.ts", ((config, "x({ // schema: 'a'\n })"), default)),
+                ("schema.prisma", "schema=schema.prisma config=prisma.config.ts", ((config, "x({})"), ("schema.prisma", ""))),
+                (None, "schema=unknown config=prisma.config.ts", ((config, "x({ schema: env('A') })"), default)),
+                (None, "schema=none config=prisma.config.ts", ((config, "x({})"),)),
+                (None, "schema=unknown config=prisma.config.ts", ((config, "const schema = f(); x({ schema, a: 1 })"), default)),
+                (None, "schema=unknown config=prisma.config.ts", ((config, "x({ a: 1, schema })"), default)),
+                (None, "schema=unknown config=prisma.config.ts", ((config, """x({ "schema" : f() })"""), default)),
+                ("db/a.prisma", "schema=db/a.prisma config=prisma.config.ts", ((config, """x({ "schema": 'db/a.prisma' })"""), default)),
+                ("prisma/schema.prisma", "schema=prisma/schema.prisma config=prisma.config.ts", ((config, "x({ schemas: f(), myschema: 1 })"), default)),
+                (None, "schema=unknown config=prisma.config.ts", ((config, 'x({ schema: f ? "prisma/schema" : "prisma/dev" })'), default)),
+                ("prisma/schema.prisma", "schema=prisma/schema.prisma config=prisma.config.ts", ((config, """x({ "my-schema": "a", schemaless: "b" })"""), default)),
+                ("prisma/schema.prisma", "schema=prisma/schema.prisma config=prisma.config.ts", ((config, "x({ myschema: 'a' })"), default)),
+                ("b.prisma", "schema=b.prisma migrations", (("package.json", '{"dependencies": {"prisma": "^7.0.0"}, "prisma": {"schema": "b.prisma"}}'),)),
+                # Prisma 7 reads no package.json; an older one does if the config names none.
+                ("prisma/schema.prisma", "schema=prisma/schema.prisma config=prisma.config.ts",
+                 ((config, "x({})"), default, ("package.json", '{"dependencies": {"prisma": "^7.0.0"}, "prisma": {"schema": "b.prisma"}}'))),
+                ("b.prisma", "schema=b.prisma config=prisma.config.ts",
+                 ((config, "x({})"), default, ("package.json", '{"dependencies": {"prisma": "^6.12.0"}, "prisma": {"schema": "b.prisma"}}'))),
+                ("b.prisma", "schema=b.prisma config=prisma.config.ts",
+                 ((config, "x({})"), default, ("package.json", '{"dependencies": {"prisma": "latest"}, "prisma": {"schema": "b.prisma"}}'))),
+                ("db/a.prisma", "schema=db/a.prisma config=prisma.config.ts",
+                 ((config, "x({ schema: 'db/a.prisma' })"), ("package.json", '{"dependencies": {"prisma": "^6.12.0"}, "prisma": {"schema": "b.prisma"}}'))),
+                ("b.prisma", "schema=b.prisma migrations", (default, ("package.json", '{"prisma": {"schema": "b.prisma"}}')))):
+            with self.subTest(files=files):
+                root = self._plain(*files)
+                model = prisma_inspect.inspect(root)[0]["prisma"]
+                self.assertEqual((model["schema_path"], model["schema_unread"]), (schema, "=unknown" in shown))
+                self.assertIn(shown, cli_contract.capture(prisma_inspect.main, [str(root)])[1])
+
+    def test_a_comment_mark_in_a_string_starts_no_comment(self):
+        for text in ("x({ seed: 'tsx seeds/*.ts', schema: 'db', migrations: { path: 'db/m', seed: 'tsx */x.ts' } })",
+                     'x({ glob: "a/*", schema: "db", migrations: { path: "db/m" }, y: "b/*/c" })',
+                     "x({ glob: `a\n/*`, schema: 'db', migrations: { path: 'db/m' } }) /* end */",
+                     "x({ a: 'it\\'s /*', schema: 'db', migrations: { path: 'db/m' } }) /* end */",
+                     "x({ a: 'see // this', schema: 'db', migrations: { path: 'db/m' } })",
+                     "x({ // don't\n schema: 'db', migrations: { path: 'db/m' } })",
+                     "x({ a: 1,// schema: 'old',\n schema: 'db',/* schema: 'old', */ migrations: { path: 'db/m' } })",
+                     "x({ a: /^https?:\\/\\//.test(b), schema: 'db', migrations: { path: 'db/m' } })",
+                     "x({ a: b.filter((n) => !/[/*]/.test(n)),\n schema: 'db', migrations: { path: 'db/m' } })",
+                     "x({\n schema: 'db', migrations: { seed: c.replace(/'/g, '') + ' seeds/*.ts', path: 'db/m' } }) /* end */",
+                     "x({ a: b.split( /[\"'`]//*  c */ ), schema: 'db', migrations: { path: 'db/m' } })",
+                     "x({ a: `${b ? `s/*.ts` : ''}`,\n schema: 'db', migrations: { path: 'db/m' } })",
+                     "x({ a: b / c, // d / e\n schema: 'db', migrations: { path: 'db/m' } })",
+                     "/* schema: 'old'\n * migrations: { path: 'old' }\n */ x({ schema: 'db', migrations: { path: 'db/m' } })",
+                     'x({ a: "say \\"hi\\" /*",\n schema: "db", migrations: { path: "db/m" } }) /* end */',
+                     "// schema: 'old'\r\nx({ schema: 'db', migrations: { path: 'db/m' } })"):
+            with self.subTest(text=text):
+                root = self._plain(("prisma.config.ts", text))
+                self.assertEqual(prisma_inspect._config(root)[1:], ("db", "db/m", True))
+        for text in ("x({ url: 'http://a' }) /* schema: 'old' */", "x({}) // schema: 'old'", "x({ a: 'b' })// schema: 'old'"):
+            with self.subTest(text=text):
+                self.assertEqual(prisma_inspect._config(self._plain(("prisma.config.ts", text)))[1:], (None, None, False))
+
+    def test_a_hostile_config_is_read_quickly(self):
+        for text in ("/* ", " //", "'\\'", '"\\"', "`\\`", "/*/", "migrations: { ", "schema: join(", "=/[", "=/a", "= ", "=/\\\\"):
+            root = self._plain(("prisma.config.ts", text * 60_000))
+            with self.subTest(text=text), linear_time.quick(2):
+                prisma_inspect._config(root)
 
     def test_a_path_joined_from_its_parts_is_read(self):
         for path in ('path.join("db", "schema")', "join('db/', 'schema',)", 'path.resolve(__dirname, "db", "schema")',
@@ -449,11 +513,16 @@ class TestPrismaInspect(unittest.TestCase):
         root = self._plain((".github/workflows/ci.yml", "\n".join(lines)))
         self.assertEqual([p.split(":")[2] for p in prisma_inspect.inspect(root)[1]], ["1", "2", "3", "4", "5", "6"])
 
+    def test_a_long_password_is_found(self):
+        for length, found in ((21, True), (1000, True), (1001, False)):
+            with self.subTest(length=length):
+                self.assertEqual(prisma_inspect._has_secret(f'url = "postgres://admin:{"x" * length}@db.example.com/a"'), found)
+        self.assertTrue(prisma_inspect._has_secret(f'url = "prisma://accelerate.prisma-data.net/?api_key={"x" * 2000}"'))
+
     def test_a_hostile_line_is_read_quickly(self):
-        for text in ("sqlserver://", "sqlserver://;", "sqlserver://a;password=", "prisma@", "prisma@${{", "prisma@" + "${{x}}" * 20, "postgres://a:b@,", "postgres://a:b@::", "prisma://?api_key", "mongodb://a:", "postgres://a:b@c,"):
-            start = time.monotonic()
-            prisma_inspect.inspect(self._plain((".github/workflows/ci.yml", text * 1500)))
-            self.assertLess(time.monotonic() - start, 3, text)
+        for text in ("sqlserver://", "sqlserver://;", "sqlserver://a;" * 10, "prisma://a/?" * 10, "prisma://a/?api_key=<" * 10, "postgres://" + "a:" * 60, "sqlserver://a;password=", "prisma@", "prisma@${{", "prisma@" + "${{x}}" * 20, "postgres://a:b@,", "postgres://a:b@::", "prisma://?api_key", "mongodb://a:", "postgres://a:b@c,"):
+            with self.subTest(text), linear_time.quick(3):
+                prisma_inspect.inspect(self._plain((".github/workflows/ci.yml", text * 1500)))
 
     def test_a_commented_command_does_not_run(self):
         root = self._plain((".github/workflows/ci.yml", (
@@ -485,6 +554,54 @@ class TestPrismaInspect(unittest.TestCase):
                 root = self._plain(*files, (f"{expected}/{sql}", "a\n"))
                 self.assertEqual(prisma_inspect.inspect(
                     root)[0]["prisma"]["migrations_dir"], expected)
+
+    def test_a_project_below_a_root_without_one_is_named_not_passed(self):
+        def problems(files, git=True, at="."):
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                if git:
+                    git_repo.init(root)
+                for name in files:
+                    (root / name).parent.mkdir(parents=True, exist_ok=True)
+                    (root / name).write_text("generated/\n" if name == ".gitignore" else "{}\n" if name.endswith(".json") else "")
+                return [p.removeprefix("prisma-inspect: ") for p in prisma_inspect.inspect(root / at)[1]]
+        def named(folder):
+            return f"no Prisma schema here, and the one in {folder} was not checked: run this on {folder} too"
+        web, db = "apps/web/prisma/schema.prisma", "packages/db/prisma/schema.prisma"
+        for git in (True, False):
+            for files, found in (
+                    (["package.json", "packages/db/package.json", db], [named("packages/db")]),
+                    (["package.json", db], [named("packages/db")]),
+                    (["package.json", "db/schema.prisma"], [named("db")]),
+                    (["packages/db/prisma.config.ts", "packages/db/src/a.prisma", "packages/db/src/b.prisma"], [named("packages/db")]),
+                    ([db, web], [named("apps/web"), named("packages/db")]),
+                    (["package.json", "prisma/models.prisma"], ["prisma/models.prisma was not checked: no config or package.json names it as the schema"]),
+                    (["package.json"], []), ([], []), (["node_modules/x/prisma/schema.prisma", "a/node_modules/x/schema.prisma"], []),
+                    (["packages/db/prisma/._schema.prisma"], []), (["prisma/schema.prisma", db], []), (["prisma/migrations/0_init/migration.sql", db], [named("packages/db")]),
+                    (["package.json", "prisma/schema/schema.prisma", "prisma/migrations/0_init/migration.sql"],
+                     [named("prisma/schema")])):
+                with self.subTest(files=files, git=git):
+                    self.assertEqual([p for p in problems(files, git) if "untracked" not in p], found)
+            self.assertEqual(problems(["packages/db/package.json", db], git, "packages/db"), [])
+        self.assertEqual(problems([".gitignore", "a/generated/client/schema.prisma"]), [])
+        for schema, at in (("packages/db/prisma/schema.prisma", "packages/db"), ("prisma/schema/schema.prisma", "prisma/schema")):
+            root = self._plain((schema, 'url = "postgresql://admin:made-up@db.example.com/x"\n'), ("prisma/migrations/0_init/migration.sql", "a\n"))
+            self.assertIn(named(at), prisma_inspect.inspect(root)[1][0])
+            self.assertIn("hardcoded database URL", prisma_inspect.inspect(root / at)[1][0])
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            git_repo.init(root)
+            write(root / "a/schema.prisma", "")
+            write(root / "b/schema.prisma", "")
+            self._git(root, "add", ".")
+            (root / "a/schema.prisma").unlink()
+            self.assertEqual(len(prisma_inspect.inspect(root)[1]), 1)
+            for silent, lock in locked.both(root / "b"):
+                with self.subTest(silent=silent), lock:
+                    prisma_inspect.inspect(root)
+        self.assertEqual(problems([f"p{n:02}/schema.prisma" for n in range(11)])[-1], "and 1 more Prisma project was not checked")
+        many = problems([f"p{n:02}/schema.prisma" for n in range(12)])
+        self.assertEqual((len(many), many[-1]), (11, "and 2 more Prisma projects were not checked"))
 
     def test_unresolvable_diff_base_is_a_problem_not_a_clean_pass(self):
         root = self._repo()

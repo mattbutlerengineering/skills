@@ -40,7 +40,21 @@ that needs it. A phrase such as "this file", "above", "below" or
    recorded head) and step 5 passes or the fast path applies. Red CI
    after a `pass` never merges.
 2. **Holds.** A `hold_labels` label on the PR or its issue ends the gate
-   here: no review, no merge.
+   here: no review, no merge. So does, for a PR of this queue, an issue
+   whose title or body, read now, differs from the text the worker got by
+   more than ticked boxes, line endings or spaces at the end of a line:
+   the Owner may have asked for something the PR lacks. Run the
+   `transition` hook to `needs-review` on the issue and report what
+   changed. Report the way back too. When the PR is still right, the
+   Owner swaps `needs-review` for `has-pr`. When it lacks something, the
+   Owner closes it, removes `needs-review` and adds `ready` last. Once
+   `needs-review` is gone from an issue held here, the title and body as
+   they read then are accepted: that text stands in for the one the worker
+   got. If the label could not be set, its absence releases nothing: say
+   so in the report and hold the issue again on the next look. A session that lacks the worker's text cannot compare: it goes on
+   with step 3 and says so in its report. Under `source: work-orders`
+   nothing is compared here, since the worker got the order's breakdown
+   row.
 3. **Fast path.** If the `fast-path` hook says the diff at the recorded
    head is low-risk
    **and** no specialist reviewer matches it, skip step 4. That
@@ -143,7 +157,8 @@ that needs it. A phrase such as "this file", "above", "below" or
    reviewer's `issues`, `resolutions` and `deferred` findings under
    three separate headings, `Issues`, `Resolutions` and `Deferred`, so
    a later re-review takes its `priorIssues` from `Issues` alone. All pass
-   → the Merge policy, once step 1's CI is green. A derived `flag` or a specialist `block` → the
+   → the Merge policy, once step 1's CI is green and step 2, read again,
+   still finds no hold (on the fast path too). A derived `flag` or a specialist `block` → the
    [retry policy](review-outcomes.md#retry-policy) (one retry on the
    same branch, then
    `needs-review` and no merge). After a re-review, file its `deferred`
@@ -207,10 +222,12 @@ red, pending, or unproven CI or a moved head.
 
 The refusal outlives the session (#2056): end that comment with
 `<!-- merge-denied: <head-sha> -->`, the gated head. A later session
-reading the PR in Phase 0 treats a PR whose newest such marker names its
-current head as **parked on merge denial**: it is not gated again and its
-merge is not re-attempted, by any route, and the report counts it ("N PRs
-parked on merge denial") instead of listing a fresh attempt. A new head
-SHA, a changed `hold_labels` or label set, or the Owner's word that the
-runtime now allows the merge ends the park; the PR then goes through the
-gate as any other.
+reading the PR in Phase 0 treats a PR whose newest such marker, in a comment
+authored by the queue's own account (the author rule of
+[merge-train.md](merge-train.md) step 1), names its current head as
+**parked on merge denial**: it is not gated again and its merge is not
+re-attempted, by any route, and the report counts it ("N PRs parked on
+merge denial") instead of listing a fresh attempt. A new head SHA, a
+changed `hold_labels` or label set, or the Owner's word that the runtime
+now allows the merge ends the park; the PR then goes through the gate as
+any other.

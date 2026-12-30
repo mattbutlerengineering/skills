@@ -32,16 +32,23 @@ POSIX-only (cli.harness_run selects on pipes). Requires the `claude`
 CLI (or the `omp` CLI with --harness omp).
 """
 import argparse
+import contextlib
 import datetime
 import json
 import math
+import os
+import queue
 import re
 import shutil
+import signal
+import subprocess
 import sys
 import tempfile
+import threading
+import time
 import uuid
 from collections import Counter, namedtuple
-from concurrent.futures import ProcessPoolExecutor, as_completed
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import cli
@@ -406,7 +413,7 @@ HARNESSES = {
 
 
 def run_single_query(query, descriptions, timeout, model, isolate,
-                     harness="claude"):
+                     harness="claude", spawn=None):
     """Run one query in a fresh isolated project; return fired slug or None.
 
     cli.harness_run owns the child's whole lifecycle (own process group,
@@ -418,7 +425,8 @@ def run_single_query(query, descriptions, timeout, model, isolate,
     project_dir, cmd = adapter.invocation(query, descriptions, run_id,
                                           model, isolate)
     try:
-        with cli.harness_run(cmd, cwd=project_dir, timeout=timeout) as events:
+        with cli.harness_run(cmd, cwd=project_dir, timeout=timeout,
+                             spawn=spawn) as events:
             return adapter.detect(events, name_to_slug)
     finally:
         shutil.rmtree(project_dir, ignore_errors=True)
@@ -554,20 +562,103 @@ def metrics_report(output, kind=None):
     return lines
 
 
+class _Stopped(Exception):
+    """The eval was stopped by the signal in args[0]."""
+
+
+class _Runs:
+    """The harness children under way, each started through spawn."""
+
+    def __init__(self):
+        self._lock, self._children, self._stopped = threading.RLock(), [], False
+        self._signum = self._since = None
+
+    def spawn(self, *args, **kwargs):
+        with self._lock:  # so that stop() misses no child
+            if self._stopped:
+                raise RuntimeError("the eval was stopped")
+            self._children = [c for c in self._children if c.returncode is None]
+            self._children.append(subprocess.Popen(*args, **kwargs))
+            return self._children[-1]
+
+    def stop(self):
+        """Start no other child and kill the ones there are; the thread that
+        reads from one then finds its output at an end and cleans up."""
+        with self._lock:
+            self._stopped = True
+            for child in self._children:
+                if child.returncode is None:
+                    with contextlib.suppress(OSError):
+                        os.killpg(child.pid, signal.SIGKILL)
+
+    def on_signal(self, signum, frame):
+        """Stop the runs, and let the main thread find out in check(). An
+        exception raised here could come anywhere: a finalizer drops it, and in
+        the thread pool it leaves locks behind that the pool waits for. A
+        signal that comes a second later or more ends the tool at once."""
+        if self._signum is None:
+            self._since = time.monotonic()  # first: stop() can wait for a start
+            self._signum = signum
+            self.stop()
+        elif time.monotonic() - self._since >= 1:
+            signal.signal(signum, signal.SIG_DFL)
+            signal.raise_signal(signum)
+
+    def check(self):
+        if self._signum is not None:
+            raise _Stopped(self._signum)
+
+
+@contextlib.contextmanager
+def _pool(workers):
+    """A thread pool and its _Runs. A signal, Ctrl-C included, or an
+    exception in the block starts no further run and stops those under way:
+    each costs money."""
+    runs = _Runs()
+    # One that is ignored stays so: nohup, or a job in the background.
+    previous = {signum: signal.signal(signum, runs.on_signal)
+                for signum in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
+                if signal.getsignal(signum) != signal.SIG_IGN}
+    try:
+        with ThreadPoolExecutor(max_workers=workers) as executor:
+            try:
+                yield executor, runs
+                runs.check()
+            except BaseException:
+                executor.shutdown(wait=False, cancel_futures=True)  # first, or a waiting one gets its turn
+                runs.stop()
+                raise
+    finally:
+        for signum, handler in previous.items():
+            signal.signal(signum, handler)
+    runs.check()  # for one that came while the pool ended
+
+
 def run_eval(cases, descriptions, workers, runs_per_query, timeout,
              threshold, model, isolate, harness="claude"):
     """Fan out cases x runs_per_query; return per-case results + summary."""
-    with ProcessPoolExecutor(max_workers=workers) as executor:
+    with _pool(workers) as (executor, runs):
         future_to_case = {
             executor.submit(run_single_query, case["query"], descriptions,
-                            timeout, model, isolate, harness): case["id"]
+                            timeout, model, isolate, harness, runs.spawn): case["id"]
             for case in cases
             for _ in range(runs_per_query)
         }
         fired_by_case = {}
         errors_by_case = {}
         done = 0
-        for future in as_completed(future_to_case):
+        ended = queue.SimpleQueue()
+        for future in future_to_case:
+            future.add_done_callback(ended.put)
+        while done < len(future_to_case):
+            try:
+                # A signal that comes just before the wait does not end it.
+                future = ended.get(timeout=0.5)
+            except queue.Empty:
+                future = None
+            runs.check()  # before the result: a stopped run is not a failed one
+            if future is None:
+                continue
             case_id = future_to_case[future]
             counts = fired_by_case.setdefault(case_id, Counter())
             errors_by_case.setdefault(case_id, 0)
@@ -950,5 +1041,16 @@ def main(argv=None):
     return 0 if output["summary"]["failed"] == 0 else 1
 
 
+def stoppable_main():
+    """main, with one line in place of a traceback when it is stopped."""
+    try:
+        return main()
+    except _Stopped as err:
+        signum = signal.Signals(err.args[0])
+        print(f"\nstopped by {signum.name}: no further run is started and"
+              " nothing is recorded", file=sys.stderr)
+        return 128 + signum
+
+
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(stoppable_main())

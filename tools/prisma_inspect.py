@@ -31,7 +31,17 @@ _CONFIGS = [f"{name}.{ext}" for name in (
 # A path in the config: a string, or strings put together by path.join, which
 # may start from the folder of the config.
 _PATH = r"""\s*:\s*(["'][^"']{1,200}["']|(?:path\.)?(?:join|resolve)\([^()]{1,200}\))"""
-_CONFIG_SCHEMA_RE = re.compile(r"\bschema" + _PATH)
+_KEY = r"""(?:\bschema|["']schema["'])"""
+_CONFIG_SCHEMA_RE = re.compile(rf"{_KEY}{_PATH}")
+# The key, alone or with a value, whether or not its value can be read.
+_CONFIG_NAMES_SCHEMA_RE = re.compile(_KEY + r"\s*:|[{,]\s*schema\s*[,}]")
+# A comment, or a string or a regular expression that may hold what looks like
+# one. Each may lack its end, so that no part of the text is read twice; a
+# comment that does is none, but the mark of one in what was not understood.
+_COMMENT_RE = re.compile(
+    r"""(?P<kept>"(?:\\.|[^"\\\n])*"?|'(?:\\.|[^'\\\n])*'?|`(?:\\.|[^`\\])*`?|\\."""
+    r"""|(?<=[(,=:!?&|>;{}+\[])\s*/(?![/*])(?:\\.|\[(?:\\.|[^\]\\\n]){0,200}\]|[^/\\\n\[]){1,500}/)"""
+    r"""|/\*.*?(?:\*/|(?P<open>\Z))|//[^\n]*""", re.S)
 _CONFIG_MIGRATIONS_RE = re.compile(r"\bmigrations\s*:\s*\{[^{}]*?\bpath" + _PATH)
 _UNSAFE_CI_RE = re.compile(
     r"""(?<![\w-])prisma(?:@(?:\$\{\{[^{}]*\}\}|(?!\$\{\{)[^\s"']){1,80}["']?)?\s+(?:migrate\s+(?:dev|reset)|db\s+push)\b""")
@@ -39,17 +49,18 @@ _UNSAFE_CI_RE = re.compile(
 # where the next URL starts; SQL Server takes a value in braces.
 _HOSTS = r"""(?P<hosts>(?:(?!,[\w+]+://)[^/\s"'?])*)"""
 _SECRET_URL_RES = (
-    re.compile(r"""\b(?:postgres(?:ql)?|mysql|mongodb(?:\+srv)?)://(?P<user>[^/\s"'$]+):(?P<secret>[^@\s"'$]+)@""" + _HOSTS),
-    re.compile(r"""\bsqlserver://(?P<user>)(?P<hosts>[^;\n"']*);(?:[^\n"']*?;)?\s*(?:password|pwd)\s*=\s*"""
+    re.compile(r"""\b(?:postgres(?:ql)?|mysql|mongodb(?:\+srv)?)://(?P<user>[^/\s"'$]{1,500}):(?P<secret>[^@\s"'$]{1,1000})@""" + _HOSTS),
+    re.compile(r"""\bsqlserver://(?P<user>)(?P<hosts>[^;\n"']{0,1000});(?:[^\n"']{0,1000}?;)?\s*(?:password|pwd)\s*=\s*"""
                r"""(?:\{(?!\$\{)(?P<braced>[^}\n]+)|(?P<secret>[^;\s"'${][^;\s"'$]*))""", re.IGNORECASE),
     re.compile(r"""\bprisma(?:\+postgres)?://(?!localhost\b|127\.)(?P<user>)""" + _HOSTS
-               + r"""(?=[/?])[^\s"']*?[?&]api_key=(?P<secret><[^>]*>|[\w.~%+/=-]+)"""),
+               + r"""(?=[/?])[^\s"']{0,1000}?[?&]api_key=(?P<secret><[^>]{0,1000}>|[\w.~%+/=-]+)"""),
 )
 _PLACEHOLDER_RE = re.compile(r"<[^>]*>|[\[{]?(?:(?:YOUR|MY)?[-_]*(?:PASSWORD|API_KEY)|(?:your|my)[-_](?:password|api_key))[-_]*[\]}]?|")
 # A host of the CI job itself: this machine, or a name without a dot, which is
 # a service container.
 _LOCAL_HOST_RE = re.compile(
     r"(?:(?:localhost|127(?:\.\d+){3}|0\.0\.0\.0|\[::1\]|host\.docker\.internal)(?:\\{1,2}\w+)?|[\w-]+)(?::.*)?")
+_SHOWN = 10  # Prisma projects below a root that holds none, named one by one
 _SECRET = "possible hardcoded database URL with credentials"
 _LOCK_MANAGERS = (
     ("pnpm-lock.yaml", "pnpm"),
@@ -79,25 +90,26 @@ def _node_path(source, folder):
 
 
 def _config(root):
-    """(file, schema, migrations path) of the project's Prisma config, None for
-    what it does not say. A path in it starts from the folder it is in."""
+    """(file, schema, migrations path, whether it names a schema) of the
+    project's Prisma config. A path that it does not say, or not in a way
+    that is read here, is None; one in it starts from the folder it is in."""
     name = next((name for name in _CONFIGS if (root / name).is_file()), None)
     if not name:
-        return None, None, None
+        return None, None, None, False
     text, _problem = cli.read_file(root / name, name, str)
-    text = re.sub(r"/\*.*?\*/|(?:^|(?<=\s))//[^\n]*", "", text or "", flags=re.S | re.M)
-
+    text = _COMMENT_RE.sub(lambda m: "" if m["kept"] is m["open"] is None else m[0], text or "")
     folder = Path(name).parent
 
     def path(found):
         return _node_path(found[1], folder) if found else None
-    return name, path(_CONFIG_SCHEMA_RE.search(text)), path(_CONFIG_MIGRATIONS_RE.search(text))
+    return (name, path(_CONFIG_SCHEMA_RE.search(text)), path(_CONFIG_MIGRATIONS_RE.search(text)),
+            bool(_CONFIG_NAMES_SCHEMA_RE.search(text)))
 
 
 def _migrations_dir(root, schema):
     """The migrations directory: where the config puts it, else beside
     the schema (a file, or the directory a split schema is in)."""
-    _file, named, placed = _config(root)
+    _file, named, placed, _says = _config(root)
     schema = named or schema
     candidates = [placed or "prisma/migrations"]
     if schema and not placed:
@@ -109,13 +121,14 @@ def _migrations_dir(root, schema):
 def _schema_files(root, schema):
     """What says which database to use: the config, and the schema it
     or package.json names (a file, or the directory a split schema is in)."""
-    config, named, _placed = _config(root)
-    named = named or (schema if schema != config else None)
+    config, named, _placed, _says = _config(root)
+    named = named or schema
     found = [config] if config else []
     for place in [named] if named else ["prisma/schema.prisma", "schema.prisma"]:
         if (root / place).is_dir():
             return found + sorted((Path(place) / p.relative_to(root / place)).as_posix() for p in (root / place).rglob("*.prisma")
-                                  if "node_modules" not in p.relative_to(root / place).parts)
+                                  if "node_modules" not in p.relative_to(root / place).parts
+                                  and not p.name.startswith("._"))  # macOS metadata
         if (root / place).is_file():
             return found + [Path(place).as_posix()]
     return found
@@ -230,10 +243,11 @@ def _detect_prisma(root, problems):
     version_raw, major = _version(root, package)
     dialect = "unknown" if major is None else "prisma-7" if major >= 7 else "prisma-5-6"
     schema_path = None
-    config = _config(root)[0]
-    if config:
-        schema_path = config
-    elif isinstance(package.get("prisma"), dict) and package["prisma"].get("schema"):
+    config, named, _placed, says = _config(root)
+    if says:
+        schema_path = named
+    # Prisma 7 reads the schema from no package.json; 6 does if its config names none.
+    elif not (config and dialect == "prisma-7") and isinstance(package.get("prisma"), dict) and package["prisma"].get("schema"):
         schema_path = str(package["prisma"]["schema"])
     elif (root / "prisma" / "schema.prisma").is_file():
         schema_path = "prisma/schema.prisma"
@@ -245,7 +259,9 @@ def _detect_prisma(root, problems):
         "dialect": dialect,
         "diff_flags": _FLAGS.get(dialect),
         "package_manager": _package_manager(root),
+        "config_path": config,
         "schema_path": schema_path,
+        "schema_unread": says and not named,
         "migrations_dir": _migrations_dir(root, schema_path),
     }
 
@@ -312,11 +328,43 @@ def _scope(git, root, migrations_dir):
     return ["."]
 
 
+def _schemas_below(root, git):
+    """The .prisma files below ROOT that git tracks or would add: a copy that
+    a generator made is mostly ignored. Without git, all but installed ones."""
+    try:
+        found = git(["-C", str(root), "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "*.prisma"]).stdout.split("\0")
+    except cli.CLI_FAILURES:
+        found = []
+        for folder, below, files in os.walk(root):
+            below[:] = [name for name in below if name != "node_modules" and not name.startswith(".")]
+            found += [(Path(folder) / name).relative_to(root).as_posix() for name in files if name.endswith(".prisma")]
+    return sorted({rel for rel in found if "node_modules" not in Path(rel).parts
+                   and not Path(rel).name.startswith("._") and os.path.isfile(root / rel)})
+
+
+def _unchecked(root, git):
+    """A problem for each Prisma project below ROOT, which holds none itself."""
+    projects = []
+    for rel in _schemas_below(root, git):
+        above = [folder for folder in Path(rel).parents if folder != Path()]
+        near = next((f for f in above if any((root / f / name).is_file() for name in ("package.json", *_CONFIGS))), None)
+        beside = Path(rel).parent.parent if Path(rel).parent.name == "prisma" else Path(rel).parent
+        folder = (near or beside).as_posix()
+        projects.append(f"{rel} was not checked: no config or package.json names it as the schema" if folder == "." else
+                        f"no Prisma schema here, and the one in {folder} was not checked: run this on {folder} too")
+    projects = list(dict.fromkeys(projects))
+    more = len(projects) - _SHOWN
+    return [f"{LABEL}: {text}" for text in projects[:_SHOWN]] + (
+        [f"{LABEL}: and {more} more Prisma project{'s were' if more > 1 else ' was'} not checked"] if more > 0 else [])
+
+
 def inspect(root, diff_base=None, git=None):
     root = Path(root).resolve()
     git = git or cli.runner("git")
     problems = []
     info = _detect_prisma(root, problems)
+    if not (info["schema_path"] or info["schema_unread"]):
+        problems += _unchecked(root, git)
     scope = _scope(git, root, info["migrations_dir"])
     try:
         # -uall: a new migration is a new directory, which git otherwise
@@ -366,6 +414,8 @@ def inspect(root, diff_base=None, git=None):
     wf_dir = root / ".github" / "workflows"
     if wf_dir.is_dir():
         for wf in sorted(wf_dir.glob("*.y*ml")):
+            if wf.name.startswith("._"):  # macOS metadata
+                continue
             rel = wf.relative_to(root).as_posix()
             for idx, line in enumerate(_read(root, rel, problems).splitlines(), 1):
                 if _UNSAFE_CI_RE.search(_runs(line)):
@@ -408,7 +458,9 @@ def main(argv):
         return 1 if problems else 0
     p = model["prisma"]
     print(f"{LABEL}: dialect={p['dialect']} pm={p['package_manager']} "
-          f"schema={p['schema_path'] or 'none'} migrations={p['migrations_dir'] or 'none'}")
+          f"schema={p['schema_path'] or ('unknown' if p['schema_unread'] else 'none')} "
+          + (f"config={p['config_path']} " if p["config_path"] else "") +
+          f"migrations={p['migrations_dir'] or 'none'}")
     shown = {dialect: " / ".join(flags.values()) for dialect, flags in _FLAGS.items()}
     print(f"{LABEL}: diff flags: " + (shown.get(p["dialect"]) or (
         f"Prisma version unknown ({p['version_spec'] or 'not in package.json'}); "

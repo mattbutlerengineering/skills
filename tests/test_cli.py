@@ -29,6 +29,7 @@ import cli
 # added for the sibling capture-helper import
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import cli_contract  # noqa: E402
+import git_repo  # noqa: E402
 
 
 class TestReport(unittest.TestCase):
@@ -382,6 +383,21 @@ class TestRunner(unittest.TestCase):
             pass
         else:
             self.fail("TimeoutExpired is not in CLI_FAILURES")
+
+    def test_the_users_diff_relative_hides_no_changed_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            git_repo.init(root)
+            git = cli.runner("git")
+            for name in ("docs/a.md", ".github/w.yml"):
+                (root / name).parent.mkdir()
+                (root / name).write_text("x", encoding="utf-8")
+            git(["-C", tmp, "add", "."])
+            git(["-C", tmp, "config", "diff.relative", "true"])
+            args = ["-C", f"{tmp}/docs", "diff", "--cached", "--name-only"]
+            self.assertEqual(git(args).stdout, ".github/w.yml\ndocs/a.md\n")
+            self.assertEqual(cli.bytes_runner("git")(args), b".github/w.yml\ndocs/a.md\n")
+            self.assertEqual(git([*args, "--relative"]).stdout, "a.md\n")
 
     def test_stdin_input_reaches_the_child(self):
         run = cli.runner("cat")
@@ -762,6 +778,13 @@ class TestReadFile(unittest.TestCase):
                 self.assertEqual(got, pair)
                 self.assertIs(type(got[0]), type(pair[0]))
 
+    def test_a_byte_order_mark_is_no_part_of_a_text(self):
+        mark = b"\xef\xbb\xbf"
+        for data, text in ((mark + b"# A\n", "# A\n"), (mark, ""), (b"# A" + mark, "# A\ufeff"), (mark * 2, "\ufeff")):
+            with self.subTest(data=data):
+                self.assertEqual(self.read(data, str), (text, None))
+        self.assertIn("not valid JSON", self.read(mark + b"{}", dict)[1])
+
     def test_an_unknown_kind_is_a_value_error_at_the_call(self):
         """A kind that is not str, dict or list is a slip in the caller,
         never a failure of the file: it raises whether the file is
@@ -1010,6 +1033,35 @@ class TestPidAlivePredicate(unittest.TestCase):
             self.assertFalse(pid_alive(424242),
                              "a process being collected must read as dead")
 
+
+
+class TestShallowEdges(unittest.TestCase):
+    def test_the_list_is_found_from_a_folder_and_a_worktree(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            whole, root, tree = (Path(tmp).resolve() / name for name in ("w", "c", "t"))
+            git_repo.init(whole)
+
+            def git(args):
+                return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", *args],
+                                      check=True, capture_output=True, text=True).stdout
+            for n in "12":
+                (whole / "docs").mkdir(exist_ok=True)
+                (whole / "docs" / "a").write_text(n)
+                git(["-C", str(whole), "add", "."])
+                git(["-C", str(whole), "commit", "-qm", n])
+            git_repo.clone(whole.as_uri(), root, "--depth", "1")
+            git(["-C", str(root), "worktree", "add", "-q", str(tree)])
+            edge = [git(["-C", str(root), "rev-parse", "HEAD"]).strip()]
+            for place, edges in ((root, edge), (root / "docs", edge), (tree, edge), (tree / "docs", edge), (whole, [])):
+                with self.subTest(place.relative_to(whole.parent)):
+                    self.assertEqual(cli.shallow_edges(place, git), edges)
+
+    def test_a_list_that_cannot_be_read_is_no_edge(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "bytes").write_bytes(b"\xff\n")
+            for name in ("bytes", "none", "."):
+                with self.subTest(name):
+                    self.assertEqual(cli.shallow_edges(tmp, lambda args, name=name: f"{name}\n"), [])
 
 
 if __name__ == "__main__":

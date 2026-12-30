@@ -160,6 +160,8 @@ Run `kb.py lint`. For each problem:
   `30d`. `references/page-rubric.md` says when a page declares them.
 - **missing frontmatter, broken related or link** — fix the page, or
   delete it if nothing on it survives.
+- **a file the index does not read** (in a subdirectory, or not ending
+  in `.md`) — move or rename it as the line says, then `kb.py index`.
 - **over budget** — shorten summaries, merge pages, fold three or more
   pages that share a cause into one class page
   (`references/page-rubric.md`), or delete the page that pays least. `kb.py stats` shows page sizes. Past the budget, the
@@ -219,22 +221,31 @@ Run the shipped trace tool, from the same directory as `kb.py`:
 
 A key is a run ref (`feature:<slug>`, `maintenance:<slug>`), a typed
 id, an issue or pull request number (`#N`), a `docs/kb/<slug>.md` page or the path of
-any file, a deleted one included. Pass a key as the user wrote it: the
-tool also reads `adr-2`, `src/a.py:40`, a run's folder or slug, and a
-GitHub link to this repo. It resolves it to one run, to the file
+any file, a deleted one included; a file that moved is traced where it
+is now, and a note says so. Pass a key as the user wrote it: the tool
+also reads `adr-2`, `src/a.py:40`, a bare `a.py` when only one file has
+that name, a run's folder or slug, and a GitHub link to this repo. It resolves it to one run, to the file
 itself, or to the change that landed the pull request or closed the
 issue, and prints TICKETS, REQUIREMENTS, MEETINGS, DECISIONS
-and FEEDBACK as dated lists, then CHANGES SINCE.
+and FEEDBACK as dated lists, then CHANGES SINCE. An issue with none of
+these gives a list of the ADRs, `docs/kb/` pages, runs, meetings and
+commits that cite it.
 
 For "why is this built this way", trace the file. Its DECISIONS come
-strongest evidence first; open the top ones and answer from their text,
-citing the ADR. A superseded ADR explains the past, not the present. A
+strongest evidence first, and PAGES the knowledge pages about it; open
+the top ones and answer from their text, citing the ADR. A superseded ADR explains the past, not the present. A
 shared commit is weak evidence: say so. When nothing explains the file,
 answer that no reason was recorded, and never infer one.
 
 For "what did we decide about X", pass the words themselves, quoted
-(`"merge queue"`). It lists what holds all of them, titles and names first. That is
+(`"merge queue"`). It lists the ADRs, `docs/kb/` pages, runs, meetings and commits that
+hold all of them, titles and names first. That is
 a list to choose from, not an answer: open or trace the ones that fit.
+When nothing holds them all, it says which words are here: ask again
+without the missing one, or with fewer words.
+
+For an ADR, trace its number (`ADR-0012`): the report is about the
+decision itself, and a note names runs that cite it.
 
 For "why was this line changed", run `git blame` and trace the `(#N)` its
 commit names. The report ends with the commit's MESSAGE and FILES.
@@ -247,7 +258,8 @@ Report only what the tool printed. When it says issue history was not
 read (offline, gh unauthenticated, or CI set), say so; do not fill the
 gap from memory or by guessing. When it prints a problem string, the
 key did not resolve: pass the string on and ask for another key. When
-the report ends with a cut marker, rerun with a larger `--budget` or a
+the report ends with a cut marker, each list shows only its best or
+newest and how many it left out: rerun with a larger `--budget` or a
 later `--since` rather than summarising past the cut.
 
 The citation rule (ADR-0092): feedback about a requirement or decision

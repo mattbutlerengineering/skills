@@ -1,7 +1,7 @@
 ---
 summary: Evaluation of kunchenguid/firstmate (ed7ea46): declined runtime/watcher/teardown imports; harness quirks overlap #2532, rest lack ADR-0135 evidence here.
 sources: skills/implement-queue/references/harness-needs.md, skills/implement-queue/references/loop-and-cleanup.md, skills/implement-queue/references/worker-finish.md, skills/implement-queue/references/worker-brief.md, tools/reap_worktrees.py, docs/adr/0135-project-goal-and-prioritization.md
-verified: 8777dc57
+verified: 9c8a4b6a
 related: software-factory-repos-survey, skills-repos-survey-2026-12-12
 checked-against: GitHub API reads of kunchenguid/firstmate at ed7ea46a36af068badcd1c2adbcd268f3e75cd55 (2026-12-23); read not run, not cloned
 checked: 2026-12-23
@@ -25,7 +25,7 @@ commit of `kunchenguid/firstmate`.
 - **External composition works as-is.** Running `skills` stage skills
   inside `firstmate` crewmate worktrees requires no repo changes here.
 - **No new follow-up issues filed.** Harness adapter quirks that clear
-  the ADR-0135 bar are already scoped in open issue `#2532`; the
+  the ADR-0135 bar were scoped in issue `#2532` (closed 2026-12-23); the
   remaining `firstmate` patterns either target interactive TUI panes
   that our plugin does not launch or have no recorded incident in this
   repo.
@@ -139,7 +139,7 @@ Read from `bin/fm-teardown.sh` (4,388 lines, 208 KB),
   `report.md`, scratch worktree, no branch/push/PR) from ship
   `--mode <no-mistakes|direct-PR|local-only>`, and splits
   `## Captain's intent` from `## Firstmate spec`.
-- Our `tools/reap_worktrees.py` (439 lines, stdlib Python) already
+- Our `tools/reap_worktrees.py` (stdlib Python) already
   enforces clean checks (`IN_PROGRESS` git ops, `--untracked-files=all
   --ignore-submodules=none`, `assume-unchanged` / `skip-worktree` flags),
   `lsof -w +D` idle check, no-open-PR check, locked and nested-worktree
@@ -173,7 +173,7 @@ Note: issue #2528's initial evaluation pointed at `fm-teardown.sh` for
   every other state loudly as `STUCK:` without forcing or stashing.
 - `fm-ff-lib.sh` resolves `refs/heads/<default>` instead of `HEAD` so a
   primary checkout stranded on a feature branch cannot propagate.
-- Our `implement-queue` cuts worktrees directly from
+- Where it cuts worktrees itself, our `implement-queue` cuts them from
   `refs/remotes/origin/main` with `--no-track` and never advances local
   `main`, so detached-HEAD recovery and local-branch fast-forward do
   not apply. No orphaned `packed-refs.lock` failure is recorded in
@@ -184,10 +184,10 @@ Note: issue #2528's initial evaluation pointed at `fm-teardown.sh` for
 | Candidate | Metric | Disposition |
 |---|---|---|
 | `firstmate` bash/multiplexer runtime (`bin/`, 273 entries) | overhead ratio | Declined: violates stdlib-only plugin constraint and adds large maintenance drag with no named metric gain |
-| Live-verified quirks in `agy.md`, `claude.md`, `codex.md` (`.agents/hooks.json` top-level `version`, `skillListingBudgetFraction`, `$<skill>` vs `/<skill>`, Codex hook-trust modal) | unattended share / escape rate | **Already tracked** in open issue `#2532`; no duplicate issue opened |
+| Live-verified quirks in `agy.md`, `claude.md`, `codex.md` (`.agents/hooks.json` top-level `version`, `skillListingBudgetFraction`, `$<skill>` vs `/<skill>`, Codex hook-trust modal) | unattended share / escape rate | **Tracked** in issue `#2532` (closed 2026-12-23); no duplicate issue opened |
 | `agy` `trustedWorkspaces` logical-path pre-registration and `CLAUDE.md` Escape-decline trap | unattended share | Declined for now: specific to interactive TUI pane launchers (`fm-spawn.sh`); plugin uses harness-native subagent dispatch with no recorded failure |
 | `fm-watch.sh` / `fm-busy-lib.sh` daemon + `launch-prompt` sidecar state + `wedge-alarm` | unattended share / overhead ratio | Declined: 364 KB of pane-watching bash for PTY workers; `harness-needs.md` and `worker-finish.md` already cover remote/plugin bounds |
-| `fm-teardown.sh` landed proof, `fm-landed-lib.sh`, `fm-brief.sh` `--scout` split | escape rate / overhead ratio | Declined: `tools/reap_worktrees.py` already covers our core safety invariants in 439 lines of stdlib Python; `worker-brief.md` covers no-PR evidence outcomes |
+| `fm-teardown.sh` landed proof, `fm-landed-lib.sh`, `fm-brief.sh` `--scout` split | escape rate / overhead ratio | Declined: `tools/reap_worktrees.py` already covers our core safety invariants in stdlib Python; `worker-brief.md` covers no-PR evidence outcomes |
 | `fm-lock-lib.sh` stale `packed-refs.lock` proof & `fm-fleet-sync.sh` clone recovery | unattended share | Declined: clean fail-safe design, but zero recorded `packed-refs.lock` incidents here and `implement-queue` does not fast-forward local `main` |
 | Unpromoted `data/learnings.md` memory and nautical persona / Relay / voice relay | none | Declined: conflicts with ADR-0078 (`knowledge-base`) and moves no ADR-0135 metric |
 
@@ -197,8 +197,8 @@ Note: issue #2528's initial evaluation pointed at `fm-teardown.sh` for
   its scripts or tests were run, and `docs/verification/agy.md` was
   checked for existence only (sha `3c6e2b8`), not re-read line by line.
 - Only `agy.md`, `claude.md`, `codex.md` were deep-read; the other 16
-  harness adapter docs (including `opencode.md` and `omp.md`) remain
-  for `#2532`.
+  harness adapter docs (including `opencode.md` and `omp.md`) were left
+  to `#2532`, now closed; whether it read them was not checked.
 - Star count, license file, and release cadence were not re-queried.
 - No closed-PR or transcript sweep was run for rare `packed-refs.lock`
   or `agy` trust-dialog failures outside this repo's tracked issues and

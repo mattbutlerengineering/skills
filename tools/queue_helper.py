@@ -2,7 +2,7 @@
 """queue-helper: deterministic helpers for implement-queue profiles, verdicts, CI, and batches.
 
 Covers profile validation (deriving canonical keys/hooks from SKILL.md),
-reviewer-comment parsing, update-branch parent checks, CI outcome
+reviewer-comment parsing, update-branch parent checks, CI results, CI outcome
 classification, the changed files a human must merge, and non-overlapping batch planning. Stdlib only, portable.
 """
 import difflib
@@ -21,6 +21,7 @@ USAGE = """queue-helper: usage:
   python3 tools/queue_helper.py check-profile [path] [--skill-root DIR] [--json]
   python3 tools/queue_helper.py parse-verdict [file|-] [--json]
   python3 tools/queue_helper.py check-update-branch <old-head> <new-head> <origin-main> [root]
+  python3 tools/queue_helper.py ci-status <head-sha> [file|-] [--required NAME]...
   python3 tools/queue_helper.py classify-ci [file|-] [--json]
   python3 tools/queue_helper.py held-files [file|-] --count N [--profile PATH]
   python3 tools/queue_helper.py batch-plan [file|-] [--priorities p1,p2] [--max N] [--json]"""
@@ -61,25 +62,68 @@ _OTHER_SECTION = re.compile(r"[*_]*(?:resolutions|deferred)\b", re.IGNORECASE)
 _FENCE = re.compile(r"\s*(?:`{3,}[^`]*|~{3,}.*)")
 _LONG = 300  # no heading, nor a verdict with a bullet or bold, is longer
 _NO_ISSUES = ("none", "no issues", "no issues found", "n/a", "nothing")
-# `Depends on: #1, #2`, and the Markdown people write around it: bold, no
-# colon, linked references, "and", a bullet list on the next lines.
-_ISSUE_REF = r"\[?#[0-9]+(?:\]\([^)\n]*\))?"
+# `Depends on: #1, #2`, and the ways people write it: the words; one issue,
+# whose groups are the repo and number of a link, of a bare URL and of
+# `owner/name#1`; what stands between two issues; the end of a line that names
+# no more; and the start of a list item.
 _DEPENDS_ON = re.compile(
-    rf"(?<!not )(?<!n't )(?<!longer )\b(?:Depends on|Blocked by)[*_]*:?[*_]*\s*(?:[-*]\s+)?"
-    rf"({_ISSUE_REF}(?:(?:[ \t]*\([^()\n]*\))?"
-    rf"(?:\s*,?\s*(?:and|&)\s*|\s*,\s*|\s*\n\s*[-*]\s+|[ \t]+){_ISSUE_REF})*)",
-    re.IGNORECASE)
-_ISSUE_NUMBER = re.compile(r"#([0-9]+)")
+    r"(?<!not )(?<!n['\u2019]t )(?<!longer )(?<![^\W_])(?:(?P<plain>(?:Depends|Dependent)[ -](?:up)?on|Blocked[ -](?:by|on|until))"
+    r"|(?<!never )(?<!else )(?<!nothing )(?<!even )(?<!or )(?<!no )(?<!reverse )(?<!downstream )(?:Requires|Needs|Dependenc(?:y|ies)|Pre-?req(?:uisite)?s?"
+    r"|(?<!without )(?<!instead of )Wait(?:s|ing)[ -](?:on|for)|(?P<when>After|Once)))(?![^\W_])[*_:| \t]*(?:-[ \t]*)?(?:both[ \t]+)?", re.IGNORECASE)
+# `the parser (`, in `Depends on the parser (#1)`, and what may stand before
+# it: inside a sentence, `when it is blocked by a bot (#1)`, it is a story.
+_OPENS = re.compile(r"(?:^|[.!?][ \t])[^\w\n]{0,20}(?:x\][ \t])?(?:(?:this|it)[ \t](?:issue[ \t])?(?:is[ \t])?)?\Z", re.IGNORECASE | re.MULTILINE)
+_BY_NAME = re.compile(r"([^.,;:()\n]{1,80})\(")
+# After an issue in a `Dependencies` list, that it is the one to wait.
+_WAITS_FOR_THIS = re.compile(r"[^#\n]{0,80}\b(?:depends on|blocked by|waiting on|waits for|requires|needs) this(?: issue| one)?[ \t).,;]*(?:\n|\Z)", re.IGNORECASE)
+# What `After #1` and `Once #1` wait for; `after #1 merged` tells what was.
+_DONE = re.compile(r"[ \t]+(?:lands?|merges?|ships?|closes?|(?:is|are|has|have)[ \t]+(?:been[ \t]+)?(?:closed|landed|merged|shipped|done|finished|fixed|resolved|released|completed?))\b", re.IGNORECASE)
+# Other words that hold this issue back: until #1; until #1 is done; and
+# `Do #1 first`.
+_HELD = re.compile(
+    r"(?<![^\W_])(?:"
+    r"(?P<until>(?:(?:on )?hold(?: off)?|wait(?:s|ing)?|(?:(?:do|must|should|can) ?not|(?:don|can|mustn|shouldn)['\u2019]?t) (?:be )?(?:start(?:ed)?|begin|merged?|land(?:ed)?|ship(?:ped)?)(?: this| it)?) (?:until|before)"
+    r"|(?:must|should|has to|needs to|can only) (?:be )?(?:start(?:ed)?|begin|merged?|land(?:ed)?|ship(?:ped)?|go) after"
+    r"|(?:(?<=\A)|(?<=\n)|(?<=[:.] )|(?<=\*\*)|(?<=[-*] ))(?:pending|required(?=:|\*\*:|:\*\*)))"
+    r"|(?P<when>(?<!\w )(?:when|as soon as))"
+    r"|(?:need|do|merge|land|ship|finish))(?:[:*]{1,3})? ", re.IGNORECASE)
+# What says that this is not so, in the clause that such words are in, or
+# strikes them out.
+_DENIED = re.compile(r"(?:\b(?:not|cannot|never|no|nor|neither|none|nothing|whether|without|instead of|rather than|nobody|(?<=\bI )doubt)|n['\u2019]t)\b(?!-(?!one\b|longer\b)| (?:forget|doubt)\b)"
+                     r"(?![^\n]*(?:[.,;:!?()|\u2013\u2014\u2026]| - |\b(?:and|but|so|as|since|because|until|unless|before)\b))|(?<![^\s(*-])~~(?![\s.,;:!?)])[^~\n]*\Z", re.IGNORECASE)
+_FIRST = re.compile(r",? first\b", re.IGNORECASE)
+_GOES_FIRST = re.compile(r" (?:(?:must|should|has to|have to|needs? to) (?:be )?(?:land(?:ed)?|merged?|ship(?:ped)?|closed?|done|finish(?:ed)?|go|come) (?:first\b|before this\b)"
+                         r"|(?:blocks?|(?:is|are) blocking) this(?: issue| one| ticket| task)?[ \t]*(?:[.,;:!)\n]|\Z))", re.IGNORECASE)
+_ISSUE_URL = r"https://github\.com/([\w.-]+/[\w.-]+)/(?:issues|pull)/([0-9]{1,18})"
+_ISSUE_REF = re.compile(
+    rf"(?:(?:issues?|PRs?|pull requests?|tickets?)[ \t]+)?{_MARKS}(?:\[[^\[\]\n]{{0,300}}\]\({_ISSUE_URL}[^)\s]*\)|<?{_ISSUE_URL}[^\s,;)>\]]*>?"
+    rf"|\[?(?:([\w.-]+/[\w.-]+)?#|GH-)([0-9]{{1,18}})(?:\]\([^)\n]*\)|\])?){_MARKS}", re.IGNORECASE)
+_REF_NEXT = re.compile(r"(?:[ \t]*\([^()\n]*\))?(?:\s*[,;/+&]\s*(?:(?:and\b|or\b|&)\s*)?|\s*\b(?:and|or)\s+|[ \t]+)", re.IGNORECASE)
+_REFS_END = re.compile(r"[ \t]*(?:\([^()\n]*\))?[*_:| \t]*(?:\n|\Z)")
+_NO_ITEM = re.compile(r"[*_]*(?:none|nothing|no|n/a)\b(?!-)", re.IGNORECASE)
+_LIST_ITEM = re.compile(r"([ \t]*)(?:[-*+]|\d+[.)])(?:[ \t]+(?:\[[ xX]\][ \t]+)?|(?=\n))")
 # A backticked path, with an optional :line, :line-line or #L suffix. A name
 # with no slash counts only when it looks like a file, not `os.path`.
+_SUFFIX = (r"\.(?:md|py|js|mjs|cjs|jsx|ts|tsx|json|ya?ml|toml|lock|cfg|ini|txt|sh"
+           r"|html|css|scss|sql|prisma|go|mod|rs|rb|java|kt|swift|cs|php|vue|svelte)")
 _FILE_PATH_RE = re.compile(
     r"`(?:\./)?("
     r"[\w.@+()\[\]-]+(?:/[\w.@+()\[\]-]+)+/?"
     r"|[\w.@+-]+/"
-    r"|[\w.-]+\.(?:md|py|js|mjs|cjs|jsx|ts|tsx|json|ya?ml|toml|lock|cfg|ini|txt|sh"
-    r"|html|css|scss|sql|prisma|go|mod|rs|rb|java|kt|swift|cs|php|vue|svelte)"
+    rf"|[\w.-]+{_SUFFIX}"
     r"|Makefile|Dockerfile|Gemfile"
     r")(?::[0-9]+(?:-[0-9]+)?|#L[0-9]+(?:-L[0-9]+)?)?`")
+# The other ways to name a file, each with a suffix above: between code marks
+# with more after it or a wildcard in it, in a link to GitHub, and in prose,
+# where a command that runs a file changes none.
+_FILE_NAME = re.compile(rf"(?:\./|/)?((?:[\w.@+()\[\]-]+/)*[\w.()\[\]-]+{_SUFFIX})(?:[:#].*)?", re.S)
+_FILE_PATTERN = re.compile(r"(?:\./|/)?((?:[\w.@+()\[\]-]+/)+)(?:\*\*(?:/[\w.*?/-]*)?|[\w.-]*[*?][\w.*?-]*)")
+_BLOB = re.compile(r"https://github\.com/[\w.-]+/[\w.-]+/(?:blob|edit)/[\w.-]+/([^\s()<>#?]+)")
+_NO_PROSE = re.compile(r"`[^`\n]*`|\bhttps?://[^\s)>]+|^[ \t]*\$ .*"
+                       r"|\b(?:python[\d.]*|node|deno|bash|sh|ruby|go(?= run )|uv|npx|tsx|pytest|jest|vitest)"
+                       r"(?: +(?:-m +[\w.]+|--?\w\S*|run|python[\d.]*|node|tsx|jest|vitest|pytest)(?= ))* +\S+", re.M)
+_PROSE_PATH = re.compile(
+    r"(?<![\w/.@:$\\+-])(?:\./|/)?([\w.+-]+(?:/(?:[\w.@+-]+|\([\w.-]+\)|\[[\w.-]+\]))*/[\w.-]+" + _SUFFIX + r")(?![\w/-]|\.\w)")
 
 # Not inside a path or a name: `src/network.ts` is no network failure.
 _ENV_PATTERNS = re.compile(
@@ -91,33 +135,66 @@ _ENV_PATTERNS = re.compile(
     r"could not resolve host|service unavailable)(?![\w/-]|\.\w)",
     re.IGNORECASE,
 )
+_LOCAL_HOST = r"(?:localhost|127\.|0\.0\.0\.0)"  # the app under test, not the network
 # An outage by name, which outweighs the words below that end any failed step.
+# A status code counts only as the tool that met it words it: the app under test may answer 503 too.
 _OUTAGE = re.compile(
     r"(?<![\w/.-])(?:ECONNRESET|ETIMEDOUT|EAI_AGAIN|npm (?:ERR!|error) code ECONNREFUSED|could not resolve host|"
-    r"temporary failure in name resolution|connection reset by peer|RPC failed|GnuTLS recv error|TLS handshake timeout|"
+    r"temporary failure (?:in name resolution|resolving)|connection reset by peer|RPC failed|GnuTLS recv error|TLS handshake timeout|"
     r"dial tcp\b.{0,200}i/o timeout|no space left on device|toomanyrequests|pull rate limit|"
     r"50[234]\s+(?:Bad Gateway|Service|Gateway)|returned error: (?:429|50[234])|"
     r"\[remote rejected\].{0,200}\(Internal Server Error\)|runner has received a shutdown signal|"
-    r"runner lost communication|not acquired by Runner)(?![\w/-]|\.\w)", re.IGNORECASE)
-# A failure in the code under test, as its tool reports it.
+    r"runner(?:: [\w. -]{1,100})? lost communication|not acquired by Runner|"
+    r"GitHub Actions has encountered an internal error|couldn't respond to your request in time|API rate limit exceeded for|"
+    r"Failed to download action .{0,300}does not indicate success: (?:429|5\d\d)|Failed request: \((?:429|5\d\d)\)|"
+    r"resolve action download info\. Error: (?:Service Unavailable|Internal Server Error)|"
+    r"gh: .{0,200}\(HTTP (?:429|50[234])\)|HTTP (?:429|50[234])(?=: .{0,60}\(https://api\.github\.com/)|"
+    r"unexpected HTTP status: 5\d\d|unexpected error occurred: .{0,300}Request failed \W{0,3}5\d\d|ERR_PNPM_FETCH_(?:429|5\d\d)|"
+    r"Received status code (?:429|50[234]) from server|transfer artifact .{0,300}status code: (?:429|50[234]), reason|"
+    r"Download failed: server returned code 5\d\d|Connection failed \[IP|"
+    r"from daemon: .{0,300}request canceled while waiting for connection|fatal: early EOF|E: Failed to fetch https?://"
+    rf"(?!{_LOCAL_HOST})\S{{1,300}}\s{{1,9}}Connection timed out \[IP|"
+    r"\[\d+\] (?:Timeout was reached|Error in the HTTP2 framing layer|Could(?: not|n't) connect to server \(Failed to connect to (?:static|index)\.crates\.io(?: port|:443)|SSL connect error(?!.{0,200}(?:wrong version|alert))|"
+    r"Failure when receiving data from the peer(?! \((?:CONNECT tunnel|Received HTTP code)))|"
+    r"unable to access 'https://"
+    rf"(?!{_LOCAL_HOST})"
+    r"([\w.-]{1,253})(?::\d{1,5})?/[^'\n]{0,300}': (?:Failed to connect to \1 port|"
+    r"(?:Open|Libre)SSL SSL_\w{1,20}(?!.{0,200}\balert\b)|Empty reply from server|The requested URL returned error: 500|"
+    r"Recv failure: Connection timed out|gnutls_handshake\(\) failed: (?:The TLS connection was non-properly terminated|Error in the pull function))|"
+    r"connect to host github\.com port 22: Connection timed out|failed to connect to github\.com port|"
+    rf"transfer (?:artifact|metadata) (?!.{{0,300}}\(https?://{_LOCAL_HOST}).{{0,300}}: "
+    r"(?:Connection reset|(?:Read|Connect) timed out|Connect to .{1,200} failed: Connection timed out)|"
+    r"Failed to \w{1,40}: Unable to make request: (?:ENOTFOUND|ECONNREFUSED)|Failed to make request after \d+ attempts: Request timeout|Our services aren't available right now|"
+    r"pip\._vendor\.urllib3\.exceptions\.(?:(?:ReadTimeout|Protocol)Error|IncompleteRead)|unexpected error occurred: .{0,300}ESOCKETTIMEDOUT|RemoteFetcher::FetchError: Net::(?:Open|Read)Timeout|"
+    r"Could not reach host \S{1,200}\. Check your network|"
+    r"npm (?:ERR!|error) (?:code ENOTFOUND|network socket hang up))(?![\w/-]|\.\w)", re.IGNORECASE)
+# A failure in the code under test, as its tool reports it. `Attempt 3/3 failed`
+# counts no failures; `Attempt 1/3 failed` counts none either, but more came after it.
 _PATCH_PATTERNS = re.compile(
     r"\b(?:AssertionError|FAIL(?=:)|(?:Type|Syntax|Name|Import|ModuleNotFound|Key|Value|Attribute|Index|Reference|Range)Error|"
-    r"FAIL(?=[ \t]+\S*[/.])|test timed out|tests? failed|could not compile|(?<!attempt )[1-9]\d* (?:tests? )?(?:failing|failed|failures?)|"
+    r"FAIL(?=[ \t]+\S*[/.])|test timed out|tests? failed|could not compile|(?<!attempt )(?!(?<=attempt (\d)/)\1 )(?!(?<=attempt (\d) of )\2 )[1-9]\d* (?:tests? )?(?:failing|failed|failures?)|"
     r"Failures: *[1-9]\d*|[1-9]\d* problems? \([1-9]|Found [1-9]\d* errors?\b(?! \(\d+ fixed, 0 remaining)|panicked at|panic(?=:)|"
     r"waiting for expect|error\[E\d+|(?<!\d:)(?<!\d)\d+:\d+:? +error|"
     r"compile error|compilation error|type error|error (?:TS|CS)\d+|expected .{1,200} got|"
     r"[1-9]\d* files? would be reformatted|code style issues|module not found|coverage threshold|merge conflict in|cannot find module|Cannot install with|lockfile (?:needs to be updated|had changes|is not up to date))\b"
     r"|\b[1-9]\d* problem\(s\)|\w:\d+: error:|\.\w{1,5}:\d+:\d+: (?!warning|note|info|hint|help|remark)\S|\bFailed: +[1-9]|^[ \t]{0,20}not ok \d|^Failures:[ \t\r]{0,9}\n\s{0,20}1\)",
     re.IGNORECASE | re.MULTILINE)
-# What says that the outage on this line, or one of the two above, was tried again.
+# What says that the outage on this line, or one of the two above, was tried
+# again. In a sentence, `attempt 3 of 3` may tell of the try that failed last.
 _RETRIED = re.compile(
-    r"\b(?:will retry|retrying|retries left|before retry|trying again|tries remaining|have been ignored|attempt \d+ failed)\b", re.IGNORECASE)
+    r"\b(?:will retry|retrying|retries left|before retry|trying again|(?:tries|1 try) remaining|have been ignored|will try again|attempt \d+ failed|"
+    r"(?:retry|try|attempt)[ #]{1,2}(\d+) ?(?:/|of) ?(?!\1\b)\d+)\b"
+    r"|^[^\w\n]{0,20}(?:retry in \d+ ?s\w*|(?:retry|try|(?:retry )?attempt)[ #]{1,2}\d+(?: ?(?:/|of) ?\d+)?)[^\w\n]{0,20}$", re.IGNORECASE | re.MULTILINE)
+# A tool that warns goes on, so what it warns of mostly did not end the step.
+_WARNING = re.compile(r"\s{0,20}(?:##\[warning\]|::warning\b|(?:npm[ \t])?\[?warn(?:ing)?(?:\]?[:\s]|\[\d)|W:[ \t]).*", re.IGNORECASE)
+# This may be missing because it was not downloaded.
+_MISSING = re.compile(r"\b(?:cannot find module|module not found|ModuleNotFoundError|ImportError)\b", re.IGNORECASE)
 _STEP_END = re.compile(r"##\[error\]|Process completed with exit code \d")
 _STEP_START = re.compile(r"##\[group\]Run ")
 # The time, after the job and step in what `gh run view --log` prints.
 _STAMP = re.compile(r"^(?:[^\t\n]*\t[^\t\n]*\t)?\ufeff?\d{4}-\d\d-\d\dT[\d:.]+Z ?", re.MULTILINE)
 _NEAR_END = 20  # lines; an outage that ends a step is among its last
-_FAILED = re.compile(r"\bFAILED\b")
+_FAILED = re.compile(r"\b(?<!BUILD )FAILED\b")  # Gradle and others say BUILD FAILED of an outage too
 # How a failed step ends whatever the cause, so weaker than a named outage.
 _ENDED = re.compile(r"\b(?<!\b0 )(?:failed|exit code 1)\b", re.IGNORECASE)
 
@@ -320,20 +397,83 @@ def _parts_match(parts, path):
     return any(at == len(path) or path[at] == "/" for at in ends)
 
 
+def _json_pages(text):
+    """The JSON values that TEXT holds one after the other, as `gh api
+    --paginate` prints them; [None] when it holds anything else."""
+    pages, at, text = [], 0, text.strip()
+    try:
+        while at < len(text):
+            page, at = json.JSONDecoder().raw_decode(text, at)
+            pages.append(page)
+            at += len(text[at:]) - len(text[at:].lstrip())
+    except (ValueError, RecursionError):
+        return [None]
+    return pages
+
+
+def ci_status(text, head, required=()):
+    """(the line to print, exit code) for the CI of the commit HEAD: 0 green,
+    1 not green, 2 when TEXT, the REST pages of its check runs and of its
+    combined commit status, does not tell. Green needs a success, nothing red
+    or pending, and a success of every REQUIRED name."""
+    no_answer = f"{LABEL}: this is not the REST answer for the checks of a commit", 2
+    kinds = {"check_runs": ("check runs", {}, []), "statuses": ("commit statuses", {}, [])}
+    for page in _json_pages(text):
+        key = [key for key in kinds if isinstance(page, dict) and isinstance(page.get(key), list)]
+        if len(key) != 1 or type(page.get("total_count")) is not int:
+            return no_answer
+        kind, found, totals = kinds[key[0]]
+        totals.append(page["total_count"])
+        shas = [page.get("sha")] if key == ["statuses"] else []
+        for row in page[key[0]]:
+            if not isinstance(row, dict):
+                return no_answer
+            if key == ["statuses"]:
+                name, state = row.get("context"), row.get("state")
+            else:
+                name, state = row.get("name"), row.get("conclusion") if row.get("status") == "completed" else "pending"
+                shas.append(row.get("head_sha"))
+            if not (state and isinstance(state, str) and isinstance(name, str) and type(row.get("id")) is int):
+                return no_answer
+            if row["id"] in found:
+                return f"{LABEL}: the same result is listed twice, so another may be missing: read both again", 2
+            found[row["id"]] = name, state
+        for sha in shas:
+            if sha != head:
+                return f"{LABEL}: a result is of another commit, {sha}", 2
+    for kind, found, totals in kinds.values():
+        if not totals:
+            return f"{LABEL}: the {kind} are not in the input", 2
+        if len(set(totals)) > 1:
+            return f"{LABEL}: the pages of the {kind} are not of one moment: read both again", 2
+        if len(found) != totals[0]:
+            return f"{LABEL}: the list has {len(found)} of {totals[0]} {kind}", 2
+    runs, statuses = (list(found.values()) for _, found, _ in kinds.values())
+    results = runs + statuses
+    red = [f"{name}: {state}" for name, state in results
+           if state not in ("success", "pending") and (name in required or state not in ("skipped", "neutral"))]
+    pending = [name for name, state in results if state == "pending"]
+    missing = [name for name in required if name not in dict(results)]
+    if not (results and any(state == "success" for _, state in results)):
+        missing = missing or ["nothing succeeded" if results else "nothing ran"]
+    if red:
+        verdict = f"red ({', '.join(red)})"
+    elif pending:
+        verdict = f"pending ({', '.join(pending + [name for name in missing if name in required])})"
+    elif missing:
+        verdict = f"missing ({', '.join(missing)})"
+    else:
+        return f"ci-status: green ({len(runs)} check run(s), {len(statuses)} commit status(es))", 0
+    return "ci-status: " + "".join(char if char.isprintable() else " " for char in verdict), 1
+
+
 def _changed_files(text, count):
     """(every path in TEXT, the pages of the REST list of a PR's files, whose
     entries must number COUNT; problem). Nothing else is read: another
     tool's words would pass for a path that no pattern matches."""
-    entries, at, text = [], 0, text.strip()
-    try:
-        while at < len(text):
-            page, at = json.JSONDecoder().raw_decode(text, at)
-            entries += page if isinstance(page, list) else [page]
-            at += len(text[at:]) - len(text[at:].lstrip())
-    except (ValueError, RecursionError):
-        entries = [None]
+    entries = [entry for page in _json_pages(text) for entry in (page if isinstance(page, list) else [page])]
     paths, seen = [], set()
-    for entry in entries if text else [None]:
+    for entry in entries if text.strip() else [None]:
         name, old, status = ([entry.get(key) for key in ("filename", "previous_filename", "status")]
                              if isinstance(entry, dict) else (None, None, None))
         if not isinstance(name, str) or not name or not isinstance(status, str) or not isinstance(old, str | None):
@@ -492,6 +632,9 @@ def parse_verdict(text):
 
 
 def check_update_branch(old_head, new_head, origin_main, root=".", git=None):
+    """(problems, exit code) for NEW_HEAD as the merge that an update of the
+    branch makes: OLD_HEAD, then a commit of main, and exactly what git makes of
+    the two."""
     git = git or cli.runner("git")
     try:
         out = git(["-C", str(root), "rev-list", "--parents", "-n", "1", new_head]).stdout.strip()
@@ -511,20 +654,32 @@ def check_update_branch(old_head, new_head, origin_main, root=".", git=None):
         git(["-C", str(root), "merge-base", "--is-ancestor", p2, origin_main])
     except cli.CLI_FAILURES:
         return [f"{LABEL}: second parent {p2} is not an ancestor of {origin_main}"], 1
+    try:
+        plain = git(["-C", str(root), "merge-tree", "--write-tree", "--no-messages", p1, p2]).stdout.strip()
+        held = git(["-C", str(root), "rev-parse", f"{new_head}^{{tree}}"]).stdout.strip()
+    except cli.CLI_FAILURES as err:
+        if getattr(err, "returncode", None) == 1:
+            return [f"{LABEL}: the parents of {new_head} conflict, so someone chose what it holds"], 1
+        return [f"{LABEL}: git merge-tree failed (it needs git 2.38 or later and the history of both parents): {cli.detail(err)}"], 2
+    if plain != held:
+        return [f"{LABEL}: {new_head} holds changes that a plain merge of its two parents does not"], 1
     return [], 0
 
 
 def classify_ci(text):
     text = _STAMP.sub("", re.sub(r"\x1b\[[0-9;]*m", "", text))  # colours hide word boundaries
+    warned = [line for line in text.splitlines() if _WARNING.fullmatch(line)]
     lines = [line for line in text.splitlines() if line.strip()]
     end = max((at for at, line in enumerate(lines) if _STEP_END.search(line)), default=len(lines) - 1)
     lines = lines[max(end - _NEAR_END, 0):end + 1]
     lines = lines[max((at for at, line in enumerate(lines) if _STEP_START.search(line)), default=0):]
-    outage = any(_OUTAGE.search(line) and not _RETRIED.search("\n".join(lines[at:at + 3]))
+    outage = any(_OUTAGE.search(line) and not _WARNING.fullmatch(line) and not _RETRIED.search("\n".join(lines[at:at + 3]))
                  for at, line in enumerate(lines))
-    env_hit = outage or bool(_ENV_PATTERNS.search(text))
-    patch_hit = bool(_PATCH_PATTERNS.search(text) or _FAILED.search(text)
-                     or (not outage and _ENDED.search(text)))
+    env_hit = outage or any(_ENV_PATTERNS.search(line) for line in text.splitlines() if not _WARNING.fullmatch(line))
+    # The words that end any failed step do not say whether that is why.
+    unknown = not env_hit and any(_OUTAGE.search(line) or _ENV_PATTERNS.search(line) for line in warned)
+    patch_hit = bool(_PATCH_PATTERNS.search(_MISSING.sub("", text) if unknown else text) or _FAILED.search(text)
+                     or (not outage and not unknown and _ENDED.search(text)))
     if env_hit and not patch_hit:
         return {"classification": "environment", "reason": "matched transient/environment failure signals only"}
     if patch_hit and not env_hit:
@@ -540,6 +695,141 @@ def _path_overlap(files, claimed):
     def touches(a, b):
         return a == b or (a.endswith("/") and b.startswith(a)) or (b.endswith("/") and a.startswith(b))
     return sorted(f for f in files if any(touches(f, c) for c in claimed))
+
+
+def _named_files(code):
+    """The files that CODE, the text between two code marks, names; for a
+    pattern such as `src/*.py` or `src/**`, the directory it is in."""
+    if "{" in code:
+        head, _, rest = code.partition("{")
+        names, _, tail = rest.partition("}")
+        codes = [f"{head}{name.strip()}{tail}" for name in names.split(",")] if len(code) <= _LONG else []
+    else:
+        codes = code.split(",")
+    found = set()
+    for one in codes:
+        one = one.strip().replace("\\", "/")
+        name = _FILE_NAME.fullmatch(one) or _FILE_PATTERN.fullmatch(one)
+        if name:
+            found.add(name[1])
+    return found
+
+
+def _files(body):
+    """The paths BODY names, as the files the issue is to change."""
+    found = set(_FILE_PATH_RE.findall(body))
+    text = "\n".join(line for _, line, fence in knowledge_plane.fenced(body.splitlines()) if fence is None and line)
+    found.update(path for path in (link.rstrip(".,;:!*_'\"") for link in _BLOB.findall(text)) if _FILE_NAME.fullmatch(path))
+    for other in _NO_PROSE.findall(text):
+        if other.startswith("`"):
+            found |= _named_files(other.strip("`"))
+    return found | set(_PROSE_PATH.findall(_NO_PROSE.sub(" ", text)))
+
+
+def _refs_at(text, at):
+    """([(the repo of a link, the repo in `owner/name#1`, number)] of the
+    issues TEXT names from AT on, where they end)"""
+    refs, ref = [], _ISSUE_REF.match(text, at)
+    while ref:
+        refs.append((ref[1] or ref[3], ref[5], int(ref[2] or ref[4] or ref[6])))
+        at = ref.end()
+        between = _REF_NEXT.match(text, at)
+        ref = between and _ISSUE_REF.match(text, between.end())
+    return refs, at
+
+
+def _closing_ref(line, at):
+    """The issue in the brackets that close the list item LINE, whose text
+    starts at AT: `The parser (#2)` or `[The parser](<link>)`."""
+    text = line.rstrip(" \t.")
+    start = text.rfind("(", at) + 1
+    if not start or not text.endswith(")") or _NO_ITEM.match(line, at):
+        return []
+    refs, end = _refs_at(text, start)
+    return refs if end == len(text) - 1 else []
+
+
+def _listed_refs(body, at, indent, named, read, plain=True):
+    """The refs in the list, or on the one line, that starts at AT, below the
+    words `Depends on`. INDENT is that of the list item the words are in, None
+    when they are in none: an item beside it counts only when it opens with a
+    ref. So does every item when the words' own line NAMED one. READ holds
+    where the items read before start, so that none is read twice. Below words
+    that are not PLAIN, such as `Dependencies`, the list ends at the first item
+    that opens with no ref: `Blocks:` and its own list may follow."""
+    refs, listed, empty = [], False, False
+    while at < len(body) and at not in read:
+        start, end = at, body.find("\n", at) + 1 or len(body)
+        line, item = body[at:end].rstrip(), _LIST_ITEM.match(body, at, end)
+        found, stop = [], at
+        if item:
+            read.add(start)
+        if item and not body[item.end():end].strip():
+            line, empty = "", True  # it may be on the next line
+        elif item:
+            found, stop = _refs_at(body, item.end())
+            if not found and indent is not None and len(item[1]) <= indent:
+                break
+            if not found and not plain:
+                read.discard(start)  # `Depends on:` in the item above may read it
+                break
+            if not plain and _WAITS_FOR_THIS.match(body, stop):
+                found = []
+            elif not found and not named:
+                found = _closing_ref(line, item.end() - start)
+            listed, empty = True, False
+        elif line and (empty or not (listed and line[0].isspace())):
+            if empty or not (listed or named or refs):
+                found, stop = _refs_at(body, start + len(line) - len(line.lstrip()))
+                empty = False
+            if not found:
+                break
+        refs += found
+        at = body.find("\n", max(stop, end - 1)) + 1 or len(body)
+    return refs
+
+
+def _is_denied(body, at):
+    """Whether the clause of BODY that goes on at AT says no before it, or
+    is struck out."""
+    return bool(_DENIED.search(body[max(body.rfind("\n", 0, at) + 1, at - 80):at]))
+
+
+def _dependencies(body, own_repo):
+    """The numbers of the issues BODY says it depends on, in OWN_REPO. When
+    that is None, a link is taken to be in it, and `owner/name#1` is not."""
+    body, refs = re.sub(r"[^\S\n]", " ", body.replace("\r\n", "\n")), []
+    read = set()
+    for words in _DEPENDS_ON.finditer(body):
+        found, at = _refs_at(body, words.end())
+        if words["when"]:
+            refs += found if _DONE.match(body, at) else []
+            continue
+        name = not found and words["plain"] and _OPENS.search(body, max(words.start() - 60, 0), words.start()) and _BY_NAME.match(body, at)
+        if name and not _NO_ITEM.match(name[1].lstrip()):
+            more, end = _refs_at(body, name.end())
+            if body[end:end + 1] == ")":
+                found, at = more, end + 1
+        refs += found
+        line_end = _REFS_END.match(body, at)
+        if line_end:
+            item = _LIST_ITEM.match(body, body.rfind("\n", 0, words.start()) + 1)
+            refs += _listed_refs(body, line_end.end(), len(item[1]) if item else None, bool(found), read, words["plain"])
+    for words in _HELD.finditer(body):
+        found, at = _refs_at(body, words.end())
+        if words["until"] or (_DONE if words["when"] else _FIRST).match(body, at):
+            refs += [] if _is_denied(body, words.start()) else found
+    for words in _GOES_FIRST.finditer(body):
+        start = max(words.start() - 200, 0)
+        before = body[start:words.start()]
+        ref = _ISSUE_REF.search(before)
+        while ref:
+            found, at = _refs_at(before, ref.start())
+            refs += found if at == len(before) and not _is_denied(body, start + ref.start()) else []
+            ref = _ISSUE_REF.search(before, at)
+    own = (own_repo or "").lower()
+    return list(dict.fromkeys(number for link, name, number in refs
+                              if (not link or not own or link.lower() == own) and (not name or name.lower() == own)))
 
 
 def batch_plan(issues, priorities=(), max_items=3):
@@ -561,13 +851,14 @@ def batch_plan(issues, priorities=(), max_items=3):
     for issue in ordered:
         num = issue.get("number")
         body = str(issue.get("body") or "")
-        deps = [int(d) for m in _DEPENDS_ON.finditer(body)
-                for d in _ISSUE_NUMBER.findall(m.group(1))]
+        own = re.match(_ISSUE_URL, str(issue.get("url"))) or re.match(_ISSUE_URL, str(issue.get("html_url")))
+        # One order of all the work may stand in each of its issues.
+        deps = [d for d in _dependencies(body, own and own[1]) if d != num]
         open_deps = [d for d in deps if d in open_nums]
         if open_deps:
             skipped.append({"number": num, "reason": f"blocked by open dep(s): {open_deps}"})
             continue
-        files = set(_FILE_PATH_RE.findall(body))
+        files = _files(body)
         overlap = _path_overlap(files, claimed_files)
         if overlap:
             skipped.append({"number": num, "reason": f"file overlap: {overlap}"})
@@ -652,6 +943,23 @@ def main(argv):
                 print(p)
             return 2
         return cli.report(LABEL, problems)
+
+    if cmd == "ci-status":
+        required = []
+        while "--required" in rest[:-1]:
+            i = rest.index("--required")
+            required.append(rest[i + 1])
+            del rest[i:i + 2]
+        if len(rest) not in (1, 2) or any(arg.startswith("--") for arg in rest) or not re.fullmatch("[0-9a-f]{40}|[0-9a-f]{64}", rest[0]):
+            print(USAGE)
+            return 2
+        text, prob = _read_input(rest[1] if len(rest) > 1 else "-")
+        if prob or text is None:
+            print(f"{LABEL}: {prob or f'no file {rest[1]}'}")
+            return 2
+        line, code = ci_status(text, rest[0], required)
+        print(line)
+        return code
 
     if cmd == "classify-ci":
         if len(rest) > 1:

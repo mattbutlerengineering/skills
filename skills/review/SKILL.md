@@ -45,8 +45,10 @@ reviewers).
        python3 <this skill's directory>/../../tools/review_preflight.py <base> HEAD --run-dir <run-dir>
        python3 <this skill's directory>/../../tools/pipeline.py criteria <run-dir>
 
-   A `stale-verification not checked` line is not a pass: it says why
-   nothing could be compared. Record it in `review.md`.
+   A `not checked` or `not scanned` line is not a pass: it says why
+   something could not be read or compared. Record it in `review.md`.
+   A lead shows one place in a file and names the lines of the others
+   (all of them with `--json`): judge each place, not that one alone.
 
 4. **Review in seven passes:**
    - **Spec conformance** — grade the diff directly against `prd.md`'s
@@ -114,7 +116,9 @@ reviewers).
    this skill (an unbootstrapped repo has none yet — proceed). Filter to
    statements whose `domain` matches what the diff touches (`pipeline` or
    `docs` for skill-body/`docs/**` changes, `eval` for eval-set/harness
-   changes, or any repo-defined domain matching the changed paths). A
+   changes, or any repo-defined domain matching the changed paths). The
+   pre-pass matches a domain to paths by name only: read the `standards of
+   other domains` it counts too, and keep those that fit the diff. A
    finding that matches a filtered statement cites its `slug`.
 
 7. **Rank and verify.** Order findings by severity (critical / major /

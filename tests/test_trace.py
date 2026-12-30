@@ -11,11 +11,11 @@ import importlib.util
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
 import tempfile
-import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -24,6 +24,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import linear_time  # noqa: E402
 from fake_gh import FakeGh  # noqa: E402
 import git_repo  # noqa: E402
 import locked  # noqa: E402
@@ -199,6 +200,69 @@ class TestRunReport(Repo):
         self.assertTrue(out.startswith(
             f"feature:demo (PRD-0001) as of {self.d}\n"))
 
+    def view(self, **sections):
+        lists = {name: [trace_view.event("", "2026-01-01", f"{name} {n:03}") for n in range(count)] for name, count in sections.items()}
+        return {"key": "k", "run": None, "prd": None, "head": "h", "since": "s", "notes": [], "decisions": [], "requirements": [], "tickets": [],
+                "feedback": [], "changes": [], **lists}
+
+    def test_a_cut_report_keeps_some_of_every_section(self):
+        view = self.view(decisions=50, pages=2, requirements=9, feedback=4, changes=60)
+        whole = "".join(f"{line}\n" for line in trace_view.render(view))
+        self.assertEqual(trace_view.fit(view, len(whole)), whole)
+        for budget in (900, 1500, 2500, len(whole) - 1):
+            with self.subTest(budget):
+                out = trace_view.fit(view, budget)
+                self.assertLessEqual(len(out), budget)
+                self.assertGreater(len(out), budget - 80)
+                self.assertTrue(out.endswith(f"... cut at {budget} bytes; raise --budget\n"))
+                self.assertIn("DECISIONS\n  2026-01-01  decisions 000\n  2026-01-01  decisions 001\n  2026-01-01  decisions 002\n", out)
+                self.assertIn("PAGES\n  2026-01-01  pages 000\n  2026-01-01  pages 001\nREQUIREMENTS\n", out)
+                self.assertIn("  2026-01-01  requirements 008\nTICKETS\nFEEDBACK\n", out)
+                self.assertIn("  2026-01-01  changes 059\n... cut", out)
+                shown = [int(line.split()[-1]) for line in out.splitlines() if " changes " in line]
+                self.assertEqual(shown, list(range(60 - len(shown), 60)))
+                self.assertIn(f"CHANGES SINCE s\n  ... {60 - len(shown)} earlier\n", out)
+        # What room there is goes to the first section first.
+        out = trace_view.fit(view, 1500)
+        self.assertEqual(out.count(" changes "), 3)
+        self.assertGreater(out.count(" decisions "), 8)
+        self.assertIn(f"  ... {50 - out.count(' decisions ')} more\nPAGES\n", out)
+
+    def test_a_run_and_a_change_keep_the_right_end_of_each_list(self):
+        view = {**self.view(tickets=9, requirements=9, decisions=9, changes=30), "run": "feature:x", "meetings": []}
+        out = trace_view.fit(view, 600)
+        self.assertRegex(out, "TICKETS\n  ... [0-9] earlier\n(  .*\n)*  2026-01-01  tickets 008\nREQUIREMENTS\n  ... 6 earlier\n")
+        self.assertIn("  2026-01-01  decisions 008\nFEEDBACK\n", out)
+        view = {**self.view(changes=1), "message": [f"m{n}" for n in range(90)], "files": [f"f{n}" for n in range(90)]}
+        out = trace_view.fit(view, 400)
+        self.assertIn("MESSAGE\n  m0\n  m1\n", out)
+        self.assertIn("FILES\n  f0\n  f1\n  f2\n  ... 87 more\n... cut", out)
+
+    def test_a_cut_list_by_date_keeps_what_has_no_date(self):
+        view = {**self.view(feedback=20, changes=30), "run": "feature:x", "meetings": []}
+        view["feedback"].insert(0, trace_view.event("", None, "retro.md not committed"))
+        out = trace_view.fit(view, 700)
+        self.assertRegex(out, "FEEDBACK\n  ... [0-9]+ earlier\n(  2026.*\n)*  2026-01-01  feedback 019\n  -{10}  retro.md not committed\nCHANGES")
+
+    def test_a_cut_report_counts_bytes_and_the_item_that_comes_next(self):
+        view = self.view(pages=9, changes=40)
+        for n, item in enumerate(view["changes"]):
+            item["text"] = f"changes {'é' * (n * 7 % 60)} {n:03}"
+        for budget in range(700, 1500, 7):
+            out = trace_view.fit(view, budget)
+            self.assertLessEqual(len(out.encode()), budget)
+            self.assertIn("PAGES\n  2026-01-01  pages 000\n", out)
+            self.assertIn("  2026-01-01  changes ", out)
+            self.assertIn(" 039\n... cut", out)
+
+    def test_a_topic_keeps_its_best_matches_and_newest_commits(self):
+        view = self.view(decisions=10, requirements=10, meetings=10, changes=10)
+        del view["tickets"], view["feedback"]
+        out = trace_view.fit(view, 700)
+        for name in ("decisions", "requirements", "meetings"):
+            self.assertIn(f"{name.upper()}\n  2026-01-01  {name} 000\n", out)
+        self.assertIn("  2026-01-01  changes 009\n... cut", out)
+
     def test_a_maintenance_run_cites_its_adr_and_has_no_prd(self):
         code, out = self.trace("maintenance:bug")
         self.assertEqual(code, 0)
@@ -216,6 +280,87 @@ class TestRunReport(Repo):
         ]) + "\n")
 
 
+class TestAShallowClone(Repo):
+    """Git shows the oldest commit it has as one that added every file."""
+
+    def clone(self, depth):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = git_repo.clone(self.root.as_uri(), Path(tmp.name) / "c", "--depth", str(depth))
+
+    def test_a_run_claims_nothing_of_the_edge_commit(self):
+        self.clone(3)  # design is the edge
+        lines = self.trace("feature:demo")[1].splitlines()
+        self.assertIn(f"  2026-01-02  prd.md created (PRD-0001) in this commit or an earlier one  {self.b}", lines)
+        self.assertIn(f"  2026-01-04  prd.md changed, 1 in this shallow clone  {self.c}", lines)
+        self.assertNotIn("idea.md changed", " ".join(lines))
+        self.assertTrue(any("release.md created" in line and self.d in line for line in lines), lines)
+        self.assertEqual(lines[lines.index("CHANGES SINCE 2026-01-02") + 1:], [
+            f"  2026-01-04  prd.md: tweak prd  {self.c}", f"  2026-01-05  release.md: ship  {self.d}",
+            f"  2026-01-05  retro.md: ship  {self.d}"])
+
+    def test_a_file_was_not_changed_by_the_edge_commit(self):
+        self.clone(1)
+        code, out = self.trace("docs/adr/0002-new.md")
+        self.assertEqual(code, 0, out)
+        self.assertTrue(out.endswith("CHANGES SINCE 2026-01-05\n"), out)
+
+    def test_words_do_not_date_a_run_by_the_edge_commit(self):
+        write(self.run_dir / "idea.md", "# Zebra one\n")
+        edge = commit(self.root, "2026-01-06T10:00:00+00:00", "one")
+        write(self.root / "docs" / "features" / "new" / "idea.md", "# Zebra two\n")
+        last = commit(self.root, "2026-01-07T10:00:00+00:00", "two")
+        self.clone(2)
+        out = self.trace("zebra")[1]
+        self.assertIn(f"feature:demo (PRD-0001): Zebra one (in its title), from this commit or an earlier one  {edge}\n", out)
+        self.assertIn(f"  2026-01-07  feature:new: Zebra two (in its title)  {last}\n", out)
+
+    def test_a_run_with_one_file_from_the_edge_is_older(self):
+        git = ["git", "-C", str(self.root), "-c", "user.email=t@example.com", "-c", "user.name=T", "-c", "commit.gpgsign=false"]
+        run = self.root / "docs" / "features" / "z"
+        write(run / "prd.md", "# P\n")
+        commit(self.root, "2026-01-06T10:00:00+00:00", "prd")
+        subprocess.run([*git, "checkout", "-qb", "side"], check=True)
+        for day, path in ((7, self.root / "x.md"), (8, run / "idea.md")):
+            write(path, "# Zebra\n")
+            commit(self.root, f"2026-01-0{day}T10:00:00+00:00", "side")
+        subprocess.run([*git, "checkout", "-q", "-"], check=True)
+        for day in (9, 10):
+            write(self.root / "docs" / "notes.md", str(day))  # else git reads only the side
+            commit(self.root, f"2026-01-{day:02}T10:00:00+00:00", "main")
+        env = {**os.environ, "GIT_AUTHOR_DATE": "2026-01-11T10:00:00+00:00", "GIT_COMMITTER_DATE": "2026-01-11T10:00:00+00:00"}
+        subprocess.run([*git, "merge", "-q", "--no-ff", "-m", "both", "side"], check=True, env=env)
+        self.assertNotIn("earlier one", self.trace("zebra")[1])
+        self.clone(3)
+        self.assertRegex(self.trace("zebra")[1], "  2026-01-08  feature:z: Zebra .*, from this commit or an earlier one  ")
+
+    def test_a_merge_leaves_two_edges(self):
+        git = ["git", "-C", str(self.root), "-c", "user.email=t@example.com", "-c", "user.name=T", "-c", "commit.gpgsign=false"]
+        idea = self.run_dir / "idea.md"
+        write(idea, "# Idea\n" + "\nline\n" * 9)
+        commit(self.root, "2026-01-06T10:00:00+00:00", "longer")
+        subprocess.run([*git, "checkout", "-qb", "side"], check=True)
+        write(idea, "# Side\n" + "\nline\n" * 9)
+        commit(self.root, "2026-01-07T10:00:00+00:00", "side")
+        subprocess.run([*git, "checkout", "-q", "-"], check=True)
+        write(idea, "# Idea\n" + "\nline\n" * 9 + "\nend\n")
+        commit(self.root, "2026-01-08T10:00:00+00:00", "ours")
+        env = {**os.environ, "GIT_AUTHOR_DATE": "2026-01-09T10:00:00+00:00", "GIT_COMMITTER_DATE": "2026-01-09T10:00:00+00:00"}
+        subprocess.run([*git, "merge", "-q", "--no-ff", "-m", "both", "side"], check=True, env=env)
+        self.clone(2)
+        code, out = self.trace("feature:demo")
+        self.assertEqual(code, 0, out)
+        lines = [line for line in out.splitlines() if "idea.md" in line]
+        self.assertEqual([line for line in lines if "created in this commit or an earlier one" not in line], [])
+        self.assertEqual(len(lines), 1, out)
+        self.assertTrue(out.endswith("CHANGES SINCE 2026-01-07\n"), out)
+
+    def test_a_clone_that_holds_the_root_commit_says_it_all(self):
+        whole = self.trace("feature:demo")[1]
+        self.clone(9)
+        self.assertEqual(self.trace("feature:demo")[1], whole)
+
+
 class TestKeyResolution(Repo):
     def header(self, key):
         code, out = self.trace(key)
@@ -224,17 +369,52 @@ class TestKeyResolution(Repo):
 
     def test_every_key_kind_resolves_to_its_run(self):
         expected = f"feature:demo (PRD-0001) as of {self.d}"
-        for key in ("feature:demo", "PRD-0001", "WO-0001", "ADR-0001",
+        for key in ("feature:demo", "PRD-0001", "WO-0001",
                     "#12", "#13", "docs/kb/page.md"):
             with self.subTest(key=key):
                 self.assertEqual(self.header(key), expected)
 
-    def test_an_id_more_runs_cite_names_the_others(self):
+    def test_a_decisions_number_shows_the_decision(self):
         code, out = self.trace("ADR-0002")
-        self.assertEqual(code, 0)
-        self.assertEqual(out.splitlines()[:2], [
-            f"feature:demo (PRD-0001) as of {self.d}",
-            "note: ADR-0002 is also cited by maintenance:bug"])
+        self.assertEqual(code, 0, out)
+        self.assertEqual(out.splitlines()[0], f"ADR-0002 as of {self.d}")
+        self.assertIn("DECISIONS\n  2026-01-02  ADR-0002 accepted: New (this decision", out)
+        self.assertIn("note: mentioned, but not changed, by feature:demo, maintenance:bug\n", out)
+        path = "docs/adr/0002-new.md"
+        self.assertEqual(out, self.trace(path)[1].replace(f"{path} as of", "ADR-0002 as of"))
+
+    def test_a_number_two_decisions_hold_names_the_other(self):
+        write(self.root / "docs/adr/0002-other.md", adr("accepted", "2026-01-04", "Other"))
+        code, out = self.trace("ADR-0002")
+        self.assertEqual(code, 0, out)
+        self.assertIn("note: this is docs/adr/0002-new.md; ADR-0002 is also docs/adr/0002-other.md\n", out)
+        self.assertIn("note: mentioned, but not changed, by feature:demo, maintenance:bug\n", out)
+        self.assertIn("DECISIONS\n  2026-01-02  ADR-0002 accepted: New (this decision", out)
+
+    def test_an_unreadable_decision_still_names_the_runs_that_cite_it(self):
+        (self.root / "docs/adr/0002-new.md").write_bytes(b"\xff")
+        self.assertIn("note: mentioned, but not changed, by feature:demo, maintenance:bug\n", self.trace("ADR-0002")[1])
+
+    def test_a_run_changed_with_the_decision_is_not_only_a_mention(self):
+        write(self.root / "docs/adr/0002-new.md", adr("accepted", "2026-01-02", "New") + "\nMore.\n")
+        write(self.root / "docs/fixes/bug/defect.md", "# Defect\n\nSee ADR-0002 again.\n")
+        commit(self.root, "2026-01-06T10:00:00+00:00", "both")
+        out = self.trace("ADR-0002")[1]
+        self.assertIn("note: mentioned, but not changed, by feature:demo\n", out)
+        self.assertIn("maintenance:bug: Defect (changed in the same commit)", out)
+
+    def test_a_cited_number_with_no_file_shows_a_run_that_cites_it(self):
+        write(self.run_dir / "idea.md", "# Idea\n\nADR-0005\n")
+        write(self.root / "docs/fixes/bug/notes.md", "ADR-0005\n")
+        self.assertEqual(self.header("ADR-0005"), f"feature:demo (PRD-0001) as of {self.d}")
+        self.assertNotIn("the decision itself", self.trace("ADR-0005")[1])
+
+    def test_an_issue_read_through_a_cited_decision_names_its_file(self):
+        gh = FakeGh({("api", f"{ISSUES}/30"): json.dumps(rest_issue(
+            30, "Bug", "2026-01-06T00:00:00Z", body="Against ADR-0002."))})
+        out = self.trace("#30", run=gh, environ={})[1]
+        self.assertIn("note: ADR-0002 is also cited by maintenance:bug\n"
+                      "note: this is a run that cites ADR-0002; for the decision itself trace docs/adr/0002-new.md\n", out)
 
     def test_the_other_citing_runs_are_capped_at_five(self):
         runs = [{"ref": f"feature:r{n}"} for n in range(8)]
@@ -322,6 +502,128 @@ class TestKeyResolution(Repo):
             with self.subTest(where=where, key=key):
                 self.assertEqual(self.trace_from(where, key), self.trace(want))
 
+    def test_a_file_that_moved_is_traced_where_it_is_now(self):
+        body = "".join(f"line {n}\n" for n in range(9))
+        write(self.root / "one.py", body)
+        write(self.root / "gone.py", body.replace("line", "word"))
+        commit(self.root, "2026-01-08T10:00:00+00:00", "first")
+        for n, (old, new) in enumerate((("one.py", "lib/two.py"), ("lib/two.py", "tools/a b\u00e9.py"), ("gone.py", "lib/last.py"))):
+            write(self.root / new, (self.root / old).read_text(encoding="utf-8"))
+            (self.root / old).unlink()
+            commit(self.root, f"2026-01-09T1{n}:00:00+00:00", "move")
+        (self.root / "lib/last.py").unlink()
+        commit(self.root, "2026-01-10T10:00:00+00:00", "drop")
+        head, *rest = self.trace("tools/a b\u00e9.py")[1].splitlines()
+        for key in ("one.py", "lib/two.py", "one.py:3", "`one.py`"):
+            with self.subTest(key):
+                old = key.strip("`").removesuffix(":3")
+                self.assertEqual(self.trace(key)[1].splitlines(), [head, f"note: {old} is now tools/a b\u00e9.py", *rest])
+        out = self.trace("gone.py")[1]
+        self.assertRegex(out, "^lib/last.py as of ")
+        self.assertIn("\nnote: gone.py is now lib/last.py\n", out)
+        self.assertIn("\nnote: lib/last.py is no longer in the tree\n", out)
+        write(self.root / "one.py", "another\n")
+        self.assertRegex(self.trace("one.py")[1], "^one.py as of ")
+
+    def test_a_moved_file_keeps_what_its_old_path_had(self):
+        body = "".join(f"line {n}\n" for n in range(9))
+        for n, name in enumerate("abc", 1):  # alike, so `--follow` may take another one's past
+            write(self.root / f"old/{name}/same.json", body)
+            commit(self.root, f"2026-01-0{n}T10:00:00+00:00", f"add {name}")
+        write(self.root / "docs/adr/0071-one.md", "# ADR-0071: One\n\n- Status: accepted\n- Date: 2026-01-04\n\n`old/c/same.json` stays.\n")
+        commit(self.root, "2026-01-04T10:00:00+00:00", "decide")
+        for name in "abc":
+            write(self.root / f"new/{name}/same.json", body)
+            (self.root / f"old/{name}/same.json").unlink()
+        commit(self.root, "2026-01-05T10:00:00+00:00", "move all")
+        write(self.root / "new/c/same.json", body + "more\n")
+        commit(self.root, "2026-01-06T10:00:00+00:00", "edit c")
+        out = self.trace("old/c/same.json")[1]
+        self.assertRegex(out, "^new/c/same.json as of ")
+        self.assertRegex(out, r"ADR-0071 .*\(it names the file\)")
+        self.assertEqual(re.findall(r"  (add [bc]|move all|edit c)  ", out), ["add c", "move all", "edit c"])
+
+    def test_a_moved_file_leaves_out_who_had_its_name_before(self):
+        write(self.root / "app.py", "old\n")
+        commit(self.root, "2026-01-08T10:00:00+00:00", "old app")
+        write(self.root / "v2/app.py", "".join(f"line {n}\n" for n in range(9)))
+        commit(self.root, "2026-01-09T10:00:00+00:00", "new app")
+        (self.root / "app.py").unlink()
+        commit(self.root, "2026-01-10T10:00:00+00:00", "drop the old app")
+        (self.root / "v2/app.py").rename(self.root / "app.py")
+        commit(self.root, "2026-01-11T10:00:00+00:00", "move")
+        self.assertEqual(re.findall(r"  (old app|new app|drop the old app|move)  ", self.trace("v2/app.py")[1]), ["new app", "move"])
+
+    def test_a_file_that_moved_into_docs_kb_is_still_a_file(self):
+        write(self.root / "notes.md", "".join(f"line {n}\n" for n in range(9)))
+        commit(self.root, "2026-01-08T10:00:00+00:00", "add notes")
+        (self.root / "notes.md").rename(self.root / "docs/kb/notes.md")
+        commit(self.root, "2026-01-09T10:00:00+00:00", "move")
+        code, out = self.trace("notes.md")
+        self.assertEqual(code, 0, out)
+        self.assertRegex(out, "^docs/kb/notes.md as of ")
+        self.assertIn("  add notes  ", out)
+
+    def test_a_page_no_run_is_behind_is_traced_as_a_file(self):
+        page = "---\nsummary: x\nsources: src/a.py\nverified: abc\nrelated:\n---\n\n# Verdict\n\nPer ADR-0002.\n"
+        write(self.root / "docs/kb/verdict.md", page)
+        sha = commit(self.root, "2026-01-08T10:00:00+00:00", "add the verdict")
+        gh = FakeGh()
+        code, out = self.trace("docs/kb/verdict.md", run=gh, environ={})
+        self.assertEqual((code, gh.calls), (0, []), out)
+        self.assertRegex(out, "^docs/kb/verdict.md as of ")
+        self.assertIn("ADR-0002 accepted: New (the file cites it", out)
+        self.assertIn(f"  2026-01-08  add the verdict  {sha}\n", out)
+        self.assertEqual(self.trace("docs/kb/verdict.md:3")[1], out)
+        (self.root / "docs/kb/verdict.md").rename(self.root / "docs/kb/moved.md")
+        commit(self.root, "2026-01-09T10:00:00+00:00", "move it")
+        out = self.trace("docs/kb/verdict.md")[1]
+        self.assertIn("note: docs/kb/verdict.md is now docs/kb/moved.md\n", out)
+        self.assertIn("  add the verdict  ", out)
+        write(self.root / "docs/kb/draft.md", page)
+        self.assertIn("note: docs/kb/draft.md is not committed\n", self.trace("docs/kb/draft.md")[1])
+        # One whose sources lead to a run is still that run.
+        self.assertRegex(self.trace("docs/kb/page.md")[1], "^(feature|maintenance):")
+        self.assertIn("note: this is a run that cites ADR-0002; for the decision itself trace docs/adr/0002-new.md\n", self.trace("docs/kb/page.md")[1])
+        write(self.root / "docs/kb/direct.md", page.replace("src/a.py", "docs/features/demo/prd.md"))
+        out = self.trace("docs/kb/direct.md")[1]
+        self.assertRegex(out, "^feature:demo ")
+        for text in (out, self.trace("PRD-0001")[1], self.trace("WO-0001")[1], self.trace("feature:demo")[1]):
+            self.assertNotIn("for the decision itself", text)
+
+    def test_a_page_that_moved_is_traced_where_it_is_now(self):
+        (self.root / "docs/kb/new.md").write_bytes((self.root / "docs/kb/page.md").read_bytes())
+        (self.root / "docs/kb/page.md").unlink()
+        commit(self.root, "2026-01-09T10:00:00+00:00", "rename the page")
+        want = self.trace("docs/kb/new.md")[1]
+        for key in ("docs/kb/page.md", "docs/kb/page"):
+            out, note = self.trace(key)[1], "note: docs/kb/page.md is now docs/kb/new.md\n"
+            self.assertIn(note, out)
+            self.assertEqual(out.replace(note, ""), want)
+
+    def test_a_name_that_only_one_file_has_is_that_file(self):
+        for name in ("lib/deep/only.py", "a/both.py", "b/both.py", "lib/demo.md", "x/Makefile"):
+            write(self.root / name, "x\n")
+        commit(self.root, "2026-01-08T10:00:00+00:00", "files")
+        want = self.trace("lib/deep/only.py")
+        for key in ("only.py", "deep/only.py", "only.py:4", "`only.py`", "deep\\only.py"):
+            with self.subTest(key):
+                self.assertEqual(self.trace(key), want)
+        for key in ("both.py", "eep/only.py", "nly.py", "Makefile", "*.py"):
+            with self.subTest(key):
+                self.assertEqual(self.trace(key)[0], 1)
+        self.assertEqual(self.trace("demo"), self.trace("feature:demo"))
+
+    def test_a_file_and_a_name_in_it_is_the_file(self):
+        write(self.root / "src/a.py", "x\n")
+        commit(self.root, "2026-01-08T10:00:00+00:00", "files")
+        want = self.trace("src/a.py")
+        for key in ("src/a.py#run", "src/a.py#Case.run", "`src/a.py#run`", "a.py#run"):
+            with self.subTest(key):
+                self.assertEqual(self.trace(key), want)
+        self.assertEqual(self.trace("docs/adr/0001-old.md#the-decision"), self.trace("docs/adr/0001-old.md"))
+        self.assertEqual(self.trace("nope.py#run")[0], 1)
+
     def test_what_nothing_knows_is_said_as_typed(self):
         for key in ("zz.py:12", "nope#L3", "docs/kb/none:3"):
             with self.subTest(key):
@@ -382,6 +684,76 @@ class TestKeyResolution(Repo):
         code, out = self.trace("#30", run=gh, environ={})
         self.assertEqual(code, 0, out)
         self.assertEqual(out.splitlines()[0], f"maintenance:bug as of {self.d}")
+
+
+    def test_an_issue_no_run_tracks_shows_what_cites_it(self):
+        write(self.root / "docs/meetings/2026-01-07-plan.md", "# Plan\n\n- To do: evict (#45)\n- not other/repo#46, #450\n")
+        write(self.root / "docs/kb/evict.md", "---\nsummary: Eviction is manual (#45).\n---\n\n# Evict\n")
+        sha = commit(self.root, "2026-01-07T10:00:00+00:00", "note #45")
+        code, out = self.trace("#45")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(out.splitlines(), [
+            f"#45 as of {sha}",
+            "note: no run tracks #45, so this is what cites it; open or trace one",
+            "note: issue history not read (CI is set)",
+            "DECISIONS",
+            "PAGES",
+            "  2026-01-07  docs/kb/evict.md: Eviction is manual (#45). (in its text)",
+            "REQUIREMENTS",
+            "MEETINGS",
+            "  2026-01-07  Plan (in its text)",
+            "CHANGES SINCE 2026-01-07",
+            f"  2026-01-07  note #45  {sha}",
+        ])
+        self.assertEqual(self.trace("issue 45")[1], out)
+        gh = FakeGh({("api", f"{ISSUES}/45"): json.dumps(rest_issue(45, "Evict", "2026-01-06T00:00:00Z", body="x"))})
+        self.assertNotIn("issue history", self.trace("#45", run=gh, environ={})[1])
+        self.assertIn("  Plan (in its text)\n", self.trace("#45", run=gh, environ={})[1])
+        view = json.loads(self.trace("#45", "--since", "2026-02-01", "--json", run=gh, environ={})[1])
+        self.assertEqual((view["issue_history"], view["changes"]), ("read", []))
+        self.assertEqual(self.trace("#46")[0], 1)
+
+    def test_a_meeting_that_cites_a_runs_issue_is_in_its_view(self):
+        write(self.root / "docs/meetings/2026-01-07-plan.md", "# Plan\n\n- To do: evict (#12)\n")
+        write(self.root / "docs/meetings/2026-01-08-other.md", "# Other\n\n- other/repo#12, #120\n")
+        write(self.root / "docs/meetings/2026-01-09-both.md", "# Both\n\n- ADR-0001 and #12\n")
+        for key in ("feature:demo", "#12"):
+            out = self.trace(key)[1]
+            self.assertIn("  2026-01-07  Plan (cites its issue)\n  2026-01-09  Both (cites ADR-0001; cites its issue)\n", out)
+            self.assertNotIn("Other", out)
+        write(self.root / "docs/meetings/2026-01-10-second.md", "# Second\n\n- shipped (#13)\n")
+        self.assertIn("  Second (cites its issue)\n", self.trace("feature:demo")[1])
+        self.assertNotIn("MEETINGS", self.trace("maintenance:bug")[1])
+
+    def test_the_pages_about_a_file_are_in_its_view(self):
+        page = "---\nsummary: {}\nsources: {}\nverified: abc\nrelated:\n---\n\n# T\n\n{}\n"
+        kb = self.root / "docs/kb"
+        write(self.root / "src/gate.py", "x = 1\n")
+        write(kb / "a.md", page.format("Named.", "docs/adr/0001-old.md", "See `src/gate.py`."))
+        write(kb / "b.md", page.format("Sourced.", "src/other.py, src/gate.py#check", "x"))
+        write(kb / "c.md", page.format("Listed.", "\n  - src/gate.py", "A [link](../../src/gate.py)."))
+        write(kb / "d.md", page.format("Another.", "src/gate.pyi, lib/src/gate.py, src/gate", "x"))
+        commit(self.root, "2026-01-07T10:00:00+00:00", "add the gate (#50)")
+        want = ("PAGES\n  2026-01-07  docs/kb/b.md: Sourced. (its sources name the file)\n"
+                "  2026-01-07  docs/kb/c.md: Listed. (its sources name the file; it names the file)\n"
+                "  2026-01-07  docs/kb/a.md: Named. (it names the file)\nREQUIREMENTS\n")
+        self.assertIn(want, self.trace("src/gate.py")[1])
+        write(kb / "self.md", page.format("Mine.", "src/none.py, ./src/other.py", "This is docs/kb/self.md."))
+        self.assertNotIn("PAGES", self.trace("docs/kb/self.md")[1])
+        write(self.root / "src/other.py", "x = 2\n")
+        write(kb / "z.md", page.format("Later.", "src/other.py", "x"))
+        commit(self.root, "2026-01-07T12:00:00+00:00", "two more")
+        write(kb / "z.md", page.format("Later.", "src/other.py", "y"))
+        commit(self.root, "2026-01-07T09:00:00-05:00", "touch z")  # 14:00 in UTC
+        self.assertEqual(re.findall(r"docs/kb/(.*?).md: ", self.trace("src/other.py")[1]), ["z", "self", "b"])
+        (self.root / "src/gate.py").rename(self.root / "src/door.py")
+        commit(self.root, "2026-01-08T10:00:00+00:00", "rename the gate")
+        self.assertIn(want, self.trace("src/gate.py")[1])  # by its old name
+        self.assertNotIn("PAGES", self.trace("src/door.py")[1])
+        write(kb / "e.md", page.format("Why the gate.", "src/x.py", "From #50, not #500."))
+        self.assertIn("PAGES\n  ----------  docs/kb/e.md: Why the gate. (cites #50)\nREQUIREMENTS\n", self.trace("#50")[1])
+        self.assertNotIn("PAGES", self.trace("docs/features/demo/idea.md")[1])
+        self.assertEqual(json.loads(self.trace("docs/features/demo/idea.md", "--json")[1])["pages"], [])
 
 
 class TestGhRoot(Repo):
@@ -775,6 +1147,11 @@ class TestFileView(Repo):
         self.assertEqual(code, 0, out)
         self.assertIn("2026-01-08  both", out)
 
+    def test_a_name_that_is_not_utf8_fits_the_budget(self):
+        lines = ["feature:caf\udce9", "x" * 60]
+        self.assertEqual(trace_view.cap(lines, 900), "\n".join(lines) + "\n")
+        self.assertEqual(trace_view.cap(lines, 70), "feature:caf\udce9\n... cut at 70 bytes; raise --budget\n")
+
     def test_a_kb_file_that_is_no_page_is_traced_as_a_file(self):
         write(self.root / "docs" / "kb" / "map.svg", "<svg/>\n")
         for key in ("docs/kb/map.svg", "./docs/kb/page.md"):
@@ -1115,7 +1492,7 @@ class TestTopicView(Repo):
         self.assertEqual(gh.calls, [])
         self.assertEqual(out.splitlines(), [
             f"merge-queue as of {self.e}",
-            "note: merge-queue is no key, so these are what holds its words; trace one for its history",
+            "note: merge-queue is no key, so these are what holds its words; open or trace one",
             "DECISIONS",
             "  2026-01-03  ADR-0003 accepted: Use a merge queue (in its title)",
             "  2026-01-04  ADR-0004 accepted: Other (in its text)",
@@ -1133,6 +1510,62 @@ class TestTopicView(Repo):
         self.assertIn("ADR-0006", out)
         self.assertIn("ADR-0003", out)
         self.assertEqual(self.trace("merge zebra")[0], 1)
+
+    def test_a_question_is_read_as_the_words_it_asks_about(self):
+        for key, kept in (("why the merge\u2019s queue", "merge, queue"),
+                          ("why do we use a merge queue?", "merge, queue"), ("What did we decide about the merge queue", "merge, queue"), ("why isn't the merge queue on?", "merge, queue"), ("\u201cwhy\u201d merge\u2026 \u2018queue\u2019", "merge, queue"),
+                          ("how was the merge-queue chosen", "merge-queue")):
+            with self.subTest(key):
+                want, out = (self.trace(each)[1].splitlines() for each in (kept.replace(",", ""), key))
+                self.assertEqual(out[1], f"note: {key} is no key, so these are what holds {kept}; open or trace one")
+                self.assertEqual(out[2:], want[2:])
+        self.assertNotIn("\x1b", self.trace("why merge \x1bqueue")[1])
+        # Words that say nothing are all there is to look for here.
+        self.assertIn("ADR-0003", self.trace("use a")[1])
+        self.assertEqual(self.trace("why zebra")[0], 1)
+
+    def test_words_need_no_quotes(self):
+        want = self.trace("why the merge queue")
+        self.assertEqual(want[0], 0)
+        self.assertEqual(self.trace("why", "the", "merge", "queue"), want)
+        self.assertEqual(self.trace("--json", "merge", "queue"), self.trace("merge queue", "--json"))
+        self.assertEqual(self.trace("adr", "2"), self.trace("ADR-0002"))
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            self.trace("merge", "--nosuch")
+
+    def test_words_nothing_holds_together_say_which_are_here(self):
+        for key, said in (("why use zebra for the merge queue", "nothing here holds all of zebra, merge, queue; it has merge and queue, but not zebra"),
+                          ("zebra lion merge", "nothing here holds all of zebra, lion, merge; it has merge, but not zebra or lion"),
+                          ("zebra lion", "nothing here holds zebra or lion"),
+                          ("zebra \x1blion tiger", "nothing here holds zebra, lion or tiger"),
+                          ("accepted turn", "nothing here holds all of accepted, turn; each is here, but not together")):
+            with self.subTest(key):
+                self.assertEqual(self.trace(key), (1, f"trace: {said}\ntrace: 1 problem(s)\n"))
+        self.change("lion tamer")
+        self.assertEqual(self.trace("lion tamer")[0], 0)
+        self.assertIn("each is here, but not together since 2027-01-01\n", self.trace("lion tamer", "--since", "2027-01-01")[1])
+        self.assertIn("zebra is not a run ref", self.trace("why zebra")[1])
+
+    def test_what_could_not_be_read_is_named_when_nothing_is_found(self):
+        (self.root / "docs/kb/zebra.md").write_bytes(b"# Zebra caf\xe9 lion\n")
+        write(self.root / "docs/meetings/notes.md", "# Zebra lion\n")
+        out = self.trace("zebra lion")[1]
+        self.assertIn("trace: nothing here holds zebra or lion\ntrace: ", out)
+        self.assertIn("\ntrace: cannot read docs/kb/zebra.md: ", out)
+        self.assertIn("\ntrace: docs/meetings/notes.md is not read: its name does not start with a YYYY-MM-DD- date\n", out)
+
+    def test_a_word_is_found_in_its_other_forms(self):
+        for asked, there in (("evals", "Eval records"), ("retired", "Retire it"), ("retiring", "Retired"), ("dependency", "Dependencies"), ("dependencies", "Dependency"),
+                             ("branches", "Branch"), ("shipping", "Ship it"), ("shipped", "Ships"), ("bumps", "Bump"), ("releases", "Releasing"), ("append-only-records", "Append-only record"),
+                             ("processes", "A process"), ("caching", "Cached"), ("statuses", "Status"), ("verified", "Verify"), ("copied", "Copies"), ("mapped", "Mapping"), ("maps", "Mapped"), ("creating", "Creation"),
+                             ("removing", "Removal"), ("validate", "Validator"), ("passes", "Pass"), ("caf\u00e9", "Caf\u00e9s"), ("tested", "Test"), ("naming", "Named"), ("meetings", "We meet"), ("typed", "Types"), ("boxes", "Box"), ("copies", "Copy"), ("merged-queues", "Merge queue"), ("release", "Releasing"), ("Policies", "policy")):
+            with self.subTest(asked):
+                write(self.root / "docs/adr/0070-z.md", adr("accepted", "2026-01-07", there))
+                self.assertRegex(self.trace(asked)[1], r"ADR-0070 .*\(in its title\)")
+        for asked, there in (("notes", "Not"), ("noted", "Not"), ("role", "Rolled"), ("files", "Fill"), ("need", "Net"), ("bus", "Buy"), ("string", "Strict"), ("string", "Street"), ("state", "Static"), ("state", "Status"), ("typed", "Typical"), ("speed", "Special"), ("x-ray", "Xylo ray"), ("axes", "Axiom"), ("policy", "Police"), ("process", "Proceed"), ("bring", "Brag"), ("speed", "Spectrum"), ("this", "Thin")):
+            with self.subTest(asked):
+                write(self.root / "docs/adr/0070-z.md", adr("accepted", "2026-01-07", there))
+                self.assertNotIn("ADR-0070", self.trace(asked)[1])
 
     def test_what_is_written_as_a_key_is_not_read_as_words(self):
         self.change("Merge queue: src/queue.py and queue.py:12, docs, _ x_y, feature:queue, ADR-0099", "src/x.py")
@@ -1195,6 +1628,47 @@ class TestTopicView(Repo):
     def test_words_may_be_shared_by_the_name_and_the_title(self):
         self.assertIn("ADR-0003 accepted: Use a merge queue (in its name)", self.trace("0003 merge")[1])
 
+    def test_the_knowledge_pages_that_hold_the_words_are_listed(self):
+        page = "---\nsummary: {}\nsources: docs/zebra.md\nverified: abc\nrelated: lion\n---\n\n# {}\n\n{}\n"
+        kb = self.root / "docs" / "kb"
+        write(kb / "gate.md", page.format("Main has no \x1bgate.", "Main is open", "The zebra waits."))
+        write(kb / "bare.md", "# Zebra\n\nNo fields.\n")
+        write(kb / "map.md", "---\nsummary:\n  a: b\n---\n\n# Zebra map\n")
+        write(kb / "sub" / "deep.md", "# Zebra deep\n")
+        self.change("pages", when="2026-01-07T10:00:00+00:00")
+        write(kb / "new.md", page.format("Tiger, not yet committed.", "New", "x"))
+        (kb / "bad.md").write_bytes(b"# zebra \xff\n")
+        _, out = self.trace("zebra")
+        self.assertIn("\nPAGES\n  2026-01-07  docs/kb/bare.md: Zebra (in its title)\n  2026-01-07  docs/kb/map.md: Zebra map (in its title)\n"
+                      "  2026-01-07  docs/kb/gate.md: Main has no gate. (in its text)\nREQUIREMENTS\n", out)
+        self.assertIn("note: cannot read docs/kb/bad.md: ", out)
+        self.assertIn("  ----------  docs/kb/new.md: Tiger, not yet committed. (in its text)\n", self.trace("tiger")[1])
+        self.assertIn("  docs/kb/gate.md: Main has no gate. (in its name)\n", self.trace("why is the gate open")[1])
+        self.assertEqual(self.trace("lion")[0], 1)  # what a page is linked to is not what it says
+        self.assertNotIn("PAGES", self.trace("merge queue")[1])
+        self.assertEqual(json.loads(self.trace("tiger", "--json")[1])["pages"],
+                         [{"date": None, "text": "docs/kb/new.md: Tiger, not yet committed. (in its text)", "commit": None, "ref": "docs/kb/new.md"}])
+
+    def test_a_page_has_the_date_of_its_own_last_change(self):
+        kb = self.root / "docs" / "kb"
+        for day, name in ((7, "b.md"), (8, "[b].md"), (9, "c.md"), (10, "b.md")):
+            write(kb / name, f"# Zebra {day}\n")
+            self.change(f"day {day}", when=f"2026-01-{day:02}T10:00:00+00:00")
+        write(kb / ".hidden.md", "# Zebra\n")
+        dates = re.findall("(2026-\\S+)  docs/kb/(.*?).md: ", self.trace("zebra")[1])
+        self.assertEqual(dates, [("2026-01-10", "b"), ("2026-01-09", "c"), ("2026-01-08", "[b]")])
+
+    def test_a_page_older_than_a_shallow_clone_says_so(self):
+        write(self.root / "docs" / "kb" / "zebra.md", "# Zebra\n")
+        self.change("page")
+        self.change("later", when="2026-01-09T10:00:00+00:00")
+        cut = self.root / "cut"
+        git_repo.clone(self.root.as_uri(), cut, "--depth", "1")
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            trace_view.main(["zebra", "--root", str(cut)], run=FakeGh(), environ=CI)
+        self.assertIn("  2026-01-09  docs/kb/zebra.md: Zebra (in its title), from this commit or an earlier one\n", out.getvalue())
+
     def test_a_topic_only_a_meeting_holds_is_found(self):
         write(self.root / "docs" / "meetings" / "2026-01-06-zebra.md", "# Plan\n\nx\n")
         self.assertIn("  2026-01-06  Plan (in its name)\n", self.trace("zebra")[1])
@@ -1232,10 +1706,9 @@ class TestTopicView(Repo):
     def test_a_hostile_key_is_quick(self):
         self.change("x", "docs/fixes/bug/review.md")
         write(self.root / "docs" / "fixes" / "bug" / "review.md", "_" * 2000 + "\n" + "a " * 100_000)
-        started = time.perf_counter()
-        for key in ("_-_-_-_-_-x", " ".join(["a"] * 200), " ".join(f"a{n}" for n in range(200))):
-            self.trace(key)
-        self.assertLess(time.perf_counter() - started, 10)
+        with linear_time.quick(10):
+            for key in ("_-_-_-_-_-x", " ".join(["a"] * 200), " ".join(f"a{n}" for n in range(200))):
+                self.trace(key)
 
     def test_a_long_list_is_cut_and_says_so(self):
         for n in range(10, 25):

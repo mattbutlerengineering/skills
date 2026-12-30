@@ -31,7 +31,8 @@ from urllib.parse import urlsplit
 import cli
 import launch_demo_drivers as drivers
 from launch_demo_drivers import HEIGHT, TYPING_SPEED, WIDTH
-from protocol import frontmatter_end
+from knowledge_plane import fenced
+from protocol import HEADING, drop_commented_lines, frontmatter_end
 
 LABEL = "launch-demo"
 CONFIG = "docs/launch-demo.json"
@@ -53,6 +54,9 @@ _REQUIRED_COPY_FIELDS = ("launch", "date", "video")
 TITLE_SECONDS = 3
 SETTLE = 0.5
 DRIFT_BAND = (0.75, 1.25)
+# How much shorter than its scenes a browser recording may be, seconds;
+# Playwright's own ends about one second after them.
+SHORT_BY = 0.5
 
 # Per-child timeouts, seconds: the probes and measurements, one
 # narration line, one recording, one mux, and the reachability HEAD.
@@ -466,7 +470,8 @@ def record_browser(plan, workdir, against, runner=cli.runner):
     directory, removed after — Node resolves an ES module's imports from
     its own file, so only a driver in the repo finds the playwright the
     probe resolved — then measures offsets from the marks it recorded
-    (page creation, then each scene start). Knows no publish path."""
+    (page creation, then each scene start), and refuses a recording that
+    is shorter than they say. Knows no publish path."""
     workdir = Path(workdir)
     outro = plan["scenes"][-1]
     (workdir / "title.html").write_text(
@@ -496,6 +501,14 @@ def record_browser(plan, workdir, against, runner=cli.runner):
         return None, [f"{failed}: marks.json has {len(marks)} marks for"
                       f" {scenes} scenes"]
     offsets = [round((mark - marks[0]) / 1000, 3) for mark in marks[1:]]
+    recorded, problem = _duration(raw, runner)
+    if problem:
+        return None, [f"{failed}: {problem}"]
+    took = offsets[-1] + outro["hold"]
+    if recorded < took - SHORT_BY:
+        return None, [f"{failed}: the recording is {recorded:.1f} s long where"
+                      f" its scenes took {took:.1f} s, so its start is"
+                      " missing; run render again"]
     return (raw, offsets), []
 
 
@@ -700,8 +713,30 @@ def _missing_line(entry):
     return f"{LABEL}: missing {name} — {purpose}; install: {hint}"
 
 
+def _check_sections(body):
+    """What is wrong with the required sections of a copy's BODY: a heading
+    that is missing, or no text up to the next section."""
+    texts, section, written = {}, None, body.splitlines()
+    for number, line, fence in fenced(drop_commented_lines(written), 0):
+        heading = HEADING.fullmatch(line) if fence is None else None
+        # A comment over several lines can have text after its end.
+        line = line or written[number].partition("-->")[2]
+        if heading and len(heading[1]) <= 2:
+            section = f"{heading[1]} {heading[2].strip()}"
+            texts.setdefault(section, False)
+        elif not heading and section and not re.fullmatch(r"\s*(?:<!--(?:(?!-->).)*(?:-->)?)?\s*", line):
+            texts[section] = True
+    problems = []
+    for wanted in _REQUIRED_COPY_HEADINGS:
+        found = [told for name, told in texts.items() if re.match(re.escape(wanted) + r"(?![\w'’-])", name)]
+        if not any(found):
+            problems.append(f"has no text under {wanted!r}" if found else f"missing heading {wanted!r}")
+    return problems
+
+
 def check_copy(root, slug, platform=sys.platform):
-    """Dry-run validate docs/launches/<slug>/launch.md and storyboard.json."""
+    """Dry-run validate docs/launches/<slug>/launch.md and storyboard.json.
+    A copy whose `video:` is `none` needs no storyboard."""
     root = Path(root)
     if not (_plain_relative(slug) and len(Path(slug).parts) == 1):
         return [f"{LABEL}: slug must be a plain directory name"]
@@ -713,10 +748,12 @@ def check_copy(root, slug, platform=sys.platform):
     shown_dir = f"{publish}/{slug}"
     slug_dir = root / publish / slug
     copy, board, problems = _read_sources(root, shown_dir, slug_dir)
-    if problems:
+    if copy is None:
         return problems
     from protocol import parse_frontmatter
     fields = parse_frontmatter(copy)
+    if re.match(r"none(?![\w/-]|\.\w)", str((fields or {}).get("video")), re.IGNORECASE) and not os.path.lexists(slug_dir / "storyboard.json"):
+        problems = []
     if fields is None:
         problems.append(f"{LABEL}: {shown_dir}/launch.md has no frontmatter block")
     else:
@@ -724,10 +761,9 @@ def check_copy(root, slug, platform=sys.platform):
             if not fields.get(key):
                 problems.append(f"{LABEL}: {shown_dir}/launch.md missing frontmatter {key}:")
     body = _body(copy)
-    for heading in _REQUIRED_COPY_HEADINGS:
-        if heading not in body:
-            problems.append(f"{LABEL}: {shown_dir}/launch.md missing heading {heading!r}")
-    problems.extend(check_storyboard(board, body, recorder))
+    problems.extend(f"{LABEL}: {shown_dir}/launch.md {problem}" for problem in _check_sections(body))
+    if board is not None:
+        problems.extend(check_storyboard(board, body, recorder))
     return problems
 
 

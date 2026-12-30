@@ -37,15 +37,16 @@ the head of every enqueued PR, then unsticks the ones that fell behind
    the head after the hook as the gated head only when the hook exited 0
    having made a new commit with exactly two parents: the head read just
    before the hook first, and a commit already on
-   `refs/remotes/origin/main` second (verify locally with
+   `refs/remotes/origin/main` second, and holding exactly what a plain merge
+   of the two holds (after `git fetch origin`, verify locally with
    `python3 <this skill's directory>/../../tools/queue_helper.py check-update-branch <old-head> <new-head> origin/main`,
-   or after `git fetch origin`; `gh api
-   repos/{owner}/{repo}/commits/<head> --jq '[.parents[].sha]'` lists
-   them). A branch that was already up-to-date makes no commit, and any
+   which exits 0; the parents alone do not show an edit made inside the
+   merge). A branch that was already up-to-date makes no commit, and any
    other head, an author's own merge of `main` included, is a mismatch:
    handle it as step 1 does. When the PR is not enqueued (e.g. on a repo
    without auto-merge), wait until CI is green on the adopted head
-   (including every `required_check` if set) before running
+   (including every `required_check` if set), and then read
+   [gate step 2](gate.md) again, whose hold ends the merge, before running
    `merge-command` (and, if `--auto` is rejected on that green, `CLEAN`
    PR or repo without auto-merge, its single direct-merge fallback
    without `--auto`, never on red, pending, or unproven CI).

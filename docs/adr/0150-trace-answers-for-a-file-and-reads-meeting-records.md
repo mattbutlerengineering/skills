@@ -1,6 +1,6 @@
 # Trace answers for a file, and reads meeting records
 
-- Status: accepted (Owner, 2026-12-27)
+- Status: amended by ADR-0152 (accepted by the Owner, 2026-12-27)
 - Date: 2026-12-27
 
 Amends [ADR-0092](0092-a-derived-trace-view-joins-the-knowledge-owners-over-time.md):

@@ -14,6 +14,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
+from xml.etree import ElementTree
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tests"))
@@ -21,6 +22,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 
 import assembly_line  # noqa: E402
 import board  # noqa: E402
+import cli_contract  # noqa: E402
 import locked  # noqa: E402
 
 
@@ -167,7 +169,7 @@ class TestBoardEdges(unittest.TestCase):
             root = Path(tmp)
             features = root / "docs" / "features"
             write(features / "f" / "idea.md", "x")
-            write(root / "docs" / "idea.md", "x")
+            write(root / "docs" / "idea.md", frontmatter(stage="idea"))
             write(root / "docs" / "fixes" / "bug" / "defect.md",
                   frontmatter(stage="capture", **{"re-entry": "implement"})
                   + "- [ ] a\n")
@@ -255,6 +257,66 @@ class TestMain(unittest.TestCase):
             report = svg_check.check(svg.encode("utf-8"))
             self.assertIsNone(report.refusal)
             self.assertEqual(report.problems, [])
+
+
+class TestOddNames(unittest.TestCase):
+    def test_a_folder_name_that_xml_cannot_hold_is_drawn(self):
+        # A name that is not UTF-8 holds surrogates. No disk of a Mac takes one, so the model does.
+        for name, shown in (("caf\udce9", "caf\ufffd"), ("red\x1b[31m", "red\ufffd[31m"), ("\ufffez", "\ufffdz"),
+                            ("a&<b>", "a&<b>"), ("caf\u00e9 \U0001f600", "caf\u00e9 \U0001f600")):
+            with self.subTest(name), tempfile.TemporaryDirectory() as tmp:
+                write(Path(tmp) / "docs" / "features" / "x" / "idea.md", "# Idea\n")
+                model, _ = board.gather(tmp)
+                model["runs"][0].update(slug=name, ref=f"feature:{name}")
+                target = Path(tmp) / "board.svg"
+                target.write_text("the last board", encoding="utf-8")
+                with mock.patch.object(board, "gather", return_value=(model, [])):
+                    code, _ = cli_contract.capture(board.main, [tmp, "--out", str(target)])
+                self.assertEqual(code, 0)
+                texts = [e.text for e in ElementTree.parse(target).iter() if e.get("class") == "slug"]
+                self.assertEqual(texts, [shown])
+
+    def test_what_a_broken_run_says_is_drawn(self):
+        model = {"repo": "r\x00", "generated": "g", "runs": [], "attention": [{"dir": "d\udce9", "reason": "bad \x0c mark"}]}
+        self.assertIn("d\ufffd \u2014 bad \ufffd mark", "".join(ElementTree.fromstring(board.render_svg(model)).itertext()))
+
+
+class TestLongNames(unittest.TestCase):
+    """A name stays in its place, whatever it is written in: Chinese,
+    Japanese and Korean characters are wider than Latin ones."""
+
+    def drawn(self, **changes):
+        model = {"generated": "2026-10-01T00:00:00+00:00", "repo": "r", "attention": [],
+                 "runs": [{"ref": "feature:x", "kind": "feature", "slug": "x", "dir": "d", "progress": None,
+                           "ladder": [{"stage": "idea", "state": "current"}]}], **changes}
+        svg = ElementTree.fromstring(board.render_svg(model))
+        space = "{http://www.w3.org/2000/svg}"
+        return {text.get("class"): text.text for text in svg.iter(space + "text")}, svg.find(space + "title").text
+
+    def test_a_slug_fits_its_column(self):
+        for slug, shown in (("a" * 24, "a" * 24), ("a" * 25, "a" * 23 + "\u2026"),
+                            ("\u65e5" * 14, "\u65e5" * 14), ("\u65e5" * 15, "\u65e5" * 13 + "\u2026"),
+                            ("ab" + "\ud55c" * 13, "ab" + "\ud55c" * 12 + "\u2026"), ("\uff21" * 15, "\uff21" * 13 + "\u2026"),
+                            # Marks that sit on the letter before them, half-width kana, Cyrillic.
+                            ("\u304b\u3099" * 14, "\u304b\u3099" * 14), ("e\u0301" * 24, "e\u0301" * 24),
+                            ("\u304b\u3099" * 15, "\u304b\u3099" * 13 + "\u2026"),
+                            ("\uff76" * 24, "\uff76" * 24), ("\u0416" * 24, "\u0416" * 24), ("", None),
+                            # Decomposed Korean, joined letters, and a name that XML writes longer.
+                            ("\u1112\u1161\u11ab" * 14, "\u1112\u1161\u11ab" * 14), ("a\u200d" * 24, "a\u200d" * 24),
+                            ("&" * 24, "&" * 24)):
+            with self.subTest(slug=slug):
+                run = {"ref": "feature:" + slug, "kind": "feature", "slug": slug, "dir": "d", "progress": None, "ladder": []}
+                self.assertEqual(self.drawn(runs=[run])[0]["slug"], shown)
+
+    def test_the_repo_name_fits_the_page_and_the_title_has_all_of_it(self):
+        for repo, shown in (("r" * 80, "r" * 80), ("&" * 80, "&" * 80), ("r" * 81, "r" * 79 + "\u2026"), ("\u65e5" * 41, "\u65e5" * 41), ("\u65e5" * 42, "\u65e5" * 40 + "\u2026"), ("", None)):
+            with self.subTest(repo=repo):
+                drawn, title = self.drawn(repo=repo)
+                self.assertEqual((drawn["title"], repo in title), (shown, True))
+
+    def test_an_attention_row_fits_the_page(self):
+        row = self.drawn(attention=[{"dir": "\u65e5" * 100, "reason": "bad"}])[0]["warnrow"]
+        self.assertEqual(row, "\u65e5" * 75 + "\u2026")
 
 
 class TestALockedDocsFolder(unittest.TestCase):
