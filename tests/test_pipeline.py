@@ -944,21 +944,26 @@ class TestAResultIsOneOfThree(unittest.TestCase):
         for line in ("- Result: BLOCKED", "- Result: PARTIAL (2 of 3)", "- **Result:** Skipped.", "- Result: `TODO`",
                      "Result: pending \u2014 no staging", "- **Result**: \u26a0\ufe0f Partially: the mail is missing",
                      "- Result: N/A", "* Result: not tested", "- Result: Inconclusive; ran out of time",
-                     "- Result: skipped - no browser", "- Result: PASS | FAIL | NOT RUN (give the reason)", "- Result:",
+                     "- Result: skipped - no browser", "- Result: PARTIAL PASS", "- Result: partial pass (2 of 3)",
+                     "- Result: TBD", "- Result: DEFERRED.", "- Result: untested", "- Result: not applicable, no UI",
+                     "- Result: not verified", "- Result: not checked", "- Result: not done", "- Result: **PASS** | FAIL", "- Result: PASS | FAIL | NOT RUN (give the reason)", "- Result:",
                      "- Result:\n- Check: x", "- Result:\n\n## NOT RUN things"):
             with self.subTest(line=line):
                 self.assertEqual(self.problems(line),
                                  [f":12: a result is PASS, FAIL or NOT RUN: {line.splitlines()[0]}"])
 
+    def test_an_empty_result_at_the_end_is_named(self):
+        self.assertEqual(pipeline._other_results("x\n- Result:\n\n"), ([(2, "- Result:")], 0))
+
     def test_an_unknown_result_is_disclosed_like_one_not_run(self):
         for line in ("- Result: UNKNOWN", "- **Result:** unknown (no log)"):
             with self.subTest(line=line):
                 self.assertEqual(self.problems(line), [
-                    ": ## Summary must disclose NOT RUN / unverified items (1 NOT RUN, 0 Not verified)"])
-                self.assertEqual(self.problems(line, "3 PASS, 1 unknown."), [])
+                    ": ## Summary must disclose NOT RUN / unverified items (0 NOT RUN, 0 Not verified, 1 UNKNOWN)"])
+                self.assertEqual(self.problems(line, "3 PASS, 0 FAIL, 0 NOT RUN, 1 unknown."), [])
 
     def test_a_verdict_or_other_text_is_left_alone(self):
-        for line in ("- Result: PASS", "- Result: PASS; one step was skipped", "- **Result:** \u2705 passed", "- Result:\n  PASS",
+        for line in ("- Result: PASS", "- Result: PASS; one step was skipped", "- **Result:** \u2705 passed", "- Result:\n  PASS", "- Result:\n- PASS", "**Result:**\n\n- **PASS**, 12 of 12",
                      "- Result:\n\n  ```\n  PASS\n  ```", "Result: partial output below", "Result: 3 rows, 1 skipped",
                      "- Result: the pending order is shown", "- Result: ~~BLOCKED~~ PASS", "```\nResult: BLOCKED\n```",
                      "<!--\n- Result: BLOCKED\n-->", "- Evidence: `Result: SKIPPED`", "- Results: skipped", "| Result: TODO | x |",
