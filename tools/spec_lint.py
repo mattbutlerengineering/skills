@@ -30,7 +30,7 @@ SECTION_HEADING = re.compile(r"^##\s+(.+?)\s*#*\s*$")
 # go unchecked in silence.
 REQ_LINE = re.compile(
     r"^(?:(?P<indent>\s*)(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?|(?P<heading>#{3,6})\s+|(?P<row>\|)\s*)"
-    r"[*_`\[]*(?P<id>REQ-(?:[A-Za-z0-9-]|_(?!_))*)[*_`]*(?:\](?:\((?!#)[^)\s]*\))?(?!\()[*_`]*)?(?=$|[\s:.,;|—–-])"
+    r"(?![*_`]*\[[^\]]*\]\(#)[*_`\[]*(?P<id>REQ-(?:[A-Za-z0-9-]|_(?!_))*)[*_`]*(?:\](?:\([^)\s]*\))?[*_`]*)?(?=$|[\s:.,;|—–-])"
 )
 # A nested bullet defines a requirement when a colon follows its id, past
 # any markup and a parenthesis; otherwise it refers to one.

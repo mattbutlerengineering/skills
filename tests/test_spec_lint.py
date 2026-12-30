@@ -264,6 +264,10 @@ class TestRequirementEntries(unittest.TestCase):
 
     def test_a_link_to_a_requirement_of_the_file_refers_to_it(self):
         for spec in ("- [REQ-001](#req-001)\n\n### REQ-001\n\n`tests/test_a.py`\n",
+                     "- [REQ-001: a](#req-001-a)\n\n### REQ-001: a\n\n`tests/test_a.py`\n",
+                     "1. **[REQ-001 — a](#x)**\n\n### REQ-001: a\n\n`tests/test_a.py`\n",
+                     "- [ ] [**REQ-001**: a](#x)\n\n### REQ-001: a\n\n`tests/test_a.py`\n",
+                     "### REQ-002: b\n\n`tests/test_b.py`\n\n### REQ-001\n\nDepends on:\n\n- [REQ-002: b](#req-002-b)\n\nTest: `tests/test_a.py`\n",
                      "### REQ-002\n\n`tests/test_b.py`\n\n### REQ-001\n\nDepends on:\n\n- [REQ-002](#req-002)\n\nTest: `tests/test_a.py`\n"):
             with self.subTest(spec=spec):
                 self.assertEqual(self.check(spec), [])

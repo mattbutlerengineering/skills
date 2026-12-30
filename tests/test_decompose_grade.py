@@ -432,6 +432,13 @@ class TestAcceptCheck(unittest.TestCase):
                          [untestable("A1", "unanchored")])
         self.assertEqual(self.grade_accept(f"all of these hold:\n    - {GOOD_ACCEPT}\n    - {GOOD_ACCEPT}")["feedback"], [])
 
+    def test_every_bullet_of_an_accept_list_is_read(self):
+        for lead, own in (("", ""), ("all of these:", "all of these: "), ("**all of these:**", "**all of these:** "), (".", ". ")):
+            with self.subTest(lead=lead):
+                self.assertEqual(dg.accept_text(
+                    f"- [ ] **A**\n\t- Accept: {lead}\n\t\t- one\n\t\t  more\n\t\t- two\n\t- Files: x\n\t\t- three"), f"{own}one more two")
+        self.assertEqual(dg.accept_text("- [ ] A\n  - Accept:\n    - one\n  - Accept: two\n    - three"), "two")
+
     def test_an_empty_accept_line_is_empty(self):
         for accept in ("", "  ", "."):
             self.assertEqual(self.grade_accept(accept)["feedback"],
