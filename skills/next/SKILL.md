@@ -56,8 +56,9 @@ the correct stage skill. This skill never produces an artifact itself.
    `orient` again. Where it says that a file in `docs/` is counted for
    this run, ask whether the file is the run's artifact or the project's
    own document. An artifact gets its `stage:`, `run:` and `date:`; for
-   the project's own document, move the run or the document to another
-   path first, because the stage's artifact would overwrite it. With
+   the project's own document, first move the document to another path,
+   or the run to `docs/features/<slug>/` with `run: feature:<slug>` in
+   its artifacts, because the stage's artifact would overwrite it. With
    nobody to ask, stop and name the file. An existing `retro.md` settles the
    walk first: populated or predating the line means complete,
    unpopulated means Operate, whatever earlier stage is missing. In a

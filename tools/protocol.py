@@ -726,7 +726,8 @@ def unmarked_artifacts(run_dir):
     """The names of the files that count for the product run though they do
     not say so: each may be the project's own document."""
     names, unmarked = _unmarked_in_docs(run_dir)
-    return unmarked if names != unmarked else []
+    counted = {artifact for _, artifact in STAGE_ARTIFACTS}  # defect.md is on no product run's ladder
+    return [name for name in unmarked if name in counted] if names != unmarked else []
 
 
 def completed_by_unmarked(run_dir):
@@ -735,7 +736,7 @@ def completed_by_unmarked(run_dir):
 
 
 UNMARKED = ("has no frontmatter at its top with a stage: or a run:, and is counted for this run:"
-            " if it is the project's own document, its stage is still to do")
+            " if it is the project's own document, the run has no artifact for its stage yet")
 
 
 OWN_DOCUMENT = "has no frontmatter at its top with a stage: or a run: — taken for the project's own document, not for a run"

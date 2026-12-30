@@ -196,13 +196,15 @@ class TestOrientAndGate(unittest.TestCase):
         own, of_run = "# Architecture\n\nThree services.\n", "---\nstage: {}\nrun: {}\nux: not-applicable\n---\n# X\n"
         idea, prd = ("docs/idea.md", of_run.format("idea", "product")), ("docs/prd.md", of_run.format("prd", "product"))
         said = ("docs/architecture.md has no frontmatter at its top with a stage: or a run:, and is counted for this run: "
-                "if it is the project's own document, its stage is still to do")
+                "if it is the project's own document, the run has no artifact for its stage yet")
         for files, named in (
                 ((idea, prd, ("docs/architecture.md", own)), True),
                 ((idea, prd, ("docs/architecture.md", "\ufeff---\ntitle: Architecture\n---\n" + own)), True),
                 ((idea, prd, ("docs/architecture.md", of_run.format("architect", "product"))), False),
                 ((idea, prd, ("docs/architecture.md", "---\nstage: architect\n")), False),  # its block has no end
                 ((idea, prd), False),
+                ((idea, prd, ("docs/architecture.md", "---\nstage: architect\n---\n" + own)), False),
+                ((idea, prd, ("docs/defect.md", own)), False),  # no stage of a product run
                 ((("docs/features/x/idea.md", of_run.format("idea", "feature:x")), ("docs/features/x/architecture.md", own)), False)):
             with self.subTest(named=named, files=files[-1]), tempfile.TemporaryDirectory() as td:
                 root = Path(td).resolve()
@@ -216,6 +218,10 @@ class TestOrientAndGate(unittest.TestCase):
                 self.assertEqual(f"orient: {said}\n" in out, named, out)
                 self.assertEqual("docs/architecture.md does not say that it is of a run \u2014 add protocol frontmatter if it is "
                                  "this run's artifact, else move it" in out, named, out)
+                self.assertFalse(named and "docs/architecture.md has no frontmatter block" in out, out)
+        with tempfile.TemporaryDirectory() as td:
+            write(Path(td) / "docs/architecture.md", own)
+            self.assertNotIn("counted for this run", cli_contract.capture(pipeline.main, ["orient", td, "--run", "docs"])[1])
 
     def test_a_document_that_seems_to_complete_the_product_run_is_named(self):
         import doctor
@@ -225,6 +231,7 @@ class TestOrientAndGate(unittest.TestCase):
                 with self.subTest(name, named=named), tempfile.TemporaryDirectory() as td:
                     root = Path(td).resolve()
                     write(root / "docs/idea.md", idea)
+                    write(root / "docs/architecture.md", "# Architecture\n")
                     write(root / "docs" / name, text)
                     said = f"docs/{name} {protocol.UNMARKED}\n"
                     model = pipeline.orient(root)[0]
