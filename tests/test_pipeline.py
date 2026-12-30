@@ -189,6 +189,11 @@ class TestOrientAndGate(unittest.TestCase):
                 self.assertFalse(named and "add protocol frontmatter" in out, out)
                 self.assertEqual([entry["ref"] for entry in assembly_line.gather(root)[0]["runs"]], refs)
 
+    def test_the_protocol_says_when_docs_holds_no_run(self):
+        said = " ".join((REPO_ROOT / "docs/pipeline-protocol.md").read_text(encoding="utf-8").split())
+        self.assertIn("when no file named like an artifact in `docs/` itself has a `stage:` or a `run:` field in its "
+                      "frontmatter, those files are the project's own and there is no product run", said)
+
     def test_a_document_that_cannot_be_read_may_be_of_a_run(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td).resolve()
@@ -939,6 +944,15 @@ class TestAResultIsOneOfThree(unittest.TestCase):
             write(path, "---\nstage: verify\nrun: feature:x\ndate: 2026-12-20\n---\n## Summary\n\n"
                         f"{summary}\n\n## Criteria & evidence\n\n{line}\n\n## Failures\n\nnone.\n")
             return [p.split("verification.md")[1] for p in pipeline.check_artifact(path)[0]]
+
+    def test_the_protocol_says_what_is_checked(self):
+        said = " ".join((REPO_ROOT / "docs/pipeline-protocol.md").read_text(encoding="utf-8").split())
+        rule = said[said.index("## Fail-closed roll-up"):said.index("## When to write an ADR")]
+        self.assertNotIn("Nothing checks this mechanically", rule)
+        self.assertIn("`pipeline.py check-artifact` checks a part of this for `verification.md`", rule)
+        for result in ("FAIL", "NOT RUN", "UNKNOWN", "BLOCKED"):
+            with self.subTest(result):
+                self.assertEqual(len(self.problems(f"- Result: {result}")), 1)
 
     def test_any_other_state_is_named(self):
         for line in ("- Result: BLOCKED", "- Result: PARTIAL (2 of 3)", "- **Result:** Skipped.", "- Result: `TODO`",

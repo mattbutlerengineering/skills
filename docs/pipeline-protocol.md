@@ -30,9 +30,12 @@ population, below), when it was compacted to `summary.md` (below the
 orientation table), or when `release.md` exists with a reached outcome
 (ADR-0147; `outcome: released`, `outcome: rolled-back`, or a legacy
 `release.md` with no `outcome:` — see The Ship outcome, below); *active*
-when it has at least one artifact and is not complete. A shipped run
-with no `retro.md` leaves active discovery while remaining available for
-post-launch Operate (`pipeline.py orient --awaiting-retro`). If the user
+when it has at least one artifact and is not complete. `docs/` also
+holds the project's own documents: when no file named like an artifact
+in `docs/` itself has a `stage:` or a `run:` field in its frontmatter,
+those files are the project's own and there is no product run. A shipped
+run with no `retro.md` leaves active discovery while remaining available
+for post-launch Operate (`pipeline.py orient --awaiting-retro`). If the user
 named a feature or fix, use (or create) its directory. If exactly one
 run is active, use it. Otherwise, list the candidates and ask which one.
 
@@ -206,7 +209,10 @@ Code Remote), where GraphQL-backed `gh pr view` returns HTTP 403 while
 and, when it merged, rewrites `outcome: released` and adds
 `released-at:` (the merge date), keeps `pending-merge:` as the record
 of what was waited on, and commits the artifact as the stage-boundary
-rule says. A pull request closed unmerged is not a release: the
+rule says. A merged write-back still stays `prepared` while a
+pre-flight item in `release.md` is not ticked and says neither
+`accepted by <who>` nor `n/a`: only the user accepts one, so name it and
+stop. A pull request closed unmerged is not a release: the
 outcome stays `prepared` and the run stays at Ship, for a person to
 re-ship or abandon.
 
@@ -425,10 +431,14 @@ criterion that was not run, skipped, deferred or otherwise not examined,
 and never read as an unqualified pass over them. The claim kinds this
 rule rests on are defined in [CONTEXT.md](../CONTEXT.md) (Claims).
 
-Nothing checks this mechanically (ADR-0145 retired the detector that
-did), so the stage writing the artifact holds it: a `## Summary` names
-the unknown kind whenever another section discloses NOT RUN, and the
-`review.md` template carries the same rule.
+`pipeline.py check-artifact` checks a part of this for
+`verification.md`: a Summary that does not disclose the results counted
+as FAIL, NOT RUN or UNKNOWN is a problem, and so is a result it can read
+as none of these and not PASS. It reads fixed forms and the Summary's
+words, not whether every criterion has a result, and it does not check a
+`review.md` Verdict for this. The stage writing the artifact holds the
+rest: a `## Summary` names the unknown kind whenever another section
+discloses NOT RUN, and the `review.md` template carries the same rule.
 
 ## When to write an ADR
 
