@@ -1133,6 +1133,8 @@ class TestBoundaryAndBacklog(unittest.TestCase):
                      "released with a pre-flight item not ticked (tick it, or write `accepted by <who>` or `n/a` in it): Rollback plan"),
                     ("ship", "release.md", release.format("prepared\npending-merge: x\n"), None),
                     ("ship", "release.md", release.format("prepared\n"), "outcome: prepared requires pending-merge:"),
+                    ("ship", "release.md", release.format("prepared\npending-merge: x\n").replace("Door: two-way\n", ""),
+                     "missing 'Door: one-way | two-way'"),
                     ("decompose", "breakdown.md", head.format("decompose", "") + "- [x] One\n1. [x] Two\n",
                      "7: a checkbox not read as a work item (write `- [x] …`): 1. [x] Two"),
                     # What a finished item list says was Decompose's to check.
@@ -1147,6 +1149,17 @@ class TestBoundaryAndBacklog(unittest.TestCase):
                     sep = ":" if said and said.startswith("7") else ": "
                     self.assertEqual(problems, [f"pipeline: docs/features/f/{name}{sep}{said}"] if said else [])
                     self.assertEqual(model["ok"], not said)
+
+    def test_boundary_names_every_problem_of_a_captured_defect(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            run = Path(tmp).resolve() / "docs" / "fixes" / "y"
+            init_git(Path(tmp))
+            write(run / "defect.md", "---\nstage: capture\nrun: maintenance:y\nre-entry: implement\n---\n# Y\n")
+            subprocess.run(["git", "-C", tmp, "add", "."], check=True, capture_output=True)
+            subprocess.run(["git", "-C", tmp, "commit", "-m", "x"], check=True, capture_output=True)
+            self.assertEqual(pipeline.boundary(str(run), "capture")[1], [
+                "pipeline: docs/fixes/y/defect.md: frontmatter missing date:",
+                "pipeline: docs/fixes/y/defect.md: re-entry: implement requires at least one unfenced checkbox"])
 
     def test_backlog_append_dedupe_claim_and_check(self):
         with tempfile.TemporaryDirectory() as tmp:
