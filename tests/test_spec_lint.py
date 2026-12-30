@@ -183,7 +183,7 @@ class TestRequirementEntries(unittest.TestCase):
 
     def test_a_nested_id_with_a_colon_is_a_requirement(self):
         for spec in ("  - REQ-002: b\n", "  - **REQ-002** (P1): b\n",
-                     "  - `REQ-002`: b\n", "  - **REQ-002:** b\n"):
+                     "  - `REQ-002`: b\n", "  - **REQ-002:** b\n", "  - **REQ-002 (must)**: b\n"):
             with self.subTest(spec=spec):
                 self.assertEqual(self.check(
                     "- REQ-001: a — `tests/test_a.py`\n" + spec),
@@ -248,6 +248,25 @@ class TestRequirementEntries(unittest.TestCase):
         for item in ("- REQ-001: a", "### REQ-001: a\n", "- Cart\n  - REQ-001: a"):
             with self.subTest(item=item):
                 self.assertEqual(self.check(f"{item} — `tests/test_a.py`\n\n| ID | Owner |\n|---|---|\n| REQ-001 | Ann |\n"), [])
+
+    def test_a_table_below_a_heading_is_part_of_its_requirement(self):
+        test = "`tests/test_a.py`"
+        for spec in (f"### REQ-001: a\n\n| ID | Test |\n|---|---|\n| REQ-001 | {test} |\n",
+                     f"### REQ-001: a\n\n| ID | Owner |\n|---|---|\n| REQ-001 | Ann |\n\nTest: {test}\n",
+                     f"### REQ-001: a\n\n| Needs | |\n|---|---|\n| REQ-009 | c.md |\n\nTest: {test}\n",
+                     f"### REQ-001: a\n\n| Case | |\n|---|---|\n| REQ-001-a | 1 |\n\nTest: {test}\n"):
+            with self.subTest(spec=spec):
+                self.assertEqual(self.check(spec), [])
+
+    def test_a_table_row_ends_the_list_item_above_it(self):
+        self.assertEqual(self.check("- REQ-001: a\n| REQ-001 | x |\n  `tests/test_a.py`\n"), [
+            "spec-lint: docs/spec/app/c.md:13: requirement REQ-001 links no automated test path"])
+
+    def test_a_link_to_a_requirement_of_the_file_refers_to_it(self):
+        for spec in ("- [REQ-001](#req-001)\n\n### REQ-001\n\n`tests/test_a.py`\n",
+                     "### REQ-002\n\n`tests/test_b.py`\n\n### REQ-001\n\nDepends on:\n\n- [REQ-002](#req-002)\n\nTest: `tests/test_a.py`\n"):
+            with self.subTest(spec=spec):
+                self.assertEqual(self.check(spec), [])
 
     def test_a_test_cited_in_a_later_paragraph_counts(self):
         for requirement in (

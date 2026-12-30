@@ -284,14 +284,18 @@ def build_anchors(architecture_text, prd_text=""):
 
 def accept_text(block):
     """The text of the block's `Accept:` sub-bullet, continuation lines
-    and the bullets below it included, or None when it has none."""
-    found, indent = None, 0
+    included, or None when it has none. The bullets below it are read where it
+    has no words of its own, or ends in a colon; else they are notes."""
+    found, indent, listed = None, 0, None
     for line in block.splitlines()[1:]:
         match, bullet = _ACCEPT.match(line), _BULLET.match(line)
         if match:
-            found, indent = [match[2]], len(match[1].expandtabs())
+            found, indent, listed = [match[2]], len(match[1].expandtabs()), None
         elif found is not None and bullet:
-            if len(bullet[1].expandtabs()) <= indent:
+            if listed is None:
+                own = " ".join(found).strip()
+                listed = not _WORD.search(own) or own.rstrip("*_").endswith(":")
+            if not listed or len(bullet[1].expandtabs()) <= indent:
                 break
             found.append(bullet[2].strip())
         elif found is not None:

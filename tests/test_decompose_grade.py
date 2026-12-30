@@ -424,6 +424,14 @@ class TestAcceptCheck(unittest.TestCase):
                 text = breakdown(f"- [ ] **A1 Thing** — {BOTH}\n  {accept}\n  - Blocked by: —")
                 self.assertEqual(dg.grade(text, ARCH)["feedback"], [untestable("A1", "empty")])
 
+    def test_a_note_below_an_accept_line_with_words_is_no_part_of_it(self):
+        for note in ("- Note: returns `x` as Map<string, number>", "- see <https://x.test/a>"):
+            with self.subTest(note=note):
+                self.assertEqual(self.grade_accept(f"{GOOD_ACCEPT}\n    {note}")["feedback"], [])
+        self.assertEqual(self.grade_accept(f"Works correctly.\n    - Note: {GOOD_ACCEPT}")["feedback"],
+                         [untestable("A1", "unanchored")])
+        self.assertEqual(self.grade_accept(f"all of these hold:\n    - {GOOD_ACCEPT}\n    - {GOOD_ACCEPT}")["feedback"], [])
+
     def test_an_empty_accept_line_is_empty(self):
         for accept in ("", "  ", "."):
             self.assertEqual(self.grade_accept(accept)["feedback"],
