@@ -15,8 +15,9 @@ Scoped to feedback capture and retrospective — not monitoring infrastructure.
 
 1. Read only these sections of `../../docs/pipeline-protocol.md`:
    "Runs and run directories", "Soft gating", "Artifact frontmatter",
-   "The Ship outcome", and "The Operate population" (do not load the
-   whole file).
+   "The Ship outcome", and "The Operate population"
+   (do not load the whole file; read another section when a step names
+   it).
 
 2. **Soft gate.** Predecessor artifact: `release.md` with a reached
    outcome. Run

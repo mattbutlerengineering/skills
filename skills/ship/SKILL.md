@@ -17,7 +17,9 @@ branch.
 
 1. Read only these sections of `../../docs/pipeline-protocol.md`:
    "Runs and run directories", "Soft gating", "Artifact frontmatter",
-   and "The Ship outcome" (do not load the whole file).
+   and "The Ship outcome"
+   (do not load the whole file; read another section when a step names
+   it).
 
 2. **Soft gate.** Predecessor artifact: `review.md` with no unfixed critical
    findings. Run

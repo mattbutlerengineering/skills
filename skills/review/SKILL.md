@@ -21,7 +21,9 @@ reviewers).
 
 1. Read only these sections of `../../docs/pipeline-protocol.md`:
    "Runs and run directories", "Soft gating", "Artifact frontmatter",
-   and "Fail-closed roll-up" (do not load the whole file).
+   and "Fail-closed roll-up"
+   (do not load the whole file; read another section when a step names
+   it).
 
 2. **Soft gate.** Predecessor artifact: `verification.md`. Run
    `python3 <this skill's directory>/../../tools/pipeline.py gate <run-dir> review`.

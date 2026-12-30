@@ -15,8 +15,9 @@ Interview-driven: taste and intent live with the user.
 
 1. Read only these sections of `../../docs/pipeline-protocol.md`:
    "Runs and run directories", "Soft gating",
-   "The UX Design conditional", and "Artifact frontmatter" (do not load
-   the whole file).
+   "The UX Design conditional", and "Artifact frontmatter"
+   (do not load the whole file; read another section when a step names
+   it).
 
 2. **Soft gate.** Predecessor artifact: `prd.md`. Run
    `python3 <this skill's directory>/../../tools/pipeline.py gate <run-dir> ux-design`.
