@@ -319,10 +319,11 @@ class TestReleaseRecord(unittest.TestCase):
         for item in ("- [x] A", "- [ ] Migrations: n/a", "- [ ] Verification green: 1 FAIL,\n  accepted by Ada", "- [ ] N/A: no data",
                      "- [ ] A, accepted by @ada", "- [ ] A, accepted by **Ada**", "- [ ] A, **accepted by** `ada`",
                      "- [ ] A, accepted by [Ada](x)", "- [ ] A, accepted by: Ada", "- [ ] A _n/a_",
+                     "- [ ] A, _accepted by Ada_", "- [ ] A, _accepted by_ Ada", "- [ ] A, **_accepted_ by** @ada", "- [ ] A, accepted  by \u201cAda\u201d",
                      "- A", "```\n- [ ] A\n```", "<!--\n- [ ] A\n-->"):
             with self.subTest(item):
                 self.assertEqual(self._problems(f"## Pre-flight\n\n{item}\n\n{self.CALL}"), [])
-        for items in ("- [ ] A\n- [x] B\n  accepted by Ada", "- [ ] A\n1. n/a", "- [ ] A\n\nn/a"):
+        for items in ("- [ ] A\n- [x] B\n  accepted by Ada", "- [ ] A\n1. n/a", "- [ ] A\n### n/a", "- [ ] A\n\nn/a"):
             with self.subTest(items):
                 self.assertEqual(self._problems(f"## Pre-flight\n\n{items}\n\n{self.CALL}"), [said + "A"])
         self.assertIn(said + "A, accepted by <who>", self._problems(f"## Pre-flight\n\n- [ ] A, accepted by <who>\n\n{self.CALL}"))
@@ -335,7 +336,7 @@ class TestReleaseRecord(unittest.TestCase):
                      "Door: one-way or close to it\nBlast radius: x", "Blast radius: x\nDoor: two-way\n\n| Step | Result |\n|---|---|"):
             with self.subTest(text):
                 self.assertEqual(self._problems(text + "\n"), [])
-        for door in ("Door: one-way | two-way", "Door: one-way or two-way", "Door: one-way/two-way", "Door: **one-way** | **two-way**", "Door: one-way \\| two-way", "Door: `one-way | two-way`", "Door: open"):
+        for door in ("Door: one-way | two-way", "Door: one-way or two-way", "Door: one-way/two-way", "Door: **one-way** | **two-way**", "Door: one-way \\| two-way", "Door: `one-way | two-way`", "Door: open", "Outdoor: two-way"):
             with self.subTest(door):
                 self.assertEqual(self._problems(f"{door}\nBlast radius: x\n"), ["missing 'Door: one-way | two-way'"])
         self.assertEqual(self._problems("Door: two-way\n\nThe blast radius is x.\n"), ["missing 'Blast radius:'"])
@@ -345,7 +346,7 @@ class TestReleaseRecord(unittest.TestCase):
             for text in ("- [ ] a\n" + "b\n" * 100000, "- [ ] " + " " * 100000, "accepted" + "*" * 100000, "accepted by" + "*" * 100000,
                          "Door: one-way" + "*" * 100000, "Door" + "*" * 100000):
                 for item in pipeline._open_items(text) + [text]:
-                    pipeline._SETTLED.search(item)
+                    pipeline._settled(item)
                 pipeline._DOOR_LINE.search(text)
 
 

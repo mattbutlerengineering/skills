@@ -68,7 +68,7 @@ _DOOR_LINE = re.compile(r"(?<![A-Za-z0-9])Door[*_]{0,2}:[*_]{0,2}\s*[*_]{0,2}(?:
                         r"(?![ \t*_]*(?:\\?\||/|or\b)[ \t*_]*(?:one|two)-way\b)", re.IGNORECASE)
 _BLAST_RADIUS = re.compile(r"blast radius[*_]{0,2}:", re.IGNORECASE)
 _OPEN_BOX = re.compile(r"\s*[-*+]\s+\[ \]\s+(.*)")
-_SETTLED = re.compile(r"\baccepted[*_]{0,2} by\b[\s:*_`\"'\[(@]{0,8}\w|(?<![A-Za-z0-9])n/a(?![A-Za-z0-9])", re.IGNORECASE)
+_SETTLED = re.compile(r"\baccepted\s{1,3}by\b[\s:\"'\u201c\u2018\[(@]{0,8}\w|\bn/a\b", re.IGNORECASE)
 # Where a line sets stop-after: at its start, behind any list, heading or quote
 # marker and emphasis; after punctuation; or as the first cell of a table.
 _STOP_AFTER = re.compile(
@@ -951,6 +951,11 @@ def _check_review(rel, fm, text, problems):
         problems.append(f"{LABEL}: {rel}: unresolved critical finding heading: {heading}")
 
 
+def _settled(item):
+    """True when ITEM says who accepted it as it is, or that it is n/a."""
+    return bool(_SETTLED.search(re.sub(r"[*_`]", "", item)))
+
+
 def _open_items(section):
     """The text of each `- [ ]` item, its wrapped lines joined."""
     items, open_item = [], False
@@ -978,7 +983,7 @@ def _check_release(rel, fm, text, problems):
         problems.append(f"{LABEL}: {rel}: missing 'Blast radius:'")
     if outcome == "released":
         for item in _open_items(_section_text(_uncomment(text), "Pre-flight") or ""):
-            if not _SETTLED.search(item):
+            if not _settled(item):
                 problems.append(f"{LABEL}: {rel}: released with a pre-flight item not ticked "
                                 f"(tick it, or write `accepted by <who>` or `n/a` in it): {item}")
 
