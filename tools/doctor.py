@@ -185,16 +185,21 @@ def _check_runs(repo_root, all_runs, problems):
             unread = True
             continue
         if nxt == "complete" and not all_runs:
+            notes += [f"orient: docs/{name} {protocol.UNMARKED}" for name in protocol.completed_by_unmarked(rdir)]
             skipped += 1
             continue
         rel = rdir.relative_to(repo_root).as_posix()
         orient_lines.append(f"orient: {rel} -> {nxt}")
         orient_lines += [f"orient: {rel}/{pipeline.open_not_read_line(item)}" for item in pipeline.open_not_read(rdir, nxt)]
+        unmarked = protocol.unmarked_artifacts(rdir)
+        orient_lines += [f"orient: {rel}/{name} {protocol.UNMARKED}" for name in unmarked]
         # A symlinked run's artifacts name the directory it points at.
         ref = None if rdir.is_symlink() else protocol.run_ref(repo_root, rdir)
+        problems += [f"DOCTOR [tier 0]: {rel}/{name} does not say that it is of a run — add protocol frontmatter"
+                     " if it is this run's artifact, else move it" for name in unmarked]
         for name in protocol.RUN_ARTIFACTS:
             art = rdir / name
-            if art.is_file():
+            if name not in unmarked and art.is_file():
                 try:
                     _check_artifact_frontmatter(
                         art, f"{rel}/{name}", ref, problems)
