@@ -369,26 +369,52 @@ class TestKeyResolution(Repo):
 
     def test_every_key_kind_resolves_to_its_run(self):
         expected = f"feature:demo (PRD-0001) as of {self.d}"
-        for key in ("feature:demo", "PRD-0001", "WO-0001", "ADR-0001",
+        for key in ("feature:demo", "PRD-0001", "WO-0001",
                     "#12", "#13", "docs/kb/page.md"):
             with self.subTest(key=key):
                 self.assertEqual(self.header(key), expected)
 
-    def test_an_id_more_runs_cite_names_the_others(self):
+    def test_a_decisions_number_shows_the_decision(self):
         code, out = self.trace("ADR-0002")
-        self.assertEqual(code, 0)
-        self.assertEqual(out.splitlines()[:3], [
-            f"feature:demo (PRD-0001) as of {self.d}",
-            "note: ADR-0002 is also cited by maintenance:bug",
-            "note: this is a run that cites ADR-0002; for the decision itself trace docs/adr/0002-new.md"])
+        self.assertEqual(code, 0, out)
+        self.assertEqual(out.splitlines()[0], f"ADR-0002 as of {self.d}")
+        self.assertIn("DECISIONS\n  2026-01-02  ADR-0002 accepted: New (this decision", out)
+        self.assertIn("note: mentioned, but not changed, by feature:demo, maintenance:bug\n", out)
+        path = "docs/adr/0002-new.md"
+        self.assertEqual(out, self.trace(path)[1].replace(f"{path} as of", "ADR-0002 as of"))
 
-    def test_the_note_names_the_file_of_the_cited_decision(self):
-        write(self.root / "docs/adr/0004-one.md", adr("accepted", "2026-01-04", "One"))
+    def test_a_number_two_decisions_hold_names_the_other(self):
         write(self.root / "docs/adr/0002-other.md", adr("accepted", "2026-01-04", "Other"))
-        write(self.run_dir / "idea.md", "# Idea\n\nADR-0004, ADR-0005\n")
-        for key, said in (("ADR-0004", "docs/adr/0004-one.md\n"), ("ADR-0002", "docs/adr/0002-new.md or docs/adr/0002-other.md\n")):
-            self.assertIn(f"note: this is a run that cites {key}; for the decision itself trace {said}", self.trace(key)[1])
+        code, out = self.trace("ADR-0002")
+        self.assertEqual(code, 0, out)
+        self.assertIn("note: this is docs/adr/0002-new.md; ADR-0002 is also docs/adr/0002-other.md\n", out)
+        self.assertIn("note: mentioned, but not changed, by feature:demo, maintenance:bug\n", out)
+        self.assertIn("DECISIONS\n  2026-01-02  ADR-0002 accepted: New (this decision", out)
+
+    def test_an_unreadable_decision_still_names_the_runs_that_cite_it(self):
+        (self.root / "docs/adr/0002-new.md").write_bytes(b"\xff")
+        self.assertIn("note: mentioned, but not changed, by feature:demo, maintenance:bug\n", self.trace("ADR-0002")[1])
+
+    def test_a_run_changed_with_the_decision_is_not_only_a_mention(self):
+        write(self.root / "docs/adr/0002-new.md", adr("accepted", "2026-01-02", "New") + "\nMore.\n")
+        write(self.root / "docs/fixes/bug/defect.md", "# Defect\n\nSee ADR-0002 again.\n")
+        commit(self.root, "2026-01-06T10:00:00+00:00", "both")
+        out = self.trace("ADR-0002")[1]
+        self.assertIn("note: mentioned, but not changed, by feature:demo\n", out)
+        self.assertIn("maintenance:bug: Defect (changed in the same commit)", out)
+
+    def test_a_cited_number_with_no_file_shows_a_run_that_cites_it(self):
+        write(self.run_dir / "idea.md", "# Idea\n\nADR-0005\n")
+        write(self.root / "docs/fixes/bug/notes.md", "ADR-0005\n")
+        self.assertEqual(self.header("ADR-0005"), f"feature:demo (PRD-0001) as of {self.d}")
         self.assertNotIn("the decision itself", self.trace("ADR-0005")[1])
+
+    def test_an_issue_read_through_a_cited_decision_names_its_file(self):
+        gh = FakeGh({("api", f"{ISSUES}/30"): json.dumps(rest_issue(
+            30, "Bug", "2026-01-06T00:00:00Z", body="Against ADR-0002."))})
+        out = self.trace("#30", run=gh, environ={})[1]
+        self.assertIn("note: ADR-0002 is also cited by maintenance:bug\n"
+                      "note: this is a run that cites ADR-0002; for the decision itself trace docs/adr/0002-new.md\n", out)
 
     def test_the_other_citing_runs_are_capped_at_five(self):
         runs = [{"ref": f"feature:r{n}"} for n in range(8)]

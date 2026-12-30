@@ -12,10 +12,10 @@ lists that run's history in four chronological sections — TICKETS,
 REQUIREMENTS, DECISIONS, FEEDBACK — then CHANGES SINCE, every commit to
 the run's artifacts from `--since` (default: the run's first commit).
 
-A key may also be any file git knows, and an `ADR-####` no run cites, or
+A key may also be any file git knows, and an `ADR-####` (ADR-0152), or
 a `docs/kb/` page whose `sources` lead to no run, is read as its own
-file. For an ADR that a run does cite, a note gives the file to trace.
-A file's report answers "why is this file the way it is":
+file. An ADR with no file here is read as a run that cites it. A file's
+report answers "why is this file the way it is":
 the runs, ADRs, pages and meetings the file is linked to, each with the
 evidence for the link. DECISIONS come first, strongest evidence first,
 so the byte cap leaves out the weakest. A run that only mentions the file
@@ -350,6 +350,11 @@ def pick(key, primary, citing):
                  + (f" and {more} more" if more > 0 else "")]
 
 
+def _adr_files(root, key):
+    """The files of the ADR KEY; more than one when a number is held twice."""
+    return [path.relative_to(root).as_posix() for number, path in adr_paths(root) if f"ADR-{number}" == key]
+
+
 def resolve_id(root, key, runs):
     primary = None
     if PRD_TOKEN.fullmatch(key):
@@ -359,7 +364,7 @@ def resolve_id(root, key, runs):
         primary = row and next(
             (r for r in runs if r["path"] == row["path"].parent), None)
     found, notes = pick(key, primary, _citing(runs, key))
-    own = [path.relative_to(root).as_posix() for number, path in (adr_paths(root) if found else ()) if f"ADR-{number}" == key]
+    own = _adr_files(root, key) if found else []
     if own:
         notes = [*notes, f"this is a run that cites {key}; for the decision itself trace {' or '.join(own)}"]
     return found, notes
@@ -1098,8 +1103,9 @@ def build_file(root, key, rel, runs, notes, since, git, was=()):
     notes.extend(_missing(root, cited, "\n".join(line for _, line in unfenced(lines)) if rel.endswith(".md") else "", runs))
     found, problems = adr_records(root)
     notes.extend(problems)
-    records = {f"ADR-{r['number']}": r for r in found}
-    own = next((k for k, r in records.items() if r["path"] == path), None)
+    own = next((f"ADR-{number}" for number, adr in adr_paths(root) if adr == path), None)
+    # Of two files that hold one number, the traced one is the decision.
+    records = {f"ADR-{r['number']}": r for r in sorted(found, key=lambda r: r["path"] == path)}
     named = [names_file(root, path, git) for path in paths]
 
     def names(doc, text):
@@ -1108,6 +1114,9 @@ def build_file(root, key, rel, runs, notes, since, git, was=()):
     decisions = file_decisions(records, own, cited, names, commits)
     wanted, feedback, mentions = file_runs(root, runs, cited, text, names,
                                            commits)
+    # Runs cite an ADR by its number, not by its path.
+    citing = {r["ref"] for r in _citing(runs, own)} - {e["ref"] for e in wanted}
+    mentions = [r["ref"] for r in runs if r["ref"] in citing.union(mentions)]
     if mentions:
         more = len(mentions) - NAMED_OTHERS
         notes.append("mentioned, but not changed, by"
@@ -1392,14 +1401,10 @@ def _listed(words, last):
 
 def file_for(root, key, runs):
     """The file a key is read as, or None when it names a run: a path of
-    no other key kind, the file of an ADR no run cites, or a kb page whose
-    sources lead to no run."""
+    no other key kind, the file of an ADR, or a kb page whose sources lead
+    to no run."""
     if ADR_TOKEN.fullmatch(key):
-        if _citing(runs, key):
-            return None
-        return next((path.relative_to(root).as_posix()
-                     for number, path in adr_paths(root)
-                     if f"ADR-{number}" == key), None)
+        return next(iter(_adr_files(root, key)), None)
     if (key.startswith((*SCALES, "#")) or key == "product"
             or PRD_TOKEN.fullmatch(key) or WO_TOKEN.fullmatch(key)):
         return None
@@ -1583,6 +1588,9 @@ def main(argv, run=None, environ=os.environ, git=_git):
         if was:
             state["notes"].append(f"{path} is now {now}")
             args.key, rel = now, now if rel else file_for(root, now, runs)  # a file stays one in docs/kb/
+        same = rel and ADR_TOKEN.fullmatch(args.key) and _adr_files(root, args.key)[1:]
+        if same:
+            state["notes"].append(f"this is {rel}; {args.key} is also {' and '.join(same)}")
         if rel:
             view, problems = build_file(root, args.key, rel, runs,
                                         state["notes"], args.since, git, was)
