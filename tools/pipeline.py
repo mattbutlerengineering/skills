@@ -957,7 +957,7 @@ def _criterion_rows(text):
             about = [n for n, head in enumerate(heads) if head in _CRITERION_HEADS]
             # `Result | Criteria` counts, and a mutant's FAIL is what was wanted.
             result = [n for n, head in enumerate(heads) if about and n > about[0] and head.startswith(_RESULT_HEADS)]
-            mutants = any(re.match(r"muta(?:nt|tion)", head) for head in heads)
+            mutants = any(re.search(r"\bmuta(?:nt|tion)", head) for head in heads)
             columns = (about[0], result) if result and not mutants else None
         elif columns and not re.search(r"\bAC-\d", line):
             verdicts = [match[1] for match in map(_RESULT_CELL.fullmatch, (cells[n] for n in columns[1] if n < len(cells))) if match]

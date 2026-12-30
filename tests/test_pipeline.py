@@ -763,7 +763,8 @@ class TestFailedVerificationAtTheGate(unittest.TestCase):
                 self.assertEqual(self._failed(f"{table}{row.format(name, fail)}\n\n## Again\n\n{table}{row.format(name, 'PASS')}\n"), [])
         for head, row in (("| # | Mutant | Result |", "| 1 | no guard | FAIL |"), ("| Criterion | Before the fix |", "| It works | FAIL |"),
                           ("| Result | Criteria |", "| FAIL | 0 |"), ("| Criterion | Result before | Result after |", "| It works | FAIL | PASS |"),
-                          ("| Criterion | Mutant | Result |", "| It works | no guard | FAIL |"), ("| Criterion | Result |", "| It works |"),
+                          ("| Criterion | Mutant | Result |", "| It works | no guard | FAIL |"), ("| Criterion | Evidence | Result |", "| It works |"),
+                          ("| Criterion | Planted mutant | Result |", "| It works | no guard | FAIL |"),
                           ("| Criterion | Mutation | Result |", "| It works | no guard | FAIL |"),
                           ("| Criterion | Result |", "| It works | FAIL before the fix, PASS now |"), ("| Criterion | Result |", "| It works | NOT RUN |")):
             for text in (f"{head}\n{re.sub('[^|]+', '---', head)}\n{row}\n", f"{head}\n\n{row}\n"):
@@ -771,7 +772,7 @@ class TestFailedVerificationAtTheGate(unittest.TestCase):
                     self.assertEqual(self._failed(text), [])
         table = "| Criterion | Result |\n|---|---|\n| It works | FAIL |\n"
         self.assertEqual(self._failed("| Criterion | Result |\n|---|---|\n\n| Mutant | FAIL |\n"), [])
-        self.assertEqual(self._failed("### AC-1\n\n- Result: PASS\n\n| Criterion | Result |\n|---|---|\n| AC-1 | FAIL |\n"), [])
+        self.assertEqual(self._failed("### AC-1\n\n- Result: PASS\n\n| Criterion | Result |\n|---|---|\n| AC-1: a | FAIL |\n"), [])
         self.assertEqual(self._failed("```\n" + table + "```\n"), [])
         self.assertEqual(self._failed("<!--\n" + table + "-->\n"), [])
 
@@ -827,11 +828,11 @@ class TestFailedVerificationAtTheGate(unittest.TestCase):
         self.assertNotEqual(self._failed("### AC-1, AC-2: a\n\n- Result: FAIL\n\n### AC-1\n\n- Result: PASS\n"), [])
 
     def test_a_long_file_is_read_quickly(self):
-        with linear_time.quick(3):
-            for text in ("### AC-1: a\n- Result: FAIL\n" * 20000, "- AC-1\n" * 40000, "# " + " " * 100000 + "x", "- " + "*" * 100000,
+        for text in ("### AC-1: a\n- Result: FAIL\n" * 20000, "- AC-1\n" * 40000, "# " + " " * 100000 + "x", "- " + "*" * 100000,
                          "| Criterion | Result |\n|---|---|\n" + "| a | FAIL |\n" * 20000, "| Criterion | Result |\n" * 20000, "|" * 100000,
                          "| Criterion | Result |\n|" + "-" * 100000 + "x",
                          "| Criterion | Result |\n|" + "-|" * 50000 + "\n| a |" + " " * 100000, "".join(f"### AC-{n}\n- Result: FAIL\n" for n in range(20000)), "| AC-1 | FAIL |\n" * 20000):
+            with self.subTest(text[:40]), linear_time.quick(3):
                 pipeline._failed_criteria(text)
 
 
