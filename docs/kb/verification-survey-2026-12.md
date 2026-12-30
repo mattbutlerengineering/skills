@@ -1,7 +1,7 @@
 ---
 summary: How outside repos prove work done versus our verify stage and gates; its top three gaps (vacuous-test canary, kb staleness, env-vs-patch failures) have shipped.
 sources: skills/verify/SKILL.md, tools/run_tests.py#discover, tools/test_canary.py#run_canary, tools/kb.py#_extract_symbol, skills/implement-queue/references/merge-train.md, docs/adr/0135-project-goal-and-prioritization.md
-verified: d23d0653
+verified: 56ff6c1d
 related: cross-pr-merge-hazards, main-unprotected
 ---
 
