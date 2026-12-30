@@ -96,6 +96,7 @@ class TestDoctor(cli_contract.ReportContract,
         head = "---\nstage: capture\nrun: maintenance:bug\ndate: 2026-12-20\nre-entry: implement\n---\n"
         note = "orient: docs/fixes/bug/defect.md:9: an open checkbox not read as a work item"
         with tempfile.TemporaryDirectory() as tmp:
+            write(Path(tmp) / "docs/fixes/zed/defect.md", head.replace(":bug", ":zed") + "\n- [ ] One\n")
             for box, stage in (("x", "verify"), (" ", "implement")):
                 with self.subTest(stage):
                     write(Path(tmp) / "docs/fixes/bug/defect.md", f"{head}\n- [{box}] One\n1. [ ] Two\n")
