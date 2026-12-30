@@ -189,6 +189,10 @@ def _orient_one(root, run_dir):
             "outcome": fm.get("outcome"),
             "pending_merge": fm.get("pending-merge"),
         }
+    missed = []
+    if nxt in ("verify", "review", "ship"):  # at Implement, next-item names them
+        text = cli.read_file(bpath, bpath.name, str)[0]
+        missed = [{"file": bpath.name, "line": n, "text": line} for n, line, open_ in _unread_boxes(text or "") if open_]
     return {
         "ref": ref,
         "kind": kind,
@@ -199,6 +203,7 @@ def _orient_one(root, run_dir):
         "compacted": protocol._compacted(run_dir) and not (run_dir / "retro.md").is_file(),
         "stages": states,
         "progress": {"done": done, "total": total, "file": bpath.name} if total else None,
+        "open_not_read": missed,
         "release": release_info,
     }
 
@@ -308,6 +313,9 @@ def _print_orient(model):
             pm = r["release"].get("pending_merge") or "(no URL)"
             rel = f" (prepared, pending-merge: {pm})"
         print(f"{LABEL}: {r['ref']} ({r['dir']}) -> {r['next_stage']}{prog}{rel}")
+        for item in r["open_not_read"]:
+            print(f"  {item['file']}:{item['line']}: an open checkbox not read as a work item,"
+                  f" so Implement is not finished (write `- [ ] …`): {item['text']}")
     for r in model.get("awaiting_retro", []):
         print(f"{LABEL}: awaiting-retro: {r['ref']} ({r['dir']})")
     for path in model.get("own_documents", []):
