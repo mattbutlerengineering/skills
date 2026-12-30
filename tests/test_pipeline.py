@@ -955,6 +955,39 @@ class TestAResultIsOneOfThree(unittest.TestCase):
     def test_an_empty_result_at_the_end_is_named(self):
         self.assertEqual(pipeline._other_results("x\n- Result:\n\n"), ([(2, "- Result:")], 0))
 
+    def test_a_verdict_in_the_item_below_is_counted(self):
+        for mark in ("-", "  -", "*"):
+            for verdict, said in (("FAIL", ": ## Summary does not disclose 1 Result: FAIL item(s)"),
+                                  ("**NOT RUN**: no browser", ": ## Summary must disclose NOT RUN / unverified items"
+                                                              " (1 NOT RUN, 0 Not verified)")):
+                with self.subTest(mark=mark, verdict=verdict):
+                    for line in (f"- Result:\n{mark} {verdict}", f"**Result:**\n\n{mark} {verdict}"):
+                        self.assertEqual(self.problems(line), [said])
+        self.assertEqual(self.problems("- Result: PASS\n- FAIL was wanted here"), [])
+        self.assertEqual(self.problems("- Result:\n\n\n- Case 1\n- FAIL")[0][:4], ":12:")
+        for line in ("- Result:\n- `FAIL`: no mail", "- Result:\n- failed", "- Result:  \n+ FAIL the mail is missing"):
+            with self.subTest(line=line):
+                self.assertEqual(self.problems(line), [": ## Summary does not disclose 1 Result: FAIL item(s)"])
+
+    def test_the_item_after_a_result_is_no_second_verdict(self):
+        for line in ("- Result: `PASS`\n- Fail-first run: red, then green", "- Result: `PASS`\n- Not run in Safari: out of scope",
+                     "- Result: `PASS`\n- FAIL was wanted here", "- Result:\n  ```\n  PASS\n  ```\n- FAIL-first run: red",
+                     "- Result:\n  - Failed logins are refused: PASS", "- Result:\n  - FAIL-closed path: PASS",
+                     "- Result:\n\n\n  - FAIL: too far below", "<!--\n- Result:\n- FAIL\n-->\n- Result: PASS",
+                     "<!--\n- **Result:** FAIL\n-->\n- Result: PASS"):
+            with self.subTest(line=line):
+                self.assertEqual(self.problems(line), [])
+
+    def test_no_not_run_does_not_disclose_an_unknown(self):
+        self.assertEqual(self.problems("- Result: UNKNOWN", "3 PASS, 0 FAIL, 0 NOT RUN."), [
+            ": ## Summary must disclose NOT RUN / unverified items (0 NOT RUN, 0 Not verified, 1 UNKNOWN)"])
+        self.assertEqual(self.problems("- Result: UNKNOWN\n- Result: NOT RUN", "0 FAIL, 1 NOT RUN."), [])
+        for summary in ("3 PASS, 0 unverified.", "3 PASS. Nothing is left unverified."):
+            for result in ("UNKNOWN", "NOT RUN"):
+                with self.subTest(summary=summary, result=result):
+                    self.assertIn("must disclose", self.problems(f"- Result: {result}", summary)[0])
+        self.assertEqual(len(self.problems("- Result: NOT RUN", "3 PASS, 0 NOT RUN.")), 1)
+
     def test_an_unknown_result_is_disclosed_like_one_not_run(self):
         for line in ("- Result: UNKNOWN", "- **Result:** unknown (no log)"):
             with self.subTest(line=line):
@@ -963,7 +996,7 @@ class TestAResultIsOneOfThree(unittest.TestCase):
                 self.assertEqual(self.problems(line, "3 PASS, 0 FAIL, 0 NOT RUN, 1 unknown."), [])
 
     def test_a_verdict_or_other_text_is_left_alone(self):
-        for line in ("- Result: PASS", "- Result: PASS; one step was skipped", "- **Result:** \u2705 passed", "- Result:\n  PASS", "- Result:\n- PASS", "**Result:**\n\n- **PASS**, 12 of 12",
+        for line in ("- Result: PASS", "- Result: PASS; one step was skipped", "- **Result:** \u2705 passed", "- Result:\n  PASS", "- Result:\n- pass", "- Result: PASS | fail-first run was red", "**Result:**\n\n- **PASS**, 12 of 12",
                      "- Result:\n\n  ```\n  PASS\n  ```", "Result: partial output below", "Result: 3 rows, 1 skipped",
                      "- Result: the pending order is shown", "- Result: ~~BLOCKED~~ PASS", "```\nResult: BLOCKED\n```",
                      "<!--\n- Result: BLOCKED\n-->", "- Evidence: `Result: SKIPPED`", "- Results: skipped", "| Result: TODO | x |",
