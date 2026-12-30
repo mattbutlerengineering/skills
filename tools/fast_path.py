@@ -6,8 +6,8 @@ every gate path? (faster-sdlc #909)
 its destination) and prints one line:
 
 - `fast-path: low-risk`, exit 0 — every changed path is prose, data or
-  media under `docs/`, and none is a gate path or a file that instructs
-  an agent (ADR-0153). Under `merge: auto` that classification is
+  media under `docs/`, and none is a gate path or has a name that a
+  harness or a package manager loads (_OBEYED_NAME, ADR-0153). Under `merge: auto` that classification is
   the review for a PR no specialist reviewer matches (ADR-0088).
 - `fast-path: review (<first non-matching path>)`, exit 1 — anything
   else, and an empty diff.
@@ -35,6 +35,7 @@ which the train reads as a human gate.
 Root-only (ADR-0060's rule), stdlib only; the git port is
 cli.runner("git"), injected for tests.
 """
+import re
 import subprocess
 import sys
 
@@ -53,13 +54,15 @@ GATE_FILES = (".claude-plugin/plugin.json", ".claude-plugin/marketplace.json",
               "docs/standards.json")
 LOW_RISK_PREFIX = "docs/"
 # ADR-0153: under docs/, only these kinds of file go unreviewed, and not
-# under a name that a harness or a package manager obeys, in any case, nor
-# in a dot folder (`docs/.claude/`). They need a review, not a human.
+# under a name in _OBEYED_NAME (files that a harness, a package manager or a
+# build tool loads by name), in any case, nor in a dot folder
+# (`docs/.claude/`). They need a review, not a human.
 LOW_RISK_SUFFIXES = (".md", ".txt", ".json", ".jsonl", ".csv", ".svg", ".png", ".jpg",
                      ".jpeg", ".gif", ".webp", ".mp4", ".webm", ".pdf")
-OBEYED_NAMES = ("claude.md", "claude.local.md", "agents.md", "agents.override.md",
-                "gemini.md", "skill.md", "copilot-instructions.md", "package.json",
-                "plugin.json", "marketplace.json", "hooks.json")
+_OBEYED_NAME = re.compile(
+    r"(?:claude|claude\.local|agents?|agents\.override|gemini|skill|copilot-instructions|qwen|warp|crush)\.md"
+    r"|(?:package|plugin|marketplace|hooks|opencode|gemini-extension|composer|deno)\.json"
+    r"|(?:requirements|constraints)[\w.-]*\.txt|cmakelists\.txt", re.IGNORECASE)
 USAGE = ("usage: python3 tools/fast_path.py <base> <head>\n"
          "  classifies `git diff --name-only --no-renames"
          " <base>...<head>`: exit 0 low-risk, 1 review, 2 git failed\n"
@@ -78,7 +81,7 @@ def is_low_risk(path):
     """Whether PATH may change with no review: inert, under docs/."""
     name = path.rsplit("/", 1)[-1].lower()
     return (path.startswith(LOW_RISK_PREFIX) and not is_gate_path(path)
-            and name.endswith(LOW_RISK_SUFFIXES) and name not in OBEYED_NAMES
+            and name.endswith(LOW_RISK_SUFFIXES) and not _OBEYED_NAME.fullmatch(name)
             and "/." not in path)
 
 
