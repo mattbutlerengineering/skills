@@ -27,17 +27,14 @@ class TestQuick(unittest.TestCase):
                     burn(0.06)
 
     def test_a_slow_machine_gets_a_wider_limit_but_not_any(self):
-        for slow, work, passes in ((4.0, 0.06, True), (1.1, 0.12, False), (0.2, 0.06, False), (1000.0, 0.9, False)):
+        with mock.patch.object(linear_time, "slowdown", return_value=4.0), linear_time.quick(0.05):
+            burn(0.06)
+        for slow, work, also in ((1.1, 0.12, r", and of 0\.0\d s for a machine this slow"), (0.2, 0.06, ""),
+                                 (1000.0, 0.9, r", and of 0\.40 s for a machine this slow")):
             with self.subTest(slow=slow), mock.patch.object(linear_time, "slowdown", return_value=slow):
-                try:
+                with self.assertRaisesRegex(AssertionError, rf"over the limit of 0\.05 s{also}$"):
                     with linear_time.quick(0.05):
                         burn(work)
-                    passed = True
-                except AssertionError as err:
-                    passed = False
-                    if slow > 1:
-                        self.assertRegex(str(err), r"over the limit of 0\.05 s, and of 0\.\d+ s for a machine this slow$")
-                self.assertEqual(passed, passes)
 
     def test_the_machine_is_measured_only_when_the_limit_is_passed(self):
         with mock.patch.object(linear_time, "slowdown", side_effect=ZeroDivisionError), linear_time.quick(5):
