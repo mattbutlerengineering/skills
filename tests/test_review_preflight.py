@@ -239,12 +239,12 @@ class TestReviewPreflight(Repo, cli_contract.ReportContract,
     def test_a_secret_is_found_in_any_text_file(self):
         key = self.KEY.encode()
         utf16 = f"caf\u00e9\r\n{self.KEY}\r\n"
-        for why, data, found in (
-                ("latin-1", b"# caf\xe9\n" + key + b"\n", True), ("utf-16 le", b"\xff\xfe" + utf16.encode("utf-16-le"), True),
-                ("utf-16 be", b"\xfe\xff" + utf16.encode("utf-16-be"), True),
-                ("utf-16 cyrillic", ("\u0436\u201c \n" + utf16).encode("utf-16"), True),
-                ("utf-16 be cjk", b"\xfe\xff" + ("\u4e2d\u6587\n" + utf16).encode("utf-16-be"), True), ("marked -diff", key + b"\n", True),
-                ("binary", b"\x89PNG\0\xff\xfe" + key + b"\n", False)):
+        for why, data, line in (
+                ("latin-1", b"# caf\xe9\n" + key + b"\n", 2), ("utf-16 le", b"\xff\xfe" + utf16.encode("utf-16-le"), 2),
+                ("utf-16 be", b"\xfe\xff" + utf16.encode("utf-16-be"), 2),
+                ("utf-16 cyrillic", ("\u0436\u201c \n" + utf16).encode("utf-16"), 3),
+                ("utf-16 be cjk", b"\xfe\xff" + ("\u4e2d\u6587\n" + utf16).encode("utf-16-be"), 3), ("marked -diff", key + b"\n", 1),
+                ("binary", b"\x89PNG\0\xff\xfe" + key + b"\n", 0)):
             root = self.verified()
             git(root, "checkout", "-q", "--", ".")
             write(root / ".gitattributes", "*.lock -diff\n")
@@ -252,7 +252,7 @@ class TestReviewPreflight(Repo, cli_contract.ReportContract,
             git(root, "commit", "-qm", "attributes")
             git(root, "checkout", "-qb", "feat")
             name = "a b\u00e9.lock" if why == "marked -diff" else "conf.env"
-            want = [f"review-preflight: potential secret added in {name}: AWS access key ID (remove and rotate)"] * found
+            want = [f"review-preflight: potential secret added in {name}: AWS access key ID (remove and rotate), line {line}"] * bool(line)
             (root / name).write_bytes(data)
             with self.subTest(why, state="untracked"):
                 self.assertEqual(rp.run("main", root=root)[1], want)
@@ -329,7 +329,7 @@ class TestReviewPreflight(Repo, cli_contract.ReportContract,
                     model, problems, _ = rp.run("main", root=root, committed_only=bool(flags))
                     self.assertEqual([(lead["file"], lead["line"], lead["also"]) for lead in model["security_hazards"]],
                                      [("a.py", 2, []), ("c.py", 2, []), ("d.py", 1, [])])
-                    self.assertEqual([p for p in problems if "secret" in p], ["review-preflight: potential secret added in a.py: AWS access key ID (remove and rotate)"])
+                    self.assertEqual([p for p in problems if "secret" in p], ["review-preflight: potential secret added in a.py: AWS access key ID (remove and rotate), line 3"])
                     self.assertEqual(len([p for p in problems if "anti-pattern added in b.css" in p]), 1, problems)
             git(root, "reset", "-q", "--hard", "main")
 
@@ -374,12 +374,32 @@ class TestReviewPreflight(Repo, cli_contract.ReportContract,
         git(root, "commit", "-qm", "key")
         self.assertIn("secret added in b.env", str(rp.run("main", root=root, committed_only=True)[1]))
 
+    def test_a_problem_says_its_line(self):
+        skip = "@pytest.mark." + "skip"
+        root = self.verified()
+        write(root / "src/a.py", "".join(f"x{n} = {n}\n" for n in range(9)))
+        write(root / "src/a.css", "a {}\n")
+        git(root, "add", ".")
+        git(root, "commit", "-qm", "base")
+        git(root, "checkout", "-qb", "feat")
+        lines = (root / "src/a.py").read_text(encoding="utf-8").splitlines()
+        lines[4:4] = [f"k = '{self.KEY}'", "", f"K = '{self.KEY}' or '{self.KEY}'"]
+        write(root / "src/a.py", "\n".join([*lines, *[f"z = '{self.KEY}'"] * 5]) + "\n")
+        write(root / "src/a.css", "a {}\n\na:focus { outline: none; }\n")
+        write(root / "tests/test_a.py", f"import pytest\n\n{skip}\ndef test_a():\n    pass\n")
+        (root / "a.env").write_bytes(f"A=1\n\nK={self.KEY}\n".encode("utf-16"))
+        self.assertEqual(rp.run("main", root=root)[1], [
+            "review-preflight: potential secret added in a.env: AWS access key ID (remove and rotate), line 3",
+            "review-preflight: interface anti-pattern added in src/a.css:3: a:focus { outline: none; }",
+            "review-preflight: potential secret added in src/a.py: AWS access key ID (remove and rotate), line 5, 7, 13, 14, 15 and 2 more",
+            f"review-preflight: broken-verification gap in tests/test_a.py:3: {skip}"])
+
     def test_an_untracked_file_whose_name_is_not_utf8_is_scanned(self):
         root = self.verified()
         with open(os.path.join(os.fsencode(root), b"caf\xe9.env"), "w") as out:
             out.write(self.KEY)
         self.assertEqual(rp.run("main", root=root)[1], [
-            "review-preflight: potential secret added in caf\ufffd.env: AWS access key ID (remove and rotate)"])
+            "review-preflight: potential secret added in caf\ufffd.env: AWS access key ID (remove and rotate), line 1"])
 
     def test_files_that_are_no_part_of_the_change(self):
         root = self.verified()
@@ -1102,8 +1122,8 @@ class TestReviewPreflight(Repo, cli_contract.ReportContract,
 
     def test_a_skipped_test_is_found_in_every_stack(self):
         files = {path: [line.replace("~", "") for line in lines] for path, lines in self.SKIPS.items()}
-        self.assertEqual(self._gaps(files), sorted(f"review-preflight: broken-verification gap in {path}: {line.strip()}"
-                                                   for path, lines in files.items() for line in lines))
+        self.assertEqual(self._gaps(files), sorted(f"review-preflight: broken-verification gap in {path}:{number}: {line.strip()}"
+                                                   for path, lines in files.items() for number, line in enumerate(lines, 1)))
 
     def test_what_only_looks_like_a_skipped_test_is_no_gap(self):
         same = [line.replace("~", "") for lines in self.SKIPS.values() for line in lines]
@@ -1412,7 +1432,7 @@ class TestReviewPreflight(Repo, cli_contract.ReportContract,
                     [f"review-preflight: {adr} modifies existing ## Decision section"
                      " (ADRs are never rewritten — supersede instead)",
                      "review-preflight: potential secret added in s.py:"
-                     " AWS access key ID (remove and rotate)"])
+                     " AWS access key ID (remove and rotate), line 1"])
 
     def test_scans_name_quoted_and_spaced_paths(self):
         key = "AKIA" + "ABCDEFGHIJKLMNOP"
@@ -1421,14 +1441,14 @@ class TestReviewPreflight(Repo, cli_contract.ReportContract,
                 self.assertEqual(
                     self._committed_problems({rel: f"k = '{key}'\n"}),
                     [f"review-preflight: potential secret added in {rel}:"
-                     " AWS access key ID (remove and rotate)"])
+                     " AWS access key ID (remove and rotate), line 1"])
 
     def test_added_line_that_looks_like_a_header_stays_content(self):
         key = "AKIA" + "ABCDEFGHIJKLMNOP"
         self.assertEqual(
             self._committed_problems({"s.py": f"++ b/other.py\nk = '{key}'\n"}),
             ["review-preflight: potential secret added in s.py:"
-             " AWS access key ID (remove and rotate)"])
+             " AWS access key ID (remove and rotate), line 2"])
 
     def test_spec_lint_runs_when_docs_spec_touched(self):
         with tempfile.TemporaryDirectory() as tmp:
