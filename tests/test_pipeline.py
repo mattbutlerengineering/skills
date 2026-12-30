@@ -268,6 +268,35 @@ class TestHtmlComments(unittest.TestCase):
             pipeline._uncomment("<!-- a\n" * 40_000)
 
 
+class TestCriteriaNotRead(unittest.TestCase):
+    def test_what_is_not_read_as_a_criterion_is_said(self):
+        for section, items, rest in (
+                ("## Success criteria\n\nDone when:\n\n- [ ] A\n- B\n  goes on\n", ["A", "B goes on"], ["Done when:"]),
+                ("## Success criteria\n\n1) A\n2) B\n", [], ["1) A", "2) B"]),
+                ("## Success criteria\n\n- A (exit code\n2) and on\n- B of\n  1) x\n", ["A (exit code 2) and on", "B of 1) x"], []),
+                ("## Success criteria\n\n**AC-1** A\nand on\n\n- **AC-2** B\n\n**AC-2** is by hand.\n", ["**AC-2** B"], ["**AC-1** A", "and on", "**AC-2** is by hand."]),
+                ("## Success criteria\n\n| # | What |\n|---|:--:|\n| 1 | A |\n", [], ["| # | What |", "| 1 | A |"]),
+                ("## Success criteria\n\n- A\n  - A is fast\n\nB works.\n\n- C\n### Later\nD\n", ["A", "C"], ["- A is fast", "B works.", "D"]),
+                ("## Success criteria\n\n````gherkin\nGiven B\n\n```\nThen A\n````\n<!-- - B -->\n", [], ["Given B", "Then A"]),
+                ("## Success criteria\n\n- A\n\n```\nThen B\n", ["A"], ["Then B"]),  # a fence without an end
+                ("## Success criteria\n\n***\n#12 must be in.\n#### More\n#\n", [], ["#12 must be in."]),
+                ("## Success criteria\n", [], []),
+                ("## Goal\n\n- A\n", [], [])):
+            with self.subTest(section), tempfile.TemporaryDirectory() as tmp:
+                write(Path(tmp) / "prd.md", "---\nstage: prd\n---\n" + section + "\n## Out of scope\n\nNothing.\n")
+                model = json.loads(cli_contract.capture(pipeline.main, ["criteria", tmp, "--json"])[1])
+                self.assertEqual((model["success_criteria"], model["not_read"]), (items, rest))
+                code, out = cli_contract.capture(pipeline.main, ["criteria", tmp])
+                self.assertEqual((code, re.findall("  not read as a criterion: (.*)\n", out)), (0, rest))
+                self.assertEqual("no success criterion found under `## Success criteria` in prd.md" in out, not items and not rest, out)
+
+    def test_only_a_prd_is_asked_for_success_criteria(self):
+        for text, found in (("- Open it.\n\nIt fails.\n", "  success: Open it.\n"), ("It fails.\n", "")):
+            with self.subTest(text), tempfile.TemporaryDirectory() as tmp:
+                write(Path(tmp) / "defect.md", "---\nstage: capture\n---\n## Reproduction\n\n" + text)
+                self.assertEqual(cli_contract.capture(pipeline.main, ["criteria", tmp])[1], "pipeline: ux_required=False\n" + found)
+
+
 class TestNextItemBlockers(unittest.TestCase):
     def ready(self, under, row="- [ ] **C**", rows="- [x] **A one**\n- [ ] **B two**\n"):
         with tempfile.TemporaryDirectory() as tmp:

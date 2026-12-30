@@ -987,20 +987,33 @@ _CITED_TOKEN = re.compile(r"^(\S+?):\d+(?:-\d+)?$")
 
 
 def _criteria_items(text):
-    """`## Success criteria` list items, wrapped lines joined, checkbox dropped."""
-    items = []
+    return _read_criteria(text)[0]
+
+
+def _read_criteria(text):
+    """(items, rest) of `## Success criteria`: its list items, wrapped lines
+    joined and checkbox dropped; and the other lines there that say
+    something, headings aside."""
+    items, rest = [], []
     section = _section_text(_uncomment(text), "Success criteria") or ""
     open_item = False
-    for _, line in kp.unfenced(section.splitlines()):
+    for _, line, fence in kp.fenced(section.splitlines()):
+        if line is None:  # the end of a fence that is never closed
+            continue
         match = _LIST_ITEM.match(line)
-        if match and not line[:1].isspace():
+        if fence is not None:
+            if line.strip() and not line.strip().startswith(("```", "~~~")):
+                rest.append(line.strip())
+        elif match and not line[:1].isspace():
             items.append(re.sub(r"^\[[ xX]\]\s*", "", match.group(1)).strip())
             open_item = True
         elif open_item and line.strip() and not match and not line.startswith("#"):
             items[-1] = f"{items[-1]} {line.strip()}"
         else:
             open_item = False
-    return items
+            if line.strip("|-:*_= \t") and not re.match(r"#{1,6}(?:\s|$)", line):
+                rest.append(line.strip())
+    return items, rest
 
 
 def _check_criteria_format(rel, text, problems):
@@ -1346,7 +1359,7 @@ def criteria(run_dir):
             problems.append(f"{LABEL}: {problem}")
         return text
 
-    prd_criteria = []
+    prd_criteria, not_read = [], []
     ux_required = False
     prd = rdir / "prd.md"
     defect = rdir / "defect.md"
@@ -1355,7 +1368,7 @@ def criteria(run_dir):
         if text:
             fm = protocol.parse_frontmatter(text) or {}
             ux_required = fm.get("ux") == "required"
-            prd_criteria.extend(_criteria_items(text))
+            prd_criteria, not_read = _read_criteria(text)
     elif defect.is_file():
         text = read(defect)
         if text:
@@ -1381,6 +1394,7 @@ def criteria(run_dir):
         "run_dir": str(rdir),
         "ux_required": ux_required,
         "success_criteria": prd_criteria,
+        "not_read": not_read,
         "accept_criteria": accept_items,
     }, []
 
@@ -1683,6 +1697,9 @@ def _run(argv):
         _emit(model, as_json, lambda m: (
             print(f"{LABEL}: ux_required={m['ux_required']}"),
             [print(f"  success: {c}") for c in m["success_criteria"]],
+            [print(f"  not read as a criterion: {line}") for line in m["not_read"]],
+            m["success_criteria"] or m["not_read"] or not (Path(rest[0]) / "prd.md").is_file()
+            or print("  no success criterion found under `## Success criteria` in prd.md"),
             [print(f"  accept [{a['item']}]: {a['accept']}") for a in m["accept_criteria"]],
         ))
         return 0
