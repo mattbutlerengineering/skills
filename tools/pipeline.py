@@ -92,7 +92,8 @@ _DOOR_LINE = re.compile(r"(?<![A-Za-z0-9])Door[*_]{0,2}:[*_]{0,2}\s*[*_]{0,2}(?:
                         r"(?![ \t*_]*(?:\\?\||/|or\b)[ \t*_]*(?:one|two)-way\b)", re.IGNORECASE)
 _BLAST_RADIUS = re.compile(r"blast radius[*_]{0,2}:", re.IGNORECASE)
 _OPEN_BOX = re.compile(r"\s*[-*+]\s+\[ \]\s+(.*)")
-_SETTLED = re.compile(r"\baccepted\s{1,3}by\b[\s:\"'\u201c\u2018\[(@]{0,8}\w|\bn/a\b", re.IGNORECASE)
+_ACCEPTED = re.compile(r"\baccepted\s{1,3}by\b[\s:\"'\u201c\u2018\[(@]{0,8}\w", re.IGNORECASE)
+_SETTLED = re.compile(_ACCEPTED.pattern + r"|\bn/a\b", re.IGNORECASE)
 # Where a line sets stop-after: at its start, behind any list, heading or quote
 # marker and emphasis; after punctuation; or as the first cell of a table.
 _STOP_AFTER = re.compile(
@@ -130,6 +131,9 @@ _MAINT_FILE = dict(protocol.MAINTENANCE_STAGE_ARTIFACTS)
 _FILE_STAGE = {v: k for k, v in protocol.STAGE_ARTIFACTS if k != "implement"}
 _FILE_STAGE["defect.md"] = "capture"
 _FILE_STAGE["autorun-brief.md"] = "autorun"
+# Where the evidence of one criterion starts in a verification.md.
+_CRITERION_START = re.compile(r"#{1,6}\s|(?:(?:[-*+]|\d{1,3}[.)])\s{1,4}|\|\s{0,20})[*_`]{0,3}AC-\d")
+_AC_ID = re.compile(r"\bAC-\d+(?:\.\d+)*")
 _BULLET = re.compile(r"^\s*[-*+]\s+(.*)$")
 _LIST_ITEM = re.compile(r"^\s*(?:[-*+]|\d+\.)\s+(.*)$")
 
@@ -425,6 +429,12 @@ def gate(run_dir, stage):
                             f"{LABEL}: predecessor {s} ({art}) has {len(clar)} unresolved "
                             "[NEEDS CLARIFICATION] marker(s)"
                         )
+        elif s == "verify" and stage in ("review", "ship"):
+            text, read_prob = cli.read_file(rdir / art, art, str)
+            failed = [] if read_prob or text is None else _failed_criteria(text)
+            if failed:
+                problems.append(f"{LABEL}: predecessor {s} ({art}) records FAIL for: {'; '.join(failed)} "
+                                "(back to implement, or write `accepted by <who>` in its Result: line)")
     return {"run_dir": str(rdir), "stage": stage, "ok": not problems, "missing": missing}, problems
 
 
@@ -913,6 +923,29 @@ def _results(text):
         if line.lstrip().startswith("|") and re.search(r"\bAC-\d", line):
             found += [match[1] for match in map(_RESULT_CELL.fullmatch, line.split("|")) if match][-1:]
     return [result.upper().replace("-", " ") for result in found]
+
+
+def _failed_criteria(text):
+    """The name of each criterion of TEXT with a FAIL that nobody accepted and
+    no PASS elsewhere in it, as a second verification would leave. A criterion
+    is known by its AC-n, else by its heading."""
+    lines = _uncomment(text).splitlines()
+    starts = [(lineno - 1, line) for lineno, line in kp.unfenced(lines) if _CRITERION_START.match(line)]
+    named, failed, passed = "Summary", {}, set()
+    for (at, line), (end, _) in zip([(0, "")] + starts, starts + [(len(lines), "")]):
+        own = _AC_ID.findall(line)
+        if own or line.startswith("#"):
+            named = line.strip("#-*+|_ ").split(" | ")[0].strip("*_` ")
+        ids = frozenset(own or _AC_ID.findall(named)) or frozenset([named])
+        said = "\n".join(lines[at:end])
+        results = _results(said)
+        plain = re.sub(r"[*_`]", "", said)
+        fails = [part for part in re.split(r"\bResult\b", plain)[1:] if re.match(r"\W{0,8}FAIL", part, re.IGNORECASE)] or [plain]
+        if "FAIL" in results and not all(map(_ACCEPTED.search, fails)):
+            failed.setdefault(ids, named)
+        elif "PASS" in results:
+            passed |= ids
+    return [name for ids, name in failed.items() if not ids <= passed]
 
 
 def _other_results(text):
