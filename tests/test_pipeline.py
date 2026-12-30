@@ -906,6 +906,8 @@ class TestBriefOperate(unittest.TestCase):
                      "operate: skip, no wait", "operate: skip\n- **Release:** no wait:", "operate: minimum-signal:\n\n- one report",
                      "operate:\n  wait:\n\n    5 days", "operate: minimum-signal: <https://example.com/issues/5>",
                      "operate:\n  wait: <N days>\n  minimum-signal: a report", "- **operate:** skip",
+                     "operate:\n  minimum-signal:\n    #2805 is merged", "operate: wait 5 days\n  minimum-signal: <what>",
+                     "operate: wait: <N days> before a retro",
                      "- Ship: prepare\n- Operate: the retro, later", "---\noperate: skip\n---\n",
                      "---\noperate: Skip.\n---\n", "No such line."):
             with self.subTest(text=text):
@@ -915,7 +917,7 @@ class TestBriefOperate(unittest.TestCase):
         for text, got in (("operate: maybe", "maybe"), ("operate: skipping", "skipping"), ("operate: skip-ish", "skip-ish"),
                           ("operate:\n\nLater.\nOr not.", "Later."), ("operate: wait: <N days>", "wait: <N days>"),
                           ("operate:\n  wait: <N days>\n  minimum-signal: <what>", "wait: <N days>"),
-                          ("operate: wait:", "wait:"), ("operate: wait\nUntil then, no retro.", "wait"), ("operate: wait:\n- **stop-after:** ship", "wait:"),
+                          ("operate: wait:", "wait:"), ("operate: wait: -", "wait: -"), ("  operate: maybe", "maybe"), ("operate: wait\nUntil then, no retro.", "wait"), ("operate: wait:\n- **stop-after:** ship", "wait:"),
                           ("operate:\n  wait:\n## Next", "wait:"), ("operate:\n- minimum signal:\n\n## More", "- minimum signal:"),
                           ("operate: wait: `<N days>`\n\nMore.", "wait: `<N days>`")):
             with self.subTest(text=text):

@@ -83,8 +83,8 @@ _STOP_AFTER_MENTION = re.compile(
     r"|\s*<[^<>`]*>`",
     re.IGNORECASE)
 _OPERATE_LINE = re.compile(r"^[ \t]*operate:", re.MULTILINE | re.IGNORECASE)
-_OPERATE_END = re.compile(r"\n(?=[ \t]*(?:#|(?:[-*+][ \t]+)?[*_`]*stop-after\b))", re.IGNORECASE)
-_OPERATE_VALUE = re.compile(r"(skip)(?![\w-])|(?:wait|minimum-signal):|(?:wait|minimum)[ \t]", re.IGNORECASE)
+_OPERATE_END = re.compile(r"\n(?=[ \t]*(?:#{1,6}[ \t]|(?:[-*+][ \t]+)?[*_`]*stop-after\b))", re.IGNORECASE)
+_OPERATE_VALUE = re.compile(r"(skip(?![\w-])|(?:wait|minimum)[ \t](?!signal:))|(?:wait|minimum[- ]signal):", re.IGNORECASE)
 _OPERATE_SETTING = re.compile(r"\b(?:wait|minimum[- ]signal):", re.IGNORECASE)
 _PLACEHOLDER = re.compile(r"\s*<(?!https?:)[^<>\n]*>\s*")
 _BACKLOG_HEADER = (
@@ -1047,7 +1047,7 @@ def _operate_value(text):
 
 def _settles_operate(value):
     """Whether VALUE opens with skip, or with a wait or minimum signal; not
-    when each of those is empty or still its placeholder."""
+    when each `wait:` and `minimum-signal:` is empty or its placeholder."""
     plain = re.sub(r"[*_`]", "", value).lstrip("-+ \t")
     setting = _OPERATE_VALUE.match(plain)
     if setting is None or setting[1]:
