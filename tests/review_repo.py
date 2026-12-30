@@ -16,9 +16,7 @@ def git(root, *args):
 
 
 def init_repo(root):
-    git_repo.init(root, "-b", "main")
-    git(root, "config", "user.email", "t@t")
-    git(root, "config", "user.name", "t")
+    git_repo.init(root, "-b", "main", user=True)
 
 
 class Repo:
