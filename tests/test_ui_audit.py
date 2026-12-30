@@ -122,6 +122,36 @@ class TestUiAudit(unittest.TestCase):
             '<img :alt="label" src="a.png">\n<img v-bind:alt="label" src="a.png">\n'
             '<input :placeholder="p" :id="x">\n')), [])
 
+    def test_polish_finds_a_click_handler_as_each_framework_writes_it(self):
+        for name, handler in (("a.vue", '@click="go"'), ("a.vue", 'v-on:click="go()"'), ("a.vue", '@click.prevent.stop="go"'),
+                              ("a.vue", 'class="b"\n  @click="n > 1 ? go() : no()"'), ("a.html", 'x-on:click="open = true"'),
+                              ("a.svelte", "on:click={go}"), ("a.svelte", "on:click|once|preventDefault={() => go()}"),
+                              ("a.svelte", "onclick={go}"), ("a.svelte", "{onclick}"), ("a.html", '(click)="go()"'), ("a.html", 'on-click="go()"')):
+            for tag in ("div", "span"):
+                with self.subTest(handler, tag=tag):
+                    self.assertEqual(self._polish_rules(name, f"<{tag} {handler}>x</{tag}>\n"), [(1, "clickable-non-interactive")])
+                    self.assertEqual(self._polish_rules(name, f"<button {handler}>x</button>\n"), [])
+
+    def test_polish_accepts_a_role_tabindex_or_key_handler_as_each_framework_writes_it(self):
+        for name, handler, others in (
+                ("a.vue", '@click="go"', (':role="r"', 'v-bind:role="r"', ':tabindex="0"', 'role="button"', '@keydown.enter="go"',
+                                          '@keyup="go"', 'v-on:keypress.space.prevent="go"', 'v-on="handlers"', 'v-bind="all"')),
+                ("a.html", '@click="go"', ('x-on:keydown.enter="go"', 'x-bind:tabindex="0"', 'x-bind="all"')),
+                ("a.svelte", "on:click={go}", ("on:keydown={go}", "on:keyup|preventDefault={go}", "{role}", "{...rest}", "tabindex={0}")),
+                ("a.html", '(click)="go()"', ('(keydown.enter)="go()"', '(keyup)="go()"', '[attr.role]="r"', '[tabindex]="0"',
+                                              '[attr.tabindex]="0"', '[tabIndex]="0"', 'on-keydown="go()"'))):
+            for other in others:
+                with self.subTest(handler, other=other):
+                    self.assertEqual(self._polish_rules(name, f"<div {handler} {other}>x</div>\n"), [])
+
+    def test_polish_leaves_a_click_that_makes_no_control(self):
+        # On the backdrop alone, elsewhere on the page, or only stopped here.
+        for attr in ('@click.self="close"', '@click.outside="close"', '@click.away="close"', '@click.window="close"',
+                     'x-on:click.document="close"', "on:click|self={close}", "@click.stop", "@click.prevent.stop", "on:click|stopPropagation",
+                     '@clicked="go"', '@click-row="go"', '(clickOutside)="close()"', 'data-on:click="x"', 'title="@click=x"'):
+            with self.subTest(attr):
+                self.assertEqual(self._polish_rules("a.vue", f"<div {attr}>x</div>\n"), [])
+
     MODES = ("polish", "patterns", "writing")
 
     def audit(self, mode, tmp, *args):
