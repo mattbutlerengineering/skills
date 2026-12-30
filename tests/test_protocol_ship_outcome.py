@@ -260,9 +260,10 @@ class TestSkillsRecite(unittest.TestCase):
     def test_a_write_back_never_releases(self):
         ship = flat(skill_text("ship"))
         back = ship[ship.index("this pass is the write-back"):ship.index("for a new release, execute the")]
-        for said in ("this pass is the write-back and releases nothing", "still open: leave `prepared` and name the pull request",
-                     "closed unmerged: the same, and the user decides", "only when they say to ship again is it a new release",
-                     "in every case but that one, go to step 8 and not on to the release below"):
+        for said in ("this pass is the write-back and releases nothing on its own", "still open: leave `prepared` and name the pull request",
+                     "only when the user, or the brief, now authorizes the release is it a new release",
+                     "closed unmerged: leave `prepared` and name the pull request; the user decides", "only when they say to ship again is it a new release",
+                     "without that answer, go to step 8 and not on to the release below"):
             with self.subTest(said):
                 self.assertIn(said, back)
 
