@@ -47,6 +47,14 @@ _RESULT_LINE = re.compile(r"\bResult:\s*" + _VERDICT, re.IGNORECASE)
 _MARKED_VERDICT = r"(?:[^\w\s|~]{1,3}\s?)?[*_`]{0,3}(PASS|FAIL|NOT[ -]RUN)(?:ED)?\b"
 _MARKED_RESULT = re.compile(r"\s*(?:[-*+]\s+)?[*_]{0,3}Result[*_]{0,3}:[*_]{0,3}\s*" + _MARKED_VERDICT, re.IGNORECASE)
 _RESULT_CELL = re.compile(r"\s*" + _MARKED_VERDICT + r"\W{0,8}", re.IGNORECASE)
+# A `Result:` that says something else of its criterion, alone or before its
+# reason; `Result: partial output below` is prose.
+_RESULT_ITEM = re.compile(r"\s*(?:[-*+]\s+)?[*_]{0,3}Result[*_]{0,3}:[*_]{0,3}(.*)$", re.IGNORECASE)
+_END_OF_STATE = r"(?=\W*$|[*_`]{0,3}\s{0,3}[(:;,.\u2013\u2014]|\s-\s)"
+_OTHER_STATE = re.compile(
+    r"[^\w~]{0,8}(?:(?:skip(?:ped)?|blocked|partial(?:ly)?|pending|todo|tbd|n/a|inconclusive|deferred|un(?:verified|tested)"
+    r"|not[ -](?:tested|verified|checked|done|applicable))" + _END_OF_STATE + r"|PASS\s?\|\s?FAIL\s?\|)", re.IGNORECASE)
+_UNKNOWN_STATE = re.compile(r"[^\w~]{0,8}unknown" + _END_OF_STATE, re.IGNORECASE)
 # A summary phrase that denies failures; "fail" left after removing these is
 # a disclosure.
 _NO_FAILURES = re.compile(r"(?<![\d.])(?:0|no|zero|without(?: any)?|nothing|none)\s+(?:\w+\s+)?fail\w*", re.IGNORECASE)
@@ -879,9 +887,28 @@ def _results(text):
     return [result.upper().replace("-", " ") for result in found]
 
 
+def _other_results(text):
+    """(line number, line) of each `Result:` that is empty or names a state
+    other than PASS, FAIL and NOT RUN; and how many say unknown."""
+    lines, other, unknown = text.splitlines(), [], 0
+    for lineno, line in kp.unfenced(protocol.drop_commented_lines(lines)):
+        item = _RESULT_ITEM.match(line)
+        if not item:
+            continue
+        empty = not item[1].strip()
+        # The verdict may stand on the next line, or be quoted there.
+        below = next((n for n in range(lineno, len(lines)) if lines[n].strip()), None) if empty else None
+        if _OTHER_STATE.match(item[1]) or empty and (below is None or re.match(r"#{1,6}\s|[-*+]\s", lines[below])):
+            other.append((lineno, line.strip()))
+        unknown += bool(_UNKNOWN_STATE.match(item[1]))
+    return other, unknown
+
+
 def _check_verification(rel, text, problems):
     body, results = _strip_code(text), _results(text)
-    not_run = results.count("NOT RUN")
+    other, unknown = _other_results(text)
+    problems += [f"{LABEL}: {rel}:{lineno}: a result is PASS, FAIL or NOT RUN: {line}" for lineno, line in other]
+    not_run = results.count("NOT RUN") + unknown
     fails = results.count("FAIL")
     not_ver_sec = _section_text(body, "Not verified") or ""
     extra_not_ver = sum(1 for ln in not_ver_sec.splitlines()

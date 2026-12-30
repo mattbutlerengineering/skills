@@ -29,7 +29,8 @@ branch.
    artifact.
 
 3. **Pre-flight.** Confirm and record each; step 7 says what to do with
-   one that does not hold, before anything is released:
+   one that does not hold (a red verification routes back instead),
+   before anything is released:
    - Verification is green (`verification.md` has no unresolved failures).
    - No secrets in the diff; required configuration exists in the target
      environment.

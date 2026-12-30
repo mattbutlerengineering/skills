@@ -245,7 +245,7 @@ class TestSkillsRecite(unittest.TestCase):
         text = flat(skill_text("ship"))
         write = text[text.index("**write the artifact.**"):text.index("**hand off.**")]
         self.assertIn("only the user accepts an item, so settle each one before step 5 releases anything", write)
-        self.assertIn("step 7 says what to do with one that does not hold, before anything is released",
+        self.assertIn("step 7 says what to do with one that does not hold (a red verification routes back instead)",
                       text[text.index("**pre-flight.**"):])
         self.assertIn("never write an acceptance nobody gave", write)
 
