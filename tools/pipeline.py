@@ -433,20 +433,19 @@ def gate(run_dir, stage):
         if st not in ("done", "skipped"):
             missing.append({"stage": s, "artifact": art, "state": st})
             problems.append(f"{LABEL}: missing predecessor {s} ({art}) for {stage}")
+            continue
+        text, problem = cli.read_file(rdir / art, art, str)
+        if problem:
+            problems.append(f"{LABEL}: {problem}")
         elif s in ("prd", "architect"):
-            art_path = rdir / art
-            if art_path.is_file():
-                text, read_prob = cli.read_file(art_path, art, str)
-                if not read_prob and text is not None:
-                    clar = _NEEDS_CLAR.findall(_strip_code(text))
-                    if clar:
-                        problems.append(
-                            f"{LABEL}: predecessor {s} ({art}) has {len(clar)} unresolved "
-                            "[NEEDS CLARIFICATION] marker(s)"
-                        )
+            clar = _NEEDS_CLAR.findall(_strip_code(text or ""))
+            if clar:
+                problems.append(
+                    f"{LABEL}: predecessor {s} ({art}) has {len(clar)} unresolved "
+                    "[NEEDS CLARIFICATION] marker(s)"
+                )
         elif s == "verify" and stage in ("review", "ship"):
-            text, read_prob = cli.read_file(rdir / art, art, str)
-            failed = [] if read_prob or text is None else _failed_criteria(text)
+            failed = _failed_criteria(text or "")
             if failed:
                 problems.append(f"{LABEL}: predecessor {s} ({art}) records FAIL for: {'; '.join(failed)} "
                                 "— back to implement")
@@ -1162,7 +1161,11 @@ def _check_release(path, rel, fm, text, problems):
             if not _settled(item):
                 problems.append(f"{LABEL}: {rel}: released with a pre-flight item not ticked "
                                 f"(tick it, or write `accepted by <who>` or `n/a` in it): {item}")
-        failed = _failed_criteria(cli.read_file(path.with_name("verification.md"), rel, str)[0] or "")
+        verified = path.with_name("verification.md")
+        found, problem = cli.read_file(verified, verified.as_posix(), str)
+        if problem:
+            problems.append(f"{LABEL}: {problem}")
+        failed = _failed_criteria(found or "")
         if failed:
             problems.append(f"{LABEL}: {rel}: released though verification.md records FAIL for: {'; '.join(failed)} "
                             "(nobody accepts a red verification: back to implement)")
