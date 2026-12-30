@@ -17,7 +17,9 @@ fail-closed roll-up; claim kinds in the plugin's CONTEXT.md). A zero count
 
 <!-- When prd.md records `ux: required`, include the accessibility floor and
      named blockers from polish step 5 as criteria below — with quoted
-     evidence (e.g. axe violations + incomplete) or a labelled NOT RUN. -->
+     evidence (e.g. axe violations + incomplete) or a labelled NOT RUN.
+     No other word is a result: a partial pass is a FAIL, a blocked or
+     skipped check is NOT RUN. -->
 
 ### <AC-n and criterion (from prd.md), or an Accept line from breakdown.md>
 

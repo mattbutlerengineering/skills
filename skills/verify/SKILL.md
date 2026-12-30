@@ -49,8 +49,7 @@ verdict.
    can't show the outcome. A skipped test, empty selection or setup failure
    leaves that behavior `NOT RUN`, not green. Record for each: the
    criterion, the check performed, the evidence (actual output, not a
-   summary of it), and PASS, FAIL or NOT RUN — no other word: a partial
-   pass is a FAIL, a blocked or skipped check is NOT RUN. The artifact's `## Summary` counts or
+   summary of it), and PASS, FAIL or NOT RUN. The artifact's `## Summary` counts or
    names every NOT RUN / unknown criterion and never reads as an
    unqualified pass over them (the fail-closed roll-up; claim kinds in
    `../../CONTEXT.md`). A zero count ("0 NOT RUN") names nothing (ADR-0108)

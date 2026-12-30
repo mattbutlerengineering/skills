@@ -436,7 +436,7 @@ class TestOtherWaysToWriteAVerdict(unittest.TestCase):
     def test_other_text_is_no_result(self):
         for text in ("- **Result:** PASS", "| AC-1 | PASS |", "| AC-1 | it must FAIL on x |", "| Pass | Fail |\n|---|---|\n| 3 | 0 |", "| test without the guard | FAIL |",
                      "```\nResult: **FAIL**\n| AC-1 | FAIL |\n```", "- Result: failure text is shown, PASS",
-                     "- Check: `grep '| FAIL |'` finds none", "- Results: FAIL is printed", "- Result:\n\n## NOT RUN things",
+                     "- Check: `grep '| FAIL |'` finds none", "- Results: FAIL is printed",
                      "- Evidence: a file with `Result: FAIL` is named\n- **Result:** PASS",
                      "- Check: broke it: `test result: FAILED. 3 passed; 1 failed`\n- Result: PASS",
                      "test result: FAILED. 3 passed; 1 failed\n- Result: PASS", "- Result: ~~FAIL~~ PASS", "- **Result:** ~~FAIL~~ PASS",
@@ -945,7 +945,7 @@ class TestAResultIsOneOfThree(unittest.TestCase):
                      "Result: pending \u2014 no staging", "- **Result**: \u26a0\ufe0f Partially: the mail is missing",
                      "- Result: N/A", "* Result: not tested", "- Result: Inconclusive; ran out of time",
                      "- Result: skipped - no browser", "- Result: PASS | FAIL | NOT RUN (give the reason)", "- Result:",
-                     "- Result:\n- Check: x"):
+                     "- Result:\n- Check: x", "- Result:\n\n## NOT RUN things"):
             with self.subTest(line=line):
                 self.assertEqual(self.problems(line),
                                  [f":12: a result is PASS, FAIL or NOT RUN: {line.splitlines()[0]}"])
