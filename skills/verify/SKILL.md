@@ -28,8 +28,8 @@ verdict.
    `python3 <this skill's directory>/../../tools/pipeline.py criteria <run-dir>`
    to extract every success criterion from `prd.md` (or `defect.md`), every
    `Accept:` line from the breakdown, and `ux_required`. A `not read as a
-   criterion` line is other text of that section: add each criterion it
-   holds. When it finds none at all, read `prd.md` yourself. Every success criterion from `prd.md`, plus
+   criterion` line is other text of that section: heed each criterion or
+   condition it holds. When it finds none at all, read `prd.md` yourself. Every success criterion from `prd.md`, plus
    every acceptance criterion from `breakdown.md` not already covered by a
    PRD criterion. Whenever `prd.md` says `ux: required`, also add the
    accessibility floor and named blockers from `../polish/SKILL.md` (step 5)
