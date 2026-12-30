@@ -29,9 +29,9 @@ verdict.
    to extract every success criterion from `prd.md` (or `defect.md`), every
    `Accept:` line from the breakdown, and `ux_required`. A `not read as a
    criterion` line is other text of that section: heed each criterion or
-   condition it holds. When it finds none at all, read `prd.md` yourself. Every success criterion from `prd.md`, plus
-   every acceptance criterion from `breakdown.md` not already covered by a
-   PRD criterion. Whenever `prd.md` says `ux: required`, also add the
+   condition it holds. When it finds none at all, read `prd.md` yourself.
+   The list is every success criterion from `prd.md`, plus every acceptance
+   criterion from `breakdown.md` not already covered by a PRD criterion. Whenever `prd.md` says `ux: required`, also add the
    accessibility floor and named blockers from `../polish/SKILL.md` (step 5)
    as explicit criteria — each verified with quoted evidence (when a
    browser is available, include an axe pass with tags `wcag2a`, `wcag2aa`,
