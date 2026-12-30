@@ -437,9 +437,10 @@ as FAIL, NOT RUN or UNKNOWN is a problem, and so is a result it can read
 as none of these and not PASS. A numbered PRD criterion that no section
 naming it gives any outcome for is a problem too. It reads fixed forms
 and the Summary's words, not whether an outcome belongs to the criterion
-beside it, and it does not check a `review.md` Verdict for this. The stage writing the artifact holds the
-rest: a `## Summary` names the unknown kind whenever another section
-discloses NOT RUN, and the `review.md` template carries the same rule.
+beside it, and it does not check a `review.md` Verdict for this. The
+stage writing the artifact holds the rest: a `## Summary` names the
+unknown kind whenever another section discloses NOT RUN, and the
+`review.md` template carries the same rule.
 
 ## When to write an ADR
 

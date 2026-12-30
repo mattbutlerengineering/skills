@@ -136,8 +136,10 @@ _CRITERION_START = re.compile(r"#{1,6}\s|(?:(?:[-*+]|\d{1,3}[.)])\s{1,4}|\|\s{0,
 _AC_ID = re.compile(r"\bAC-\d+(?:\.\d+)*")
 # Any word on how a check ended, for a criterion that has no `Result:` line.
 _OUTCOME = re.compile(
-    r"\b(?:pass(?:e[ds]|ing)?|fail(?:s|ed|ing|ure)?|not[ -]run|skipped|blocked|unverified|not verified|unknown|(?:not )?met|green|red)\b|[\u2705\u274c\u2713\u2717\u2714\u2718]"
-    r"|\b(?:Result|Verdict|Outcome|Status)[*_]{0,3}:[*_]{0,3}[^\S\n]*\w", re.IGNORECASE)
+    r"(?<![^\W_])(?:pass(?:e[ds]|ing)?|fail(?:s|ed|ing|ures?)?|succeed(?:s|ed)|works|ok(?:ay)?|yes|done|confirmed|satisfied|(?:un|not )?verified|(?:un|not )?met"
+    r"|not[ -](?:run|tested|executed|checked)|untested|skipped|blocked|deferred|partial(?:ly)?|unknown|n/a|green|red)(?![^\W_])"
+    r"|[\u2705\u274c\u2713\u2717\u2714\u2716\u2718\u2611\U0001f7e2\U0001f534\U0001f7e1]|\[x\]"
+    r"|(?<![^\W_])(?:Result|Verdict|Outcome|Status)[*_]{0,3}:[*_]{0,3}[^\S\n]*\w", re.IGNORECASE)
 # A line is about the first AC-n in it and those joined to that one; a later
 # one is only mentioned.
 _FIRST_ACS = re.compile(_AC_ID.pattern + r"(?:[*_`]{0,3}(?:\s?[,/&+]\s?|\sand\s)[*_`]{0,3}AC-\d+(?:\.\d+)*)*")
