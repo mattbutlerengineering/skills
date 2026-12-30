@@ -552,7 +552,7 @@ class TestOtherWaysToWriteAVerdict(unittest.TestCase):
     def test_a_critical_finding_said_to_be_open_in_a_table(self):
         for row in ("| 1 | Critical | a leak | deferred |", "| 1 | **Critical** | a leak | **Open** |", "| 1 | \U0001f534 critical | a leak | open \u2014 owner decides |",
                     "| 1 | Critical (new) | a leak | not fixed |", "| 1 | CRITICAL | a leak | to be fixed |", "| 1 | \u26a0\ufe0f **Critical** | a leak | won't fix |", "| 1 | Critical | a \\| b | must be fixed |",
-                    "| 1 | Critical | a leak | not yet resolved |"):
+                    "| 1 | Critical | a leak | not yet resolved |", "| 1 | Critical | a leak | deferred to v2 |", "| 1 | Critical | a leak | Unfixed |"):
             with self.subTest(row):
                 self.assertEqual(self._review(self.TABLE + "| 0 | Major | b | deferred |\n" + row), [f"open critical finding: {row}"])
         for head in ("Rank | Issue | Status", "Priority | Issue | State", "Level | Issue | Resolution", "Severity | Issue | Fix | Outcome", "Severity | Disposition"):
@@ -562,7 +562,9 @@ class TestOtherWaysToWriteAVerdict(unittest.TestCase):
         for text in (self.TABLE + "| 1 | Critical | a leak | **Fixed** in abc123 |", self.TABLE + "| 1 | Critical | a leak | done |",
                      self.TABLE + "| 1 | Critical | a leak | |", self.TABLE + "| 1 | Critical |", self.TABLE + "| 1 | Major | critical path | deferred |",
                      "| Severity | Finding | Status | Decision |\n|---|---|---|---|\n| Critical | a leak | open at review | Fixed |",
-                     "| Severity | Finding | Status | Decision |\n|---|---|---|---|\n| Critical | a leak | open | fixed in abc |",
+                     "| Severity | Finding | Status | Decision |\n|---|---|---|---|\n| Critical | a leak | open | done in abc |",
+                     self.TABLE + "| 1 | Critical | a leak, fixed in abc | open at first |", self.TABLE + "| 1 | Critical | a leak | open; closed in abc |",
+                     "| Severity | Finding | Decision by |\n|---|---|---|\n| Critical | a leak | open |", "| Kind | Finding | Decision |\n|---|---|---|\n| Critical | a leak | open |",
                      "| Severity | Finding | Fixed? |\n|---|---|---|\n| Critical | a leak | yes |", "| Severity | Meaning |\n|---|---|\n| Critical | open to all |",
                      "| Severity | Open | Status |\n|---|---|---|\n| Critical | 0 | none |", "| Severity | Finding |\n|---|---|\n| Critical | open |",
                      self.TABLE + "\n| Critical | Finding | Area | Notes |\n|---|---|---|---|\n| 1 | Critical | x | open |",
@@ -570,32 +572,30 @@ class TestOtherWaysToWriteAVerdict(unittest.TestCase):
             with self.subTest(text):
                 self.assertEqual(self._review(text), [])
 
-    def test_a_critical_finding_said_to_be_open_in_a_list(self):
-        for item in ("- Critical: a leak \u2014 deferred", "- **Critical**: a leak (open)", "* **Critical:** a leak. Not fixed.", "1. [Critical] a leak, still open",
-                     "- **Critical (auth)** \u2014 a leak; unresolved until March", "- \U0001f534 Critical - a leak (won't fix)", "- C1 (Critical): a leak - pending", "- \U0001f534 **Critical**: a leak (open)",
-                     "- [ ] Critical: open redirect (not yet fixed)", "- Critical: a leak\n  that all see (open)", "- Critical: a leak\n  - Decision: deferred \u2014 no time",
-                     "- Critical: a leak\n- Scenario: x\n- **Decision:** deferred"):
-            with self.subTest(item):
-                self.assertEqual(self._review(item), ["open critical finding: " + item.splitlines()[0]])
-        for text in ("- Critical: a leak", "- **Critical (gate 3 silent)** \u2014 FIXED, WO-0030.", "- Critical: open redirect in login", "- Critical: ports, open to all, are closed now",
-                     "- Critical: a leak (open at first review) \u2014 fixed in abc123", "- Critical: a leak\n  - Decision: fixed", "- Critical: none, open: 2", "- Critical: 0 (deferred: 1)",
-                     "- Critical: no findings; majors: deferred", "- Critical path: checked; deferred", "- Major: a critical path \u2014 deferred", "- [x] Critical: a leak (deferred)",
-                     "- Critical: must be fixed before Ship", "- Critical: a leak\n- Major: b\n  - Decision: deferred"):
+    def test_a_critical_finding_in_another_form_with_an_open_decision(self):
+        for line in ("- Critical: a leak", "- **Critical**: open to all", "1. [Critical] a leak", "- **Critical (auth)** \u2014 a leak", "- \U0001f534 **Critical** - a leak",
+                     "- C1 (Critical): a leak", "- [ ] Critical: no auth", "## Critical: a leak", "## Critical", "## Critical findings", "### \U0001f534 Critical: a leak",
+                     "## \U0001f6a8 **Critical** \u2014 a leak", "## [Critical] 3 routes leak", "## C1. Critical: a leak"):
+            said = [f"open critical finding: {line}"]
+            for more in ("\n- Scenario: x\n- Decision: deferred \u2014 no time", "\n- **Decision:** not fixed", "\n- Decision: open\n- Decision: must be fixed"):
+                with self.subTest(line=line, more=more):
+                    self.assertEqual(self._review("none\n\n" + line + more), said)
+            if not line.startswith("#"):
+                self.assertEqual(self._review(line + "\n\n  - Scenario: x\n    goes on\n  - Decision: deferred"), said)
+            for more in ("", "\n- Scenario: x", "\n- Decision: fixed", "\n- Decision: open\n- Decision: fixed", "\n- Decision: deferred, then fixed in abc", "\n- Decision: done",
+                         " (fixed)\n- Decision: deferred until abc", "\n\nNone.", "\n- Note: deferred", "\n\n### Major: b\n\n- Decision: deferred"):
+                with self.subTest(line=line, more=more):
+                    self.assertEqual(self._review("none\n\n" + line + more), [])
+        for text in ("- Critical path: checked\n  - Decision: deferred", "- Major: a critical path\n  - Decision: deferred", "- [x] Critical: a leak\n  - Decision: deferred",
+                     "- Critical: a leak\n- Major: b\n  - Decision: deferred", "- Critical: 1 closed, Major: 2 (deferred)", "- Critical: pending, unresolved promises leak (open)",
+                     "## Critical files read\n\n- Decision: deferred", "- Critical: data loss, must be fixed", "```\n- Critical: a\n  - Decision: deferred\n```"):
             with self.subTest(text):
                 self.assertEqual(self._review(text), [])
-        # Only under Findings: a rubric elsewhere says what critical means.
-        self.assertEqual(self._review("none\n\n## Severities\n\n- Critical: data loss, deferred"), [])
 
-    def test_other_critical_headings(self):
-        for heading in ("## Critical: a leak", "### \U0001f534 Critical: a leak", "## \U0001f6a8 **Critical** \u2014 a leak", "## [Critical] - a leak"):
-            with self.subTest(heading):
-                self.assertEqual(self._review("none\n\n" + heading + "\n\n- a leak"), [f"unresolved critical finding heading: {heading}"])
-                self.assertEqual(self._review("none\n\n" + heading + "\n\n- a leak\n- Decision: fixed"), [])
-                self.assertEqual(self._review("none\n\n" + heading + " (fixed)"), [])
-        for text in ("## Critical findings\n\nNone.", "### Critical\n\nNone found.", "### Critical\n\n- None identified.", "### Critical\n\nNo critical findings found.",
-                     "## Critical files read\n\n- a.py", "## Critical\n\n- a leak \u2014 fixed", "## Critical: none", "## Critical: 0", "## Critical: no findings", "## \U0001f534 Critical (0)"):
+    def test_no_critical_findings_in_more_words(self):
+        for text in ("None found.", "- None identified.", "None remaining", "0", "No critical findings found."):
             with self.subTest(text):
-                self.assertEqual(self._review("none\n\n" + text), [])
+                self.assertEqual(self._review("### Critical\n\n" + text), [])
 
     def test_a_long_line_is_read_quickly(self):
         with linear_time.quick(3):

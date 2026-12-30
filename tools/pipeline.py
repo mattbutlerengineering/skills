@@ -70,24 +70,19 @@ _CRITICAL_HEADING = re.compile(
 _SEVERITY_CRITICAL = re.compile(
     r"^\s*(?:[-*+]\s+)?[*_]{0,2}Severity[*_]{0,2}:[*_]{0,2}\s*[*_`]{0,2}Critical\b(?=\W*$|[*_`]{0,2}\s*[(\u2013\u2014;.])", re.IGNORECASE)
 _NO_CRITICAL = re.compile(r"^\W*(?:none(?: (?:found|identified|remaining))?|0|n/a|no critical(?: \w+){0,2})\W*$", re.IGNORECASE)
-# `## Critical: a leak`, `### 🔴 Critical: a leak`: another way to write one.
-_CRITICAL_TITLE = re.compile(
-    r"^#{2,6}\s+[*_\[(]{0,3}(?:[^\w\s*_\[(]{1,2}\s?[*_\[(]{0,3})?Critical[*_\])]{0,3}(?::[*_]{0,3}|\s[\u2013\u2014-])(?=\s+(?!\W*(?:none|no|\d+)\b)\S)(.*)$", re.IGNORECASE)
-# The same finding as a list item (`- **Critical (auth)** — …`), and as a
-# cell of a table's severity column.
-_CRITICAL_ITEM = re.compile(
-    r"^(?:[-*+]|\d{1,4}[.)])\s+(?:\[ \]\s+)?[*_]{0,3}(?:[A-Z]{0,2}\d{1,4}[.:)]?\s)?[*_\[(]{0,3}(?:[^\w\s*_\[(]{1,2}\s?[*_\[(]{0,3})?"
-    r"Critical\b(?:[*_\])]{1,4}\s?[:\u2013\u2014]?|\s?[:(\u2013\u2014]|\s-\s)(?!\W*(?:none|no|0)\b)", re.IGNORECASE)
+# A critical finding written in another way: as a heading of another level or
+# with an emoji, as a list item, and as a cell of a table's severity column.
+_CRITICAL_ELSEWHERE = re.compile(
+    r"^(?:#{2,6}|[-*+]|\d{1,4}[.)])\s+(?:\[ \]\s+)?[*_]{0,3}(?:[A-Z]{0,2}\d{1,4}[.:)]?\s)?[*_\[(]{0,3}(?:[^\w\s*_\[(]{1,2}\s?[*_\[(]{0,3})?"
+    r"Critical\b(?=\W*$|\s(?:findings?|issues?)\b|[*_\])]{1,4}|\s?[:(\u2013\u2014]|\s-\s)", re.IGNORECASE)
 _CRITICAL_CELL = re.compile(r"[*_]{0,3}(?:[^\w\s*_]{1,2}\s?[*_]{0,3})?Critical\b[*_]{0,3}\s?(?:\(.*)?", re.IGNORECASE)
 _SEVERITY_COLUMN = re.compile(r"\W*(?:severity|rank|priority|level)\W*", re.IGNORECASE)
 _DECISION_COLUMN = re.compile(r"\W*(?:decision|status|state|resolution|outcome|disposition)\W*", re.IGNORECASE)
 _FINDING_FIELD = re.compile(r"[-*+]\s+\W{0,3}(?:Scenario|Standard|Decision)\b", re.IGNORECASE)
-# Said to be open: "open", not "open to all"; and any word that it is fixed.
-_OPEN = (r"[*_ ]{0,4}(?:still )?(?:open|deferred|unfixed|unresolved|pending|won.?t fix"
-         r"|not (?:yet )?(?:fixed|resolved|addressed))\b(?=[*_ ]*(?:$|[.,;:()\[\]\u2013\u2014|]|- |to the|until|by|as|because|for))")
-_OPEN_CELL = re.compile(_OPEN + r"|[*_ ]{0,4}(?:must|to|should) be (?:fixed|resolved|addressed)\b", re.IGNORECASE)
-_OPEN_CLAUSE = re.compile(r"[(\[;,:.\u2013\u2014-]" + _OPEN, re.IGNORECASE)
-_FIXED = re.compile(r"(?<!not )(?<!yet )(?<!be )\b(?:fixed|resolved|addressed)\b", re.IGNORECASE)
+_OPEN_DECISION = re.compile(
+    r"[*_ ]{0,4}(?:(?:still )?(?:open|deferred|unfixed|unresolved|pending|won.?t fix|not (?:yet )?(?:fixed|resolved|addressed))"
+    r"|(?:must|to|should) be (?:fixed|resolved|addressed))\b(?!-)", re.IGNORECASE)
+_DEALT_WITH = re.compile(r"(?<!not )(?<!yet )(?<!be )\b(?:fixed|resolved|addressed|closed|done|merged)\b", re.IGNORECASE)
 # "(fixed)", "— resolved in abc123": a status, not "must be fixed".
 _RESOLVED_STATUS = re.compile(r"[(\[;,\u2013\u2014-]\s*(?:fixed|resolved|addressed)\b(?!-)", re.IGNORECASE)
 _DECISION_LINE = re.compile(r"^\s*(?:[-*+]\s+\**Decision:?\**:?|\**Decision(?::\**|\**:))\s*(.*)$", re.IGNORECASE)
@@ -1013,8 +1008,8 @@ def _unresolved_criticals(body):
             continue
         end = min((ends[n] for n in range(1, level + 1) if n in ends), default=len(lines))
         own, following, ends[level] = lines[at + 1:following], at, at
-        match = _CRITICAL_HEADING.match(lines[at]) or _CRITICAL_TITLE.match(lines[at])
-        if level < 2 or not (match or level > 2 and any(_SEVERITY_CRITICAL.match(line) and not _RESOLVED_STATUS.search(line) for line in own)):
+        match = _CRITICAL_HEADING.match(lines[at])
+        if level < 3 or not (match or any(_SEVERITY_CRITICAL.match(line) and not _RESOLVED_STATUS.search(line) for line in own)):
             continue
         title = match[1] if match else lines[at]
         said = [line for line in lines[at + 1:end] if line.strip()]
@@ -1028,9 +1023,13 @@ def _unresolved_criticals(body):
 
 
 def _open_criticals(lines):
-    """Each table row and list item of LINES that is a critical finding and
-    says that it is open. One that does not say is left alone: there are too
-    many ways to record a fix."""
+    """Each critical finding of LINES that _unresolved_criticals does not
+    read, and whose decision says that it is open: a table row, a list item
+    or a heading of another form. Only the decision is read: "open" in the
+    text may be the defect, and there are too many ways to record a fix."""
+    def is_open(said):
+        return _OPEN_DECISION.match(said) and not _DEALT_WITH.search(said)
+
     header, found = None, []
     for at, line in enumerate(lines):
         if line.lstrip().startswith("|"):
@@ -1038,19 +1037,20 @@ def _open_criticals(lines):
             if header is None:
                 header = cells
             named = list(zip(header, cells))
+            decisions = [cell for name, cell in named if cell and _DECISION_COLUMN.fullmatch(name)]
             if (any(_SEVERITY_COLUMN.fullmatch(name) and _CRITICAL_CELL.fullmatch(cell) for name, cell in named)
-                    and any(_DECISION_COLUMN.fullmatch(name) and _OPEN_CELL.match(cell) for name, cell in named)
-                    and not _FIXED.search(line)):
+                    and decisions and is_open(decisions[-1]) and not _DEALT_WITH.search(line)):
                 found.append(line.strip())
             continue
         header = None
-        if not _CRITICAL_ITEM.match(line):
+        if not _CRITICAL_ELSEWHERE.match(line) or _CRITICAL_HEADING.match(line):
             continue
-        end = at + 1
-        while end < len(lines) and (lines[end][:1].isspace() or _FINDING_FIELD.match(lines[end])):
+        end, own = at + 1, line.startswith("#")
+        while end < len(lines) and not re.match(r"#{1,6}\s", lines[end]) and (
+                own or not lines[end].strip() or lines[end][0].isspace() or _FINDING_FIELD.match(lines[end])):
             end += 1
-        text = " ".join(part.strip() for part in lines[at:end])
-        if _OPEN_CLAUSE.search(text) and not _FIXED.search(text):
+        decisions = [said[1] for said in map(_DECISION_LINE.match, lines[at + 1:end]) if said]
+        if decisions and is_open(decisions[-1]) and not _RESOLVED_STATUS.search(line):
             found.append(line.strip())
     return found
 
@@ -1070,7 +1070,7 @@ def _check_review(rel, fm, text, problems):
     for heading in _unresolved_criticals(body):
         problems.append(f"{LABEL}: {rel}: unresolved critical finding heading: {heading}")
     problems += [f"{LABEL}: {rel}: open critical finding: {line}"
-                 for line in _open_criticals((_section_text(body, "Findings") or "").splitlines())]
+                 for line in _open_criticals(body.splitlines())]
 
 
 def _settled(item):
