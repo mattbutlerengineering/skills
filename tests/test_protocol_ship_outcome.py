@@ -201,7 +201,7 @@ class TestProtocolStatesTheOutcome(unittest.TestCase):
 
     def test_an_open_item_holds_a_merged_write_back(self):
         self.assertIn("a merged write-back still stays `prepared` while a pre-flight item in `release.md` is not ticked and says "
-                      "neither `accepted by <who>` nor `n/a`: only the user accepts one", self.body)
+                      "neither `accepted by <who>` nor `n/a`: only the user accepts one, and nobody accepts a red verification", self.body)
 
     def test_it_names_its_three_reciters(self):
         for slug in ("ship", "operate", "next"):
@@ -286,7 +286,10 @@ class TestSkillsRecite(unittest.TestCase):
                      "the user first changes or drops the criterion where it is written, and verify runs again"):
             self.assertIn(said, gate)
         ship = flat(skill_text("ship"))
-        self.assertIn("nobody accepts a red verification here", ship[ship.index("**write the artifact.**"):ship.index("**hand off.**")])
+        self.assertIn("nobody accepts a red verification here: it routes back (step 3), and a write-back stays `prepared`",
+                      ship[ship.index("**write the artifact.**"):ship.index("**hand off.**")])
+        self.assertIn("nobody accepts a red verification: it routes back to implement. for that, or with no user to ask, "
+                      "put `outcome: prepared` back", flat(skill_text("operate")))
 
     def test_autorun_says_what_a_prepared_release_records(self):
         text = flat(skill_text("autorun"))

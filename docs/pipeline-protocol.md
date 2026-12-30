@@ -211,9 +211,9 @@ and, when it merged, rewrites `outcome: released` and adds
 of what was waited on, and commits the artifact as the stage-boundary
 rule says. A merged write-back still stays `prepared` while a
 pre-flight item in `release.md` is not ticked and says neither
-`accepted by <who>` nor `n/a`: only the user accepts one, so name it and
-stop. A pull request closed unmerged is not a release: the
-outcome stays `prepared` and the run stays at Ship, for a person to
+`accepted by <who>` nor `n/a`: only the user accepts one, and
+nobody accepts a red verification, so name it and stop. A pull request
+closed unmerged is not a release: the outcome stays `prepared` and the run stays at Ship, for a person to
 re-ship or abandon.
 
 ### Maintenance-run orientation
