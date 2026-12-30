@@ -63,11 +63,12 @@ _NO_CRITICAL = re.compile(r"^\W*(?:none|n/a|no critical(?: \w+)?)\W*$", re.IGNOR
 _RESOLVED_STATUS = re.compile(r"[(\[;,\u2013\u2014-]\s*(?:fixed|resolved|addressed)\b(?!-)", re.IGNORECASE)
 _DECISION_LINE = re.compile(r"^\s*(?:[-*+]\s+\**Decision:?\**:?|\**Decision(?::\**|\**:))\s*(.*)$", re.IGNORECASE)
 _SIGNAL_STRENGTH = re.compile(r"\bSignal strength:\s*(strong|moderate|weak|unobserved)\b", re.IGNORECASE)
-# One of the two: `one-way | two-way` is the template's text.
-_DOOR_LINE = re.compile(r"(?<![A-Za-z0-9])Door[*_]{0,2}:[*_]{0,2}\s*[*_]{0,2}(?:one|two)-way\b(?!\s*(?:[|/]|or\b))", re.IGNORECASE)
+# One of the two: `one-way or two-way` is no choice.
+_DOOR_LINE = re.compile(r"(?<![A-Za-z0-9])Door[*_]{0,2}:[*_]{0,2}\s*[*_]{0,2}(?:one|two)-way\b"
+                        r"(?![ \t*_]*(?:\\?\||/|or\b)[ \t*_]*(?:one|two)-way\b)", re.IGNORECASE)
 _BLAST_RADIUS = re.compile(r"blast radius[*_]{0,2}:", re.IGNORECASE)
 _OPEN_BOX = re.compile(r"\s*[-*+]\s+\[ \]\s+(.*)")
-_SETTLED = re.compile(r"\baccepted by \w|\bn/a\b", re.IGNORECASE)
+_SETTLED = re.compile(r"\baccepted[*_]{0,2} by\b[\s:*_`\"'\[(@]{0,8}\w|(?<![A-Za-z0-9])n/a(?![A-Za-z0-9])", re.IGNORECASE)
 # Where a line sets stop-after: at its start, behind any list, heading or quote
 # marker and emphasis; after punctuation; or as the first cell of a table.
 _STOP_AFTER = re.compile(
@@ -956,12 +957,12 @@ def _open_items(section):
     for _, line in kp.unfenced(section.splitlines()):
         box = _OPEN_BOX.match(line)
         if box:
-            items.append(box[1].strip())
+            items.append([box[1].strip()])
         elif open_item and line.strip() and not re.match(r"\s*(?:[-*+]|\d+[.)]|#{1,6})\s", line):
-            items[-1] += " " + line.strip()
+            items[-1].append(line.strip())
             continue
         open_item = bool(box)
-    return items
+    return [" ".join(item) for item in items]
 
 
 def _check_release(rel, fm, text, problems):

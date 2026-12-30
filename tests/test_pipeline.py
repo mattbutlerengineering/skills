@@ -317,20 +317,36 @@ class TestReleaseRecord(unittest.TestCase):
             with self.subTest(outcome):
                 self.assertEqual(self._problems(text + self.CALL, outcome), [])
         for item in ("- [x] A", "- [ ] Migrations: n/a", "- [ ] Verification green: 1 FAIL,\n  accepted by Ada", "- [ ] N/A: no data",
+                     "- [ ] A, accepted by @ada", "- [ ] A, accepted by **Ada**", "- [ ] A, **accepted by** `ada`",
+                     "- [ ] A, accepted by [Ada](x)", "- [ ] A, accepted by: Ada", "- [ ] A _n/a_",
                      "- A", "```\n- [ ] A\n```", "<!--\n- [ ] A\n-->"):
             with self.subTest(item):
                 self.assertEqual(self._problems(f"## Pre-flight\n\n{item}\n\n{self.CALL}"), [])
+        for items in ("- [ ] A\n- [x] B\n  accepted by Ada", "- [ ] A\n1. n/a", "- [ ] A\n\nn/a"):
+            with self.subTest(items):
+                self.assertEqual(self._problems(f"## Pre-flight\n\n{items}\n\n{self.CALL}"), [said + "A"])
+        self.assertIn(said + "A, accepted by <who>", self._problems(f"## Pre-flight\n\n- [ ] A, accepted by <who>\n\n{self.CALL}"))
         self.assertEqual(len(self._problems(f"## Pre-flight\n\n- [ ] A, not accepted\n\n- [ ] Accepted risk list\n\n{self.CALL}")), 2)
 
     def test_the_door_and_the_blast_radius(self):
         for text in ("**Door:** two-way\n**Blast radius:** x", "- **Door**: one-way\n- **Blast radius**: x",
-                     "Door: **two-way** - a revert\nBlast radius: x", "_Door_: two-way\n_Blast radius_: x"):
+                     "Door: **two-way** - a revert\nBlast radius: x", "_Door_: two-way\n_Blast radius_: x",
+                     "Door: two-way | revert\nBlast radius: x", "| Door: two-way | Blast radius: x |", "Door: one-way/irreversible\nBlast radius: x",
+                     "Door: one-way or close to it\nBlast radius: x", "Blast radius: x\nDoor: two-way\n\n| Step | Result |\n|---|---|"):
             with self.subTest(text):
                 self.assertEqual(self._problems(text + "\n"), [])
-        for door in ("Door: one-way | two-way", "Door: one-way or two-way", "Door: one-way/two-way", "Door: `one-way | two-way`", "Door: open"):
+        for door in ("Door: one-way | two-way", "Door: one-way or two-way", "Door: one-way/two-way", "Door: **one-way** | **two-way**", "Door: one-way \\| two-way", "Door: `one-way | two-way`", "Door: open"):
             with self.subTest(door):
                 self.assertEqual(self._problems(f"{door}\nBlast radius: x\n"), ["missing 'Door: one-way | two-way'"])
         self.assertEqual(self._problems("Door: two-way\n\nThe blast radius is x.\n"), ["missing 'Blast radius:'"])
+
+    def test_a_long_item_is_read_quickly(self):
+        with linear_time.quick(3):
+            for text in ("- [ ] a\n" + "b\n" * 100000, "- [ ] " + " " * 100000, "accepted" + "*" * 100000, "accepted by" + "*" * 100000,
+                         "Door: one-way" + "*" * 100000, "Door" + "*" * 100000):
+                for item in pipeline._open_items(text) + [text]:
+                    pipeline._SETTLED.search(item)
+                pipeline._DOOR_LINE.search(text)
 
 
 class TestSeedsNotRead(unittest.TestCase):
