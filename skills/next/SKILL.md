@@ -14,8 +14,9 @@ the correct stage skill. This skill never produces an artifact itself.
 
 1. Read only these sections of `../../docs/pipeline-protocol.md`:
    "Runs and run directories", "Artifacts are the state", and
-   "Maintenance-run orientation" (do not load the whole file; relative
-   to this skill's base directory).
+   "Maintenance-run orientation"
+   (do not load the whole file; read another section when a step names
+   it; relative to this skill's base directory).
 
 2. **Discover the run.** Run the shipped orientation tool first:
 

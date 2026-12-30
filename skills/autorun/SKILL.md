@@ -19,9 +19,11 @@ table says when `implement-queue` fits instead.
 
 1. **Collect the brief — the only interview.** First read only the
    section of `../../docs/pipeline-protocol.md`:
-   "Runs and run directories" (do not load the whole file; relative to
-   this skill's base directory) and apply its run-discovery rule: use (or create) the run
-   directory before writing anything into it. If that directory already
+   "Runs and run directories"
+   (do not load the whole file; read another section when a step names
+   it; relative to this skill's base directory) and apply its
+   run-discovery rule: use (or create) the run directory before writing
+   anything into it. If that directory already
    holds `autorun-brief.md`, this is a resume — confirm only the gaps,
    keep the assumptions already logged, and go to step 2. Otherwise ask
    once, up front:

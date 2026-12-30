@@ -1240,6 +1240,7 @@ PROTOCOL_UNSCOPED_READ = re.compile(
     r"\bread\s+`(?:(?:\.\./)+)?docs/pipeline-protocol\.md`",
     re.I,
 )
+PROTOCOL_OTHER_SECTIONS = "read another section when a step names it"
 QUOTED_HEADING = re.compile(r'"([^"]+)"')
 
 
@@ -1276,7 +1277,9 @@ def _protocol_headings(text):
 def check_protocol_sections(root):
     """Every docs/pipeline-protocol.md heading cited by a skill's SKILL.md
     actually exists, and no skill reverts to an unscoped
-    `Read ../../docs/pipeline-protocol.md` (#2526). Absent doc is
+    `Read ../../docs/pipeline-protocol.md` (#2526). A skill that says to
+    read only some sections lists each one it names later, or says that a
+    step may name another. Absent doc is
     check_protocol's finding, not repeated here."""
     proto = root / "docs" / "pipeline-protocol.md"
     if not proto.is_file():
@@ -1294,10 +1297,12 @@ def check_protocol_sections(root):
                 f"{label} reads docs/pipeline-protocol.md without naming "
                 "sections"
             )
-        cited = []
+        listed = []
         for match in PROTOCOL_SECTIONS_BLOCK.finditer(text):
-            cited.extend(QUOTED_HEADING.findall(match.group(1)))
-        cited.extend(PROTOCOL_QUOTED_REF.findall(text))
+            listed.extend(QUOTED_HEADING.findall(match.group(1)))
+        cited = listed + PROTOCOL_QUOTED_REF.findall(text)
+        only = listed and PROTOCOL_OTHER_SECTIONS not in " ".join(text.split())
+        listed = {" ".join(raw.split()) for raw in listed}
         seen = set()
         for raw in cited:
             heading = " ".join(raw.split())
@@ -1308,6 +1313,12 @@ def check_protocol_sections(root):
                 problems.append(
                     f"{label} cites unknown docs/pipeline-protocol.md "
                     f"heading {heading!r}"
+                )
+            elif only and heading not in listed:
+                problems.append(
+                    f"{label} names the protocol's {heading!r} section, but "
+                    "step 1 says to read only others: list it, or say "
+                    f"{PROTOCOL_OTHER_SECTIONS!r}"
                 )
     return problems
 
